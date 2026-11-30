@@ -236,25 +236,28 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   assert.equal(pagesInOrder.indexOf(blankPage), pagesInOrder.indexOf(tallPage) + 1, 'the new page follows the one with the tall widget');
   const wheelAt = (point, deltaY) => send({ type: 'mouseWheel', x: point.x, y: point.y, deltaX: 0, deltaY });
   // sendInputEvent's deltaY is the scroll offset: negative is the wheel turned down.
-  const empty = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
-  wheelAt(empty, 120);
+  // A column that holds no panel, whatever number of columns the window has room for: the first
+  // (the tall widget is in the second, and the first holds one short line of text).
+  const emptyColumn = `() => document.querySelector('#canvas > .column[data-column="1"]')`;
+  wheelAt(await at(emptyColumn), 120);
   await wait(async () => (await shownPage()) === tallPage);
+  await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
   // Over the tall widget the wheel scrolls it, and the page stays.
   const tallBody = await at(`() => ${panel}.querySelector('.panel-body')`);
-  const scrollOf = () => js(`${panel}.querySelector('.panel-body').scrollTop`);
+  const scrollOf = () => js(`${panel}?.querySelector('.panel-body')?.scrollTop ?? 0`);
   const scrollBefore = await scrollOf();
   for (let n = 0; n < 3; n++) { wheelAt(tallBody, -120); await pause(60); }
   await wait(async () => (await scrollOf()) > scrollBefore);
   await pause(500);
   assert.equal(await shownPage(), tallPage, 'the wheel over a scrolling panel turns no page');
   // Over an empty column, down goes to the next page.
-  const free = await at(`() => document.querySelector('#canvas > .column[data-column="4"]')`);
-  wheelAt(free, -120);
+  wheelAt(await at(emptyColumn), -120);
   await wait(async () => (await shownPage()) === blankPage);
   await pause(450);
-  wheelAt(await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`), 120);
+  wheelAt(await at(emptyColumn), 120);
   await wait(async () => (await shownPage()) === tallPage);
+  await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
   console.log('PASS the wheel over a part of the page that does not scroll turns the page; over a scrolling panel it scrolls the panel');
 
