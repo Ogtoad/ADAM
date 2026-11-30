@@ -245,13 +245,14 @@ test('cancelling mid-completion aborts the provider call and stops what it start
     assert.equal(stopped.output, 'Partial ');
     assert.equal(fake.calls[0].signal.aborted, true);
     assert.equal(fake.calls[0].signal.reason.message, 'The run was cancelled.');
-    const [, signal] = await exited;
-    assert.equal(signal, 'SIGTERM', 'the process the provider started was stopped');
+    // A signal where there are signals; on Windows a killed process only has an exit code.
+    const [code, signal] = await exited;
+    assert.ok(signal === 'SIGTERM' || (signal === null && code !== 0), 'the process the provider started was stopped: ' + [code, signal]);
     assert(agents.logs(run.runId, { stream: 'events' }).entries.some((entry) => entry.text === 'Provider call aborted: The run was cancelled.'));
     await agents.close();
   } finally {
     if (child?.exitCode === null) child.kill('SIGKILL');
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

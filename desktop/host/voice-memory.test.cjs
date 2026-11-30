@@ -8,10 +8,13 @@ const { createVoiceMemory } = require('./voice-memory.cjs');
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-memory-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Every database opened here is closed before the folder is removed (an open file cannot be deleted on Windows).
+  const opened = [];
+  const database = (file) => { const db = new DatabaseSync(file); opened.push(db); return db; };
+  t.after(() => { for (const db of opened) try { db.close(); } catch {} fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const file = path.join(dir, 'workspace.sqlite');
   let clock = Date.parse('2026-11-29T10:00:00Z');
-  const open = () => createVoiceMemory({ db: new DatabaseSync(file), redact: (text) => text.split('sk_live_secret').join('**************'), now: () => new Date(clock += 60_000) });
+  const open = () => createVoiceMemory({ db: database(file), redact: (text) => text.split('sk_live_secret').join('**************'), now: () => new Date(clock += 60_000) });
   return { open };
 }
 
@@ -88,16 +91,18 @@ test('the recap is the same text on two starts with nothing new, whatever the wo
 
 test('the helper thread record is kept with the book and clearing the memory discards it', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-memory-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const opened = [];
+  const database = (file) => { const db = new DatabaseSync(file); opened.push(db); return db; };
+  t.after(() => { for (const db of opened) try { db.close(); } catch {} fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   let stored;
   const helperDoc = { read: () => { if (stored === undefined) throw Object.assign(Error('none'), { code: 'ENOENT' }); return stored; }, write: (value) => { stored = value; } };
-  const memory = createVoiceMemory({ db: new DatabaseSync(path.join(dir, 'w.sqlite')), helperDoc });
+  const memory = createVoiceMemory({ db: database(path.join(dir, 'w.sqlite')), helperDoc });
   assert.equal(memory.helperThread(), null);
   memory.saveHelperThread({ threadId: 'th-1', fingerprint: 'f', created: 1, lastActive: 2, ended: 'user' });
   assert.equal(memory.helperThread().threadId, 'th-1');
   memory.clear('history');
   assert.deepEqual(memory.helperThread(), { threadId: 'th-1', fingerprint: 'f', created: 1, lastActive: 2, ended: 'user', discard: true });
-  assert.equal(createVoiceMemory({ db: new DatabaseSync(path.join(dir, 'w.sqlite')) }).helperThread(), null, 'no document, no record');
+  assert.equal(createVoiceMemory({ db: database(path.join(dir, 'w.sqlite')) }).helperThread(), null, 'no document, no record');
 });
 
 test('each call is kept with the tools it started with, and the difference to the call before can be told', (t) => {

@@ -798,6 +798,18 @@ async function verifySessionPurge({ call, stateDir, books }) {
   workspace.voiceMemory.saveHelperThread({ threadId: voiceThread, fingerprint: 'check', created: Date.now(), lastActive: Date.now(), ended: 'user' });
   const result = await call('book.setPassword', { password: 'temporary' });
   assert.equal(result.protected, true);
+  // Codex threads are deleted by Codex itself. On a machine without the Codex CLI (a build
+  // runner, a tester's machine) those two cannot be, and the answer must say so by name.
+  const codex = Boolean(require('../host/platform.cjs').current.resolveCommand('codex'));
+  if (!codex) {
+    assert.equal(result.sessions.removed, 1, JSON.stringify(result.sessions));
+    assert.deepEqual(result.sessions.failed.map((item) => [item.provider, /Codex could not be reached/.test(item.error)]), [['codex', true], ['codex', true]], JSON.stringify(result.sessions));
+    assert.equal(fs.existsSync(files.claude), false, 'the Claude Code session is deleted');
+    assert.deepEqual([files.otherThread, files.otherClaude].filter((file) => !fs.existsSync(file)), [], 'nothing else in those folders is touched');
+    for (const file of [files.runThread, files.voiceThread, files.otherThread]) fs.rmSync(file, { force: true });
+    console.log('PASS book password: the Claude Code session was deleted and the two Codex threads reported as not removed, by name (no Codex CLI on this machine)');
+    return;
+  }
   assert.deepEqual([result.sessions.removed, result.sessions.alreadyGone, result.sessions.failed], [3, undefined, []], JSON.stringify(result.sessions));
   assert.deepEqual([files.runThread, files.voiceThread, files.claude].filter((file) => fs.existsSync(file)), [], 'the book\'s sessions are deleted');
   assert.deepEqual([files.otherThread, files.otherClaude].filter((file) => !fs.existsSync(file)), [], 'nothing else in those folders is touched');

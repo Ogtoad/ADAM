@@ -96,7 +96,7 @@ test('native modules are found by their binding.gyp, also when nested or scoped'
     fs.mkdirSync(path.join(modules, dir), { recursive: true });
   fs.writeFileSync(path.join(modules, '@scope/native/binding.gyp'), '{}');
   fs.writeFileSync(path.join(modules, 'plain/node_modules/inner/binding.gyp'), '{}');
-  assert.deepEqual(nativePackages(modules).map((p) => p.name).sort(), ['@scope/native', path.join('plain', 'node_modules', 'inner')]);
+  assert.deepEqual(nativePackages(modules).map((p) => p.name).sort(), ['@scope/native', 'plain/node_modules/inner']);
 });
 
 test('the pinned Electron is the major version the app is developed against, with a checksum per target', () => {
@@ -133,7 +133,7 @@ test('tar.gz: paths of any depth split at a slash that fits; long directories ke
     assert(field(at, 100).length > 0 && field(at, 100).length <= 100 && field(at + 345, 155).length <= 155);
   // The system's tar agrees, where there is one.
   const listed = require('node:child_process').spawnSync('tar', ['tzf', file], { encoding: 'utf8' });
-  if (listed.status === 0) assert.deepEqual(listed.stdout.trim().split('\n').map((name) => name.replace(/\/$/, '')).sort(), entries.map((e) => e.name).sort());
+  if (listed.status === 0) assert.deepEqual(listed.stdout.trim().split(/\r?\n/).map((name) => name.replace(/\/$/, '')).sort(), entries.map((e) => e.name).sort());
   // A path under 100 bytes has no prefix, as before.
   archive.writeTarGz(path.join(dir, 'short.tar.gz'), [{ name: 'pkg/a/b.txt', mode: 0o644, data: Buffer.from('x') }], { epoch: 1 });
   const short = require('node:zlib').gunzipSync(fs.readFileSync(path.join(dir, 'short.tar.gz')));

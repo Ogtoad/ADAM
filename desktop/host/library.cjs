@@ -203,7 +203,8 @@ class Library {
       if (session.inMemory) fs.writeFileSync(pending, session.image, { mode: 0o600 });
       else fs.copyFileSync(session.dbFile, pending);
       fs.chmodSync(pending, 0o600);
-      const fd = fs.openSync(pending, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      // Opened for writing: Windows refuses to flush a handle opened for reading only.
+      const fd = fs.openSync(pending, 'r+'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       platform.replaceRename(pending, entry.file);
     } catch (error) {
       // No plain copy is left beside the sealed file, which is untouched.

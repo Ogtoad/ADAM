@@ -9,7 +9,10 @@ const { createContextLinks, registerContextLinks } = require('./context-links.cj
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-context-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Every database opened here is closed before the folder is removed (an open file cannot be deleted on Windows).
+  const opened = [];
+  const database = (file) => { const db = new DatabaseSync(file); opened.push(db); return db; };
+  t.after(() => { for (const db of opened) try { db.close(); } catch {} fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const root = path.join(dir, 'ws');
   fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
   fs.writeFileSync(path.join(root, 'plan.md'), '# Plan\n'.repeat(100));
@@ -19,7 +22,7 @@ function setup(t) {
   fs.writeFileSync(outside, 'x,y\n1,2\n');
   const file = path.join(dir, 'workspace.sqlite');
   let clock = Date.parse('2026-11-29T10:00:00Z');
-  const open = () => createContextLinks({ db: new DatabaseSync(file), root, now: () => new Date(clock += 60_000) });
+  const open = () => createContextLinks({ db: database(file), root, now: () => new Date(clock += 60_000) });
   return { root, outside, open };
 }
 

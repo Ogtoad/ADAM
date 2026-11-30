@@ -143,7 +143,7 @@ function nativePackages(modules) {
       if (name.startsWith('.')) continue;
       const pkg = path.join(dir, name);
       if (name.startsWith('@')) { visit(pkg); continue; }
-      if (fs.existsSync(path.join(pkg, 'binding.gyp'))) found.push({ name: path.relative(modules, pkg), dir: pkg });
+      if (fs.existsSync(path.join(pkg, 'binding.gyp'))) found.push({ name: path.relative(modules, pkg).split(path.sep).join('/'), dir: pkg });
       visit(path.join(pkg, 'node_modules'));
     }
   };

@@ -65,7 +65,7 @@ test('Linux: the shell and the child environment are what they were before the p
   assert.equal(win.SECRET, undefined);
 });
 
-test('Linux: commands are found on PATH as before, by name', () => {
+test('Linux: commands are found on PATH as before, by name', { skip: process.platform === 'win32' && 'checks the lookup on the system it runs on; the Windows lookup has its own tests above' }, () => {
   const found = current.resolveCommand('sh');
   assert.equal(found.file, 'sh');
   assert.deepEqual(found.args, []);

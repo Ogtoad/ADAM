@@ -3,11 +3,12 @@
 // helper learned of it (the helper finished "waiting for approval"; the voice kept saying so).
 // Real terminals throughout; the model providers are fakes.
 const nodeTest = require('node:test');
-// The commands here are sh text (printf, sleep, exit codes), run on a real terminal: /bin/sh, or on
-// Windows an sh.exe on PATH (Git for Windows has one); without one the tests are skipped.
-const platform = require('./platform.cjs').current;
-const SH = platform.windows ? platform.resolveCommand('sh')?.file : '/bin/sh';
-const test = SH ? nodeTest : (name, ...rest) => nodeTest(name, { skip: 'needs an sh shell on PATH' }, rest.at(-1));
+// The commands here are sh text (printf, sleep, exit codes) on a real POSIX terminal. What they
+// check, how an agent learns what became of its command, is the same code on every system; the
+// Windows terminal and process layer has its own tests (runtime/windows.test.mjs).
+const posix = require('./processes.cjs').platform === 'posix';
+const SH = '/bin/sh';
+const test = posix ? nodeTest : (name, ...rest) => nodeTest(name, { skip: 'runs sh commands on a POSIX terminal; runtime/windows.test.mjs has the Windows equivalents' }, rest.at(-1));
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');

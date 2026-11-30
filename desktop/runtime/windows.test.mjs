@@ -39,7 +39,8 @@ else setInterval(() => {}, 1000);
 `);
 }
 const NAMES = ['BG', 'DETACHED', 'ORPHAN', 'ME'];
-const pidsIn = (text) => Object.fromEntries([...text.matchAll(/([A-Z]+)=(\d+)/g)].map(([, name, pid]) => [name, Number(pid)]));
+// By name: in a terminal's output a name can follow straight on an escape sequence's last letter.
+const pidsIn = (text) => Object.fromEntries([...text.matchAll(new RegExp('(' + NAMES.join('|') + ')=(\\d+)', 'g'))].map(([, name, pid]) => [name, Number(pid)]));
 async function pidsFrom(read, names = NAMES, ms = 15000) {
   for (const until = Date.now() + ms; Date.now() < until; await delay(30)) {
     const found = pidsIn(read());
@@ -97,7 +98,8 @@ test('Windows: a cancelled or timed-out command kills its tree; a raw child_proc
     await delay(20000);
   });
   commands.add('raw', {}, [], async () => {
-    const child = spawn(process.execPath, ['-e', `require('child_process').spawn(process.execPath, [${JSON.stringify(HOLD)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`], { stdio: 'ignore' });
+    // Through the module object, as a handler's code would: the import above was bound before cancel.install().
+    const child = require('node:child_process').spawn(process.execPath, ['-e', `require('child_process').spawn(process.execPath, [${JSON.stringify(HOLD)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`], { stdio: 'ignore' });
     started.raw = child.pid;
     await delay(20000);
   });
