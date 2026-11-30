@@ -1,0 +1,433 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtempSync, readFileSync, statSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { EventEmitter } = require('node:events');
+const { createModels } = require('./models.cjs');
+
+const dir = () => mkdtempSync(join(tmpdir(), 'h-models-'));
+const signedOut = async ({ args }) => args[0] === 'auth' ? { stdout: JSON.stringify({ loggedIn: false }), code: 1 } : { stdout: '', code: 1 };
+
+test('settings validate, persist privately, and never expose the key', () => {
+  const stateDir = dir();
+  const models = createModels({ stateDir });
+  assert.deepEqual(models.read().routes, { worker: { provider: 'codex', model: '' } });
+  assert.equal(models.enabled(), true);
+  assert.throws(() => models.save({ routes: { worker: { provider: 'openai', model: 'm' } } }), /Set an API key/);
+  // connection settings can be saved on their own, before any route uses them
+  const view = models.save({ providers: { openai: { apiKey: 'sk-secret', baseUrl: 'https://api.anthropic.com/v1/' } } });
+  assert.deepEqual(view.providers.openai, { baseUrl: 'https://api.anthropic.com/v1', hasKey: true });
+  assert.equal(JSON.stringify(view).includes('sk-secret'), false);
+  // POSIX modes mean nothing on Windows, where the user profile's ACL keeps these files private (platform.cjs).
+  if (require('./platform.cjs').current.posixModes) assert.equal((statSync(join(stateDir, 'models.json')).mode & 0o777), 0o600);
+  assert.throws(() => models.save({ routes: { worker: { provider: 'openai', model: '' } } }), /Choose a model/);
+  models.save({ routes: { worker: { provider: 'openai', model: 'claude-sonnet-5-5' }, planner: { provider: 'claude', model: 'opus' } } });
+  assert.deepEqual(models.read().routes, { worker: { provider: 'openai', model: 'claude-sonnet-5-5' } }, 'there is one role; a planner route from before is ignored');
+  // a blank key keeps the stored one; "-" clears it, but not while a route depends on it
+  models.save({ providers: { openai: { apiKey: '' } } });
+  assert.equal(JSON.parse(readFileSync(join(stateDir, 'models.json'), 'utf8')).providers.openai.apiKey, 'sk-secret');
+  assert.throws(() => models.save({ providers: { openai: { apiKey: '-' } } }), /Set an API key/);
+  models.save({ routes: { worker: { provider: 'claude', model: 'opus' } }, providers: { openai: { apiKey: '-' } } });
+  assert.deepEqual(models.read().routes.worker, { provider: 'claude', model: 'opus' });
+  assert.equal(models.read().providers.openai.hasKey, false);
+  assert.throws(() => models.save({ providers: { openai: { baseUrl: 'ftp://x' } } }), /HTTP\(S\) base URL/);
+  assert.throws(() => models.save({ routes: { worker: { provider: 'anthropic' } } }), /Unknown provider/);
+  assert.throws(() => models.save({ routes: { worker: { provider: 'local' } } }), /Unknown provider/, 'the bundled local model is gone');
+  assert.deepEqual(createModels({ stateDir }).read().routes.worker, { provider: 'claude', model: 'opus' }, 'reloads from disk');
+});
+
+test('a fresh book routes helpers to Codex; a saved route is read back as it was', async () => {
+  const stateDir = dir();
+  writeFileSync(join(stateDir, 'models.json'), JSON.stringify({ routes: { worker: { provider: 'openai', model: 'gpt-5' } },
+    providers: { openai: { baseUrl: 'https://x.example/v1', apiKey: 'k' } } }));
+  const models = createModels({ stateDir });
+  assert.deepEqual(models.read().routes, { worker: { provider: 'openai', model: 'gpt-5' } });
+  const fresh = createModels({ stateDir: dir() });
+  assert.equal(fresh.routeFor('worker'), 'codex');
+  assert.equal(fresh.enabled(), true);
+  assert.deepEqual(fresh.read().kinds.map((k) => k.id), ['codex', 'claude', 'openai']);
+  assert.equal('localModel' in fresh.read(), false);
+  const status = await createModels({ stateDir: dir(), claudeRunner: signedOut }).status();
+  assert.equal('local' in status, false);
+});
+
+test('the OpenAI-compatible endpoint completes and lists models with the stored key', async () => {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push({ url, method: init.method, headers: init.headers, body: init.body && JSON.parse(init.body) });
+    if (url.endsWith('/chat/completions')) return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: 'From the endpoint' } }] }) };
+    if (url.endsWith('/models')) return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'zeta' }, { id: 'alpha', display_name: 'Alpha' }] }) };
+    return { ok: false, status: 404, text: async () => 'nope' };
+  };
+  const models = createModels({ stateDir: dir(), fetch });
+  models.save({ providers: { openai: { apiKey: 'O-KEY', baseUrl: 'https://llm.example/v1/' } } });
+  models.save({ routes: { planner: { provider: 'openai', model: 'alpha' }, worker: { provider: 'openai', model: 'zeta' } } });
+  const o = await models.complete({ role: 'worker', system: 'Be brief', prompt: 'Hi', maxTokens: 50 });
+  assert.deepEqual(o, { provider: 'openai', model: 'zeta', text: 'From the endpoint' });
+  assert.equal(calls[0].url, 'https://llm.example/v1/chat/completions');
+  assert.equal(calls[0].headers.authorization, 'Bearer O-KEY');
+  assert.equal(calls[0].body.model, 'zeta');
+  assert.deepEqual(calls[0].body.messages[0], { role: 'system', content: 'Be brief' });
+  assert.equal((await models.complete({ model: 'alpha', prompt: 'Hi' })).model, 'alpha', 'a caller may name the model');
+  assert.deepEqual(await models.list('openai'), [{ id: 'alpha', label: 'Alpha' }, { id: 'zeta', label: 'zeta' }]);
+  assert.equal(calls.at(-1).method, 'GET');
+  const tested = await models.test({ provider: 'openai', model: 'alpha' });
+  assert.equal(tested.ok, true);
+  assert.equal(tested.detail, 'From the endpoint');
+  assert.equal((await models.complete({ role: 'worker', provider: 'local', prompt: 'x' })).provider, 'openai', 'an unknown provider falls back to the route');
+  assert.deepEqual(await models.test({ provider: 'local' }).catch((error) => error.message), 'Unknown provider');
+  await assert.rejects(models.complete({ role: 'worker', prompt: '' }), /prompt is missing/);
+  const failing = createModels({ stateDir: dir(), fetch: async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ error: { message: 'bad key' } }) }) });
+  failing.save({ providers: { openai: { apiKey: 'k' } } });
+  assert.deepEqual((({ ok, detail }) => ({ ok, detail }))(await failing.test({ provider: 'openai', model: 'm' })), { ok: false, detail: 'Endpoint returned 401: bad key' });
+  await assert.rejects(createModels({ stateDir: dir(), fetch }).list('openai'), /Set an API key/);
+});
+
+test('Claude runs the signed-in CLI in print mode with tools and settings off', async () => {
+  const runs = [];
+  const claudeRunner = async ({ args, input, cwd }) => {
+    runs.push({ args, input, cwd });
+    if (args[0] === 'auth') return { stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'me@example.com', subscriptionType: 'max' }), code: 0 };
+    return { stdout: JSON.stringify({ type: 'result', is_error: false, result: 'From Claude Code' }), code: 0 };
+  };
+  const models = createModels({ stateDir: dir(), claudeRunner });
+  models.save({ routes: { planner: { provider: 'claude', model: '' }, worker: { provider: 'claude', model: 'claude-opus-5-5' } } });
+  assert.deepEqual(await models.complete({ role: 'worker', system: 'Sys', prompt: 'Say hi' }), { provider: 'claude', model: 'claude-opus-5-5', text: 'From Claude Code' });
+  const { args, input, cwd } = runs[0];
+  assert.equal(input, 'Say hi');
+  assert.match(cwd, /claude-workspace$/);
+  for (const flag of ['-p', '--no-session-persistence', '--restricted', '--strict-mcp-config']) assert.ok(args.includes(flag), flag);
+  assert(!args.includes('--bare'), 'bare mode would ignore the signed-in account');
+  assert.equal(args[args.indexOf('--output-format') + 1], 'json');
+  assert.equal(args[args.indexOf('--system-prompt') + 1], 'Sys');
+  assert.equal(args[args.indexOf('--model') + 1], 'claude-opus-5-5');
+  models.save({ routes: { worker: { provider: 'claude', model: '' } } });
+  await models.complete({ prompt: 'x' });
+  assert.equal(runs[1].args.includes('--model'), false, 'a blank model leaves the CLI default');
+  assert.deepEqual((await models.status()).claude, { ready: true, detail: 'Signed in as me@example.com · max' });
+  assert.ok((await models.list('claude')).some((m) => m.id === 'opus'));
+  assert.deepEqual(await models.login('claude'), { terminal: 'claude auth login' });
+  // the CLI exits 1 and still prints a JSON result for failures such as an expired login
+  const erroring = createModels({ stateDir: dir(), claudeRunner: async ({ args }) => args[0] === 'auth'
+    ? { stdout: JSON.stringify({ loggedIn: false }), code: 1 }
+    : { stdout: JSON.stringify({ is_error: true, result: 'Failed to authenticate: run claude auth login' }), stderr: '', code: 1 } });
+  assert.deepEqual((await erroring.status()).claude, { ready: false, detail: 'Not signed in', canSignIn: true });
+  const tested = await erroring.test({ provider: 'claude' });
+  assert.equal(tested.ok, false);
+  assert.match(tested.detail, /Failed to authenticate/);
+  const crashing = createModels({ stateDir: dir(), claudeRunner: async () => ({ stdout: '', stderr: 'boom', code: 2 }) });
+  await assert.rejects(crashing.complete({ provider: 'claude', prompt: 'x' }), /claude exited with 2: boom/);
+});
+
+test('Codex completes on an ephemeral thread, reports its account, lists models and signs in', async () => {
+  class FakeCodex extends EventEmitter {
+    closed = false;
+    requests = [];
+    account = { type: 'chatgpt', email: 'me@example.com', planType: 'pro' };
+    async initialize() {}
+    async request(method, params) {
+      this.requests.push({ method, params });
+      if (method === 'account/read') return { account: this.account, requiresOpenaiAuth: true };
+      if (method === 'model/list') return { data: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex', description: 'd', hidden: false }, { id: 'secret', displayName: 'x', hidden: true }] };
+      if (method === 'account/login/start') return { type: 'chatgpt', authUrl: 'https://auth.openai.com/x' };
+      if (method === 'thread/start') return { thread: { id: 't1' } };
+      if (method === 'turn/start') {
+        setTimeout(() => {
+          this.emit('notice', 'item/completed', { threadId: 't1', turnId: 'u1', item: { type: 'agentMessage', text: 'Hello from Codex' } });
+          this.emit('notice', 'turn/completed', { threadId: 't1', turn: { id: 'u1', status: 'completed', items: [] } });
+        }, 5);
+        return { turn: { id: 'u1', status: 'inProgress', items: [] } };
+      }
+      return {};
+    }
+    close() { this.closed = true; }
+  }
+  const fake = new FakeCodex();
+  const opened = [];
+  const models = createModels({ stateDir: dir(), codexClient: () => fake, claudeRunner: signedOut, openUrl: async (result) => opened.push(result.authUrl) });
+  models.save({ routes: { planner: { provider: 'codex', model: '' }, worker: { provider: 'codex', model: 'gpt-5-codex' } } });
+  assert.deepEqual(await models.complete({ role: 'worker', system: 'Sys', prompt: 'Say hi' }), { provider: 'codex', model: 'gpt-5-codex', text: 'Hello from Codex' });
+  const start = fake.requests.find((r) => r.method === 'thread/start');
+  assert.equal(start.params.model, 'gpt-5-codex');
+  assert.equal(start.params.developerInstructions, 'Sys');
+  assert.deepEqual(fake.requests.find((r) => r.method === 'turn/start').params.input, [{ type: 'text', text: 'Say hi' }]);
+  const status = await models.status();
+  assert.deepEqual(status.codex, { ready: true, detail: 'Signed in as me@example.com · pro' });
+  assert.deepEqual(Object.keys(status).sort(), ["claude", "codex", "openai"]);
+  assert.equal(status.openai.ready, false);
+  assert.deepEqual((await models.list('codex')).map((m) => m.id), ['', 'gpt-5-codex']);
+  fake.account = null;
+  assert.deepEqual((await models.status()).codex, { ready: false, detail: 'Not signed in', canSignIn: true });
+  assert.deepEqual(await models.login('codex'), { browser: true });
+  assert.deepEqual(opened, ['https://auth.openai.com/x']);
+  await assert.rejects(models.login('openai'), /no sign-in/);
+  models.close();
+  assert.equal(fake.closed, true);
+});
+
+test('with a key store the API key lives there, not in the settings file', () => {
+  const stateDir = dir();
+  let kept = 'stored-key';
+  const keyStore = { read: () => kept, write: (value) => { kept = value; } };
+  const models = createModels({ stateDir, keyStore });
+  const onDisk = () => readFileSync(join(stateDir, 'models.json'), 'utf8');
+  assert.equal(models.read().providers.openai.hasKey, true);
+  models.save({ providers: { openai: { apiKey: 'new-key' } } });
+  assert.equal(kept, 'new-key');
+  assert(!onDisk().includes('new-key'));
+  assert.equal(createModels({ stateDir, keyStore }).read().providers.openai.hasKey, true, 'read back from the store after a restart');
+  models.save({ providers: { openai: { apiKey: '-' } } });
+  assert.equal(kept, '');
+  assert.equal(models.read().providers.openai.hasKey, false);
+});
+
+test('providers that act for a worker get its tools: Codex and Claude over MCP, the endpoint as functions', async () => {
+  class ToolCodex extends EventEmitter {
+    requests = [];
+    async initialize() {}
+    async request(method, params) {
+      this.requests.push({ method, params });
+      if (method === 'thread/start') return { thread: { id: 'tw' } };
+      if (method === 'turn/start') setTimeout(() => this.emit('notice', 'turn/completed', { threadId: 'tw', turn: { id: 'u', status: 'completed', items: [{ type: 'agentMessage', text: 'The design is on page 2.' }] } }), 5);
+      return {};
+    }
+    close() {}
+  }
+  const fake = new ToolCodex();
+  const claudeArgs = [];
+  const claudeCwd = [];
+  const posts = [];
+  const replies = [
+    { choices: [{ message: { content: null, tool_calls: [
+      { id: 'c1', function: { name: 'canvas_write', arguments: '{"markdown":"# Index design"}' } },
+      { id: 'c2', function: { name: 'canvas_erase', arguments: '{"blockIds":["x"]}' } },
+      { id: 'c3', function: { name: 'shell_run', arguments: '{}' } }] } }] },
+    { choices: [{ message: { content: 'Written.' } }] },
+  ];
+  const models = createModels({ stateDir: dir(), codexClient: () => fake,
+    claudeRunner: async ({ args, cwd }) => { claudeArgs.push(args); claudeCwd.push(cwd); return { stdout: JSON.stringify({ result: 'Done by Claude.' }), code: 0 }; },
+    fetch: async (url, init) => { posts.push(JSON.parse(init.body)); return { ok: true, status: 200, text: async () => JSON.stringify(replies.shift()) }; } });
+  models.save({ providers: { openai: { baseUrl: 'https://llm.example/v1', apiKey: 'k' } }, routes: { planner: { provider: 'codex', model: '' }, worker: { provider: 'codex', model: '' } } });
+  const called = [];
+  let servers = 0;
+  const tools = [{ name: 'canvas.write', description: 'Write to the canvas', inputSchema: { type: 'object', properties: { markdown: { type: 'string' } }, required: ['markdown'] } },
+    { name: 'canvas.erase', description: 'Erase blocks', inputSchema: { type: 'object', properties: {} } }];
+  const server = { command: 'node', args: ['mcp-client.cjs', '/run/descriptor.json'], env: {} };
+  const withTools = { role: 'worker', system: 'Do the work.', prompt: 'Write the design', tools, workspace: '/home/u/project', mcpServer: () => { servers++; return server; },
+    callTool: async (name, args) => { called.push([name, args]); if (name === 'canvas.erase') throw Error('Unknown block x'); return { blockIds: ['b1'] }; } };
+
+  // Codex: the server is part of the thread's own configuration; nothing Codex-specific is left.
+  assert.deepEqual(await models.complete(withTools), { provider: 'codex', model: '', text: 'The design is on page 2.', nativeTools: true });
+  const start = fake.requests.find((r) => r.method === 'thread/start').params;
+  assert.deepEqual(start.config, { mcp_servers: { adam: { ...server, default_tools_approval_mode: 'approve', tool_timeout_sec: 180 } }, features: { shell_tool: true }, sandbox_workspace_write: { network_access: true } });
+  assert.equal(start.dynamicTools, undefined);
+  assert.deepEqual([start.cwd, start.sandbox], ['/home/u/project', 'workspace-write'], 'it works in the user\'s folder, inside Codex\'s sandbox');
+
+  // Claude: the same server, and leave to use what it offers.
+  assert.equal((await models.complete({ ...withTools, provider: 'claude' })).text, 'Done by Claude.');
+  const args = claudeArgs.at(-1);
+  assert.deepEqual(JSON.parse(args[args.indexOf('--mcp-config') + 1]), { mcpServers: { adam: { type: 'stdio', ...server } } });
+  assert.equal(args[args.indexOf('--allowedTools') + 1], 'mcp__adam,Bash,Read,Edit,Write,Glob,Grep', 'with its own file and command tools in the folder');
+  assert(args.includes('--strict-mcp-config') && !args.includes('--restricted'));
+  assert.equal(claudeCwd.at(-1), '/home/u/project');
+  assert.equal(servers, 2);
+  assert.deepEqual(called, [], 'those two call through the server, not through this process');
+
+  // The endpoint: functions, each call run through the caller, results sent back until it answers.
+  assert.deepEqual(await models.complete({ ...withTools, provider: 'openai', model: 'm' }), { provider: 'openai', model: 'm', text: 'Written.', nativeTools: true });
+  assert.equal(servers, 2, 'no server is made for the endpoint');
+  assert.deepEqual(posts[0].tools.map((t) => [t.type, t.function.name]), [['function', 'canvas_erase'], ['function', 'canvas_write']], 'sorted by name, whatever order the caller gave');
+  assert.deepEqual(called, [['canvas.write', { markdown: '# Index design' }], ['canvas.erase', { blockIds: ['x'] }]], 'calls reach the caller under their real names');
+  const sent = posts[1].messages.filter((m) => m.role === 'tool');
+  assert.deepEqual(sent.map((m) => m.tool_call_id), ['c1', 'c2', 'c3']);
+  assert.equal(sent[0].content, '{"blockIds":["b1"]}');
+  assert.match(sent[1].content, /canvas\.erase failed: Unknown block x/);
+  assert.match(sent[2].content, /Unknown tool shell_run\. Tools: canvas_write, canvas_erase/);
+
+  // Without tools nothing changes for the thread.
+  const before = fake.requests.length;
+  assert.deepEqual(await models.complete({ prompt: 'Plan' }), { provider: 'codex', model: '', text: 'The design is on page 2.' });
+  assert.equal(fake.requests.slice(before).find((r) => r.method === 'thread/start').params.config, undefined);
+  assert.equal(fake.requests.at(-2).params.sandbox ?? fake.requests.slice(before).find((r) => r.method === 'thread/start').params.sandbox, 'read-only', 'without tools there is no folder');
+  await assert.rejects(models.complete({ role: 'worker', system: 'x'.repeat(50000), prompt: 'p' }), /system text is 50,000 characters; at most 48,000/);
+});
+
+// A Codex app-server stand-in that keeps threads across instances (its rollouts on disk), loads
+// one only on thread/start or thread/resume, and reports token usage per model request.
+function codexStore() {
+  const persisted = new Set();
+  let n = 0;
+  class Server extends EventEmitter {
+    closed = false;
+    requests = [];
+    loaded = new Set();
+    usage = { inputTokens: 1000, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 5 };
+    async initialize() {}
+    async request(method, params) {
+      this.requests.push({ method, params });
+      if (method === 'thread/start') {
+        const id = 'thread-' + ++n;
+        if (!params.ephemeral) persisted.add(id);
+        this.loaded.add(id);
+        return { thread: { id } };
+      }
+      if (method === 'thread/resume') {
+        if (!persisted.has(params.threadId)) throw Error('thread/resume (-32600): no rollout found for ' + params.threadId);
+        this.loaded.add(params.threadId);
+        // The app-server repeats the thread's last usage report, which belongs to an earlier turn.
+        setTimeout(() => this.emit('notice', 'thread/tokenUsage/updated', { threadId: params.threadId, turnId: 'earlier', tokenUsage: { last: { inputTokens: 99999, cachedInputTokens: 99999, outputTokens: 1 }, total: {} } }), 0);
+        return { thread: { id: params.threadId } };
+      }
+      if (method === 'turn/start') {
+        if (!this.loaded.has(params.threadId)) throw Error('turn/start (-32600): thread not loaded');
+        const turnId = 'turn-' + ++n;
+        setTimeout(() => {
+          // Two model requests in this turn: a tool call and the answer.
+          for (const last of [this.usage, { ...this.usage, inputTokens: this.usage.inputTokens + 50, cachedInputTokens: this.usage.inputTokens }])
+            this.emit('notice', 'thread/tokenUsage/updated', { threadId: params.threadId, turnId, tokenUsage: { last, total: {} } });
+          this.emit('notice', 'turn/completed', { threadId: params.threadId, turn: { id: turnId, status: 'completed', items: [{ type: 'agentMessage', text: 'Answer ' + turnId }] } });
+        }, 5);
+        return { turn: { id: turnId } };
+      }
+      if (method === 'thread/unsubscribe') return { status: 'unsubscribed' };
+      return {};
+    }
+    close() { this.closed = true; }
+  }
+  return { Server, persisted };
+}
+
+test('Codex keeps a thread for follow-ups, resumes it with the same settings, after a restart too, and measures each turn', async () => {
+  const { Server } = codexStore();
+  const servers = [];
+  const samples = [];
+  const models = createModels({ stateDir: dir(), claudeRunner: signedOut, codexClient: () => { const s = new Server(); servers.push(s); return s; },
+    cacheMetrics: { record: (sample) => samples.push(sample) } });
+  models.save({ routes: { worker: { provider: 'codex', model: 'gpt-x' } } });
+  const tools = [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }];
+  let descriptor = 0;
+  const task = { system: 'Sys', tools, mcpServer: () => ({ command: 'node', args: ['bridge', '/run/' + ++descriptor + '.json'], env: {} }), keep: true };
+  const told = [];
+  const first = await models.complete({ ...task, prompt: 'Step one', onSession: (s) => told.push(s) });
+  const s1 = servers[0];
+  const start = s1.requests.find((r) => r.method === 'thread/start').params;
+  assert.equal(start.ephemeral, false, 'a kept thread is persisted, so it can be resumed after a restart');
+  assert.equal(first.session.id, 'thread-1');
+  assert.equal(first.session.resumed, false);
+  assert.deepEqual(told.map((s) => s.id), ['thread-1'], 'the thread is named as soon as it exists');
+  assert.deepEqual(first.session.usage, { inputTokens: 2050, cachedInputTokens: 1000, cacheWriteTokens: 0, outputTokens: 10, estimatedCost: null, countersMissing: false });
+  assert.equal(s1.requests.at(-1).method, 'thread/unsubscribe', 'the completion lets go of its thread');
+
+  // The follow-up resumes the same thread with identical settings, given this completion's tool server.
+  s1.usage = { inputTokens: 3000, cachedInputTokens: 2800, cacheWriteInputTokens: 0, outputTokens: 5 };
+  const second = await models.complete({ ...task, prompt: 'Step two', resume: first.session });
+  const resume = s1.requests.find((r) => r.method === 'thread/resume').params;
+  const { ephemeral, ...settings } = start;
+  assert.deepEqual({ ...resume, config: { ...resume.config, mcp_servers: null } }, { threadId: 'thread-1', ...settings, config: { ...settings.config, mcp_servers: null }, excludeTurns: true });
+  assert.deepEqual(resume.config.mcp_servers.adam.args, ['bridge', '/run/2.json'], 'the tool server is this completion\'s, under the same name');
+  assert.equal(s1.requests.filter((r) => r.method === 'thread/start').length, 1);
+  assert.equal(second.session.resumed, true);
+  assert.equal(second.session.usage.cachedInputTokens, 2800 + 3000, 'the repeated report of an earlier turn is not counted');
+
+  // After the app-server restarted, the follow-up loads the thread again with thread/resume.
+  s1.closed = true;
+  const third = await models.complete({ ...task, prompt: 'Step three', resume: second.session });
+  const s2 = servers[1];
+  assert.ok(s2 && s2 !== s1, 'a new app-server was started');
+  assert.deepEqual(s2.requests.filter((r) => r.method.startsWith('thread/')).map((r) => [r.method, r.params.threadId]), [['thread/resume', 'thread-1'], ['thread/unsubscribe', 'thread-1']]);
+  assert.equal(third.session.resumed, true);
+  assert.equal(s2.requests.find((r) => r.method === 'turn/start').params.threadId, 'thread-1');
+
+  // Changed instructions, a different model or a thread the server no longer has: a new thread.
+  const changed = await models.complete({ ...task, system: 'Other', prompt: 'x', resume: third.session });
+  assert.equal(changed.session.resumed, false);
+  assert.match(changed.session.fresh, /model, instructions, folder or tools changed/);
+  assert.notEqual(changed.session.id, 'thread-1');
+  const lost = await models.complete({ ...task, prompt: 'x', resume: { ...third.session, id: 'thread-gone' } });
+  assert.equal(lost.session.resumed, false);
+  assert.match(lost.session.fresh, /could not resume it: thread\/resume .*no rollout/);
+
+  // Not kept: an ephemeral thread, nothing to resume, and the result shape is as before.
+  const plain = await models.complete({ prompt: 'Plain' });
+  assert.equal(s2.requests.filter((r) => r.method === 'thread/start').at(-1).params.ephemeral, true);
+  assert.equal(plain.session, undefined);
+  const refused = await models.complete({ prompt: 'Plain', resume: first.session });
+  assert.equal(refused.session.resumed, false);
+  assert.equal(refused.session.id, null);
+  assert.match(refused.session.fresh, /not kept/);
+
+  assert.deepEqual(samples.map((s) => [s.route, s.model, s.kind]), [['codex', 'gpt-x', 'control'], ['codex', 'gpt-x', 'follow-up'], ['codex', 'gpt-x', 'follow-up'],
+    ['codex', 'gpt-x', 'control'], ['codex', 'gpt-x', 'control'], ['codex', 'gpt-x', 'control'], ['codex', 'gpt-x', 'control']]);
+  assert.ok(samples.every((s) => s.countersMissing === false && Number.isFinite(s.latencyMs) && !('prompt' in s) && !('text' in s)));
+  // A run that works in the folder gets an app-server of its own each time, so the commands it
+  // ran end with it; its kept thread is on disk and the next app-server resumes it all the same.
+  const before = servers.length;
+  const inFolder = { ...task, workspace: '/home/u/project' };
+  const f1 = await models.complete({ ...inFolder, prompt: 'In the folder' });
+  const f2 = await models.complete({ ...inFolder, prompt: 'Again', resume: f1.session });
+  assert.equal(servers.length, before + 2);
+  assert.equal(servers.at(-1).requests.find((r) => r.method === 'thread/resume').params.threadId, f1.session.id);
+  assert.equal(f2.session.resumed, true);
+  assert.equal(servers.at(-1).requests.find((r) => r.method === 'thread/resume').params.cwd, '/home/u/project');
+  models.close();
+});
+
+test('Claude keeps its session for follow-ups with --session-id and --resume, from the same folder, and reads the cache counters', async () => {
+  const runs = [];
+  const gone = new Set();
+  let reply = { input_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 25000, output_tokens: 9 };
+  const claudeRunner = async ({ args, input, cwd }) => {
+    runs.push({ args, input, cwd });
+    const resumed = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null;
+    if (resumed && gone.has(resumed)) return { stdout: 'No conversation found with session ID: ' + resumed + '\n', stderr: '', code: 1 };
+    const id = resumed ?? (args.includes('--session-id') ? args[args.indexOf('--session-id') + 1] : 'throwaway');
+    return { stdout: JSON.stringify({ type: 'result', is_error: false, result: 'ok ' + input, session_id: id, total_cost_usd: 0.01, usage: reply }), code: 0 };
+  };
+  const samples = [];
+  const models = createModels({ stateDir: dir(), claudeRunner, cacheMetrics: { record: (s) => samples.push(s) } });
+  models.save({ routes: { worker: { provider: 'claude', model: 'haiku' } } });
+  const task = { system: 'Sys', keep: true, tools: [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }], workspace: '/home/u/project',
+    mcpServer: () => ({ command: 'node', args: ['bridge', '/run/' + runs.length + '.json'], env: {} }) };
+  const told = [];
+  const first = await models.complete({ ...task, prompt: 'one', onSession: (s) => told.push(s.id) });
+  const a = runs[0].args;
+  assert.ok(!a.includes('--no-session-persistence') && !a.includes('--bare'));
+  const id = a[a.indexOf('--session-id') + 1];
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(told, [id], 'the session id is known before the CLI runs');
+  assert.equal(first.session.id, id);
+  assert.deepEqual(first.session.usage, { inputTokens: 25003, cachedInputTokens: 0, cacheWriteTokens: 25000, outputTokens: 9, estimatedCost: 0.01, countersMissing: false });
+
+  reply = { input_tokens: 4, cache_read_input_tokens: 24990, cache_creation_input_tokens: 60, output_tokens: 7 };
+  const second = await models.complete({ ...task, prompt: 'two', resume: first.session });
+  const b = runs[1].args;
+  assert.equal(b[b.indexOf('--resume') + 1], id);
+  assert.ok(!b.includes('--session-id'));
+  assert.equal(runs[1].cwd, runs[0].cwd, 'resumed from the same working directory, where the CLI finds its session');
+  const strip = (args) => args.filter((arg, i) => !['--resume', '--session-id'].includes(arg) && !['--resume', '--session-id', '--mcp-config'].includes(args[i - 1]) && arg !== '--mcp-config');
+  assert.deepEqual(strip(b), strip(a), 'model, prompt, tools and flags are unchanged');
+  assert.equal(second.session.resumed, true);
+  assert.equal(second.session.usage.cachedInputTokens, 24990);
+
+  // A session the CLI no longer has: it says so and nothing ran, so a new session starts.
+  gone.add(id);
+  const third = await models.complete({ ...task, prompt: 'three', resume: second.session });
+  assert.equal(runs.length, 4);
+  assert.ok(runs[3].args.includes('--session-id'));
+  assert.equal(third.session.resumed, false);
+  assert.match(third.session.fresh, /No conversation found/);
+  assert.notEqual(third.session.id, id);
+
+  // Not kept (a protected book): no session on disk, as before.
+  const plain = await models.complete({ ...task, keep: false, prompt: 'four', resume: third.session });
+  assert.ok(runs[4].args.includes('--no-session-persistence') && !runs[4].args.includes('--resume'));
+  assert.equal(plain.session.id, null);
+  assert.deepEqual(samples.map((s) => s.kind), ['control', 'follow-up', 'control', 'control']);
+  assert.deepEqual([samples[1].cachedInputTokens, samples[1].cacheWriteTokens, samples[1].inputTokens], [24990, 60, 25054]);
+
+  // A CLI that prints no usage leaves the counters missing, not zero.
+  const bare = createModels({ stateDir: dir(), claudeRunner: async () => ({ stdout: JSON.stringify({ result: 'x' }), code: 0 }), cacheMetrics: { record: (s) => samples.push(s) } });
+  await bare.complete({ provider: 'claude', prompt: 'x' });
+  assert.equal(samples.at(-1).countersMissing, true);
+});

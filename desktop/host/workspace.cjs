@@ -1,0 +1,1333 @@
+const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { LiveSources, installWorkspaceSources } = require('../sources/index.js');
+const { Scheduler } = require('../sources/schedules.js');
+const { Canvas } = require('./canvas.cjs');
+const { ManagedAgents } = require('./agents.cjs');
+const { Commands } = require('./commands.cjs');
+const { LocalAPI } = require('./local-api.cjs');
+const cancel = require('./cancel.cjs');
+const { coordinate: coordinateAssignment } = require('./coordinate.cjs');
+const { createPermissions, registerShell } = require('./shell.cjs');
+const { createWallet, registerWallet } = require('./wallet.cjs');
+const { createApis, registerApis } = require('./api.cjs');
+const { registerRecordings } = require('./browser-recordings.cjs');
+const { documents, files: keptFiles, within } = require('./librorum-file.cjs');
+const scope = { workspaceId: 'workspace' };
+const host = { id: 'node-host', kind: 'host' },
+  user = { id: 'local-owner', kind: 'user' };
+const str = { type: 'string' },
+  int = { type: 'integer' },
+  obj = { type: 'object' },
+  bool = { type: 'boolean' };
+const publicTools = [
+  'canvas.read',
+  'canvas.geometry',
+  'canvas.edit',
+  'canvas.placePanel',
+  'canvas.pin',
+  'canvas.turnPage',
+  'sources.list',
+  'sources.snapshot',
+  'changes.search',
+  'agent.status',
+  'agent.dispatch',
+  'content.read',
+  'browser.inspect',
+  'browser.list',
+  'browser.inspectElement',
+  'browser.navigate',
+  'ui.effect',
+  'schedule.add',
+  'schedule.list',
+  'schedule.remove',
+  'canvas.overview',
+  'canvas.selection',
+  'widget.create',
+  'widget.set',
+  'widget.replace',
+  'widget.read',
+  'widget.list',
+  'widget.close',
+  'widget.await',
+  'canvas.write',
+  'canvas.erase',
+  'panel.open',
+  'panel.close',
+  'panel.arrange',
+  'page.new',
+  'page.show',
+  'workspace.config',
+  'workspace.configure',
+  'theme.list',
+  'theme.read',
+  'theme.save',
+  'connections.list',
+  'connections.connect',
+  'connections.disconnect',
+  'connections.reconnect',
+  'access.report',
+  'guide.list',
+  'guide.read',
+  'wallet.names',
+  'browser.sessions',
+  'browser.page',
+  'browser.console',
+  'browser.network',
+  'browser.request',
+  'browser.har',
+  'browser.signIn',
+  'browser.record',
+  'browser.stopRecording',
+  'browser.recordings',
+  'browser.recording',
+  'api.observed',
+  'api.workflows',
+  'api.saveContract',
+  'api.list',
+  'program.save',
+  'program.run',
+  'trigger.list',
+  'trigger.save',
+  'canvas.search',
+  'canvas.move',
+  'page.list',
+  'page.read',
+  'operation.status',
+  'agent.show',
+  'agent.diagnose',
+  'agent.logs',
+  'canvas.goto',
+  'widget.actions',
+  'widget.classes',
+  'widget.define',
+  'context.list',
+  'context.add',
+  'context.remove',
+  'library.list',
+  'library.request',
+  'chapter.list',
+  'chapter.create',
+  'chapter.rename',
+  'chapter.open',
+  'chapter.move',
+  'page.move',
+  'book.list',
+  'book.rename',
+  'document.export',
+  'cache.metrics',
+];
+// Tools a dispatched helper may call through its run-bound broker. Ownership and caps are
+// enforced per command.
+const workerTools = [
+  'canvas.overview',
+  'canvas.selection',
+  'widget.create',
+  'widget.set',
+  'widget.replace',
+  'widget.read',
+  'widget.list',
+  'widget.close',
+  'widget.await',
+  'ui.effect',
+  'canvas.write',
+  'canvas.erase',
+  'panel.open',
+  'panel.arrange',
+  'workspace.config',
+  'workspace.configure',
+  'sources.list',
+  'sources.snapshot',
+  'access.report',
+  'guide.list',
+  'guide.read',
+  'shell.run',
+  'shell.read',
+  'shell.wait',
+  'shell.write',
+  'shell.stop',
+  'shell.list',
+  'trigger.inbox',
+  'canvas.search',
+  'canvas.move',
+  'chapter.list',
+  'chapter.move',
+  'page.move',
+  'operation.status',
+  'result.read',
+  'result.search',
+  'context.list',
+  'context.add',
+  'context.remove',
+  'library.list',
+  'library.request',
+  'mcp.tools',
+  'mcp.call',
+  'cache.metrics',
+];
+// The workspace of one book. book: the open book file ({ db, entry() } from the app: the database
+// that holds everything the book owns, and the library's entry for it, { id, title, protected }).
+// runtimeDir: the book's runtime folder (sockets, materialised files; book-session.cjs).
+// books: the app's books (books-host.cjs); agents reach only its agentCall (book.list, book.rename).
+// exporter: { choose, printToPDF } from the app: the save dialog for exports and Electron's PDF printer.
+async function createWorkspace({ book, runtimeDir, settings, browser, send, terminal, codexClient = null, openUrl = null, vault, pickPaths = null, exporter = {}, books = null }) {
+  const { db } = book;
+  const docs = documents(db);
+  const docOf = (name) => docs.of(name);
+  // Prompt-cache measurements of every model route, kept with the book (counts and timings only).
+  const cacheMetrics = require('./cache-metrics.cjs').createCacheMetrics({ docs });
+  // A protected book held in memory writes no kept files out (book-session.cjs filesDir).
+  const kept = keptFiles(db, { runtimeDir: book.filesDir === undefined ? runtimeDir : book.filesDir });
+  // The Secrets Wallet comes first: the model endpoint's API key is kept in it too.
+  const wallet = createWallet({ doc: docOf('wallet'), vault, notify: send });
+  const MODEL_KEY = 'OpenAI-compatible endpoint';
+  const modelKey = {
+    read: () => { try { return wallet.use(MODEL_KEY, 'api:models').secret; } catch { return ''; } },
+    write: (value) => {
+      const existing = wallet.list().find((item) => item.name === MODEL_KEY);
+      if (!value) { if (existing) wallet.remove(existing.id); return; }
+      wallet.save({ id: existing?.id, name: MODEL_KEY, kind: 'api-key', secret: value, allow: existing?.allow.length ? existing.allow : ['api:models'] });
+    },
+  };
+  const models = require('./models.cjs').createModels({ stateDir: runtimeDir, doc: docOf('models'), codexClient, openUrl, notify: (event) => send(event), keyStore: modelKey, cacheMetrics });
+  const viewId = 'primary';
+  let canvas;
+  const sources = new LiveSources(db, {
+    authorize: (actor, op, resource) =>
+      ['node-host', 'local-owner', 'orchestrator'].includes(actor.id) &&
+      (!resource.scope || resource.scope.workspaceId === scope.workspaceId) &&
+      (op !== 'publish' || actor.id === host.id),
+    validateTarget: (_actor, s, target) => {
+      if (
+        s.workspaceId !== 'workspace' ||
+        target.canvasId !== 'workspace' ||
+        target.viewId !== viewId
+      )
+        return false;
+      if (!target.element) return true;
+      const doc = canvas.read(),
+        { id, kind } = target.element;
+      return kind === 'block'
+        ? doc.pages.some((p) => p.blocks.some((b) => b.id === id))
+        : id === 'panel.voice' || doc.panels.some((p) => p.id === id);
+    },
+  });
+  // Every write to the live store passes here, so a cancelled command cannot make one.
+  const transaction = sources.transaction.bind(sources);
+  sources.transaction = (operation) => { cancel.checkpoint(); return transaction(operation); };
+  // The book's document rows, in the same file as the live store.
+  canvas = new Canvas(db, { describe: () => { const entry = book.entry(); return { id: entry.id, title: entry.title, protected: Boolean(entry.protected) }; },
+    title: book.entry().title });
+  const adapters = installWorkspaceSources(sources, {
+    root: settings.root,
+    ...scope,
+    directoryIgnore: [
+      '.git',
+      'node_modules',
+      '.venv',
+      '__pycache__',
+      'extracted',
+      'packages',
+      'readable',
+      'outputs',
+      'work',
+      '.gitnexus',
+    ],
+  });
+  const facts = [
+    'canvas.updated',
+    'worker.result.ready',
+    'voice.state',
+    'agent.changed',
+  ];
+  for (const type of facts)
+    sources.registerSignal(
+      type,
+      (f) => f.scope.workspaceId === 'workspace' && typeof f.subject.id === 'string',
+    );
+  const fact = (type, subject, payload) => sources.publish(host, { type, subject, scope, payload });
+  const recent = () =>
+    sources
+      .recent(user, { selector: { scope }, limit: 12 })
+      .map((e) => ({ type: e.type, subject: e.subject, utc: e.utcTime }));
+  const agents = new ManagedAgents({
+    db,
+    recent,
+    modelEnabled: models.enabled(),
+  });
+  cancel.install();
+  const cmds = new Commands();
+  let api;   // the local MCP server, started once every command is registered
+  const add = (...args) => cmds.add(...args);
+  const principal = { id: 'local-owner', grants: new Set() };
+  const call = (name, args) => cmds.call(name, args, principal);
+  const { createManagedProjector } = require('../sources/managed-projector.js');
+  const { project, reconcile } = createManagedProjector({
+    sources,
+    adapters,
+    agents,
+    scope,
+    host,
+    onOutput: send,
+  });
+  await agents.reconcile();
+  reconcile();
+  agents.on('changed', project);
+  // Delegated work runs in the background. Its panel is opened only when it needs the user (a
+  // tool waiting for approval) or when someone asks to see it.
+  const attention = new Set();
+  agents.on('changed', (run) => {
+    if (!run?.runId || attention.has(run.runId) || !run.tools?.some((tool) => tool.status === 'pending-confirmation')) return;
+    attention.add(run.runId);
+    send({ type: 'run.attention', payload: { runId: run.runId, label: run.prompt?.slice(0, 120) ?? 'Managed worker', reason: 'A tool is waiting for your approval' } });
+  });
+  // A view snapshots the latest projection. A transaction may journal thousands of
+  // entries on first discovery, but needs only one invalidation per source.
+  const invalidatedSources = new Set();
+  let notificationPending = false;
+  function notifyView(event) {
+    if (!['source.entry.changed', 'source.status.changed'].includes(event.type)) {
+      send(event);
+      return;
+    }
+    invalidatedSources.add(event.subject.sourceId);
+    if (notificationPending) return;
+    notificationPending = true;
+    queueMicrotask(() => {
+      notificationPending = false;
+      for (const sourceId of invalidatedSources)
+        send({ type: 'sources.changed', payload: { sourceId } });
+      invalidatedSources.clear();
+    });
+  }
+  const unsubscribe = sources.subscribe(
+    user,
+    { selector: { scope }, start: { mode: 'live' } },
+    (frame) => {
+      if (frame.kind === 'event') notifyView(frame.event);
+    },
+  );
+  const releaseView = sources.registerView(user, viewId, (frame) => send(frame.event));
+  function waitResult(runId, signal) {
+    return new Promise((resolve, reject) => {
+      const done = (run) => {
+        if (run?.runId !== runId || !['complete', 'cancelled', 'error'].includes(run.state)) return;
+        clean();
+        if (run.state === 'complete') resolve(run);
+        // The failure carries the run, so whoever reports it can say where it stopped.
+        else reject(Object.assign(Error(run.error || run.state), { runId }));
+      };
+      const abort = () => {
+        clean();
+        reject(signal.reason);
+      };
+      const clean = () => {
+        agents.off('changed', done);
+        signal?.removeEventListener('abort', abort);
+      };
+      agents.on('changed', done);
+      signal?.addEventListener('abort', abort, { once: true });
+      done(agents.get(runId));
+      if (signal?.aborted) abort();
+    });
+  }
+  // The sessions one request creates carry its id as their origin, so whoever asked can find and
+  // follow them (agent.sessions, AHP listSessions).
+  const originated = (origin) => new Proxy(agents, { get: (target, key) => key === 'dispatch'
+    ? (assignment) => target.dispatch({ ...assignment, ...(origin ? { origin: String(origin).slice(0, 160) } : {}) })
+    : typeof target[key] === 'function' ? target[key].bind(target) : target[key] });
+  const coordinate = (prompt, id, signal, beforeAdmission, continues) =>
+    // Dispatched work is told what the user linked to the conversation's context.
+    coordinateAssignment({ agents: originated(id), waitResult, send }, prompt + contextLinks.assignment(), id, signal, beforeAdmission, continues);
+  const scheduler = new Scheduler(sources, {
+    dispatch: async (command, ctx) => {
+      // A scheduled program run; its result lands in the program's source.
+      if (typeof command.program === 'string') { await apis.run(command.program, {}, { trigger: 'schedule' }); return; }
+      if (typeof command.prompt !== 'string') throw Error('Scheduled assignment needs a prompt');
+      const run = await agents.dispatch({
+        prompt: command.prompt,
+        commandId: ctx.occurrenceId,
+        deadline: Date.parse(ctx.deadline),
+      });
+      const abort = () =>
+        agents.cancel({ runId: run.runId, turnId: run.turnId }, true).catch(() => {});
+      ctx.signal.addEventListener('abort', abort, { once: true });
+      try {
+        if (ctx.signal.aborted) await abort();
+        await waitResult(run.runId, ctx.signal);
+      } finally {
+        ctx.signal.removeEventListener('abort', abort);
+      }
+    },
+  });
+  // API contracts and programs authenticate from the Secrets Wallet at runtime.
+  if (browser) {
+    browser.wallet = wallet;
+    // Workflow recordings open a browser panel of their own and close it when they stop.
+    browser.notify = send;
+    browser.panels = { open: (url) => call('panel.open', { url }), close: (panelId) => call('panel.close', { panelId }) };
+  }
+  const apis = createApis({ doc: docOf('apis'), wallet, sources, scope, scheduler, notify: send });
+  const schedules = docs.read('schedules') ?? [];
+  const unschedule = new Map(schedules.map((def) => [def.id, scheduler.add(def)]));
+  // A schedule dispatches work each time it is due: nothing repeats more often than once a minute.
+  const MIN_EVERY_MS = 60_000;
+  add(
+    'schedule.add',
+    { id: str, cron: str, everyMs: int, dueAt: str, prompt: str },
+    ['id'],
+    (args) => {
+      const { prompt, ...rule } = args,
+        def = { ...rule, scope, ...(prompt ? { command: { prompt } } : {}) };
+      if (schedules.some((item) => item.id === def.id)) throw Error('schedule.add: a schedule with id ' + def.id + ' already exists; remove it first (schedule.remove) or use another id');
+      if (def.everyMs !== undefined && def.everyMs < MIN_EVERY_MS) throw Error('schedule.add: everyMs is at least ' + MIN_EVERY_MS + ' (one minute); got ' + def.everyMs);
+      const undo = scheduler.add(def);
+      try {
+        docs.write('schedules', [...schedules, def]);
+        schedules.push(def);
+        unschedule.set(def.id, undo);
+      } catch (e) {
+        undo();
+        throw e;
+      }
+      return def;
+    },
+    'Add a schedule that dispatches a prompt when it is due: one of cron (five fields, UTC), everyMs (at least one minute) or dueAt (one time). It is kept with the book until removed with schedule.remove.',
+  );
+  add('schedule.list', {}, [], () => schedules, 'List the book\'s schedules.');
+  add('schedule.remove', { id: str }, ['id'], ({ id }) => {
+    const at = schedules.findIndex((item) => item.id === id);
+    if (at < 0) throw Error('schedule.remove: there is no schedule with id ' + id);
+    docs.write('schedules', schedules.filter((item) => item.id !== id));
+    schedules.splice(at, 1);
+    unschedule.get(id)?.();
+    unschedule.delete(id);
+    return { removed: id };
+  }, 'Remove a schedule by id; it stops at once.');
+  // A result too long to hand a model whole is kept in a file it can search and read in ranges.
+  const results = require('./results.cjs').createResults({ files: within(kept, 'results/') });
+  require('./results.cjs').registerResults({ add, results });
+  // The guide: read on request, never placed in a prompt.
+  require('./guide.cjs').registerGuide({ add });
+  const lookups = ['result.read', 'result.search'];
+  // threshold: how much the caller's model should be handed at once.
+  const held = (name, value, threshold) => lookups.includes(name) ? value : results.hold(value, { threshold, tool: name });
+  // Why a delegated run ended the way it did: where it stopped, the error, what it had done,
+  // and what changed in the workspace meanwhile, so a failure can be explained and a retry judged.
+  const tail = (text, max) => { const value = String(text ?? ''); return value.length > max ? '…' + value.slice(-max) : value; };
+  function diagnose(runId) {
+    const run = agents.get(runId);
+    if (!run) throw Error('Unknown run ' + runId + '. Use agent.status to list runs.');
+    const tools = (run.tools ?? []).map((tool) => ({ tool: tool.toolName, status: tool.status, ...(tool.pastTenseMessage ? { outcome: tool.pastTenseMessage } : {}) }));
+    const lastTool = tools.at(-1);
+    const ended = ['complete', 'error', 'cancelled'].includes(run.state);
+    const stage = !ended ? (run.inferenceActive ? 'still running: the model is working' : 'still running')
+      : run.state === 'complete' ? 'finished'
+        : run.errorType === 'deadline' ? 'ran out of time'
+          : run.cancelRequested || run.state === 'cancelled' ? 'cancelled' + (lastTool ? ' after ' + lastTool.tool : '')
+            : run.admission === 'pending' ? 'before it started: ' + (run.errorType === 'modelUnavailable' ? 'no provider is configured for helpers' : 'it was never started')
+              : lastTool ? 'after its tool call ' + tools.length + ' (' + lastTool.tool + ', ' + lastTool.status + ')'
+                : run.output ? 'while writing its answer' : 'before the provider produced any output';
+    const since = Date.parse(run.created);
+    const changes = sources.recent(user, { selector: { scope }, limit: 200 })
+      .filter((event) => Date.parse(event.utcTime) >= since && ['source.entry.changed', 'canvas.updated'].includes(event.type))
+      .slice(0, 40).map((event) => ({ time: event.utcTime, type: event.type, ...(event.subject?.sourceId ? { sourceId: event.subject.sourceId, entryId: event.subject.entryId, op: event.payload?.op } : {}) }));
+    const canChangeFiles = ['codex', 'claude'].includes(models.routeFor('worker'));
+    return {
+      runId, role: run.role, assignment: run.prompt.slice(0, 600), state: run.state, stage,
+      ...(run.error ? { error: run.error, errorType: run.errorType } : {}),
+      started: run.created, ...(run.modifiedAt ? { lastActivity: run.modifiedAt } : {}),
+      // Where it ran: in Adam's own process, on the provider routed for its role.
+      ranOn: models.routeFor(run.role) + ', in Adam\'s own process',
+      tools, toolCalls: tools.filter((tool) => tool.tool !== 'workspace.recent').length, output: tail(run.output, 1500),
+      // The run's last recorded events, in order; agent.logs has the whole log.
+      events: agents.logTail(runId, 'events', 15).map((entry) => entry.at.slice(11, 19) + ' ' + entry.text.slice(0, 300)),
+      changedMeanwhile: changes,
+      limits: canChangeFiles ? 'A helper works in the workspace folder with its provider\'s own file and command tools, and in Adam through its tools (canvas, widgets, sources, shell.run with approval).'
+        : 'This helper\'s model has no file or command tools of its own; it acts only through its Adam tools (canvas, widgets, sources, shell.run with approval).',
+      retry: run.state === 'complete' ? 'Not needed.'
+        : run.errorType === 'deadline' ? 'It ran out of time; a smaller or clearer assignment may finish.'
+          : /sandbox|file|script|folder|directory/i.test(run.prompt) && !canChangeFiles ? 'If the assignment was to change files, retrying the same way will fail again: do it with your own shell or run_command instead.'
+            : run.errorType === 'hostRestart' || run.errorType === 'hostShutdown' ? 'Adam stopped while it worked; the same assignment can be dispatched again.'
+              : 'The same assignment may fail the same way; read the error and the run\'s log (agent.logs) first.',
+    };
+  }
+  add('agent.diagnose', { runId: str }, ['runId'], ({ runId }) => diagnose(runId),
+    'Explain how a delegated run ended: the stage it stopped at, the specific error, the provider it ran on, the tools it called and their outcome, the end of its output and its last logged events, what changed in the workspace while it ran, what such a helper cannot do, and whether a retry makes sense.');
+  add('agent.logs', { runId: str, stream: { type: 'string', enum: ['all', 'events', 'output'] }, after: int, limit: int }, ['runId'], ({ runId, stream = 'all', after = 0, limit = 200 }) => {
+    if (!agents.get(runId)) throw Error('Unknown run ' + runId + '. Use agent.status to list runs.');
+    const page = agents.logs(runId, { stream, after, limit });
+    return { runId, stream, total: page.total, next: page.next,
+      entries: page.entries.map((entry) => ({ seq: entry.seq, at: entry.at, stream: entry.stream, text: entry.text })),
+      ...(page.total ? {} : { note: 'Nothing was logged for this run on that stream.' }) };
+  }, 'Read a delegated run\'s full log, kept in the workspace: events (dispatched, started, the provider call, each tool call and its result, how it ended) and the text it wrote, in order with times. stream narrows it (all, events, output); after and limit page through it using next.');
+  add('agent.show', { runId: str }, ['runId'], ({ runId }) => {
+    const run = agents.get(runId);
+    if (!run) throw Error('Unknown run ' + runId + '. Use agent.status to list runs.');
+    send({ type: 'run.attention', payload: { runId, label: run.prompt?.slice(0, 120) ?? 'Managed worker', reason: 'Shown on request' } });
+    return { runId, shown: true };
+  }, 'Open the panel of a delegated run on the canvas, when the user asks to see what it is doing. Runs otherwise work in the background.');
+  add('operation.status', { operationId: str }, ['operationId'], (a, p) => cmds.status(a.operationId, p),
+    'What became of a call that timed out: running, succeeded (with its result), failed or cancelled. A timeout error carries the operation id. Check before retrying, so nothing is done twice.');
+  registerWallet({ add, wallet });
+  registerApis({ add, apis, recorderOf: (sessionId) => browser.recorder(sessionId), recordingOf: (name) => browser.recordingEntries(name) });
+  if (browser) registerRecordings({ add, browser });
+  const { createWorkspaceConfig, registerWorkspaceConfig } = require('./workspace-config.cjs');
+  // Themes: built-in ones and the book's own (kept files under themes/); the config names one.
+  const themesStore = require('./themes.cjs').createThemes({ files: within(kept, 'themes/') });
+  const workspaceConfig = createWorkspaceConfig({ doc: docOf('workspace-config'), notify: send, themes: themesStore });
+  registerWorkspaceConfig({ add, config: workspaceConfig, themes: themesStore });
+  require('./themes.cjs').registerThemes({ add, themes: themesStore, current: () => workspaceConfig.read().theme, notify: send });
+  // The theme in effect, for widget frames: its name, stylesheet and the density.
+  const currentTheme = () => {
+    const { theme, density } = workspaceConfig.read();
+    try { return { name: theme, css: themesStore.read(theme), density }; }
+    catch { return { name: 'dark', css: themesStore.read('dark'), density }; }
+  };
+  // Outside feeds are backend connections, made by agents; they start from what was stored.
+  const { createConnections, registerConnections } = require('./connections.cjs');
+  const connections = createConnections({ doc: docOf('connections'), adapters, notify: send });
+  registerConnections({ add, connections });
+  // External MCP servers the user connected (mcp-servers.cjs), what the workspace shares with
+  // outside clients (sharing.cjs), and the live view of agent sessions (session-view.cjs).
+  const { createMcpServers, registerMcpServers } = require('./mcp-servers.cjs');
+  const mcp = createMcpServers({
+    doc: docOf('mcp-servers'), wallet, commands: cmds, notify: send,
+    onChange: () => { principal.grants = new Set(cmds.handlers.keys()); api?.toolsChanged(); },
+  });
+  registerMcpServers({ add, mcp, call: (name, args, caller) => cmds.call(name, args, caller) });
+  // The owner's own attachment: the public tools and every connected external tool.
+  const ownerTools = () => [...publicTools, ...mcp.operations()];
+  const sharingLib = require('./sharing.cjs');
+  const sharing = sharingLib.createSharing({ doc: docOf('sharing') });
+  // A session shown waiting on a command's approval counts as the reader's look at that command.
+  const sessionView = require('./session-view.cjs').createSessionView({ agents, shown: (processIds, principal) => shell.shown(processIds, principal) });
+  require('./session-view.cjs').registerSessionView({ add, view: sessionView });
+  const sourceListeners = new Set();
+  sharingLib.registerSignals({ add, sources, user, scope, onChange: (fn) => { sourceListeners.add(fn); return () => sourceListeners.delete(fn); } });
+  add('canvas.read', {}, [], () => canvas.read());
+  add('canvas.save', { canvas: obj, baseRevision: int }, ['canvas', 'baseRevision'], (args) =>
+    sources.transaction(() => {
+      const pages = new Set(args.canvas.pages.map((p) => p.id)),
+        catalog = sources.list(user, scope);
+      const existing = new Map(canvas.read().panels.map((panel) => [panel.id, panel]));
+      for (const panel of args.canvas.panels) {
+        const previous = existing.get(panel.id);
+        if (
+          panel.kind === 'source' &&
+          !catalog.some((source) => source.id === panel.config?.sourceId) &&
+          !(previous?.kind === 'source' && previous.config.sourceId === panel.config?.sourceId)
+        )
+          throw Error('Unknown source registration');
+        require('./layout.cjs').validatePanel(panel, pages, catalog);
+      }
+      const result = canvas.save(args);
+      sources.append(
+        {
+          type: 'canvas.updated',
+          subject: { kind: 'canvas', id: 'workspace' },
+          scope,
+          payload: { revision: result.revision },
+        },
+        host,
+      );
+      for (const hook of afterSave) hook();
+      return result;
+    }),
+  );
+  const afterSave = [];
+  require('./layout.cjs').registerLayoutCommands({
+    add,
+    canvas,
+    save: (args) => call('canvas.save', args),
+    processEntries: () => sources.entries(adapters.ids.processes),
+  });
+  // The active voice call, when there is one: say() reads text aloud, note() hands the agent a
+  // developer note it can act on. Set by the voice backend for the life of a call.
+  let voiceRelay = null;
+  const voice = {
+    // Both answer whether the call took it: false when there is no call or the hand-over failed.
+    note: (text) => (voiceRelay ? voiceRelay.note(text).then(() => true, () => false) : Promise.resolve(false)),
+    say: (text) => (voiceRelay ? voiceRelay.say(text).then(() => true, () => false) : Promise.resolve(false)),
+    active: () => Boolean(voiceRelay),
+  };
+  const voiceResults = require('./voice-results.cjs').createVoiceResults({ voice, notify: send });
+  // What a widget may call: its author's tools. An outside client's widget (config.clientId) has
+  // that client's scope as it is now, and nothing once the client is revoked.
+  const widgetGrants = (by, { clientId } = {}) => new Set(clientId ? exposure?.tools(clientId, { orNone: true }).map((tool) => tool.name) ?? []
+    : by === 'voice' ? [...Object.values(voiceProfile.tools), ...Object.keys(voiceProfile.tools), ...mcp.permittedFor('voice')]
+    : by === 'worker' ? [...workerTools, ...mcp.permittedFor('worker')] : ownerTools());
+  let exposure = null;
+  // Widget types (named sets of methods) are kept with the book.
+  const widgetTypes = new Map();
+  try { for (const [name, type] of Object.entries(docs.read('widget-types') ?? {})) widgetTypes.set(name, type); } catch {}
+  const keepTypes = widgetTypes.set.bind(widgetTypes);
+  widgetTypes.set = (name, type) => {
+    keepTypes(name, type);
+    docs.write('widget-types', Object.fromEntries(widgetTypes));
+    return widgetTypes;
+  };
+  // Libraries scripted widgets may load, kept in the book.
+  const widgetLibraries = require('./widget-libraries.cjs').createLibraries({ files: within(kept, 'widget-libraries/'), doc: docOf('widget-libraries') });
+  require('./widget-libraries.cjs').registerLibraries({ add, libraries: widgetLibraries, notify: send, voice });
+  const widgets = require('./widgets.cjs').registerWidgetCommands({
+    add,
+    canvas,
+    save: (args) => call('canvas.save', args),
+    voice,
+    send,
+    geometry: () => geometry,
+    sources,
+    scope,
+    host,
+    user,
+    // A widget's own methods act with a short list of workspace actions, as that widget.
+    // A widget acts with its author's tools and identity: the voice assistant's, a helper's, or
+    // a local client's. None of those include the user's own controls.
+    grantsFor: (by, stamp) => widgetGrants(by, stamp),
+    runAction: (given, args, panel) => {
+      const by = panel.config.by ?? (panel.config.runId ? 'worker' : 'client');
+      // A widget the voice assistant wrote may name a tool the way the assistant knows it.
+      const name = by === 'voice' && Object.hasOwn(voiceProfile.tools, given) ? voiceProfile.tools[given] : given;
+      // An outside client's widget goes through that client's scope checks, as its own calls do.
+      if (panel.config.clientId) return exposure.callTool(panel.config.clientId, name, args, (tool, given, principal) => cmds.call(tool, given, principal));
+      const grants = widgetGrants(by);
+      return cmds.call(name, args, by === 'worker'
+        ? { id: panel.config.runId ?? 'widget:' + panel.id, kind: 'worker', runId: panel.config.runId, grants }
+        : { id: 'widget:' + panel.id, kind: by === 'voice' ? 'voice' : 'widget', grants });
+    },
+    types: widgetTypes,
+    libraries: widgetLibraries,
+  });
+  afterSave.push(() => widgets.reconcile());
+  // A change made to the book itself (a chapter or book opened, a page moved) is announced like a save.
+  canvas.onChange = (revision) => {
+    sources.transaction(() => sources.append({ type: 'canvas.updated', subject: { kind: 'canvas', id: 'workspace' }, scope, payload: { revision } }, host));
+    for (const hook of afterSave) hook();
+  };
+  const widgetRows = require('./widget-rows.cjs').keepWidgetRows({ canvas, sources, user, scope, sourceId: widgets.SOURCE_ID });
+  // A deleted chapter's widgets go with it, and so do the processes they show: the user's own
+  // terminals and the shell processes in its shell widgets (processes.cjs: the user ended their
+  // widget, so what the book session kept for it ends now). A helper run shown there keeps its
+  // own owner, the run, and stays in the Processes list.
+  const endProcesses = async (panels, reason) => {
+    const stopped = [];
+    for (const panel of panels) {
+      const sessionId = panel.config?.sessionId;
+      if (panel.kind === 'terminal' && sessionId && !panel.config.runId && terminal.sessions?.has(sessionId)) {
+        try { await terminal.stop(sessionId); stopped.push(sessionId); } catch {}
+      }
+    }
+    const processIds = panels.filter((panel) => panel.kind === 'shell' && panel.config?.processId).map((panel) => panel.config.processId);
+    if (processIds.length) stopped.push(...await shell.end(processIds, reason).catch(() => []));
+    return stopped;
+  };
+  const bookCommands = require('./books-commands.cjs').registerBookCommands({ add, canvas, books, endProcesses });
+  require('./export.cjs').registerExport({ add, canvas, choose: exporter.choose, printToPDF: exporter.printToPDF });
+  const watching = require('./source-watch.cjs').registerSourceWatch({ add, sources, user, scope, voice });
+  // Triggers wake the assistant from approved connectors: connections and enabled programs.
+  const { createTriggers, registerTriggers } = require('./triggers.cjs');
+  const triggers = createTriggers({
+    doc: docOf('triggers'), sources, user, scope, voice, notify: send,
+    approved: () => [...new Set([...connections.list().map((item) => item.sourceId).filter(Boolean),
+      ...apis.list().programs.map((program) => program.sourceId).filter(Boolean)])],
+    startTurn: (prompt, id) => coordinate(prompt, id),
+  });
+  registerTriggers({ add, triggers });
+  // The voice assistant's memory of this workspace: conversation and notes, in the workspace database.
+  const { createVoiceMemory, registerVoiceMemory } = require('./voice-memory.cjs');
+  const voiceMemory = createVoiceMemory({ db: sources.db, redact: (text) => wallet.redact(text), helperDoc: docOf('voice-helper-thread') });
+  registerVoiceMemory({ add, memory: voiceMemory });
+  // Files and folders the user linked to the voice conversation's context, kept with the workspace.
+  const { createContextLinks, registerContextLinks } = require('./context-links.cjs');
+  const contextLinks = createContextLinks({ db: sources.db, root: settings.root });
+  registerContextLinks({ add, links: contextLinks, voice, pick: pickPaths, root: settings.root });
+  const workspaceSnapshot = () => {
+    const doc = canvas.read();
+    const title = (page) => (page.blocks.find((block) => block.runs?.some((run) => run.text))?.runs.map((run) => run.text).join('') ?? '').slice(0, 80);
+    const current = doc.pages.findIndex((page) => page.id === doc.pageId);
+    const linked = connections.list().map((item) => item.id + ' (' + (item.sourceId ?? item.status) + ')');
+    return [
+      'Folder: ' + settings.root,
+      ...(['Book "' + doc.book.title + '", chapter ' + (doc.chapters.findIndex((chapter) => chapter.current) + 1) + ' of ' + doc.chapters.length + ' "' + (doc.chapters.find((chapter) => chapter.current)?.title ?? '') + '"']),
+      doc.pages.length + (doc.pages.length === 1 ? ' page' : ' pages') + '; showing page ' + (current + 1) + (title(doc.pages[current]) ? ' "' + title(doc.pages[current]) + '"' : ''),
+      ...(doc.pages.length > 1 ? ['Pages: ' + doc.pages.map((page, index) => (index + 1) + ' "' + (title(page) || 'empty') + '"').join(', ').slice(0, 600)] : []),
+      ...(linked.length ? ['Connections: ' + linked.join(', ')] : []),
+      'Time now: ' + new Date().toISOString(),
+    ];
+  };
+  // What each kind of agent may do. The voice profile is filled in by whoever starts the voice.
+  let voiceProfile = { tools: {}, files: null, commands: null, network: null };
+  const permissions = createPermissions({ doc: docOf('permissions'), notify: send });
+  // How shell.run stands for an agent, given the workspace's permission for it.
+  const shellAccess = (who) => (granted) => {
+    const mode = permissions.mode(who);
+    if (!granted) return nothing('This agent has no shell tool.');
+    if (mode === 'off') return nothing('Local commands are turned off for this agent in Settings, Access.');
+    return { permitted: true, approval: mode === 'ask' ? 'the user approves each command in its shell widget' : 'none',
+      scope: settings.root, via: 'shell.run, shown in a shell widget the user can type into and stop' };
+  };
+  const nothing = (why) => ({ permitted: false, why });
+  const { createAccess, registerAccess } = require('./access.cjs');
+  const access = createAccess({
+    commands: cmds,
+    listSources: () => sources.list(user, scope),
+    sourceWarnings: () => adapters.warnings(),
+    externalTools: () => mcp.operations().map((operation) => ({ operation, server: mcp.describe(operation)?.serverName })),
+    book: () => books?.scope?.() ?? null,
+    profiles: {
+      voice: () => ({ description: 'The voice assistant: the helper model behind the voice, which holds the tools.', ...voiceProfile, shell: shellAccess('voice'),
+        // External MCP tools reach the voice through mcp.tools and mcp.call, by these names.
+        tools: { ...voiceProfile.tools, ...Object.fromEntries(mcp.permittedFor('voice').map((name) => [name, name])) } }),
+      // A helper's model runs in its provider's own agent (Codex, Claude), which works in the
+      // workspace folder under that provider's rules. The endpoint is a bare model: tools only.
+      worker: () => {
+        const provider = models.routeFor('worker');
+        const agent = provider === 'codex' || provider === 'claude';
+        const inFolder = agent ? { permitted: true, scope: settings.root, via: 'its provider\'s own file tools (' + provider + ')' }
+          : nothing('The model on the OpenAI-compatible endpoint has no file tools; route helpers to Codex or Claude for file work.');
+        return {
+          // Adam adds no sandbox of its own: the run lives in Adam's own process and its
+          // provider's own rules decide what that provider's tools may do.
+          description: 'A dispatched helper: one run in Adam\'s own process, completed by the provider routed for helpers (' + provider + ') with the workspace tools' + (agent ? ', working in the workspace folder.' : '.'),
+          tools: Object.fromEntries(['workspace.recent', ...workerTools, ...mcp.permittedFor('worker')].map((name) => [name, name])),
+          files: { read: inFolder, create: inFolder, edit: inFolder },
+          commands: agent ? { permitted: true, scope: settings.root, via: 'its provider\'s own shell (' + provider + '), inside that provider\'s sandbox and permission rules' }
+            : nothing('The model on the OpenAI-compatible endpoint has no shell of its own. See shell for commands run through Adam.'),
+          shell: shellAccess('worker'),
+          network: provider === 'codex' ? { permitted: true, via: 'commands it runs (Adam turns network access on in Codex\'s sandbox)' } : provider === 'claude' ? { permitted: true, via: 'commands it runs' } : nothing('No network tool.'),
+        };
+      },
+      client: () => ({
+        description: 'The owner\'s own local client attached over MCP. Outside clients get only what Settings, Sharing gives each of them.',
+        tools: Object.fromEntries(ownerTools().map((name) => [name, name])),
+        files: { read: nothing('Adam exposes no file tools; a client uses its own access.'), create: nothing('No file tools.'), edit: nothing('No file tools.') },
+        commands: nothing('Adam exposes no command tool to clients.'),
+        network: nothing('Not provided by Adam.'),
+      }),
+    },
+  });
+  registerAccess({ add, access });
+  add('permissions.read', {}, [], () => permissions.read(), 'Read the workspace permissions. For the user only.');
+  add('permissions.set', { commands: obj }, ['commands'], (a) => permissions.set(a.commands), 'Change the workspace permissions. For the user only.');
+  // Model settings for the renderer (keys never leave the host) and completions for workers.
+  add('models.read', {}, [], () => models.read(), 'Read model provider settings and routes.');
+  add('models.status', {}, [], () => models.status(), 'Check which model providers are ready: sign-in state, CLI presence, key set.');
+  add('models.list', { provider: str }, ['provider'], (a) => models.list(a.provider), 'List the models a provider offers.');
+  add('models.test', { provider: str, model: str }, ['provider'], (a) => models.test(a), 'Run one tiny completion against a provider and report the result.', { timeoutMs: 240_000 });
+  add('models.login', { provider: str }, ['provider'], (a) => models.login(a.provider), 'Start sign-in for a provider.');
+  add('models.save', { routes: obj, providers: obj }, [], (a) => {
+    const view = models.save(a);
+    agents.modelEnabled = models.enabled();
+    return view;
+  }, 'Save model provider settings and routes.');
+  require('./cache-metrics.cjs').registerCacheMetrics({ add, metrics: cacheMetrics });
+  // An external MCP tool a helper's model calls by its own name goes through the run's broker as
+  // mcp.call, its one grant for all of them.
+  const throughBroker = (name, args) => mcp.isExternal(name) ? { operation: 'mcp.call', args: { tool: name, arguments: args } } : { operation: name, args };
+  agents.workerTools = {
+    grants: () => workerTools,
+    // The shell commands a run started and their end, so a run does not end on a stale answer.
+    commands: (run) => shell.ofRun(run.runId),
+    settled: (processId, signal) => shell.settled(processId, signal),
+    route: (run) => models.routeFor(run.role),
+    invoke: (run, name, args) => cmds.call(name, args, {
+      id: run.runId, kind: 'worker', runId: run.runId, parentRunId: run.parentRunId, grants: new Set([...workerTools, ...mcp.permittedFor('worker')]),
+    }),
+    // A helper's assignment is completed by the provider routed for its role, which calls the
+    // run's tools itself: over MCP, on an attachment that exists for this completion and holds
+    // this run's grants (Codex, Claude), or as functions (the endpoint). Each call goes through
+    // the run's own broker, so grants, limits and the run's log apply as usual.
+    // resume, onSession: the provider session of the run this one follows up, and where the
+    // run's own session is kept (agents.cjs). Sessions are kept with the provider's client only
+    // for a book without a password: a protected book's conversations must not be left readable
+    // in Codex's or Claude Code's session store once it is locked, so its runs keep nothing there.
+    complete: (run, { system, prompt, signal, resume, onSession }) => {
+      const names = [...workerTools.filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
+      const text = system +
+        '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics).' +
+        (models.routeFor(run.role) === 'openai' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
+      let attachment;
+      return models.complete({ role: run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession,
+        tools: names.map((name) => cmds.handlers.get(name).descriptor),
+        callTool: async (name, args) => held(name, await agents.broker({ attemptId: run.runId, ...throughBroker(name, args) }), 60000),
+        workspace: settings.root,
+        mcpServer: () => {
+          attachment = api.grantRun({ runId: run.runId, tools: names });
+          // The bridge is a node script; inside Electron the app's own binary runs it as node.
+          return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp-client.cjs'), attachment.descriptor],
+            env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {} };
+        },
+      }).finally(() => attachment?.revoke());
+    },
+  };
+  require('./canvas-view.cjs').registerCanvasView({ add, canvas, geometry: () => geometry, viewId });
+  require('./panel-layout.cjs').registerPanelLayout({ add, canvas, save: (args) => call('canvas.save', args) });
+  require('./canvas-write.cjs').registerCanvasWrite({
+    add,
+    canvas,
+    save: (args) => call('canvas.save', args),
+    geometry: () => geometry,
+    catalog: () => sources.list(user, scope),
+    // Bring what was just written or opened into view; the effect is best-effort.
+    effect: (element, action) => {
+      Promise.resolve()
+        .then(() => call('ui.effect', { action, target: { canvasId: 'workspace', element } }))
+        .catch(() => {});
+    },
+  });
+  // Dispatch from the voice agent: the work runs in the background; the result is read aloud
+  // (or noted to the agent) when it lands, so the tool call itself returns at once.
+  const dispatches = new Map();
+  const dispatchAborts = new Map();
+  // A spoken "never mind" ends whatever this voice session has running.
+  const cancelVoiceDispatches = () => {
+    const running = [...dispatchAborts.values()];
+    for (const controller of running) controller.abort();
+    return running.length;
+  };
+  add(
+    'voice.dispatch',
+    { assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } },
+    ['assignment'],
+    ({ assignment, speakResult = true, continues }) => {
+      const text = assignment.trim();
+      if (!text) throw Error('Assignment is empty');
+      // A follow-up continues the latest helper run of the task the earlier dispatch started.
+      let continuesRun = null;
+      if (continues !== undefined) {
+        const runs = agents.list();
+        let run = runs.find((r) => r.origin === continues && !r.parentRunId);
+        if (!run) throw Error('No helper run of dispatch ' + continues + ' to continue. Dispatch ids: ' + [...dispatches.keys()].slice(-5).join(', '));
+        for (let next; (next = runs.find((r) => r.continues === run.runId));) run = next;
+        if (run.state === 'running') throw Error('The helper of that task is still working (run ' + run.runId + '); wait for its result, or cancel it and then dispatch the correction');
+        continuesRun = run.runId;
+      }
+      const id = 'voice-tool-' + randomUUID();
+      const controller = new AbortController();
+      const entry = { id, assignment: text, state: 'running', startedAt: new Date().toISOString() };
+      dispatches.set(id, entry);
+      dispatchAborts.set(id, controller);
+      send({ type: 'voice.dispatched', subject: { kind: 'dispatch', id }, payload: { assignment: text } });
+      coordinate(text, id, controller.signal, undefined, continuesRun)
+        .then((result) => {
+          entry.state = 'done';
+          // A helper that used none of its tools changed nothing, whatever its answer says:
+          // the result says so, so the voice does not report work that did not happen.
+          entry.toolCalls = (result.tools ?? []).filter((tool) => tool.toolName !== 'workspace.recent').length;
+          entry.output = result.output + (entry.toolCalls ? '' : '\n[Adam: the helper called no workspace tools, so it read and changed nothing in the workspace. Treat this as an answer from its own knowledge, not as work done.]');
+          return voiceResults.deliver({ dispatchId: id, assignment: text, output: entry.output, speak: speakResult });
+        }, (error) => {
+          entry.state = controller.signal.aborted ? 'cancelled' : 'failed';
+          entry.error = controller.signal.aborted ? 'Cancelled by the user.' : error.message;
+          // A failed dispatch says where it stopped and how to look further, not only that it failed.
+          if (error.runId && !controller.signal.aborted) {
+            entry.runId = error.runId;
+            try {
+              const found = diagnose(error.runId);
+              entry.error += ' It stopped ' + found.stage + '. ' + found.retry + ' Details: agent.diagnose with runId ' + error.runId + '.';
+            } catch {}
+          }
+          return voiceResults.deliver({ dispatchId: id, assignment: text, error: entry.error, speak: speakResult });
+        })
+        .then((report) => { entry.reported = report?.delivered ? 'to the call' : 'kept for the next call'; })
+        .catch(() => { entry.reported = 'kept for the next call'; })
+        .finally(() => dispatchAborts.delete(id));
+      return { dispatchId: id, state: 'running' };
+    },
+    'Hand an assignment to a dispatched helper. continues: the dispatchId of an earlier assignment this one follows up on the same task (its next step, a correction, a retry after it failed); the helper then continues that conversation. Leave it out for a new or different task, which starts afresh. Returns immediately with a dispatchId; Adam reads the finished result aloud to the user (speakResult true) or sends you a developer note starting with ADAM_RESULT (speakResult false). A failure or cancellation always arrives as an ADAM_RESULT note with an error. A result that finished while no call was active arrives at the start of the next call marked late: tell the user about it then. Use it when the user asks for work to be done, not for questions you can answer yourself.',
+  );
+  // The voice dispatch a helper run belongs to: its own origin, or that of the run that started it.
+  function dispatchOfRun(runId) {
+    let run = typeof runId === 'string' ? agents.get(runId) : null;
+    for (let depth = 0; run && !run.origin && run.parentRunId && depth < 4; depth++) run = agents.get(run.parentRunId);
+    const entry = run?.origin ? dispatches.get(run.origin) : null;
+    if (!entry) return null;
+    return { dispatchId: entry.id, assignment: entry.assignment, runId, state: dispatchAborts.get(entry.id)?.signal.aborted ? 'cancelled' : entry.state };
+  }
+  add('voice.dispatches', {}, [], (_args, principal) => [...dispatches.values()].slice(-20).map((entry) => {
+    const runs = agents.list().filter((run) => run.origin === entry.id);
+    const helpers = [...runs, ...agents.list().filter((run) => runs.some((parent) => parent.runId === run.parentRunId))];
+    const sessions = helpers.sort((a, b) => String(a.created).localeCompare(String(b.created))).map((run) => {
+      const asked = agents.awaitingApproval(run);
+      return { runId: run.runId, role: run.role, state: run.state, activity: agents.activity(run), ...(asked.length ? { awaitingApproval: asked } : {}) };
+    });
+    const asked = sessions.flatMap((session) => session.awaitingApproval ?? []);
+    // What the assistant was shown here it need not be told again in a note.
+    if (asked.length) shell.shown(asked.map((command) => command.processId), principal);
+    return { ...entry, sessions,
+      ...(asked.length && entry.state === 'running' ? { waiting: 'for the user to approve ' + asked.map((command) => 'the command ' + command.command + ' (' + command.processId + ')').join(' and ') + ' in its shell widget; only the user can approve it' } : {}) };
+  }),
+  'List assignments dispatched from this voice session and their state, with the sessions each created (the helper run) and what each is doing now. A dispatch whose helper waits for the user to approve one of its commands says so (waiting, and awaitingApproval on the session): the user approves or declines it in its shell widget. Follow one with agent.follow.');
+  let geometry;
+  add('canvas.geometry', {}, [], () => {
+    const doc = canvas.read();
+    if (!geometry || geometry.revision !== doc.revision)
+      return { viewId, revision: doc.revision, measured: false };
+    return { viewId, measured: true, ...geometry };
+  });
+  add(
+    'canvas.measure',
+    {
+      revision: int,
+      pageId: str,
+      columns: { type: 'array' },
+      overflow: { type: 'boolean' },
+      freeSpace: { type: 'number' },
+      height: { type: 'number' },
+      width: { type: 'number' },
+    },
+    ['revision', 'pageId'],
+    (args) => {
+      const doc = canvas.read();
+      const authority =
+        doc.revision === args.revision && doc.pages.some((page) => page.id === args.pageId);
+      if (authority) geometry = args;
+      return { authority, revision: geometry?.revision };
+    },
+  );
+  add('signals.search', { query: str }, [], ({ query = '' }) =>
+    sources.recent(user, { selector: { scope }, text: query }),
+  );
+  add(
+    'sources.action',
+    { operationId: str, args: obj },
+    ['operationId', 'args'],
+    ({ operationId, args }) => {
+      if (operationId === 'openDiff' || operationId === 'openContent')
+        return adapters.resolveContent(user, args.ref);
+      if (operationId === 'openRun') return agents.get(args.runId);
+      throw Error('Unknown source action');
+    },
+  );
+  add('sources.list', {}, [], () => sources.list(user, scope),
+    'List the registered sources with their fields and status (ready, stale or unavailable), and the last error of one that is failing.');
+  add('sources.snapshot', { sourceId: str }, ['sourceId'], ({ sourceId }) => {
+    const listed = sources.list(user, scope);
+    const source = listed.find((item) => item.id === sourceId);
+    if (!source) throw Error('Unknown source ' + sourceId + '. Registered sources: ' + (listed.map((item) => item.id).join(', ') || 'none'));
+    let snapshot;
+    sources.subscribe(
+      user,
+      {
+        selector: { scope, sourceIds: [sourceId] },
+        projectionSourceIds: [sourceId],
+        start: { mode: 'snapshot' },
+      },
+      (frame) => {
+        if (frame.projections)
+          snapshot = {
+            entries: frame.projections[sourceId],
+            cursor: frame.cursor,
+            status: sources.status(sourceId),
+            ...(source.error ? { error: source.error } : {}),
+          };
+      },
+    )();
+    return snapshot;
+  }, 'Read a registered source now: its entries, its status, and the error when it is stale or unavailable.');
+  add('changes.search', { text: str, limit: int }, [], (args) =>
+    sources.recent(user, { selector: { scope }, ...args }),
+  );
+  add('content.read', { ref: obj }, ['ref'], async ({ ref }) => {
+    if (ref.kind === 'worker.result') return agents.get(ref.id)?.output;
+    // A page or a block of the document can be read by reference too.
+    if (ref.kind === 'page') return call('page.read', ref.pageId ? { pageId: ref.pageId } : ref.number ? { number: ref.number } : {});
+    if (ref.kind === 'block') {
+      const id = ref.id ?? ref.blockId;
+      for (const page of canvas.read().pages) {
+        const block = page.blocks.find((item) => item.id === id);
+        if (block) return { pageId: page.id, id: block.id, kind: block.kind, text: block.kind === 'image' ? (block.alt ?? '') : block.runs.map((run) => run.text).join('') };
+      }
+      throw Error('content.read: unknown block ' + id);
+    }
+    // Anything else is a reference carried by a source entry. Nothing found is an error with
+    // the kinds that can be read, not an empty answer.
+    let found;
+    let reason = 'nothing is stored under it';
+    try { found = await adapters.resolveContent(user, ref); } catch (error) { reason = error.message; }
+    if (found === undefined || found === null)
+      throw Error('content.read: cannot read a reference of kind ' + JSON.stringify(ref.kind ?? null) + ' (' + reason + '). Kinds: page { pageId or number }, block { id }, worker.result { id }, and the references a source entry carries (git.diff, mail.body).');
+    return found;
+  }, 'Read content by reference: a page ({ kind: "page", pageId or number }), a block ({ kind: "block", id }), a worker result, or a reference carried by a source entry such as a diff or a mail body.');
+  add(
+    'agent.dispatch',
+    { prompt: str, commandId: str, parentRunId: str, requireEvidenceApproval: bool, continues: str },
+    ['prompt'],
+    (args) => agents.dispatch(args),
+  );
+  add('agent.status', { runId: str }, [], ({ runId }) =>
+    runId ? agents.get(runId) : { runs: agents.list() },
+  );
+  for (const [name, handoff] of [
+    ['agent.cancelTurn', false],
+    ['agent.cancelHandoff', true],
+  ])
+    add(name, { runId: str, turnId: str }, ['runId', 'turnId'], (args) =>
+      agents.cancel(args, handoff),
+    );
+  add(
+    'agent.confirmTool',
+    { runId: str, turnId: str, toolCallId: str, approved: bool },
+    ['runId', 'turnId', 'toolCallId', 'approved'],
+    (args) => {
+      const run = agents.get(args.runId);
+      if (!run) throw Error('Unknown assignment');
+      agents.confirmTool(run, args);
+      return agents.get(args.runId);
+    },
+  );
+  add('workspace.processes', {}, [], async () => {
+    const doc = canvas.read(),
+      id = 'panel.processes';
+    if (!doc.panels.some((p) => p.id === id))
+      await call('canvas.placePanel', {
+        baseRevision: doc.revision,
+        panel: {
+          id,
+          kind: 'source',
+          config: {
+            sourceId: adapters.ids.processes,
+            title: 'Processes',
+            fields: ['label', 'runState', 'activity', 'cleanup'],
+            onClick: { operationId: 'openRun', argsFromFields: { runId: 'id' } },
+          },
+          placement: { kind: 'page', pageId: doc.pageId, column: 1, top: 0 },
+        },
+      });
+    return {
+      panelId: id,
+      ...(await call('ui.effect', {
+        action: 'show',
+        target: { canvasId: 'workspace', element: { kind: 'panel', id } },
+        ack: true,
+      })),
+    };
+  });
+  add(
+    'ui.effect',
+    {
+      target: {
+        type: 'object',
+        properties: {
+          canvasId: str,
+          viewId: str,
+          element: {
+            type: 'object',
+            properties: { kind: { type: 'string', enum: ['block', 'panel'] }, id: str },
+            required: ['kind', 'id'],
+          },
+        },
+        required: ['canvasId'],
+      },
+      action: { type: 'string', enum: ['show', 'select', 'highlight', 'focus'] },
+      ack: bool,
+    },
+    ['target', 'action'],
+    (args) =>
+      sources.effect(user, {
+        ...args,
+        scope,
+        target: { ...args.target, viewId: args.target.viewId || viewId },
+      }),
+  );
+  add('ui.ack', { effectId: str }, ['effectId'], ({ effectId }) =>
+    sources.acknowledge(user, viewId, effectId),
+  );
+  add('voice.mute', { muted: bool }, ['muted'], ({ muted }) =>
+    fact('voice.state', { kind: 'panel', id: 'panel.voice' }, { muted }),
+  );
+  terminal.on('output', (event) =>
+    send({ type: 'terminal.output', payload: { sessionId: event.sessionId } }),
+  );
+  terminal.on('exit', (event) => {
+    adapters.upsertProcess({
+      id: event.sessionId,
+      runState: event.code === 0 ? 'exited' : 'failed',
+    });
+    send({ type: 'terminal.exit', payload: event });
+  });
+  // Subprocesses launched by agents, each in a shell widget placed where there is room.
+  const shellPanel = async (config, panelId = 'panel.shell.' + randomUUID()) => {
+    for (let attempt = 0; ; attempt++) {
+      const doc = canvas.read();
+      if (doc.panels.some((panel) => panel.id === panelId)) return panelId;
+      const best = geometry && geometry.revision === doc.revision && geometry.columns?.length
+        ? geometry.columns.reduce((a, b) => (b.available > a.available ? b : a)) : null;
+      const top = best ? Math.min(0.95, Math.round((best.occupied / Math.max(1, geometry.height || 1)) * 1000) / 1000) : 0;
+      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', pageId: doc.pageId, column: best?.column ?? 2, top } });
+      try { await call('canvas.save', { baseRevision: doc.revision, canvas: doc }); return panelId; }
+      catch (error) { if (attempt >= 3 || !/conflict|revision/i.test(error.message)) throw error; }
+    }
+  };
+  const shell = registerShell({
+    add, terminal, permissions, root: settings.root, notify: send,
+    placePanel: shellPanel,
+    removePanel: (panelId) => call('panel.close', { panelId }).catch(() => {}),
+    trackProcess: (entry) => adapters.upsertProcess(entry),
+    // Owners of shell processes (the process law, processes.cjs): a live run, a voice call.
+    runLive: (runId) => { const run = agents.get(runId); return Boolean(run) && !['complete', 'error', 'cancelled'].includes(run.state); },
+    voiceActive: () => voice.active(),
+    // Each new state of a command the voice started reaches the call as a note.
+    onStatus: (change) => commandNotes.observe(change),
+    secrets: {
+      redact: (text) => wallet.redact(text),
+      env: (names = []) => Object.fromEntries(names.flatMap((name) => {
+        const credential = wallet.use(name, 'shell');
+        const variable = 'ADAM_SECRET_' + credential.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+        return [[variable, credential.secret], ...(credential.username ? [[variable + '_USERNAME', credential.username]] : [])];
+      })),
+    },
+  });
+  const commandNotes = require('./command-notes.cjs').createCommandNotes({ voice, status: (processId) => shell.status(processId),
+    toolName: (operation) => Object.entries(voiceProfile.tools ?? {}).find(([, op]) => op === operation)?.[0] ?? operation,
+    // A helper's command concerns the call when the helper belongs to a voice dispatch.
+    dispatchOf: (process) => dispatchOfRun(process.owner) });
+  add('terminal.open', { sessionId: str }, [], async ({ sessionId }) => {
+    if (sessionId && terminal.sessions.has(sessionId)) return { sessionId };
+    const meta = await terminal.start({ cwd: settings.root, sessionId });
+    adapters.upsertProcess({
+      id: meta.sessionId,
+      label: 'User shell',
+      runState: 'running',
+      cleanup: 'pending',
+    });
+    return meta;
+  });
+  add('terminal.read', { sessionId: str, after: int }, ['sessionId'], ({ sessionId, after }) => {
+    const run = agents.get(sessionId);
+    if (run) {
+      const buffer = Buffer.from(run.output || run.error || '');
+      const offset = Math.max(0, Math.min(after || 0, buffer.length));
+      return {
+        text: buffer.subarray(offset).toString(),
+        next: buffer.length,
+        truncated: false,
+        exited: run.state !== 'running',
+      };
+    }
+    const r = terminal.read(sessionId, after || 0);
+    return {
+      text: Buffer.from(r.data, 'base64').toString(),
+      next: r.end,
+      truncated: r.gap,
+      exited: !r.running,
+    };
+  });
+  add('terminal.write', { sessionId: str, text: str }, ['sessionId', 'text'], (a) =>
+    terminal.input(a.sessionId, a.text),
+  );
+  add(
+    'terminal.resize',
+    { sessionId: str, cols: int, rows: int },
+    ['sessionId', 'cols', 'rows'],
+    (a) => terminal.resize(a.sessionId, a.rows, a.cols),
+  );
+  add('terminal.stop', { sessionId: str }, ['sessionId'], (a) => terminal.stop(a.sessionId));
+  add('browser.open', { url: str, sessionId: str, bounds: obj, panelId: str }, ['url'], (a, p, context) =>
+    browser.open(p.id, a, context?.signal),
+  );
+  add('browser.list', {}, [], (_a, p) => browser.list(p.id));
+  add('browser.navigate', { sessionId: str, url: str }, ['sessionId', 'url'], (a, p, context) =>
+    browser.navigate(p.id, a, context?.signal),
+  );
+  add(
+    'browser.inspectElement',
+    { sessionId: str, selector: str },
+    ['sessionId', 'selector'],
+    (a, p) => browser.inspectElement(p.id, a),
+  );
+  add('browser.bounds', { sessionId: str, bounds: obj }, ['sessionId', 'bounds'], (a, p) =>
+    browser.bounds(p.id, a),
+  );
+  // Developer tools of a browser session, open to the workspace's agents; all output is redacted.
+  add('browser.sessions', {}, [], () => browser.sessions(),
+    'List the open browser sessions with their address and title, whether traffic is being recorded, how many requests and console messages were captured, and where the session\'s HTTP Archive is saved.');
+  add('browser.page', { sessionId: str }, ['sessionId'], (a) => browser.page(a.sessionId), 'Read a browser session\'s page: address, title, headings and visible text.');
+  add('browser.console', { sessionId: str, after: int, limit: int, level: str }, ['sessionId'], ({ sessionId, ...options }) => browser.console(sessionId, options),
+    'Read the console output of a browser session: logs, warnings, errors and uncaught exceptions. after takes the index of the last message you saw.');
+  add('browser.network', { sessionId: str, filter: str, type: str, limit: int }, ['sessionId'], ({ sessionId, ...options }) => browser.network(sessionId, options),
+    'List the network requests recorded in a browser session (method, address, status, type, size, time). filter matches part of the address; type is a resource type such as Fetch, XHR or Document.');
+  add('browser.request', { sessionId: str, requestId: str }, ['sessionId', 'requestId'], (a) => browser.request(a.sessionId, a.requestId),
+    'One recorded request in full: headers and JSON or text bodies of request and response. Credentials, cookies and tokens are redacted.');
+  add('browser.har', { sessionId: str }, ['sessionId'], (a) => browser.har(a.sessionId),
+    'Write the session\'s traffic to its HTTP Archive (.har) now and return the file path. The archive is kept up to date automatically, with credentials and session cookies redacted.');
+  add('browser.signIn', { sessionId: str, credential: str, submit: bool }, ['sessionId', 'credential'], (a) => browser.signIn(a.sessionId, a),
+    'Sign in on the page a browser session is showing, with a saved login or token from the Secrets Wallet named by credential. Adam fills the form itself; you never see the value. It works only where the user allowed that credential for the page\'s origin. submit true also submits the form. For a sign-in in two steps, call it again on the next page.');
+  add('browser.credentials', { sessionId: str }, ['sessionId'], (a) => browser.credentialsFor(a.sessionId), 'The wallet credentials allowed for the page a session is showing. For the user only.');
+  for (const name of ['devtools', 'inspect', 'close'])
+    add('browser.' + name, { sessionId: str }, ['sessionId'], (a, p) =>
+      browser[name](p.id, a.sessionId),
+    );
+  principal.grants = new Set(cmds.handlers.keys());
+  const tools = Object.fromEntries(
+    publicTools.filter((name) => cmds.handlers.has(name)).map((name) => [name, cmds.handlers.get(name).descriptor]),
+  );
+  exposure = sharingLib.createExposure({
+    sharing, commands: cmds, ownerTools,
+    pages: () => cmds.handlers.get('page.list').fn({}),
+    sourcesList: () => sources.list(user, scope),
+    sessions: agents,
+  });
+  api = new LocalAPI({
+    dir: path.join(runtimeDir, 'ipc'),
+    agents,
+    tools,
+    share: { sharing, exposure, ownerTools },
+    describe: (name) => cmds.handlers.get(name)?.descriptor,
+    // An attachment bound to a worker run acts as that run, through its broker; an outside
+    // client acts under its own principal, whose grants are its scope.
+    invoke: (id, name, args, grant) => grant?.runId
+      ? agents.broker({ attemptId: grant.runId, ...throughBroker(name, args) }).then((value) => held(name, value, 60000))
+      : grant?.kind === 'client' ? cmds.call(name, args, grant)
+        : cmds.call(name, args, { id, grants: new Set(ownerTools()) }),
+  });
+  await api.start();
+  // What the shared resources show changes with the sources, the canvas and the sessions.
+  const unshare = sources.subscribe(user, { selector: { scope }, start: { mode: 'live' } }, (frame) => {
+    if (frame.kind !== 'event') return;
+    const event = frame.event;
+    if (event.subject?.sourceId) {
+      exposure.updated('adam://sources/' + event.subject.sourceId);
+      for (const listener of sourceListeners) listener(event.subject.sourceId);
+    }
+    if (event.type === 'canvas.updated') exposure.updated('adam://canvas/pages/');
+  });
+  agents.on('changed', (run) => {
+    if (!run?.runId) return;
+    // A helper run that ended, however it ended, takes its shell processes with it (processes.cjs).
+    if (['complete', 'error', 'cancelled'].includes(run.state)) shell.release({ runId: run.runId }, 'The helper run that started it ended (' + run.state + ').').catch(() => {});
+    exposure.updated('adam://sessions');
+    exposure.updated('adam://sessions/' + run.runId);
+  });
+  const httpEndpoint = async () => {
+    const wanted = sharing.http();
+    if (!wanted.enabled) return api.stopHttp();
+    try { await api.startHttp({ port: wanted.port }); }
+    catch (error) { httpError = 'The loopback endpoint could not start on port ' + wanted.port + ': ' + error.message; return; }
+    httpError = undefined;
+  };
+  let httpError;
+  // How an outside client connects: the stdio bridge over the socket, or the loopback endpoint.
+  const connection = () => ({
+    stdio: { command: process.execPath, args: [path.join(__dirname, '..', 'mcp-client.cjs'), '--socket=' + api.socket],
+      env: { ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}), ADAM_TOKEN: '<token>' } },
+    http: api.httpAddress() ? { url: api.httpAddress().url, header: 'Authorization: Bearer <token>' } : null,
+    ...(httpError ? { httpError } : {}),
+  });
+  sharingLib.registerSharing({ add, sharing, connection,
+    shareable: () => ({ data: sharingLib.DATA, tools: ownerTools().filter((name) => !sharingLib.IMPLIED.has(name)).sort(),
+      sources: sources.list(user, scope).map((source) => source.id) }) });
+  const setHttp = cmds.handlers.get('sharing.setHttp');
+  const applyHttp = setHttp.fn;
+  setHttp.fn = async (args) => { const value = applyHttp(args); await httpEndpoint(); return { ...value, ...(api.httpAddress() ?? {}), ...(httpError ? { error: httpError } : {}) }; };
+  principal.grants = new Set(cmds.handlers.keys());
+  await httpEndpoint();
+  // Every MCP server that was live when Adam last ran is connected again, in the background.
+  mcp.restore().catch(() => {});
+  const voiceHandoff = require('./voice-actions.cjs').voiceHandoff;
+  return {
+    call,
+    agents,
+    api,
+    coordinate,
+    voiceHandoff: (text, id, signal, kind, beforeAdmission) =>
+      voiceHandoff(text, id, call, coordinate, signal, kind, beforeAdmission),
+    // A call attaching is also when results that finished with nobody listening are handed over.
+    // A call ending takes the shell processes it started with it, unless the user kept them.
+    attachVoice(relay) {
+      const ending = voiceRelay && !relay;
+      voiceRelay = relay;
+      if (relay) voiceResults.flush().catch(() => {});
+      if (relay) commandNotes.flush().catch(() => {});
+      if (ending) shell.release({ call: true }, 'The voice call that started it ended.').catch(() => {});
+    },
+    // The voice's tools (its name for each -> the operation) and what its sandbox allows.
+    describeVoice(profile) { voiceProfile = profile; },
+    canvas: () => canvas.read(),
+    // For the widget frame protocol: the installed libraries, checked as they are served.
+    libraries: widgetLibraries,
+    // ... and the theme they take, as the page does.
+    theme: currentTheme,
+    // For the voice backend: record what happens in a call, and brief the next one.
+    voiceMemory: {
+      record: (turn) => voiceMemory.record(turn),
+      recordCall: (entry) => voiceMemory.recordCall(entry),
+      seed: (items, chars) => voiceMemory.seed(items, chars),
+      briefing: (options = {}) => voiceMemory.briefing({ ...options, snapshot: workspaceSnapshot() }),
+      // The helper thread the last call used, kept with the book so a call that continues it
+      // can resume it; a password-protected book keeps none (voice/startup.cjs says why).
+      helperThread: () => voiceMemory.helperThread(),
+      saveHelperThread: (record) => voiceMemory.saveHelperThread(record),
+      protected: () => Boolean(book.entry().protected),
+    },
+    // Prompt-cache measurements, for the routes that record them.
+    cacheMetrics,
+    // What the user linked to the conversation's context, for the helper's instructions.
+    contextBriefing: () => contextLinks.briefing(),
+    // A call made by the voice assistant, so commands can tell who is asking.
+    // A result too long to hand over whole is never cut mid-way: the assistant gets the first
+    // part with an id to read on from, and is told how to ask for less.
+    callAsVoice: async (name, args) => {
+      const value = await cmds.call(name, args, { id: 'voice', kind: 'voice', grants: principal.grants });
+      return held(name, value, 10000);
+    },
+    observeVoiceCommand: (event) => shell.observe(event).catch(() => {}),
+    access,
+    cancelVoiceDispatches,
+    // A view subscription under the local owner: frames go to send in commit order.
+    subscribe: (request, sendFrame) => sources.subscribe(user, request, sendFrame),
+    sources,
+    adapters,
+    waitResult,
+    voiceTools(mapping) {
+      return Object.entries(mapping).filter(([, operation]) => cmds.handlers.has(operation)).map(([name, operation]) => ({
+        ...cmds.handlers.get(operation).descriptor,
+        type: 'function',
+        deferLoading: false,
+        name,
+      }));
+    },
+    // The book that is open, for the app: its database, documents and kept files.
+    book: { db, documents: docs, files: kept },
+    // This book's browser sessions (the app made them for this workspace; they close with it).
+    browser,
+    // The library renamed the book: its row and the view follow.
+    retitle: (title) => canvas.retitle(title),
+    // The user's own chapter.delete, reached only through the books host (books-host.cjs).
+    deleteChapter: (args) => bookCommands.deleteChapter(args),
+    // Close everything this workspace started, so nothing of this book carries into the next one:
+    // calls under way are cancelled and later ones refused; the voice's dispatches, external MCP
+    // servers (their processes), the local API (socket and loopback endpoint), triggers, programs,
+    // the scheduler, source watches and feeds, terminals and shell processes, browser sessions,
+    // and helper runs (cancelled, and recorded as such with reason) all stop. The book's database
+    // itself is the app's to close, after this. reason: why (another book opens, the book locks);
+    // without one, Adam is quitting.
+    async close({ reason = null } = {}) {
+      cmds.close(reason ?? 'Adam is closing');
+      cancelVoiceDispatches();
+      voiceRelay = null;
+      try { browser?.dispose(); } catch {}
+      const mcpClosed = mcp.close();
+      unshare();
+      api.close();
+      triggers.close();
+      apis.close();
+      scheduler.close();
+      watching.close();
+      releaseView();
+      unsubscribe();
+      // Every process of the book ends here, and close waits until it is gone (processes.cjs).
+      const ending = [terminal.close(), mcpClosed, models.close()];
+      await agents.close({ reason });
+      await Promise.allSettled(ending);
+      agents.off('changed', project);
+      adapters.close();
+      widgetRows.close();
+      canvas.close();
+      sources.close();
+    },
+  };
+}
+module.exports = { createWorkspace, workerTools, publicTools };

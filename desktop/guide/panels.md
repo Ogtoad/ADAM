@@ -1,0 +1,53 @@
+# Panels
+A panel is a live box on a page: a source list, a browser, a terminal, a command or a widget.
+
+## Open
+
+`panel.open { sourceId | url, title?, fields?, entryKinds?, where?, order?, presentation?, column?, top?, pinned? }` returns the `panelId`.
+
+- With `sourceId` (from `sources.list`) it opens a live list of that source's entries. `fields` are the entry fields each row shows, `entryKinds` keeps only some kinds, `where` is a list of `{ field, equals }` that must all hold, `order` a list of `{ field, direction: "asc" | "desc" }`, and `presentation` is `list` or `count`.
+- With `url` it opens a browser panel on that address (see `browser`).
+- It is placed where there is room unless `column` and `top` are given.
+
+```
+panel.open { "sourceId": "workspace.git", "title": "Changed files",
+             "entryKinds": ["changedFile"], "fields": ["path", "change"] }
+panel.open { "sourceId": "workspace.processes", "presentation": "count",
+             "where": [{ "field": "runState", "equals": "running" }] }
+```
+
+Widgets are opened with `widget.create` (`widgets`), commands with `shell.run` (`commands`), a helper run's panel with `agent.show` (`dispatch`).
+
+## Place and size
+
+`panel.arrange { panelId, column?, top?, columnSpan?, height?, padding?, automatic? }`
+
+- `column` (1 to 8) and `top` (0 to 1 of the column's height) place it.
+- `columnSpan` 1 or 2 makes it one or two columns wide.
+- `height` (60 to 1600) and `padding` (0 to 120) are in pixels.
+- `automatic` lists fields to clear back to their automatic value.
+
+Ask `canvas.overview` first: for the page showing it reports the free space per column and suggests a placement.
+
+A pinned panel stays visible across page turns. A panel belonging to running work follows page turns with that work unless the user leaves it behind.
+
+## Close and move
+
+- `panel.close { panelId }` closes a panel. Closing ends the view only: it does not stop a helper run or a source behind it.
+- `canvas.move { panelId, toPage | pageId, show? }` moves a panel to another page.
+
+## Point at something
+
+`ui.effect { target, action, ack? }` shows the user where something is, without changing the document:
+
+```
+ui.effect { "target": { "canvasId": "workspace",
+                        "element": { "kind": "panel", "id": "panel.…" } },
+            "action": "highlight" }
+```
+
+`action` is `show`, `highlight`, `focus` or `select`; `element.kind` is `block` or `panel`. For most purposes `canvas.goto { blockId | panelId }` is simpler: it opens the right page, scrolls and highlights.
+
+## In the window
+
+A panel's controls appear when the pointer is over it or it has focus. Drag a panel to move it; drag its edge to resize, snapping to one or two columns. Hold Ctrl to see the layout's containers and scroll over one to adjust it. Ctrl+Shift+P opens the Processes panel from any page.

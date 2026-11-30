@@ -1,0 +1,322 @@
+// Real-app checks for the page's tables and nested lists, the segmented scrollbar, a widget taller
+// than its column and the drag ghost, driven by the window's own mouse and keyboard
+// (sendInputEvent): a wide table spans two columns with the text flowing above and below it and a
+// cell is written in by a double click; list items are nested and lifted with Tab and Shift+Tab
+// and drawn with branches in 1930s; a tall widget stays within its column and scrolls inside, its
+// segmented scrollbar following the wheel and jumping on a click; a panel dragged by its grip shows
+// a ghost outside its column while it stays where it is. Each step works on a page of its own and
+// closes its widgets, so the check passes again on the same state. With ADAM_SHOTS set, each
+// thing is photographed in dark and 1930s there.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function wait(check, ms = 15000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 240));
+    await pause(80);
+  }
+}
+
+async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHOTS }) {
+  const contents = window.webContents;
+  const js = (source) => contents.executeJavaScript(source, true);
+  const send = (event) => contents.sendInputEvent(event);
+  const text = (runs = []) => runs.map((run) => run.text).join('');
+  const doc = () => call('canvas.read', {});
+  const at = (finder) => js(`(()=>{const node=(${finder})(); if(!node) return null; const r=node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height) }})()`);
+  const click = (point, { count = 1, button = 'left' } = {}) => {
+    send({ type: 'mouseMove', x: point.x, y: point.y });
+    for (let n = 1; n <= count; n++) {
+      send({ type: 'mouseDown', x: point.x, y: point.y, button, clickCount: n });
+      send({ type: 'mouseUp', x: point.x, y: point.y, button, clickCount: n });
+    }
+  };
+  const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
+  const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
+  const theme = async (name) => {
+    await call('workspace.configure', { theme: name });
+    await wait(() => js(`document.documentElement.classList.contains('theme-${name}')`));
+    await pause(500);
+  };
+  const shot = async (name) => {
+    if (!shots) return;
+    fs.mkdirSync(shots, { recursive: true });
+    await pause(300);
+    fs.writeFileSync(path.join(shots, name + '.png'), (await contents.capturePage()).toPNG());
+  };
+  const settled = async () => {
+    let last = '';
+    await wait(async () => {
+      const now = await js(`JSON.stringify([...document.querySelectorAll('#canvas > *')].map(n => [n.className, n.dataset.blockId ?? n.dataset.panelId ?? '', ...[...n.children].map(c => c.dataset.blockId ?? c.dataset.panelId ?? c.dataset.spaceFor ?? '')].join()))`);
+      const same = now === last;
+      last = now;
+      if (!same) await pause(350);
+      return same;
+    });
+  };
+  const freshPage = async (markdown) => {
+    const page = await call('page.new', {});
+    if (markdown) await call('canvas.write', { markdown, pageId: page.pageId });
+    await wait(async () => (await js(`document.getElementById('canvas').dataset.pageId`)) === page.pageId);
+    await settled();
+    return page.pageId;
+  };
+  const showing = (await doc()).pageId;
+  const startTheme = (await call('workspace.config', {})).theme;
+  const config = await call('workspace.config', {});
+  if (config.columns < 3) await call('workspace.configure', { columns: 4 });
+  for (const id of ['panel.widget.tall', 'panel.widget.ghost']) await call('panel.close', { panelId: id }).catch(() => {});
+  contents.focus();
+  await theme('dark');
+
+  // ---------- a table wider than a column spans two, the text around it ----------
+  const cell = (n) => 'measured content ' + n + ' that wants room';
+  const intro = 'Table check: a short paragraph above the table, then the table, then text that flows on below it.';
+  const tableMarkdown = '| ' + ['Name', 'Kind', 'Where', 'When', 'Who', 'Notes'].join(' | ') + ' |\n| --- | --- | --- | --- | --- | ---: |\n' +
+    [1, 2, 3, 4].map((n) => '| ' + [cell(n), cell(n + 10), cell(n + 20), cell(n + 30), cell(n + 40), String(n * 1000)].join(' | ') + ' |').join('\n');
+  const after = Array.from({ length: 8 }, (_, n) => 'Following paragraph ' + n + ' of the table check, long enough to wrap over a few lines in a column.').join('\n\n');
+  const tablePage = await freshPage(intro + '\n\n' + tableMarkdown + '\n\n' + after);
+  const tableId = (await doc()).pages.find((page) => page.id === tablePage).blocks.find((block) => block.kind === 'table').id;
+  const why = () => js(`(() => { const t = document.querySelector('#canvas .block[data-kind="table"]'); const c = document.querySelector('#canvas > .column');
+    return JSON.stringify({ parent: t?.parentElement?.className, wants: t?.dataset.wants, span: t?.dataset.span, width: t?.getBoundingClientRect().width, column: c?.clientWidth, columns: document.querySelectorAll('#canvas > .column').length, inner: innerWidth }); })()`);
+  const layout = await wait(() => js(`(()=>{
+    const canvas = document.getElementById('canvas');
+    const table = canvas.querySelector('.block[data-kind="table"]');
+    if (!table || table.parentElement !== canvas) return null;
+    const columns = [...canvas.querySelectorAll(':scope > .column')].map(c => c.getBoundingClientRect());
+    const box = table.getBoundingClientRect();
+    const covered = columns.map((c, i) => ({ i, c })).filter(({ c }) => c.right > box.left + 4 && c.left < box.right - 4).map(({ i }) => i);
+    const blocks = [...canvas.querySelectorAll(':scope > .column > .block')].map(b => ({ text: b.textContent.slice(0, 30), r: b.getBoundingClientRect(), column: Number(b.closest('.column').dataset.column) - 1 }));
+    const inCovered = blocks.filter(b => covered.includes(b.column));
+    return { span: Number(table.dataset.span), width: box.width, column: columns[0].width, covered,
+      above: inCovered.filter(b => b.r.bottom <= box.top + 1).map(b => b.text),
+      below: inCovered.filter(b => b.r.top >= box.bottom - 1).map(b => b.text),
+      overlapping: inCovered.filter(b => b.r.bottom > box.top + 1 && b.r.top < box.bottom - 1).map(b => b.text),
+      tables: canvas.querySelectorAll('table').length };
+  })()`)).catch(async (error) => { throw Error(error.message.slice(0, 80) + ' ' + await why()); });
+  assert(layout.span >= 2, 'the table spans ' + layout.span + ' columns');
+  assert(layout.width > layout.column * 1.5, 'it is wider than a column: ' + JSON.stringify(layout));
+  assert.equal(layout.tables, 1, 'one continuous table');
+  assert.deepEqual(layout.overlapping, [], 'no text under the table');
+  assert(layout.above.some((line) => line.startsWith('Table check')), 'the paragraph before it is above it');
+  assert(layout.below.some((line) => line.startsWith('Following paragraph')), 'text flows on below it: ' + JSON.stringify(layout));
+  // A cell is written in place: a double click, a word, Enter.
+  const target = await at(`() => document.querySelector('.block[data-kind="table"] .cell[data-row="1"][data-column="0"]')`);
+  click(target, { count: 2 });
+  await wait(() => js(`document.activeElement?.matches('.block[data-kind="table"] .cell[contenteditable="true"]')`));
+  key('End');
+  type(' edited');
+  key('Enter');
+  await wait(async () => text((await doc()).pages.find((page) => page.id === tablePage).blocks.find((block) => block.id === tableId).rows[1][0]).endsWith('edited'));
+  const read = await call('page.read', { pageId: tablePage });
+  assert.match(read.blocks.find((block) => block.kind === 'table').markdown, /^\| Name \| Kind \| Where \| When \| Who \| Notes \|\n\| --- \| --- \| --- \| --- \| --- \| ---: \|/);
+  await shot('table-dark');
+  await theme('1930s');
+  await settled();
+  await wait(async () => Number(await js(`document.querySelector('.block[data-kind="table"]').dataset.span`)) >= 2).catch(async (error) => { throw Error('1930s: ' + error.message.slice(0, 60) + ' ' + await why()); });
+  await shot('table-1930s');
+  await theme('dark');
+  console.log('PASS a table wider than a column spans ' + layout.span + ' columns as one table, text above and below it; a cell is written in by a double click');
+
+  // ---------- nested list items, by Tab and Shift+Tab ----------
+  const listPage = await freshPage('List check\n\n- first item\n- second item, which runs on long enough to wrap onto a second line in its column\n- third item\n- fourth item');
+  const levels = async () => (await doc()).pages.find((page) => page.id === listPage).blocks.filter((block) => block.kind === 'listItem').map((block) => block.level ?? 0);
+  const item = (start) => `() => [...document.querySelectorAll('#canvas .block[data-kind="listItem"]')].find(node => node.textContent.startsWith(${JSON.stringify(start)}))`;
+  const caretIn = async (start) => {
+    const point = await at(item(start));
+    click({ x: point.left + 40, y: point.top + 8 }, { count: 2 });
+    await wait(() => js(`(() => { const s = getSelection(); return s.rangeCount && s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement).closest('.block')?.textContent.startsWith(${JSON.stringify(start)}) })()`));
+  };
+  await caretIn('first item');
+  key('Tab');
+  await pause(300);
+  assert.deepEqual(await levels(), [0, 0, 0, 0], 'the first item has nothing to nest under');
+  await caretIn('second item');
+  key('Tab');
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,0,0]');
+  await caretIn('third item');
+  key('Tab');
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,1,0]');
+  key('Tab');
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,2,0]');
+  key('Tab');
+  await pause(300);
+  assert.deepEqual(await levels(), [0, 1, 2, 0], 'never two below the item before');
+  key('Tab', ['shift']);
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,1,0]');
+  await caretIn('fourth item');
+  key('Tab');
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,1,1]');
+  // Each Tab is one undo step.
+  key('Z', ['control']);
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,1,0]');
+  key('Z', ['control']);
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,2,0]');
+  key('Z', ['control', 'shift']);
+  key('Z', ['control', 'shift']);
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,1,1]');
+  key('Escape');
+  await wait(() => js(`document.getElementById('canvas').dataset.editing === 'false'`));
+  const drawn = () => js(`(() => {
+    const nodes = [...document.querySelectorAll('#canvas .block[data-kind="listItem"]')];
+    const style = (node, pseudo) => getComputedStyle(node, pseudo);
+    return nodes.map(node => ({ level: node.dataset.level ?? '0', indent: parseFloat(style(node).paddingInlineStart),
+      stem: style(node).getPropertyValue('--stem').trim(), rail: style(node).getPropertyValue('--rail-1').trim(),
+      elbow: style(node, '::before').borderLeftWidth, marker: style(node, '::after').width }));
+  })()`);
+  const dark = await drawn();
+  assert.deepEqual(dark.map((entry) => entry.level), ['0', '1', '1', '1']);
+  assert(dark[1].indent > dark[0].indent, 'a sub-item is indented');
+  assert.equal(dark[1].elbow, '0px', 'dark draws no branches');
+  await shot('list-dark');
+  await theme('1930s');
+  const old = await drawn();
+  assert.equal(old[0].stem, '1', 'the first item has sub-items: a stem from its circle');
+  assert.deepEqual(old.slice(1).map((entry) => entry.rail), ['1', '1', '0'], 'the rail runs on to the last sibling');
+  assert(parseFloat(old[1].elbow) > 0, '1930s draws the branch to each sub-item');
+  assert.notEqual(old[0].marker, 'auto', 'and a circle for the top-level item');
+  await shot('list-1930s');
+  await theme('dark');
+  console.log('PASS list items nest with Tab and lift with Shift+Tab (never two below their parent); 1930s draws circles and square branches');
+
+  // ---------- a widget taller than the page stays in its column and scrolls inside ----------
+  const tallPage = await freshPage('Tall widget check');
+  const rows = Array.from({ length: 180 }, (_, n) => ['Row ' + (n + 1), String(n * 7)]);
+  await call('widget.create', { title: 'Tall widget', panelId: 'panel.widget.tall', column: 2, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
+  const panel = `document.querySelector('.panel[data-panel-id="panel.widget.tall"]')`;
+  await wait(() => js(`${panel}?.dataset.capped === 'true'`));
+  await settled();
+  const sizes = await js(`(() => { const p = ${panel}; const column = p.closest('.column'); const body = p.querySelector('.panel-body');
+    return { panel: p.getBoundingClientRect().height, column: column.clientHeight, columnScrolls: column.scrollHeight > column.clientHeight + 3, body: body.clientHeight, content: body.scrollHeight }; })()`);
+  assert(sizes.panel <= sizes.column + 1, 'the panel fits its column: ' + JSON.stringify(sizes));
+  assert.equal(sizes.columnScrolls, false, 'the column does not scroll');
+  assert(sizes.content > sizes.body + 100, 'its body holds the rest and scrolls: ' + JSON.stringify(sizes));
+  const bar = `${panel}.querySelector(':scope > .h-scrollbar')`;
+  assert.equal(await js(`getComputedStyle(${bar}).display`), 'none', 'dark keeps the native scrollbar');
+  assert.equal(await js(`${panel}.querySelector('.panel-body').dataset.scrollbar`), 'native');
+  await shot('tall-dark');
+  await theme('1930s');
+  await wait(() => js(`${panel}.querySelector('.panel-body').dataset.scrollbar === 'segmented' && ${bar}.dataset.scrollable === 'true'`));
+  const lit = () => js(`(() => { const s = [...${bar}.children]; const on = s.map((n, i) => n.classList.contains('is-active') ? i : -1).filter(i => i >= 0); return { count: s.length, from: on[0], to: on.at(-1), top: ${panel}.querySelector('.panel-body').scrollTop }; })()`);
+  const atTop = await wait(async () => { const value = await lit(); return value.count > 4 && value.from === 0 && value; });
+  assert.equal(await js(`${bar}.getAttribute('role')`), 'scrollbar');
+  assert(atTop.to < atTop.count - 1, 'at the top the first segments are lit, not the last: ' + JSON.stringify(atTop));
+  // The wheel over the body scrolls it; the lit segments follow.
+  const body = await at(`() => ${panel}.querySelector('.panel-body')`);
+  for (let n = 0; n < 4; n++) { send({ type: 'mouseWheel', x: body.x, y: body.y, deltaX: 0, deltaY: -120 }); await pause(60); }
+  const scrolled = await wait(async () => { const value = await lit(); return value.top > 0 && value.from > 0 && value; });
+  assert(scrolled.from > atTop.from, 'the highlight moved down with the scroll');
+  // The wheel's scroll is animated: it has come to rest before the next step moves the view, or
+  // what is left of it would be added to that.
+  await wait(async () => { const before = (await lit()).top; await pause(200); return (await lit()).top === before; });
+  // A click near the foot of the track jumps there.
+  const track = await at(`() => ${bar}`);
+  click({ x: track.x, y: track.bottom - 4 });
+  const jumped = await wait(async () => { const value = await lit(); return value.to === value.count - 1 && value; });
+  assert(jumped.top > scrolled.top, 'the click took the view to the end');
+  // The keyboard: the track has focus after the click; Home goes back to the top.
+  assert(await js(`document.activeElement === ${bar}`));
+  key('Home');
+  await wait(async () => (await lit()).top === 0);
+  // And the columns have it too.
+  assert.equal(await js(`document.querySelector('#canvas > .column').dataset.scrollbar`), 'segmented');
+  await shot('tall-1930s');
+  await theme('dark');
+  console.log('PASS a widget taller than its column is capped there and scrolls inside (' + Math.round(sizes.content) + 'px in ' + Math.round(sizes.body) + 'px); in 1930s its segmented scrollbar follows the wheel, jumps on a click and takes Home');
+
+  // ---------- the wheel turns pages where nothing scrolls ----------
+  const blankPage = await freshPage();
+  const shownPage = () => js(`document.getElementById('canvas').dataset.pageId`);
+  const pagesInOrder = (await doc()).pages.map((item) => item.id);
+  assert.equal(pagesInOrder.indexOf(blankPage), pagesInOrder.indexOf(tallPage) + 1, 'the new page follows the one with the tall widget');
+  const wheelAt = (point, deltaY) => send({ type: 'mouseWheel', x: point.x, y: point.y, deltaX: 0, deltaY });
+  // sendInputEvent's deltaY is the scroll offset: negative is the wheel turned down.
+  const empty = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
+  wheelAt(empty, 120);
+  await wait(async () => (await shownPage()) === tallPage);
+  await settled();
+  // Over the tall widget the wheel scrolls it, and the page stays.
+  const tallBody = await at(`() => ${panel}.querySelector('.panel-body')`);
+  const scrollOf = () => js(`${panel}.querySelector('.panel-body').scrollTop`);
+  const scrollBefore = await scrollOf();
+  for (let n = 0; n < 3; n++) { wheelAt(tallBody, -120); await pause(60); }
+  await wait(async () => (await scrollOf()) > scrollBefore);
+  await pause(500);
+  assert.equal(await shownPage(), tallPage, 'the wheel over a scrolling panel turns no page');
+  // Over an empty column, down goes to the next page.
+  const free = await at(`() => document.querySelector('#canvas > .column[data-column="4"]')`);
+  wheelAt(free, -120);
+  await wait(async () => (await shownPage()) === blankPage);
+  await pause(450);
+  wheelAt(await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`), 120);
+  await wait(async () => (await shownPage()) === tallPage);
+  await settled();
+  console.log('PASS the wheel over a part of the page that does not scroll turns the page; over a scrolling panel it scrolls the panel');
+
+  // ---------- dragging a panel shows its ghost outside the column ----------
+  const created = await call('widget.create', { title: 'Ghost check', panelId: 'panel.widget.ghost', column: 1, top: 0.4, spec: { elements: [{ kind: 'html',
+    html: '<p id="out" class="h-text">running</p>', script: 'root.querySelector("#out").textContent = "started " + Math.random();' }] } });
+  const frameOf = () => contents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/' + created.panelId + '/'));
+  const frame = await wait(frameOf);
+  const started = await wait(() => frame.executeJavaScript('document.querySelector("#out")?.textContent', true).then((value) => value?.startsWith('started') && value).catch(() => null));
+  await settled();
+  const ghostPanel = `document.querySelector('.panel[data-panel-id="${created.panelId}"]')`;
+  const before = await at(`() => ${ghostPanel}`);
+  const columnBox = await at(`() => ${ghostPanel}.closest('.column')`);
+  const grip = await at(`() => ${ghostPanel}.querySelector('.grip')`);
+  const third = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
+  send({ type: 'mouseMove', x: before.x, y: before.y });
+  send({ type: 'mouseMove', x: grip.x, y: grip.y });
+  send({ type: 'mouseDown', x: grip.x, y: grip.y, button: 'left', clickCount: 1 });
+  await pause(60);
+  const goal = { x: third.x, y: third.top + 80 };
+  for (let i = 1; i <= 12; i++) {
+    send({ type: 'mouseMove', x: Math.round(grip.x + (goal.x - grip.x) * i / 12), y: Math.round(grip.y + (goal.y - grip.y) * i / 12), button: 'left', modifiers: ['leftButtonDown'] });
+    await pause(30);
+  }
+  const mid = await js(`(() => { const ghost = document.querySelector('.drag-ghost'); const panel = ${ghostPanel}; const r = ghost?.getBoundingClientRect(); const p = panel.getBoundingClientRect();
+    return ghost && { ghost: { left: r.left, right: r.right, top: r.top }, frames: ghost.querySelectorAll('iframe').length, box: !!ghost.querySelector('.drag-ghost-frame'),
+      layer: Number(getComputedStyle(ghost).zIndex), dimmed: panel.dataset.dragging === 'true', panel: { left: p.left, top: p.top }, column: panel.closest('.column')?.dataset.column,
+      line: !!document.querySelector('.column[data-drop]') }; })()`);
+  await shot('ghost-dark');
+  assert(mid, 'a ghost follows the pointer');
+  assert(mid.ghost.left > columnBox.right, 'the ghost is outside the column it came from: ' + JSON.stringify({ mid, columnBox }));
+  assert.equal(mid.frames, 0, 'the ghost loads no frame of its own');
+  assert(mid.box, 'it shows the frame as a box');
+  assert(mid.layer >= 20, 'above menus');
+  assert(mid.dimmed, 'the panel is dimmed where it is');
+  assert.deepEqual([Math.round(mid.panel.left), Math.round(mid.panel.top), mid.column], [before.left, before.top, '1'], 'the panel itself did not move');
+  assert(mid.line, 'the drop line shows');
+  send({ type: 'mouseUp', x: goal.x, y: goal.y, button: 'left', clickCount: 1 });
+  await wait(() => js(`!document.querySelector('.drag-ghost') && ${ghostPanel}?.closest('.column')?.dataset.column === '3'`));
+  assert.equal(frameOf(), frame, 'the widget\'s frame was moved, not reloaded');
+  assert.equal(await frame.executeJavaScript('document.querySelector("#out").textContent', true), started, 'its script did not start over');
+  // The ghost in 1930s, and Escape: nothing moves.
+  await theme('1930s');
+  await settled();
+  const grip3 = await at(`() => ${ghostPanel}.querySelector('.grip')`);
+  send({ type: 'mouseMove', x: grip3.x, y: grip3.y });
+  send({ type: 'mouseDown', x: grip3.x, y: grip3.y, button: 'left', clickCount: 1 });
+  for (let i = 1; i <= 8; i++) { send({ type: 'mouseMove', x: grip3.x - i * 40, y: grip3.y + i * 10, button: 'left', modifiers: ['leftButtonDown'] }); await pause(30); }
+  await wait(() => js(`!!document.querySelector('.drag-ghost')`));
+  await shot('ghost-1930s');
+  key('Escape');
+  await wait(() => js(`!document.querySelector('.drag-ghost') && !document.body.classList.contains('dragging')`));
+  send({ type: 'mouseUp', x: grip3.x - 320, y: grip3.y + 80, button: 'left', clickCount: 1 });
+  await pause(200);
+  assert.equal((await doc()).panels.find((item) => item.id === created.panelId).placement.column, 3, 'a cancelled drag moves nothing');
+  await theme('dark');
+  console.log('PASS dragging a panel shows a ghost above everything outside its column, the panel dimmed in place (its frame kept running) until the drop');
+
+  for (const id of ['panel.widget.tall', 'panel.widget.ghost']) await call('panel.close', { panelId: id }).catch(() => {});
+  await call('workspace.configure', { theme: startTheme });
+  await call('page.show', { pageId: showing }).catch(() => {});
+  return { tablePage, listPage, tallPage };
+}
+
+module.exports = { verifyCanvasFeatures };

@@ -1,0 +1,5 @@
+/* The page a widget frame shows: transparent over the panel, the app's interface type, and
+   drawings that fit the width. Loaded into every widget frame after tokens.css and classes.css. */
+html, body { margin: 0; background: transparent; color: var(--ink); font: var(--weight-regular) var(--root-size)/var(--leading-ui) var(--ui-font); }
+svg, img { display: block; max-width: 100%; height: auto; }
+button, input, select, textarea { font: inherit; color: inherit; }

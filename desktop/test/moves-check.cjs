@@ -1,0 +1,273 @@
+// Real-app checks for the footer controls and Ctrl-dragging, driven by real input events (the
+// window's own mouse and keyboard, sendInputEvent): a chapter made by typing its name in place,
+// renamed by a double click, reordered by Ctrl-dragging it in the chapter list; a page reordered in
+// the strip; a block Ctrl-dragged to another column and onto a page number; a panel Ctrl-dragged by
+// its header to another column (its frame keeps running) and onto a page number; a plain Ctrl
+// press, and a drag whose Ctrl is let go, moving nothing; a chapter deleted with the terminal on
+// it stopped; a book deleted with its file. Run twice on the same state, it leaves nothing behind:
+// its chapter and its book are deleted again at the end.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function wait(check, ms = 15000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
+    await pause(80);
+  }
+}
+
+async function verifyMoves({ window, call }) {
+  const contents = window.webContents;
+  const js = (source) => contents.executeJavaScript(source, true);
+  const send = (event) => contents.sendInputEvent(event);
+  const text = (block) => block.runs.map((run) => run.text).join('');
+  const doc = () => call('canvas.read', {});
+  const titles = async () => (await call('chapter.list', {})).chapters.map((chapter) => chapter.title);
+  // The middle of an element, found by a script run in the page.
+  const at = (finder) => js(`(()=>{const node=(${finder})(); if(!node) return null; const r=node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }})()`);
+  const click = (point, { button = 'left', count = 1, modifiers = [] } = {}) => {
+    send({ type: 'mouseMove', x: point.x, y: point.y, modifiers });
+    for (let n = 1; n <= count; n++) {
+      send({ type: 'mouseDown', x: point.x, y: point.y, button, clickCount: n, modifiers });
+      send({ type: 'mouseUp', x: point.x, y: point.y, button, clickCount: n, modifiers });
+    }
+  };
+  const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
+  const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
+  // Press with Ctrl held, move there in steps, release; `to` may be a function, measured once the
+  // drag is under way (a menu that opens on the way, a column that moved).
+  async function ctrlDrag(from, to, { letGo = false, steps = 10 } = {}) {
+    const held = ['control'];
+    send({ type: 'keyDown', keyCode: 'Control', modifiers: held });
+    send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: held });
+    send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: held });
+    await pause(60);
+    let target = typeof to === 'function' ? await to() : to;
+    for (let i = 1; i <= steps; i++) {
+      if (letGo && i === Math.ceil(steps / 2)) { send({ type: 'keyUp', keyCode: 'Control' }); held.length = 0; }
+      const x = Math.round(from.x + (target.x - from.x) * i / steps);
+      const y = Math.round(from.y + (target.y - from.y) * i / steps);
+      send({ type: 'mouseMove', x, y, button: 'left', modifiers: [...held, 'leftButtonDown'] });
+      await pause(25);
+    }
+    if (typeof to === 'function') {
+      target = await to();
+      send({ type: 'mouseMove', x: target.x, y: target.y, button: 'left', modifiers: [...held, 'leftButtonDown'] });
+      await pause(60);
+    }
+    const shown = await js(`({ dragging: document.body.classList.contains('dragging'), drop: !!document.querySelector('[data-drop], [data-drop-target]') })`);
+    send({ type: 'mouseUp', x: target.x, y: target.y, button: 'left', clickCount: 1, modifiers: held });
+    if (held.length) send({ type: 'keyUp', keyCode: 'Control' });
+    await pause(80);
+    return shown;
+  }
+  const settled = async () => {
+    // The page is laid out and saved: nothing waiting, and the layout no longer changing.
+    let last = '';
+    await wait(async () => {
+      const now = await js(`JSON.stringify([...document.querySelectorAll('#canvas > .column')].map(c => [...c.children].map(n => n.dataset.blockId ?? n.dataset.panelId ?? '').join()))`);
+      const same = now === last;
+      last = now;
+      if (!same) await pause(300);
+      return same;
+    });
+  };
+
+  contents.focus();
+  await wait(() => js('!!document.getElementById("chapter") && !document.getElementById("chapter").hidden').catch(() => false));
+  const config = await call('workspace.config', {});
+  if (config.columns < 3) await call('workspace.configure', { columns: 4 });
+
+  // ---------- a chapter, named in place ----------
+  const before = await titles();
+  click(await at(`() => document.getElementById('chapter')`));
+  const entry = (label) => `() => [...document.querySelectorAll('#context button')].find((node) => node.firstChild?.textContent === ${JSON.stringify(label)} && node.offsetParent)`;
+  click(await wait(() => at(entry('New chapter'))));
+  await wait(() => js(`document.activeElement?.matches('#context input.naming')`));
+  type('Drag check');
+  key('Enter');
+  await wait(async () => (await js('document.getElementById("chapter").textContent')) === 'Drag check');
+  assert.deepEqual(await titles(), [...before, 'Drag check']);
+  assert.equal((await doc()).pages.length, 1, 'it opens on its page 1');
+  // Escape puts a name back; an empty name does nothing.
+  click(await at(`() => document.getElementById('chapter')`), { count: 2 });
+  await wait(() => js(`document.activeElement?.matches('#pages input.naming') && document.activeElement.value === 'Drag check'`));
+  key('Escape');
+  await wait(() => js(`!document.querySelector('#pages input.naming') && document.getElementById('chapter').textContent === 'Drag check'`));
+  // Renamed by a double click on the selector.
+  click(await at(`() => document.getElementById('chapter')`), { count: 2 });
+  await wait(() => js(`document.activeElement?.matches('#pages input.naming')`));
+  type('Drag checks');
+  key('Enter');
+  await wait(async () => (await titles()).at(-1) === 'Drag checks');
+  await wait(async () => (await js('document.getElementById("chapter").textContent')) === 'Drag checks');
+  console.log('PASS a chapter made by typing its name in place lands on its page 1; a double click renames it in place; Escape keeps the name');
+
+  // ---------- chapters reordered by Ctrl-dragging in the list ----------
+  click(await at(`() => document.getElementById('chapter')`));
+  const chapterEntry = (label) => `() => [...document.querySelectorAll('#context [data-entry^="chapter:"]')].find((node) => node.firstChild?.textContent === ${JSON.stringify(label)})`;
+  const mine = await wait(() => at(chapterEntry('Drag checks')));
+  const first = await at(chapterEntry(before[0]));
+  const shown = await ctrlDrag(mine, { x: first.x, y: first.top + 3 });
+  assert.deepEqual(shown, { dragging: true, drop: true }, 'the drag showed its drop line');
+  await wait(async () => (await titles())[0] === 'Drag checks');
+  assert.deepEqual(await titles(), ['Drag checks', ...before]);
+  assert.equal((await call('chapter.list', {})).chapters.find((chapter) => chapter.current).title, 'Drag checks', 'the chapter showing stays the one showing');
+  key('Escape');
+  await wait(() => js('document.getElementById("context").hidden'));
+  console.log('PASS Ctrl-dragging a chapter in the chapter list reorders the book\'s chapters');
+
+  // ---------- text over two columns, and a second page ----------
+  const words = 'The quick brown fox jumps over the lazy dog while the page fills its first column. ';
+  for (let n = 1; n <= 40; n++) {
+    await call('canvas.write', { markdown: 'Drag para ' + n + '. ' + words.repeat(2) });
+    await settled();
+    const filled = await js(`document.querySelectorAll('#canvas > .column[data-column="2"] > .block').length`);
+    if (filled >= 3) break;
+  }
+  await settled();
+  const pageOne = (await doc()).pageId;
+  await call('page.new', {});
+  await call('canvas.write', { markdown: 'On the second page' });
+  await call('page.show', { number: 1 });
+  await wait(() => js(`document.querySelectorAll('#pages ol button[data-page-id]').length === 2 && document.querySelector('#pages [aria-current=page]')?.dataset.pageId === ${JSON.stringify(pageOne)}`));
+  await settled();
+  const order = async () => (await doc()).pages.find((page) => page.id === pageOne).blocks.map(text).filter(Boolean);
+
+  // A plain Ctrl press (no move) and a drag whose Ctrl is let go on the way move nothing.
+  const firstBlock = `() => [...document.querySelectorAll('#canvas > .column[data-column="1"] > .block')].find(node => node.textContent.startsWith('Drag para 1.'))`;
+  const unchanged = JSON.stringify(await order());
+  const revision = (await doc()).revision;
+  const press = await at(firstBlock);
+  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
+  click(press, { modifiers: ['control'] });
+  await pause(300);
+  send({ type: 'keyUp', keyCode: 'Control' });
+  const secondColumn = `() => [...document.querySelectorAll('#canvas > .column[data-column="2"] > .block')][1]`;
+  const into = await at(secondColumn);
+  const letGo = await ctrlDrag(await at(firstBlock), { x: into.x, y: into.top + 3 }, { letGo: true });
+  assert.equal(letGo.dragging, false, 'letting go of Ctrl ended the drag');
+  await pause(500);
+  assert.equal(JSON.stringify(await order()), unchanged);
+  assert.equal((await doc()).revision, revision, 'nothing was saved');
+  assert.equal(await js(`!!document.querySelector('[data-dragging], [data-drop], [data-drop-target]') || document.body.classList.contains('dragging')`), false, 'nothing is left shown');
+  console.log('PASS a plain Ctrl press, and a drag whose Ctrl is let go on the way, move nothing and leave nothing shown');
+
+  // ---------- a block to another column ----------
+  const target = await at(secondColumn);
+  const goesBefore = await js(`(${secondColumn})().textContent.slice(0, 14)`);
+  const moved = await ctrlDrag(await at(firstBlock), { x: target.x, y: target.top + 3 });
+  assert.deepEqual(moved, { dragging: true, drop: true });
+  await wait(async () => { const list = await order(); return list.findIndex((line) => line.startsWith('Drag para 1.')) === list.findIndex((line) => line.startsWith(goesBefore)) - 1; });
+  await settled();
+  console.log('PASS Ctrl-dragging a block puts it between the blocks of another column, saved');
+
+  // ---------- a block onto a page number ----------
+  const pageTwo = (await doc()).pages[1].id;
+  const anyBlock = `() => [...document.querySelectorAll('#canvas .block')].find(node => node.textContent.startsWith('Drag para 2.'))`;
+  await ctrlDrag(await at(anyBlock), () => at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]')`));
+  await wait(async () => (await doc()).pages.find((page) => page.id === pageTwo).blocks.map(text).some((line) => line.startsWith('Drag para 2.')));
+  assert.ok(!(await order()).some((line) => line.startsWith('Drag para 2.')), 'it left the first page');
+  assert.equal((await doc()).pageId, pageOne, 'the view stays on its page');
+  console.log('PASS Ctrl-dragging a block onto a page number moves it to that page');
+
+  // ---------- a panel by its header, to another column and onto a page number ----------
+  const created = await call('widget.create', { title: 'Drag frame', panelId: 'panel.widget.dragcheck', column: 1, top: 0.6, spec: { elements: [{ kind: 'html',
+    html: '<p id="out" class="h-text">running</p>', script: 'root.querySelector("#out").textContent = "started " + Math.random();' }] } });
+  const frameOf = () => contents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/' + created.panelId + '/'));
+  const frame = await wait(frameOf);
+  const started = await wait(() => frame.executeJavaScript('document.querySelector("#out")?.textContent', true).then((value) => value?.startsWith('started') && value).catch(() => null));
+  await settled();
+  const head = `() => document.querySelector('.panel[data-panel-id="${created.panelId}"] .panel-title')`;
+  const third = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
+  const panelMove = await ctrlDrag(await at(head), { x: third.x, y: third.top + 60 });
+  assert.deepEqual(panelMove, { dragging: true, drop: true });
+  await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.column === 3);
+  await wait(() => js(`document.querySelector('.panel[data-panel-id="${created.panelId}"]')?.closest('.column')?.dataset.column === '3'`));
+  assert.equal(frameOf(), frame, 'the widget\'s frame was moved, not reloaded');
+  assert.equal(await frame.executeJavaScript('document.querySelector("#out").textContent', true), started, 'its script did not start over');
+  await ctrlDrag(await at(head), () => at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]')`));
+  await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.pageId === pageTwo);
+  assert.equal((await doc()).pageId, pageOne, 'the view stays on its page');
+  console.log('PASS Ctrl-dragging a panel by its header moves it to another column (its frame kept running) and onto a page number');
+
+  // ---------- pages reordered in the strip ----------
+  await ctrlDrag(await at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageOne)}]')`),
+    () => at(`() => { const b = document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]'); return { getBoundingClientRect: () => { const r = b.getBoundingClientRect(); return { x: r.right - 2, y: r.y, width: 2, height: r.height, top: r.top, bottom: r.bottom, left: r.right - 2, right: r.right }; } }; }`));
+  await wait(async () => JSON.stringify((await doc()).pages.map((page) => page.id)) === JSON.stringify([pageTwo, pageOne]));
+  await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.textContent === '2'`));
+  console.log('PASS Ctrl-dragging a page number reorders the chapter\'s pages; the page showing keeps showing');
+
+  // ---------- everything moved is there after a reload ----------
+  window.reload();
+  await wait(() => js(`!!document.querySelector('#pages ol button[data-page-id]') && document.getElementById('chapter').textContent === 'Drag checks'`).catch(() => false));
+  const reread = await doc();
+  assert.deepEqual(reread.pages.map((page) => page.id), [pageTwo, pageOne]);
+  assert.ok(reread.pages[0].blocks.map(text).some((line) => line.startsWith('Drag para 2.')));
+  assert.equal(reread.panels.find((panel) => panel.id === created.panelId).placement.pageId, pageTwo);
+  assert.deepEqual((await titles())[0], 'Drag checks');
+  console.log('PASS what was dragged is where it was dropped after a reload');
+
+  // ---------- the chapter deleted, with the terminal on it stopped ----------
+  const { sessionId } = await call('terminal.open', {});
+  const withTerminal = await doc();
+  withTerminal.panels.push({ id: 'panel.terminal.' + sessionId, kind: 'terminal', config: { sessionId, interactive: true }, placement: { kind: 'page', pageId: pageOne, column: 4, top: 0 } });
+  const { book, chapters, bookId, chapterId, locked, ...canvas } = withTerminal;
+  await call('canvas.save', { baseRevision: withTerminal.revision, canvas: { ...canvas, chapterId } });
+  assert.equal((await call('terminal.read', { sessionId })).exited, false);
+  click(await at(`() => document.getElementById('chapter')`), { button: 'right' });
+  click(await wait(() => at(entry('Delete chapter…'))));
+  await wait(() => js(`document.getElementById('dialog').open && document.querySelector('#dialog h2').textContent.includes('Drag checks') && /\\d+ pages? and the/.test(document.querySelector('#dialog .settings-note').textContent)`));
+  click(await at(`() => document.querySelector('#dialog button[type=submit]')`));
+  await wait(async () => !(await titles()).includes('Drag checks'));
+  assert.deepEqual(await titles(), before);
+  await wait(async () => (await call('terminal.read', { sessionId })).exited, 10000);
+  assert.ok(!(await call('widget.list', {})).some((widget) => widget.title === 'Drag frame'), 'its widget went with it');
+  await wait(() => js(`document.getElementById('chapter').textContent !== 'Drag checks'`));
+  console.log('PASS a chapter deleted from its right-click menu, after a confirmation naming it and its pages; its terminal was stopped');
+  await call('workspace.configure', { columns: config.columns });
+}
+
+// A book made by naming it in place, then deleted from the book menu: its file goes, and the book
+// that was open before opens in its place.
+async function verifyBookDelete({ window, call, books }) {
+  const contents = window.webContents;
+  const js = (source) => contents.executeJavaScript(source, true);
+  const send = (event) => contents.sendInputEvent(event);
+  const at = (finder) => js(`(()=>{const node=(${finder})(); if(!node) return null; const r=node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }})()`);
+  const click = (point) => { send({ type: 'mouseMove', x: point.x, y: point.y }); send({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1 }); send({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1 }); };
+  const entry = (label) => `() => [...document.querySelectorAll('#context button')].find((node) => node.firstChild?.textContent === ${JSON.stringify(label)} && node.offsetParent)`;
+  const ready = () => wait(() => js('!!document.getElementById("book") && !document.getElementById("dialog").open && document.readyState === "complete"').catch(() => false));
+  const home = (await call('book.list', {})).books.find((item) => item.current);
+  await ready();
+  contents.focus();
+  click(await at(`() => document.getElementById('book')`));
+  click(await wait(() => at(entry('New book'))));
+  await wait(() => js(`document.activeElement?.matches('#context input.naming')`));
+  for (const keyCode of 'Doomed book') send({ type: 'char', keyCode });
+  send({ type: 'keyDown', keyCode: 'Enter' });
+  send({ type: 'keyUp', keyCode: 'Enter' });
+  const doomed = await wait(async () => (await call('book.list', {})).books.find((item) => item.current && item.title === 'Doomed book'), 30000);
+  assert.ok(doomed.inLibrary && fs.existsSync(doomed.file));
+  await ready();
+  await wait(() => js(`document.getElementById('book').textContent === 'Doomed book'`).catch(() => false));
+  click(await at(`() => document.getElementById('book')`));
+  // The menu says what the book is before what can be done with it.
+  await wait(() => js(`[...document.querySelectorAll('#context .menu-note')].map(n => n.textContent).join('|') === ${JSON.stringify('No password|' + doomed.file)}`));
+  click(await wait(() => at(entry('Delete this book…'))));
+  await wait(() => js(`document.getElementById('dialog').open && document.querySelector('#dialog .settings-note').textContent.includes(${JSON.stringify(doomed.file)})`));
+  click(await at(`() => document.querySelector('#dialog button[type=submit]')`));
+  await wait(async () => !(await call('book.list', {})).books.some((item) => item.bookId === doomed.bookId), 30000);
+  assert.equal(fs.existsSync(doomed.file), false, 'its file was in the library folder, and is gone');
+  assert.equal((await call('book.list', {})).books.find((item) => item.current).bookId, home.bookId, 'the book open before it opened again');
+  await ready();
+  // The only book cannot be deleted; an agent cannot delete one at all.
+  assert.throws(() => books.agentCall('book.delete', { bookId: home.bookId }), (error) => error.code === 'UNKNOWN_OPERATION');
+  console.log('PASS a book made by naming it in place and deleted from the book menu, after a confirmation naming its file; the book before it opened again');
+}
+
+module.exports = { verifyMoves, verifyBookDelete };

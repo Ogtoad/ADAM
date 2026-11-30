@@ -1,0 +1,20 @@
+{
+  "name": "adam",
+  "productName": "Adam",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "main": "main.cjs",
+  "dependencies": {
+    "@highlightjs/cdn-assets": "11.12.0",
+    "@xterm/xterm": "6.0.0",
+    "katex": "0.19.1"
+  },
+  "devDependencies": {
+    "resedit": "3.1.1",
+    "vite": "^8.4.0"
+  },
+  "scripts": {
+    "dev": "vite"
+  }
+}

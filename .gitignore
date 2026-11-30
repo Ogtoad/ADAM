@@ -1,0 +1,6 @@
+node_modules/
+__pycache__/
+*.pyc
+/work/
+/desktop/runtime/win/adam-win.exe
+/.claude/

@@ -1,0 +1,87 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { LiveSources, installWorkspaceSources } = require('../sources/index.js');
+const { createConnections, normalize } = require('./connections.cjs');
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-connections-'));
+  const root = path.join(dir, 'root');
+  fs.mkdirSync(root);
+  const live = new LiveSources(path.join(dir, 'live.sqlite'), { authorize: () => true });
+  // Long intervals: these tests are about registration, not about fetching.
+  const adapters = installWorkspaceSources(live, { workspaceId: 'workspace', root, intervalMs: 3_600_000, providerIntervalMs: 3_600_000 });
+  t.after(() => { adapters.close(); live.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const listed = () => live.list({ id: 'local-owner', kind: 'user' }, { workspaceId: 'workspace' }).map((source) => source.id);
+  return { dir, adapters, listed, file: path.join(dir, 'connections.json') };
+}
+function maildir(dir) {
+  const mail = path.join(dir, 'mail');
+  for (const name of ['cur', 'new']) fs.mkdirSync(path.join(mail, name), { recursive: true });
+  return mail;
+}
+
+test('connections become sources at once and are restored at the next start if they were live', (t) => {
+  const { dir, adapters, listed, file } = setup(t);
+  const events = [];
+  const connections = createConnections({ file, adapters, notify: (event) => events.push(event) });
+  assert.deepEqual(connections.list(), []);
+  assert.equal(connections.connect({ kind: 'feed', url: 'https://example.com/feed.xml' }).sourceId, 'workspace.news');
+  assert.equal(connections.connect({ kind: 'feed', id: 'releases', url: 'https://example.com/releases.atom' }).sourceId, 'workspace.releases');
+  assert.equal(connections.connect({ kind: 'maildir', path: maildir(dir) }).sourceId, 'workspace.inbox');
+  assert.equal(connections.connect({ kind: 'ci' }).sourceId, 'workspace.git');
+  for (const id of ['workspace.news', 'workspace.releases', 'workspace.inbox']) assert(listed().includes(id), id);
+  assert.equal(events.at(-1).type, 'connections.changed');
+  assert.deepEqual(connections.list().map((c) => [c.id, c.status, c.live]), [['news', 'connected', true], ['releases', 'connected', true], ['inbox', 'connected', true], ['ci', 'connected', true]]);
+
+  // Connecting an id again replaces it. Disconnecting switches it off but keeps it.
+  assert.equal(connections.connect({ kind: 'feed', url: 'https://example.com/other.xml' }).url, 'https://example.com/other.xml');
+  const off = connections.disconnect('releases');
+  assert.deepEqual([off.status, off.live, off.sourceId, off.url], ['disconnected', false, undefined, 'https://example.com/releases.atom']);
+  assert(!listed().includes('workspace.releases'));
+  assert.throws(() => connections.disconnect('nope'), /No connection named nope/);
+
+  // The next start: what was live comes back, what the user switched off stays off.
+  for (const id of ['news', 'inbox']) adapters.disconnect(id);
+  adapters.setWorkflow(null);
+  const again = createConnections({ file, adapters });
+  assert.deepEqual(again.list().map((c) => [c.id, c.status]), [['news', 'connected'], ['releases', 'disconnected'], ['inbox', 'connected'], ['ci', 'connected']]);
+  assert(listed().includes('workspace.news') && listed().includes('workspace.inbox') && !listed().includes('workspace.releases'));
+  assert.equal(again.reconnect('releases').status, 'connected');
+  assert(listed().includes('workspace.releases'));
+  assert.deepEqual(again.remove('releases'), { removed: 'releases' });
+  assert(!again.list().some((c) => c.id === 'releases'));
+});
+
+test('a connection that cannot reconnect stays listed with the reason, and can be retried', (t) => {
+  const { dir, adapters, listed, file } = setup(t);
+  const mail = maildir(dir);
+  createConnections({ file, adapters }).connect({ kind: 'maildir', path: mail });
+  adapters.disconnect('inbox');
+  fs.renameSync(mail, mail + '-moved');   // the mailbox is gone at the next start
+  const connections = createConnections({ file, adapters });
+  const [inbox] = connections.list();
+  assert.deepEqual([inbox.id, inbox.status, inbox.live], ['inbox', 'failed', true]);
+  assert.match(inbox.error, /Maildir/);
+  assert(!listed().includes('workspace.inbox'));
+  assert.throws(() => connections.reconnect('inbox'), /inbox could not reconnect: .*Maildir/);
+  fs.renameSync(mail + '-moved', mail);
+  assert.equal(connections.reconnect('inbox').status, 'connected');
+  assert(listed().includes('workspace.inbox'));
+});
+
+test('invalid connections are refused, and a book without connections starts with none', (t) => {
+  const { dir, adapters, file } = setup(t);
+  assert.throws(() => normalize({ kind: 'ftp' }), /kind must be/);
+  assert.throws(() => normalize({ kind: 'feed', url: 'file:///etc/passwd' }), /HTTP or HTTPS/);
+  assert.throws(() => normalize({ kind: 'feed', url: 'https://user:pw@example.com/f' }), /without credentials/);
+  assert.throws(() => normalize({ kind: 'feed', id: 'git', url: 'https://example.com/f' }), /short lowercase name/);
+  assert.throws(() => normalize({ kind: 'maildir', path: path.join(dir, 'missing') }), /Maildir/);
+  const connections = createConnections({ file, adapters });
+  assert.deepEqual(connections.list(), []);
+  connections.connect({ kind: 'feed', url: 'https://example.com/old.xml' });
+  assert.throws(() => connections.connect({ kind: 'feed', url: 'nope' }), /HTTP or HTTPS/);
+  assert.equal(connections.list().filter((c) => c.status === 'connected').length, 1, 'a refused connection changes nothing');
+});

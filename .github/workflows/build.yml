@@ -1,0 +1,117 @@
+# Tests, packages and self-checks Adam on Linux and Windows (desktop/RELEASE.md).
+# Every run uploads the packages and checksums as artifacts. A manual run with "release" ticked
+# also makes a draft GitHub release from them.
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Make a draft GitHub release from this run's packages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+          - os: windows-latest
+            target: win32
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --prefix desktop
+      # The Windows process guard, so the Windows process tests run instead of being skipped
+      # (the runner image has LLVM and the Windows SDK).
+      - name: Build the Windows process helper
+        if: runner.os == 'Windows'
+        run: node desktop/runtime/win/build.cjs
+      - run: npm test
+      - uses: actions/cache@v6
+        with:
+          path: work/electron-cache
+          key: electron-${{ matrix.target }}-${{ hashFiles('desktop/packaging/release.json') }}
+      - name: Build the package
+        run: node desktop/packaging/build.cjs ${{ matrix.target }}
+        env:
+          # Signing: the owner's command as a repository secret (RELEASE.md, Code signing). Unset,
+          # the package is unsigned. A hardware token cannot reach a hosted runner; a cloud HSM or
+          # Azure Artifact Signing can.
+          ADAM_SIGN_COMMAND: ${{ matrix.target == 'win32' && secrets.ADAM_SIGN_COMMAND || '' }}
+
+      # The packaged app's own check, on throwaway state in the runner's temporary folder.
+      # Linux: Electron needs a display (xvfb-run). Ubuntu's AppArmor blocks the unprivileged user
+      # namespaces Chromium's sandbox uses when chrome-sandbox is not setuid root, so allow them here.
+      - name: Self-check (Linux)
+        if: runner.os == 'Linux'
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          xvfb-run -a node desktop/packaging/self-check.cjs --exe="$(ls -d work/dist/*-linux-x64)/adam"
+      # Windows: hosted runners log in to a desktop session, where the window opens. The script is the
+      # one a tester runs (WINDOWS-CHECK.md), with the package's own executable as Node.
+      - name: Self-check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          $package = Get-ChildItem work/dist -Directory -Filter '*-win32-x64' | Select-Object -First 1
+          & (Join-Path $package.FullName 'check-adam.ps1')
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            work/dist/*.tar.gz
+            work/dist/*.zip
+            work/dist/*.files.sha256
+            work/dist/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: self-check-report-${{ matrix.target }}
+          # The self-check's report, and on Windows what check-adam.ps1 captured of its output.
+          path: ${{ runner.temp }}/adam-check-*.txt
+          if-no-files-found: ignore
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: dist
+      - name: Check the checksums and make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for dir in dist/packages-*; do (cd "$dir" && sha256sum -c SHA256SUMS); done
+          mkdir upload
+          cat dist/packages-*/SHA256SUMS > upload/SHA256SUMS
+          cp dist/packages-*/*.tar.gz dist/packages-*/*.zip dist/packages-*/*.files.sha256 upload/
+          version=$(node -p "require('./desktop/package.json').version")
+          gh release create "v$version" upload/* --draft --target "$GITHUB_SHA" \
+            --title "Adam $version" --notes "Unsigned. Windows: unverified until WINDOWS-CHECK.md passes on Windows."

@@ -1,0 +1,56 @@
+/* Theme "plain": a deliberately different, plain test theme (DESIGN.md, "Theme contract"):
+   black on white, one sans typeface, square corners, a blue focus ring. It exists to show that
+   switching theme changes no component code, and as a light starting point for a team's own. */
+:root {
+  color-scheme: light;
+  --paper: #fff;
+  --ink: #111;
+  --ink-strong: #000;
+  --ink-soft: #222;
+  --quiet: #555;
+  --faint: #636363;
+  --dim: #8a8a8a;
+  --sunk: #f6f6f6;
+  --overlay: #fff;
+  --well: #f1f1f1;
+  --selected: #e4e4e4;
+  --raised: #ebebeb;
+  --hairline: #d4d4d4;
+  --line: #bdbdbd;
+  --line-strong: #9a9a9a;
+  --veil: #00000008;
+  --veil-faint: #00000004;
+  --ok: #17663a;
+  --warn: #7a4f00;
+  --bad: #b42318;
+  --danger: #b42318;
+  --code-keyword: #5b2fa8;
+  --code-string: #17663a;
+  --code-number: #7a4f00;
+  --code-title: #1d5bc6;
+  --hue-red: var(--hue-red-print);
+  --hue-orange: var(--hue-orange-print);
+  --hue-green: var(--hue-green-print);
+  --hue-blue: var(--hue-blue-print);
+  --hue-purple: var(--hue-purple-print);
+  --hue-grey: var(--hue-grey-print);
+  --backdrop: #0003;
+  --shadow-popover: 0 8px 24px #0002;
+  --shadow-dialog: 0 16px 40px #0003;
+  --updated: #fff3bf;
+  --voice-line: #8a8a8a;
+  --voice-pupil-open: #333;
+  --serif: var(--sans);
+  --title-font: var(--sans);
+  --radius-xs: 0;
+  --radius-s: 0;
+  --radius-m: 0;
+  --radius-l: 0;
+  --focus-ring: 2px solid #1d5bc6;
+  --focus-offset: 2px;
+}
+:root .h-button { border: 1px solid var(--line-strong); }
+:root .h-button-primary { background: var(--ink); color: var(--paper); }
+:root :is(.h-input, .h-select, .h-textarea) { border: 1px solid var(--line-strong); }
+:root :is(.h-input, .h-select, .h-textarea):focus { border-color: var(--ink); }
+:root .h-link { text-decoration-color: var(--ink); }

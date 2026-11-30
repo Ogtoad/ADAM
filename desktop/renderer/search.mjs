@@ -1,0 +1,186 @@
+// Workspace search: Ctrl+F (Cmd+F) opens a bar over the page and finds text on every page,
+// headings and body alike, through the host's canvas.search; choosing a result opens its page
+// through canvas.goto, which scrolls to the block and highlights it.
+//
+// In a live terminal or shell panel Ctrl+F belongs to the program running there (readline's
+// forward-char, less and vim's page down), so it is passed through; Ctrl+Shift+F opens search
+// from anywhere, a terminal included.
+import { call, element } from './ui.mjs';
+import { attachScrollbar } from './scrollbar.mjs';
+
+const WAIT = 120;     // ms of quiet typing before a search is sent
+const LIMIT = 50;     // results shown at once; the count says how many there are in all
+
+// Text split into plain and marked pieces wherever one of the words occurs, case ignored.
+export function markWords(text, words) {
+  const wanted = [...new Set(words.map(word => word.toLowerCase()).filter(Boolean))];
+  if (!wanted.length) return [{ text, mark: false }];
+  const pattern = new RegExp(wanted.sort((a, b) => b.length - a.length).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+  const pieces = [];
+  let at = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > at) pieces.push({ text: text.slice(at, match.index), mark: false });
+    pieces.push({ text: match[0], mark: true });
+    at = match.index + match[0].length;
+  }
+  if (at < text.length) pieces.push({ text: text.slice(at), mark: false });
+  return pieces;
+}
+
+export function installSearch() {
+  const bar = element('section', 'search h-dialog');
+  bar.id = 'search';
+  bar.hidden = true;
+  bar.setAttribute('role', 'search');
+  const input = element('input');
+  input.type = 'search';
+  input.placeholder = 'Search every page';
+  input.setAttribute('aria-label', 'Search the workspace');
+  input.setAttribute('aria-controls', 'search-results');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.spellcheck = false;
+  const status = element('p', 'search-status');
+  status.setAttribute('role', 'status');
+  const list = element('ol', 'search-results');
+  list.id = 'search-results';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Results');
+  bar.append(input, status, list);
+  document.body.append(bar);
+  attachScrollbar(list, { label: 'Results' });
+
+  let results = [];
+  let active = -1;
+  let timer;
+  let asked = 0;        // the number of the latest search sent; older answers are dropped
+  let returnTo = null;  // where focus and the caret were before the bar opened
+  let running = Promise.resolve();   // the search whose answer the list will show next
+
+  const select = (index) => {
+    active = results.length ? (index + results.length) % results.length : -1;
+    for (const [i, node] of [...list.children].entries()) node.setAttribute('aria-selected', String(i === active));
+    const node = list.children[active];
+    if (node) { input.setAttribute('aria-activedescendant', node.id); node.scrollIntoView({ block: 'nearest' }); }
+    else input.removeAttribute('aria-activedescendant');
+  };
+
+  const show = (found, words) => {
+    results = found.results;
+    list.replaceChildren(...results.map((result, index) => {
+      const item = element('li', 'search-result');
+      item.id = 'search-result-' + index;
+      item.setAttribute('role', 'option');
+      item.dataset.kind = result.kind;
+      const where = result.pinned ? 'Pinned' : 'Page ' + result.page + (result.title ? ' · ' + result.title : '');
+      const head = element('span', 'search-where', where);
+      if (!result.blockId) head.append(element('span', 'search-kind', result.kind));
+      const excerpt = element('span', 'search-excerpt');
+      for (const piece of markWords(result.text, words)) excerpt.append(piece.mark ? element('mark', '', piece.text) : document.createTextNode(piece.text));
+      item.append(head, excerpt);
+      item.addEventListener('pointerdown', event => event.preventDefault());   // keep focus in the input
+      item.addEventListener('click', () => go(index));
+      item.addEventListener('pointermove', () => { if (active !== index) select(index); });
+      return item;
+    }));
+    const shown = results.length;
+    status.dataset.empty = String(!shown);
+    status.textContent = !shown ? 'Nothing on any page matches “' + input.value.trim() + '”.'
+      : found.matches > shown ? 'Showing ' + shown + ' of ' + found.matches + ' matches. Keep typing to narrow them.'
+        : shown === 1 ? '1 match' : shown + ' matches';
+    select(0);
+  };
+
+  const search = async () => {
+    const text = input.value.trim();
+    const mine = ++asked;
+    if (!text) {
+      results = [];
+      list.replaceChildren();
+      status.textContent = '';
+      delete status.dataset.empty;
+      select(-1);
+      return;
+    }
+    try {
+      const found = await call('canvas.search', { text: text.slice(0, 200), limit: LIMIT });
+      if (mine === asked && !bar.hidden) show(found, text.split(/\s+/));
+    } catch (err) {
+      if (mine !== asked) return;
+      results = [];
+      list.replaceChildren();
+      status.dataset.empty = 'true';
+      status.textContent = err?.message ?? String(err);
+    }
+  };
+
+  const open = () => {
+    if (bar.hidden) {
+      const selection = document.getSelection();
+      returnTo = { node: document.activeElement, range: selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null };
+      bar.hidden = false;
+      if (input.value.trim()) running = search();
+    }
+    input.focus();
+    input.select();
+  };
+
+  const close = ({ restore = true } = {}) => {
+    if (bar.hidden) return;
+    clearTimeout(timer);
+    timer = null;
+    asked++;
+    bar.hidden = true;
+    const back = returnTo;
+    returnTo = null;
+    if (!restore || !back?.node?.isConnected || back.node === document.body) { input.blur(); return; }
+    back.node.focus({ preventScroll: true });
+    // The caret comes back only where focus was: a leftover selection elsewhere would pull focus away.
+    if (back.range && back.node.contains(back.range.startContainer)) {
+      const selection = document.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(back.range);
+    }
+  };
+
+  async function go(index) {
+    const result = results[index];
+    if (!result) return;
+    const where = result.blockId ? { blockId: result.blockId } : result.panelId ? { panelId: result.panelId } : { pageId: result.pageId };
+    close({ restore: false });
+    try { await call('canvas.goto', where); }
+    catch (err) {
+      open();
+      status.dataset.empty = 'true';
+      status.textContent = err?.message ?? String(err);
+    }
+  }
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; running = search(); }, WAIT);
+  });
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); select(active + (event.key === 'ArrowDown' ? 1 : -1)); }
+    else if (event.key === 'Enter') {
+      event.preventDefault();
+      // Enter before the pause is over searches now; either way it opens the chosen result of
+      // what is typed, never of an older search.
+      if (timer) { clearTimeout(timer); timer = null; running = search(); }
+      const chosen = running.then(() => go(Math.max(active, 0)));
+      chosen.catch(() => {});
+    }
+  });
+  // A click anywhere else puts the bar away and leaves focus where the click put it.
+  document.addEventListener('pointerdown', event => { if (!bar.hidden && !bar.contains(event.target)) close({ restore: false }); }, true);
+  // Capture, so the shortcut is seen before the canvas, a panel or a terminal acts on it.
+  document.addEventListener('keydown', event => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== 'KeyF') return;
+    if (!event.shiftKey && event.target.closest?.('.xterm')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    open();
+  }, true);
+  return { open, close, element: bar };
+}

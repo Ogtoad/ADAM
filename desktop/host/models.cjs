@@ -1,0 +1,496 @@
+// Model providers and routing. The host is the credential broker: the API key is kept in the
+// Secrets Wallet (a 0600 file when there is none) and never leaves this process. A dispatched helper's assignment is completed
+// here, by the provider and model chosen for the helper's role.
+//
+// Providers: Codex (the signed-in app-server, as used for voice), Claude (the signed-in Claude
+// Code CLI in print mode) and one OpenAI-compatible chat-completions endpoint with an API key,
+// which covers OpenAI, Anthropic's compatible endpoint, and servers of the user's own.
+const fs = require('node:fs');
+const path = require('node:path');
+const processes = require('./processes.cjs');
+const crypto = require('node:crypto');
+const { detached } = require('./cancel.cjs');
+const endpointCache = require('./endpoint-cache.cjs');
+
+const KINDS = ['codex', 'claude', 'openai'];
+const ROLES = ['worker'];
+const LABELS = { codex: 'Codex', claude: 'Claude', openai: 'OpenAI-compatible endpoint' };
+const CLAUDE_MODELS = [
+  { id: '', label: 'Claude Code default' },
+  { id: 'opus', label: 'Opus (latest)' }, { id: 'sonnet', label: 'Sonnet (latest)' }, { id: 'haiku', label: 'Haiku (latest)' },
+  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2' }, { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
+];
+// A turn that uses tools takes longer.
+const LIMITS = { prompt: 64000, system: 48000, output: 16000, timeoutMs: 120000, toolTimeoutMs: 480000, toolCalls: 40, toolResult: 200000 };
+// How long Codex waits for one Adam tool call: longer than Adam takes to answer any call.
+const MCP_TOOL_TIMEOUT_SEC = 180;
+const str = (v, max = 200) => typeof v === 'string' && v.length <= max;
+
+// Runs the claude CLI with stdin input, as a process tree under the process law (processes.cjs): it
+// belongs to the run whose completion started it (its scope), and an abort ends the whole tree. Resolves with what it printed and its exit code: the CLI
+// reports failures (an expired login, a quota) as JSON with is_error and a non-zero exit.
+function defaultClaudeRunner({ args, input = '', cwd, signal }) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.CLAUDECODE;
+    const child = processes.launch('claude', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env, scope: true });
+    const stop = () => processes.killTree(child);
+    if (signal?.aborted) stop();
+    signal?.addEventListener('abort', stop, { once: true });
+    child.once('close', () => signal?.removeEventListener('abort', stop));
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('close', (code) => resolve({ stdout, stderr, code }));
+    child.stdin.end(input);
+  });
+}
+
+// stateDir: a folder for Claude's scratch working directory (the book's runtime folder). doc: where
+// the settings are kept (the book's "models" document); without one, models.json in stateDir.
+function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, codexClient = null,
+  claudeRunner = defaultClaudeRunner, openUrl = null, notify = () => {}, keyStore = null, cacheMetrics = null }) {
+  // keyStore { read(), write(value) }: where the endpoint's API key lives instead of this file
+  // (the Secrets Wallet).
+  const store = require('./librorum-file.cjs').documentOf({ doc, file: path.join(stateDir, 'models.json') });
+  let config = load();
+  if (keyStore) config.providers.openai.apiKey = keyStore.read() || '';
+
+  function load() {
+    try {
+      return normalize(store.read());
+    } catch (error) {
+      if (error.code !== 'ENOENT') notify({ kind: 'mark', label: 'Model settings could not be read' });
+      return normalize({});
+    }
+  }
+  // A route that names no known provider goes to Codex, the default.
+  function normalize(saved) {
+    const openai = saved.providers?.openai ?? {};
+    const providers = { openai: {
+      baseUrl: str(openai.baseUrl, 400) && openai.baseUrl ? openai.baseUrl : 'https://api.openai.com/v1',
+      apiKey: str(openai.apiKey, 4096) ? openai.apiKey : '',
+    } };
+    const routes = {};
+    for (const role of ROLES) {
+      const given = saved.routes?.[role];
+      const known = KINDS.includes(given?.provider);
+      routes[role] = { provider: known ? given.provider : 'codex', model: known && str(given.model, 200) ? given.model : '' };
+    }
+    return { providers, routes };
+  }
+  function persist() {
+    const stored = keyStore ? { ...config, providers: { openai: { baseUrl: config.providers.openai.baseUrl } } } : config;
+    store.write(stored);
+  }
+
+  // What the renderer may see: no key material, only whether a key is set.
+  function read() {
+    return {
+      routes: structuredClone(config.routes),
+      providers: { openai: { baseUrl: config.providers.openai.baseUrl, hasKey: Boolean(config.providers.openai.apiKey) } },
+      kinds: KINDS.map((id) => ({ id, label: LABELS[id] })),
+    };
+  }
+
+  // A blank apiKey keeps the stored one; the literal "-" clears it. Routes are optional, so
+  // connection settings can be saved (and tested) before anything is routed to them.
+  function save(input = {}) {
+    const next = structuredClone(config);
+    const openai = input.providers?.openai;
+    if (openai?.baseUrl !== undefined) {
+      let url;
+      try { url = new URL(String(openai.baseUrl)); } catch { throw Error('Enter a valid base URL'); }
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('Enter an HTTP(S) base URL without credentials');
+      next.providers.openai.baseUrl = url.href.replace(/\/+$/, '');
+    }
+    if (openai?.apiKey !== undefined && openai.apiKey !== '') {
+      if (!str(openai.apiKey, 4096)) throw Error('API key is too long');
+      next.providers.openai.apiKey = openai.apiKey === '-' ? '' : openai.apiKey.trim();
+    }
+    for (const role of ROLES) {
+      const route = input.routes?.[role];
+      if (route === undefined) continue;
+      if (!route || !KINDS.includes(route.provider)) throw Error('Unknown provider for the ' + role);
+      if (route.model !== undefined && !str(route.model, 200)) throw Error('Invalid model for the ' + role);
+      next.routes[role] = { provider: route.provider, model: (route.model ?? '').trim() };
+    }
+    for (const role of ROLES) {
+      const { provider, model } = next.routes[role];
+      if (provider === 'openai' && !next.providers.openai.apiKey) throw Error('Set an API key before routing the ' + role + ' to the OpenAI-compatible endpoint');
+      if (provider === 'openai' && !model) throw Error('Choose a model for the ' + role + ' on the OpenAI-compatible endpoint');
+    }
+    const keyChanged = next.providers.openai.apiKey !== config.providers.openai.apiKey;
+    config = next;
+    if (keyStore && keyChanged) keyStore.write(config.providers.openai.apiKey);
+    persist();
+    return read();
+  }
+
+  const routeFor = (role) => config.routes[ROLES.includes(role) ? role : 'worker'].provider;
+  // Dispatch is possible when every role has a usable provider.
+  const enabled = () => ROLES.every((role) => {
+    const { provider, model } = config.routes[role];
+    if (provider === 'openai') return Boolean(config.providers.openai.apiKey && model);
+    return true;
+  });
+
+  async function http(method, url, headers, body, signal) {
+    const response = await fetchImpl(url, { method, headers: { 'content-type': 'application/json', ...headers }, ...(body ? { body: JSON.stringify(body) } : {}), signal });
+    const text = await response.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = null; }
+    if (!response.ok) {
+      const detail = data?.error?.message ?? data?.message ?? text.slice(0, 200);
+      throw Error('Endpoint returned ' + response.status + (detail ? ': ' + detail : ''));
+    }
+    return data;
+  }
+  const bearer = () => ({ authorization: 'Bearer ' + config.providers.openai.apiKey });
+
+  // Tool names a provider accepts: letters, digits, _ and -. Operations have dots.
+  const toolName = (operation) => operation.replace(/[^A-Za-z0-9_-]/g, '_');
+  // The same value with every object's keys in one order, so a schema built in a different order
+  // serialises to the same bytes. Array order is meaning (required, enum) and is kept.
+  const canonical = (value) => Array.isArray(value) ? value.map(canonical)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().filter((k) => value[k] !== undefined).map((k) => [k, canonical(value[k])]))
+      : value;
+  // One endpoint request's counts and timing for the cache metrics; never its text. A metrics
+  // failure is not the completion's failure.
+  function measureRequest({ baseUrl, model, profile, kind, step, data, latencyMs }) {
+    if (!cacheMetrics || !kind) return;
+    try {
+      const usage = endpointCache.readUsage(data?.usage);
+      cacheMetrics.observe(baseUrl + ' ' + model, { route: 'openai', profile: profile.id, reportsCached: !usage.countersMissing, reportsWrites: usage.cacheWriteTokens !== null });
+      cacheMetrics.record({ route: 'openai', model, kind, step, ...usage, latencyMs, estimatedCost: endpointCache.inputCost(profile, usage),
+        belowMinimum: Boolean(profile.minPrefixTokens && usage.inputTokens !== null && usage.inputTokens < profile.minPrefixTokens) });
+    } catch (error) { notify({ kind: 'mark', label: 'Cache metrics could not be recorded: ' + error.message }); }
+  }
+  // The endpoint is called by this process, so the caller's tools are offered as functions and
+  // each call the model makes is run here, until it answers in text.
+  // The provider can reuse an unchanged prompt prefix (endpoint-cache.cjs), so every request of
+  // one loop repeats the one before it byte for byte and only appends: tools sorted by name with
+  // canonical schemas, then the fixed system text and the assignment, then each assistant turn
+  // and its tool results in order. `messages` is the body's last field, so a request's bytes up
+  // to the end of its messages are a prefix of the next request's.
+  // cacheKey: an assignment's routing key, sent only to an endpoint whose profile has one.
+  // measure: the metrics kind of these requests, or null to record none.
+  async function completeOpenAI({ system, prompt, maxTokens, model, signal, tools, callTool, cacheKey, measure = 'tool-loop' }) {
+    const { baseUrl, apiKey } = config.providers.openai;
+    if (!apiKey) throw Error('The OpenAI-compatible API key is not set');
+    if (!model) throw Error('Choose a model for the OpenAI-compatible endpoint');
+    const profile = endpointCache.profileFor(baseUrl);
+    const messages = [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }];
+    const byName = new Map((tools ?? []).map((tool) => [toolName(tool.name), tool]));
+    const functions = [...byName].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([name, tool]) => canonical({ type: 'function', function: { name, description: tool.description, parameters: tool.inputSchema } }));
+    const keyed = profile.cacheKeyField && typeof cacheKey === 'string' && cacheKey ? { [profile.cacheKeyField]: cacheKey.slice(0, 64) } : {};
+    const text = (content) => typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('');
+    for (let calls = 0, step = 0; ; step++) {
+      const started = Date.now();
+      const data = await http('POST', baseUrl + '/chat/completions', bearer(), { model, max_tokens: maxTokens, ...(functions.length ? { tools: functions } : {}), ...keyed, messages }, signal);
+      measureRequest({ baseUrl, model, profile, kind: measure, step, data, latencyMs: Date.now() - started });
+      const message = data?.choices?.[0]?.message;
+      const asked = functions.length && Array.isArray(message?.tool_calls) ? message.tool_calls : [];
+      if (!asked.length) return text(message?.content);
+      messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: asked });
+      for (const call of asked) {
+        const tool = byName.get(call.function?.name);
+        let content;
+        if (!tool) content = 'Unknown tool ' + call.function?.name + '. Tools: ' + [...byName.keys()].join(', ');
+        else if (++calls > LIMITS.toolCalls) content = 'Too many tool calls in one turn; finish with what you have.';
+        else {
+          try { content = JSON.stringify(await callTool(tool.name, JSON.parse(call.function.arguments || '{}')) ?? null).slice(0, LIMITS.toolResult); }
+          catch (error) { content = tool.name + ' failed: ' + error.message; }
+        }
+        messages.push({ role: 'tool', tool_call_id: call.id, content });
+      }
+    }
+  }
+
+  // Claude Code in print mode, no tools that act, no settings. A completion is stateless unless
+  // the caller keeps its session (session.keep): it then runs under a session id of its own, and
+  // a related follow-up passes --resume with that id, from the same working directory, with the
+  // same model, system prompt and tools, so Claude Code can reuse the conversation's cache.
+  const claudeDir = path.join(stateDir, 'claude-workspace');
+  // mcp: a server ({ command, args, env }) holding the caller's tools; Claude connects to it and
+  // may use everything it offers, and still none of its own tools that act.
+  // workspace: the user's folder. A run that works there gets Claude's own file and command
+  // tools in it, under Claude's own permission rules; without one nothing of Claude's acts.
+  async function completeClaude({ system, prompt, model, signal, mcp, workspace, session = {} }) {
+    fs.mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
+    const allowed = [...(mcp ? ['mcp__adam'] : []), ...(workspace ? ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep'] : [])];
+    // Not --bare: that mode reads only an API key and ignores the signed-in account, which is
+    // the login this provider exists to use. Settings and other MCP servers are switched off
+    // by the flags below instead.
+    const common = ['--strict-mcp-config',
+      ...(mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { adam: { type: 'stdio', ...mcp } } })] : []),
+      ...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
+      '--setting-sources', '',
+      ...(workspace ? ['--permission-mode', 'acceptEdits', '--disallowedTools', 'Agent'] : ['--restricted', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent']),
+      ...(system ? ['--system-prompt', system] : []), ...(model ? ['--model', model] : [])];
+    const attempt = async (resumeId) => {
+      const id = resumeId ?? (session.keep ? crypto.randomUUID() : null);
+      const persistence = resumeId ? ['--resume', resumeId] : id ? ['--session-id', id] : ['--no-session-persistence'];
+      if (id) session.onId?.(id);
+      const out = await claudeRunner({ args: ['-p', '--output-format', 'json', ...persistence, ...common], input: prompt, cwd: workspace || claudeDir, signal });
+      return { ...out, id };
+    };
+    let resumeFailed;
+    let { stdout, stderr = '', code = 0, id } = await attempt(session.id || null);
+    // A session the CLI no longer has (removed, or never written because its run failed early)
+    // is named in its answer, and nothing ran: the follow-up starts a session of its own.
+    if (session.id && code && /No conversation found/i.test(stdout + stderr)) {
+      resumeFailed = (stdout + stderr).trim().slice(0, 200);
+      ({ stdout, stderr = '', code = 0, id } = await attempt(null));
+    }
+    let data = null;
+    try { data = JSON.parse(stdout); } catch {}
+    if (data?.is_error) throw Error('Claude reported an error' + (typeof data.result === 'string' ? ': ' + data.result.slice(0, 240) : ''));
+    if (!data) throw Error(code ? 'claude exited with ' + code + (stderr.trim() ? ': ' + stderr.trim().slice(0, 240) : '') : 'Claude returned an unreadable result');
+    const u = data.usage;
+    const n = (v) => typeof v === 'number' ? v : null;
+    // Claude counts input apart from what was read from or written to the cache; the metrics
+    // count all input, with the cached part inside it.
+    const usage = u && typeof u === 'object' ? {
+      inputTokens: (n(u.input_tokens) ?? 0) + (n(u.cache_read_input_tokens) ?? 0) + (n(u.cache_creation_input_tokens) ?? 0),
+      cachedInputTokens: n(u.cache_read_input_tokens), cacheWriteTokens: n(u.cache_creation_input_tokens), outputTokens: n(u.output_tokens),
+      estimatedCost: n(data.total_cost_usd), countersMissing: n(u.cache_read_input_tokens) === null,
+    } : { countersMissing: true };
+    return { text: typeof data.result === 'string' ? data.result : '', usage, id: typeof data.session_id === 'string' ? data.session_id : id, resumeFailed };
+  }
+
+  // One Codex thread per completion, ephemeral unless the caller keeps it (session.keep). A
+  // related follow-up resumes the kept thread (session.id) with thread/resume, which loads it
+  // again after the app-server restarted and gives it this completion's tool server; the model,
+  // instructions and tools are the same, so the provider can reuse the thread's cached prefix.
+  let codex = null;
+  async function codexServer() {
+    if (codex && !codex.closed) return codex;
+    if (!codexClient) throw Error('Codex is not available');
+    // The app-server is shared by every completion: it must not die with the command that first needed it.
+    codex = detached(() => codexClient());
+    await codex.initialize();
+    return codex;
+  }
+  // Codex is an agent: told about tools in prose it looks for real ones, finds none, and reports
+  // that it could not act. So the caller's tools reach it as an MCP server of the thread.
+  // workspace: the user's folder. A run that works there has it as its working directory and
+  // may write in it, inside Codex's own sandbox, as the voice's helper does.
+  async function completeCodex({ system, prompt, model, signal, mcp, workspace, session = {} }) {
+    // A run that works in the folder has a shell, and the commands it runs are children of the
+    // app-server: it gets an app-server of its own, started in the run's scope, which ends with
+    // the completion and takes them along (the process law, processes.cjs). A kept thread is
+    // on disk in the Codex profile, so a later app-server resumes it all the same.
+    if (workspace) {
+      if (!codexClient) throw Error('Codex is not available');
+      const own = codexClient();
+      try { await own.initialize(); return await codexTurn(own, { system, prompt, model, signal, mcp, workspace, session }); }
+      finally { await own.close(); }
+    }
+    return codexTurn(await codexServer(), { system, prompt, model, signal, mcp, workspace, session });
+  }
+  async function codexTurn(server, { system, prompt, model, signal, mcp, workspace, session = {} }) {
+    const settings = {
+      ...(workspace ? { cwd: workspace, sandbox: 'workspace-write' } : { sandbox: 'read-only' }), approvalPolicy: 'never',
+      ...(model ? { model } : {}), ...(system ? { developerInstructions: system } : {}),
+      // The run's grants already decide what these tools may do, so Codex need not ask again.
+      // Adam answers every tool call within its own command timeout (commands.cjs, 150 s), with
+      // a result or a named error; Codex's own limit for an MCP tool (60 s by default) is set
+      // above that, so Codex never gives up on a call Adam is still answering (a 50 s
+      // shell.wait plus the time to reach it) and leaves the model with no result.
+      ...(mcp || workspace ? { config: {
+        ...(mcp ? { mcp_servers: { adam: { ...mcp, default_tools_approval_mode: 'approve', tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } } } : {}),
+        // The app-server starts with its shell off (the voice has no use for one); a run that
+        // works in the folder gets it back for its own thread.
+        // The commands it runs there may use the network (fetching packages, calling an API,
+        // git): the owner's rule is that helpers have the access the work needs. Writes stay
+        // inside the folder and the system's temporary folders, by Codex's own sandbox.
+        ...(workspace ? { features: { shell_tool: true }, sandbox_workspace_write: { network_access: true } } : {}),
+      } } : {}),
+    };
+    let threadId = null;
+    let resumeFailed;
+    if (session.id) {
+      try {
+        await server.request('thread/resume', { threadId: session.id, ...settings, excludeTurns: true });
+        threadId = session.id;
+      } catch (error) { resumeFailed = error.message; }
+    }
+    let started = false;
+    if (!threadId) { threadId = (await server.request('thread/start', { ephemeral: !session.keep, ...settings })).thread.id; started = true; }
+    // Stopped while the thread was being made (its book closing, say, to be protected): no turn
+    // runs, and a thread made to be kept is deleted again, since nobody will record or resume it.
+    if (signal?.aborted) {
+      if (started && session.keep) await server.request('thread/delete', { threadId }).catch(() => {});
+      throw signal.reason ?? Error('Aborted');
+    }
+    if (session.keep) session.onId?.(threadId);
+    const messages = [];
+    // Token usage per model request of the thread, by turn: a resumed thread repeats its last
+    // report from before, which belongs to an earlier turn.
+    const usages = [];
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (fn, value) => {
+        if (settled) return; settled = true; server.off('notice', onNotice); signal?.removeEventListener('abort', onAbort);
+        // Nothing of this completion keeps the thread loaded: its tool server ends with it.
+        server.request('thread/unsubscribe', { threadId }).catch(() => {});
+        fn(value);
+      };
+      const onNotice = (method, p) => {
+        if (p?.threadId !== threadId) return;
+        if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.last) usages.push({ turnId: p.turnId, last: p.tokenUsage.last });
+        if (method === 'item/completed' && p.item?.type === 'agentMessage' && typeof p.item.text === 'string') messages.push(p.item.text);
+        if (method === 'turn/completed') {
+          const turn = p.turn ?? {};
+          if (turn.status === 'completed') {
+            const fromTurn = (turn.items ?? []).filter((i) => i.type === 'agentMessage').map((i) => i.text);
+            const own = usages.filter((u) => u.turnId === turn.id).map((u) => u.last);
+            const total = (key) => own.reduce((sum, last) => sum + (typeof last[key] === 'number' ? last[key] : 0), 0);
+            const usage = own.length ? { inputTokens: total('inputTokens'), cachedInputTokens: total('cachedInputTokens'),
+              cacheWriteTokens: total('cacheWriteInputTokens'), outputTokens: total('outputTokens'), estimatedCost: null, countersMissing: false } : { countersMissing: true };
+            finish(resolve, { text: (fromTurn.length ? fromTurn : messages).join('\n'), usage, id: threadId, resumeFailed });
+          } else finish(reject, Error(turn.error?.message || 'Codex turn ' + turn.status));
+        }
+      };
+      const onAbort = () => { server.request('turn/interrupt', { threadId }).catch(() => {}); finish(reject, signal.reason ?? Error('Aborted')); };
+      server.on('notice', onNotice);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      server.request('turn/start', { threadId, input: [{ type: 'text', text: prompt }] }).catch((error) => finish(reject, error));
+    });
+  }
+
+  // What a follow-up must share with the completion it continues for the provider's session (and
+  // its cache) to carry over: provider, model, instructions, working folder and the tools offered.
+  const fingerprint = (parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+  // One sample per completion on a subscription route: counts and timing, never text.
+  function measureSession(kind, model, resumed, started, usage) {
+    if (!cacheMetrics || (kind !== 'codex' && kind !== 'claude')) return;
+    try {
+      cacheMetrics.record({ route: kind, model, kind: resumed ? 'follow-up' : 'control', step: 0, latencyMs: Date.now() - started,
+        inputTokens: usage?.inputTokens ?? null, cachedInputTokens: usage?.cachedInputTokens ?? null, cacheWriteTokens: usage?.cacheWriteTokens ?? null,
+        outputTokens: usage?.outputTokens ?? null, estimatedCost: usage?.estimatedCost ?? null, countersMissing: usage?.countersMissing !== false });
+    } catch (error) { notify({ kind: 'mark', label: 'A cache measurement could not be kept: ' + error.message }); }
+  }
+
+  // tools, callTool, mcpServer: the caller's tools as [{ name, description, inputSchema }], how
+  // to run one, and how to get an MCP server that offers them. A provider that is its own agent
+  // (Codex, Claude) connects to the server; the endpoint is given them as functions. Either way
+  // the provider works through the whole task in one completion.
+  // keep: a subscription provider (Codex, Claude) keeps its thread or session for related
+  // follow-ups; off, nothing of the completion stays with the provider's client. resume: the
+  // session of the completion this one follows up ({ provider, model, id, fingerprint }), used
+  // when everything the fingerprint covers is unchanged. onSession(session): told the session
+  // as soon as it is known, so a run that fails midway can still be followed up.
+  async function complete({ role = 'worker', provider, model, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
+    cacheKey, measure, keep = false, resume = null, onSession } = {}) {
+    if (typeof prompt !== 'string' || !prompt.trim()) throw Error('The prompt is missing');
+    if (prompt.length > LIMITS.prompt) throw Error('The prompt is ' + prompt.length.toLocaleString('en-US') + ' characters; at most ' + LIMITS.prompt.toLocaleString('en-US') + ' are accepted');
+    if (typeof system !== 'string' || system.length > LIMITS.system) throw Error('The system text is ' + (system?.length ?? 0).toLocaleString('en-US') + ' characters; at most ' + LIMITS.system.toLocaleString('en-US') + ' are accepted');
+    const route = config.routes[ROLES.includes(role) ? role : 'worker'];
+    const kind = KINDS.includes(provider) ? provider : route.provider;
+    const chosen = str(model, 200) ? model : (route.provider === kind ? route.model : '');
+    const tokens = Math.min(8192, Math.max(16, Number.isSafeInteger(maxTokens) ? maxTokens : 1024));
+    const controller = new AbortController();
+    const usesTools = Array.isArray(tools) && tools.length > 0 && (kind === 'openai' ? typeof callTool === 'function' : typeof mcpServer === 'function');
+    const limit = usesTools ? LIMITS.toolTimeoutMs : LIMITS.timeoutMs;
+    const timer = setTimeout(() => controller.abort(Error('The provider timed out after ' + limit / 1000 + ' s')), limit);
+    signal?.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+    const folder = usesTools && kind !== 'openai' && typeof workspace === 'string' && workspace ? workspace : '';
+    const kept = Boolean(keep) && (kind === 'codex' || kind === 'claude');
+    const print = fingerprint([kind, chosen, system, folder, usesTools ? tools.map((t) => [t.name, t.description ?? '', t.inputSchema ?? null]) : []]);
+    const continued = kept && resume && resume.provider === kind && resume.fingerprint === print && typeof resume.id === 'string' && resume.id ? resume.id : null;
+    // Why a follow-up starts afresh, for the run's log.
+    const fresh = !resume ? undefined : continued ? undefined : !kept ? 'sessions are not kept for this completion'
+      : resume.provider !== kind ? 'the provider changed' : 'the model, instructions, folder or tools changed';
+    const session = { keep: kept, id: continued, onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
+    const started = Date.now();
+    try {
+      const run = { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
+      const out = await run({ system, prompt, maxTokens: tokens, model: chosen, signal: controller.signal, session,
+        ...(kind === 'openai' ? { cacheKey, ...(measure !== undefined ? { measure } : {}) } : {}),
+        ...(!usesTools ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }) });
+      const text = typeof out === 'string' || out == null ? out : out.text;
+      const resumed = Boolean(continued && !out?.resumeFailed);
+      measureSession(kind, chosen, resumed, started, out?.usage);
+      return { provider: kind, model: chosen, text: String(text ?? '').slice(0, LIMITS.output), ...(usesTools ? { nativeTools: true } : {}),
+        ...(kept || resume ? { session: { provider: kind, model: chosen, id: kept ? out?.id ?? null : null, fingerprint: print, resumed,
+          ...(fresh ? { fresh } : out?.resumeFailed ? { fresh: 'the provider could not resume it: ' + out.resumeFailed } : {}),
+          ...(out?.usage ? { usage: out.usage } : {}) } } : {}) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // What each provider needs before it can answer, checked live.
+  async function status() {
+    const result = {};
+    try {
+      const server = await codexServer();
+      const { account } = await server.request('account/read', { refreshToken: false });
+      result.codex = account
+        ? { ready: true, detail: account.type === 'chatgpt' ? 'Signed in' + (account.email ? ' as ' + account.email : '') + (account.planType ? ' · ' + account.planType : '') : 'Signed in (' + account.type + ')' }
+        : { ready: false, detail: 'Not signed in', canSignIn: Boolean(openUrl) };
+    } catch (error) {
+      result.codex = { ready: false, detail: /ENOENT|not available/i.test(error.message) ? require('./platform.cjs').current.missingProgram('codex', 'Codex') : error.message };
+    }
+    try {
+      const { stdout } = await claudeRunner({ args: ['auth', 'status', '--json'], cwd: stateDir });
+      const auth = JSON.parse(stdout);
+      result.claude = auth.loggedIn
+        ? { ready: true, detail: 'Signed in' + (auth.email ? ' as ' + auth.email : '') + (auth.subscriptionType ? ' · ' + auth.subscriptionType : auth.authMethod ? ' · ' + auth.authMethod : '') }
+        : { ready: false, detail: 'Not signed in', canSignIn: true };
+    } catch (error) {
+      result.claude = { ready: false, detail: error.code === 'ENOENT' ? require('./platform.cjs').current.missingProgram('claude', 'Claude') : 'Could not read the sign-in status' };
+    }
+    const { baseUrl, apiKey } = config.providers.openai;
+    result.openai = { ready: Boolean(apiKey), detail: apiKey ? 'Key set for ' + new URL(baseUrl).host : 'No API key set' };
+    return result;
+  }
+
+  async function list(provider) {
+    if (provider === 'claude') return CLAUDE_MODELS;
+    if (provider === 'codex') {
+      const server = await codexServer();
+      const { data } = await server.request('model/list', {});
+      return [{ id: '', label: 'Codex default' }, ...(data ?? []).filter((m) => !m.hidden).map((m) => ({ id: m.id, label: m.displayName || m.id, description: m.description }))];
+    }
+    if (provider === 'openai') {
+      if (!config.providers.openai.apiKey) throw Error('Set an API key to list models');
+      const data = await http('GET', config.providers.openai.baseUrl + '/models', bearer());
+      return (data?.data ?? []).map((m) => ({ id: m.id, label: m.display_name || m.id })).sort((a, b) => a.id.localeCompare(b.id));
+    }
+    throw Error('Unknown provider');
+  }
+
+  // One tiny real completion, timed.
+  async function test({ provider, model } = {}) {
+    if (!KINDS.includes(provider)) throw Error('Unknown provider');
+    const started = Date.now();
+    try {
+      const reply = await complete({ provider, model, system: 'You are a connectivity check. Answer with one word.', prompt: 'Reply with the single word OK.', maxTokens: 32, measure: null });
+      return { ok: true, ms: Date.now() - started, model: reply.model, detail: reply.text.trim().slice(0, 80) || '(empty reply)' };
+    } catch (error) {
+      return { ok: false, ms: Date.now() - started, detail: error.message };
+    }
+  }
+
+  // Codex signs in through the browser; Claude signs in from a terminal (the caller opens one).
+  async function login(provider) {
+    if (provider === 'claude') return { terminal: 'claude auth login' };
+    if (provider !== 'codex') throw Error('This provider has no sign-in');
+    if (!openUrl) throw Error('Sign-in is unavailable here');
+    const server = await codexServer();
+    const result = await server.request('account/login/start', { type: 'chatgpt' });
+    await openUrl(result);
+    return { browser: true };
+  }
+
+  return { read, save, routeFor, enabled, complete, status, list, test, login, close() { const done = codex?.close?.(); codex = null; return done; }, KINDS };
+}
+
+module.exports = { createModels, KINDS, ROLES };

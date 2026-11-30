@@ -1,0 +1,96 @@
+# Widgets
+A widget is a panel you compose from elements: text, fields, choices, tables, progress, buttons and drawings, with live state the user and agents both change.
+
+## Two parts
+
+- The **spec** (structure) is part of the document: `widget.create` makes it, `widget.replace` changes it.
+- The **live state** (values the user entered, progress, table rows, text, a status line, recent button presses) changes without touching the document: `widget.set` updates it in place.
+
+## Create
+
+`widget.create { title, spec, panelId?, column?, top?, pinned? }` returns `{ panelId, created }`.
+
+`spec.elements` is a list of up to 40 elements. Each has a `kind`; elements whose value you want to read or update carry a `key` (a letter, then letters, digits, `-` or `_`).
+
+| Kind | Fields |
+|---|---|
+| `text` | `text`; a `key` to update it later |
+| `field` | `key`, `label`, `type` (`text`, `number`, `date`, `multiline`), optional `value`, `placeholder` |
+| `select` | `key`, `label`, `options: [{ id, label }]`, optional `value` (an option id) |
+| `choice` | `key`, `options`, optional `label`, `value`: one of several, shown at once |
+| `checklist` | `key`, `items: [{ id, label, done? }]`, or `bind` to a source with one field |
+| `table` | `columns: [labels]`, `rows: [[cells]]`, or `bind` to a source with one field per column; a `key` to update rows |
+| `progress` | `value` from 0 to 1, optional `label`; a `key` to update it |
+| `actions` | `buttons: [{ id, label, primary? }]` |
+| `list` | `items: [{ id, label, indent?, data? }]`: a navigation list whose entries can be clicked |
+| `html` | `html` (static markup or SVG), optional `height` (40 to 600), optional `script` (see `widget-scripts`) |
+
+Any element or list item may carry `class` with shared CSS classes; `widget.classes {}` lists them with their purposes (for example `h-card`, `h-stat`, `h-badge h-ok`, `h-compact`).
+
+```
+widget.create {
+  "title": "Release checklist",
+  "panelId": "panel.widget.release",
+  "spec": { "elements": [
+    { "kind": "text", "key": "note", "text": "Three steps left." },
+    { "kind": "checklist", "key": "steps", "items": [
+      { "id": "tests", "label": "Tests pass" },
+      { "id": "notes", "label": "Release notes written" },
+      { "id": "tag", "label": "Tag pushed" } ] },
+    { "kind": "progress", "key": "done", "value": 0 },
+    { "kind": "actions", "buttons": [ { "id": "ship", "label": "Ship it", "primary": true } ] }
+  ] }
+}
+```
+
+Creating is safe to retry: give your own `panelId` and a second call with the same title and spec returns the existing widget with `created: false`. If a call fails, `widget.list` shows what exists.
+
+## Bind to a source
+
+A table or checklist can fill itself live from a registered source instead of listing rows:
+
+```
+{ "kind": "table", "columns": ["File", "Change"],
+  "bind": { "sourceId": "workspace.git", "entryKinds": ["changedFile"],
+            "fields": ["path", "change"], "order": [{ "field": "path" }], "limit": 50 } }
+```
+
+Field names are checked against the source's catalog (`sources.list`).
+
+## Update, read, close
+
+- `widget.set { panelId, values?, progress?, rows?, text?, status? }`: each of `values`, `progress`, `rows` and `text` is an object keyed by element key. `status` is one line under the widget.
+  ```
+  widget.set { "panelId": "panel.widget.release", "progress": { "done": 0.66 },
+               "text": { "note": "One step left." }, "status": "Updated just now" }
+  ```
+- `widget.replace { panelId, title?, spec?, state? }`: change the structure.
+- `widget.read { panelId }`: spec, placement, live values and the most recent responses.
+- `widget.list {}`: the widgets on the canvas with their live state.
+- `widget.close { panelId }`.
+
+A widget on a page of another chapter cannot be changed from here; the refusal names the widget and its chapter. Open that chapter first.
+
+## Hearing what the user did
+
+A button press is a *response*: the button's id as the action, with the widget's current values.
+
+- `widget.await { panelId?, since?, timeoutMs? }` waits for the next response (20 seconds by default) and returns it, or `timedOut`. Pass `since` (the `createdAt` from `widget.create`, or the `at` of the last response) so a press that already happened is returned at once.
+- The voice assistant is also told without asking, by a note beginning `ADAM_WIDGET`.
+- Everyone else can see it as a `widget.responded` change (`sources`).
+
+## Behaviour without a script
+
+A widget can act by itself when the user clicks or changes something. `spec.methods` names lists of steps, and an element, list item or button binds an event to a method with `on: { click: "name" }` (or `change`, for fields), or directly to one step.
+
+A step is one of:
+
+```
+{ "call": "canvas.goto", "args": { "blockId": "$item.data.blockId" } }
+{ "set": { "values": { "page": "$item.id" }, "status": "Opened {{item.label}}" } }
+{ "report": "opened" }
+```
+
+A string that is exactly `$path` becomes that value; `{{path}}` inside a string is filled in. Paths start at `item`, `event`, `state`, `result` (the previous step's) or `widget`. A widget's steps run with the tools of whoever made the widget, never with the user's own controls.
+
+`widget.actions {}` describes the events, the step syntax, the tools available to a widget and the widget types that exist. `widget.define { type, methods }` saves a named set of methods that any widget takes by giving `type` in its spec.

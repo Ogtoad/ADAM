@@ -1,0 +1,172 @@
+# The Adam book file (.librorum)
+
+A book is the whole workspace: its document and everything Adam keeps for it. On disk it is one
+file, a SQLite database used as Adam's own application file format, with the extension `.librorum`.
+A user can copy, back up or move a book as that one file and open it from anywhere (book menu, Open a
+.librorum file…). The code is `librorum-file.cjs`; keep this description in step with it.
+
+## Identification and versions
+
+- `PRAGMA application_id` is `0x484C4942` ("HLIB"); a sealed book begins with `HARNESS-LIBRORUM`
+  (below). These are the only marks read: a SQLite file with any other application id is refused as
+  `NOT_A_LIBRORUM`; so is any file that is not SQLite and not a sealed book. Both marks are
+  historical: the project was called Harness when the format was made ("HLIB" is Harness
+  librorum), and they are kept so that every book ever written still opens.
+- `PRAGMA user_version` is the format version (now 1). A book in a newer format is refused as
+  `NEWER_FORMAT` ("update Adam to open it"). An older one is migrated in place when it is opened
+  for writing: `MIGRATIONS` in `librorum-file.cjs` is a numbered list, and each step runs in its own
+  transaction and sets `user_version` to its number when it commits. A failed step rolls back and
+  leaves the file as it was (`MIGRATION_FAILED`). Read-only opens (import, inspection) refuse an
+  older format (`OLDER_FORMAT`) rather than change the file. The next format change is one more
+  entry in that list, with a line here.
+- The `meta` table repeats what a book says about itself: `id`, `title`, `created`, `format`, and
+  `written_by` (the app version that last opened it for writing).
+
+## Tables
+
+| Table | Holds | Written by |
+| --- | --- | --- |
+| `meta` (key, value) | the book's id, title, created, format, written_by | librorum-file.cjs |
+| `documents` (name, body JSON, modified) | settings and small state, one row each: `wallet`, `apis`, `connections`, `mcp-servers`, `sharing`, `models`, `permissions`, `triggers`, `schedules`, `widget-types`, `workspace-config`, `widget-libraries` (index), `browser-recordings` (index), `imports` (where imported assets came from), `voice-helper-thread` (the provider thread the voice helper last used) | the modules that own them, through `documents(db).of(name)` |
+| `files` (path, bytes, size, sha256, modified) | kept files: `results/…` (large tool results), `browser-har/<session>.har`, `browser-har/recordings/<id>.har`, `widget-libraries/<name@version>/<file>`, `themes/<name>.css` (the book's own themes) and `themes/pending/<name>.css` (themes offered and waiting for the user's approval) | results.cjs, browser.cjs, browser-recordings.cjs, widget-libraries.cjs, themes.cjs |
+| `book` (id, title, revision, chapter_id, created, modified) | the document's one row: its revision and the chapter showing | book-store.cjs |
+| `chapter` (id, position, title, page_id) | chapters, in order, with the page showing in each | book-store.cjs |
+| `page` (id, chapter_id, position, blocks JSON) | pages and their rich text: blocks `{ id, kind, align, runs }`, a run `{ text, marks, link?, color? }` (`color` is a palette name from `renderer/tokens.css`, checked on save; no format change, an older Adam ignores it) | book-store.cjs |
+| `widget` (id, kind, page_id, position, placement, definition, settings, state, extra) | every panel on the canvas; a widget's spec, config and kept live state | book-store.cjs, widget-rows.cjs |
+| `live_events`, `live_entries`, `live_batches`, `live_source_meta`, `live_keys`, `live_content`, `live_managed_cursor`, `live_occurrences` | the live store: the signal journal, source projections, content kept for references, the store's own key, the occurrences of schedules (see `sources/SOURCES.md`) | sources/index.js, sources/adapters.js, sources/managed-projector.js, sources/schedules.js |
+| `voice_turns`, `voice_notes`, `voice_calls` | the voice transcript, the voice's memory notes, and the tools each call started with | voice-memory.cjs |
+| `context_links` | files and folders linked to the conversation's context (paths, not contents) | context-links.cjs |
+| `trigger_events` | which source events already woke a trigger | triggers.cjs |
+| `runs`, `run_log`, `actions` | helper runs, their full logs, the AHP action journal | agents.cjs |
+
+Each module creates its own tables (`CREATE TABLE IF NOT EXISTS`) in the same database; the format
+migrations own `meta`, `documents`, `files` and the document rows.
+
+### Kept files: served from the book, or written out
+
+Kept files are read from the `files` table. Where a program outside Adam needs a real path, the
+file is written out ("materialised") into the book's runtime folder, `<runtime>/files/<path>`, and
+that copy goes when the book closes. The path inside the book is always a forward-slash relative
+path and is never changed; only the copy's file name is made valid for the platform it is written
+on (on Windows `:*?"<>|`, `%`, trailing dots and spaces and device names such as `CON` are
+written as `%XX`, and two names that differ only in case get files of their own). A protected book
+held in memory (below) writes nothing out: the handle's `file` is `null` and the content is read
+through `result.read` / `result.search` / the browser tools instead.
+
+- a large result (`results/`): materialised when it is kept, because the handle tells an agent with
+  a shell where to grep it; `result.read` and `result.search` answer from the book.
+- an HTTP Archive or a workflow recording (`browser-har/`): materialised when its path is handed out
+  (`browser.har`, `browser.sessions`, `browser.recordings`); entries are read from the book.
+- widget libraries (`widget-libraries/`): served to widget frames by the `adam-widget:` protocol
+  straight from the book, checked against their hash each time; never materialised.
+
+## Journal mode and integrity
+
+While a book is open Adam holds it with `locking_mode=EXCLUSIVE` and `journal_mode=WAL`,
+`synchronous=FULL`. The exclusive lock keeps the WAL index in process memory, so there is no `-shm`
+file, and a second Adam (or another tool) cannot open the book at the same time (`BUSY`).
+Closing runs `wal_checkpoint(TRUNCATE)` and switches to `journal_mode=DELETE`, so **a closed book is
+exactly one file** that passes `PRAGMA integrity_check` and that any SQLite tool reads. A crash leaves
+a `-wal` file beside the book; the next open folds it back in. "Save a copy…" uses `VACUUM INTO`,
+which copies a consistent snapshot of an open book.
+
+The same holds on Windows: SQLite's exclusive lock there is a mandatory `LockFileEx` lock, so a
+second Adam gets `BUSY` as on Linux (not yet confirmed by hand on Windows). A book in a synced folder
+(OneDrive, Dropbox, a network share) works while one machine has it open, because the exclusive
+lock needs no `-shm`; but a sync client may copy the file mid-write or upload a `-wal` left by a
+crash without its book, so keep open books outside synced folders and copy them in when closed.
+
+### Portability between Linux and Windows
+
+A `.librorum` file is the same bytes on both: no path inside it depends on the platform (kept-file
+paths are forward-slash, book ids are UUIDs, titles are text), the SQLite format is
+byte-order-independent, and a sealed book's header and cipher are platform-neutral. A book sealed on
+Linux carries a WAL-mode SQLite header (the seal is a snapshot of the open WAL database); where the
+book is opened in memory (Windows) that header is read as a rollback-journal database, which is what
+SQLite does when it leaves WAL mode. `desktop/host/book-portability.test.cjs` checks a book made under
+Linux conventions opening under Windows conventions and back.
+
+## The library
+
+The library of a project folder is `<app state>/libraries/<folder key>/library.json`: the list of book
+files (id, file, title, protected, created, modified, last opened) and which one is current. Books
+made here sit beside it as `<id>.librorum`; a book opened from elsewhere stays where it is. A listed file
+that has gone missing stays listed, marked missing. Nothing else of any book is kept in the app's
+state folder.
+
+## Protected books
+
+SQLite here has no encryption of its own (`node:sqlite`, no SQLCipher), so a protected book on disk is
+the same SQLite file inside a sealed envelope (`book-crypto.cjs`):
+
+```
+"HARNESS-LIBRORUM\0\1" | header length (uint32 BE) | header JSON | IV (12) | GCM tag (16) | ciphertext
+```
+
+The header is plaintext so that Adam recognises the file without the password:
+`{ v: 2, cipher: "aes-256-gcm", kdf: { name: "scrypt", N, r, p, salt }, book: { id, title, format } }`.
+Version 2 is the only header version read; an envelope with any other is not a sealed book.
+It is authenticated (the whole prefix is the cipher's additional data): a changed title, salt or
+scrypt cost fails like a wrong password. The key is derived once at unlock (scrypt, N = 2^16, r = 8,
+p = 1) and kept in memory while the book is open; it is zeroed when the book closes or locks. A wrong
+password and a damaged file give the same answer, "Wrong password", and nothing else.
+
+While a protected book is open its decrypted database is never a file on disk. Where it is depends
+on whether the runtime folder is memory-backed (`platform.cjs` `runtimeBases`):
+
+| platform | runtime folder | decrypted database while open |
+|---|---|---|
+| Linux with `$XDG_RUNTIME_DIR` or `/dev/shm` | that tmpfs, `adam-<hash of the state folder>/<book id>/` | `book.sqlite` in the runtime folder (memory) |
+| Windows; Linux or macOS without a tmpfs | the user's temporary folder (`%TEMP%`, on disk) | an in-memory SQLite database in Adam's process (`deserialize` / `serialize`); nothing decrypted is written to the runtime folder, and kept files are not written out |
+
+Either way a protected book's temporary tables and sorts stay in memory (`temp_store=MEMORY`), and
+what remains is what the OS does with memory: swap on Linux, the page file and the hibernation file
+on Windows may hold pages of it; encrypted swap / BitLocker cover those. The access report states
+which row applies. It is sealed back to its `.librorum` file:
+
+- shortly after changes (the open database is polled every 2 s for new changes),
+- on lock, on switching to another book, on quit, and when its password changes.
+
+A seal takes a consistent snapshot with SQLite's online backup API (never a copy of a live WAL file;
+a book held in memory is serialized instead),
+encrypts it with a fresh IV, writes it to a temporary file beside the book, flushes it and renames it
+over the book. So a crash leaves the previous sealed version or the new one, never a torn file, and
+loses at most the changes since the last seal (a few seconds). On Windows the rename is retried for
+up to a second when a virus scanner or the indexer holds the book open. A crash leaves the decrypted
+copy in the runtime folder on Linux (memory-backed storage, gone at logout or reboot), and nothing
+decrypted on Windows (it was in the process's memory); the next start wipes every
+runtime folder whose owning process is gone, because the key died with that process and the copy
+cannot be sealed again.
+
+For scale, measured on a desktop machine with an NVMe disk (Node 24, real scrypt cost): sealing an open book of 40 MiB took
+108 ms (backup 29 ms, encryption 38 ms, the rest writing and flushing), holding the event loop for at
+most 23 ms; 81 MiB took 187 ms with a 46 ms stall (the encryption of the whole snapshot is one
+synchronous call). The seal at close took 99 ms (40 MiB); unlocking (scrypt and decryption) about
+160 ms; setting a password on a 40 MiB book 254 ms.
+
+What a protected book does **not** cover is listed in `OUTSIDE` in `books-host.cjs` and in the
+access report: the library's list (title, protected flag, path, times), the sealed header, exports
+the user saved, process memory while open, the user-level app profile (the Codex sign-in profile
+with Codex's own logs; the Claude CLI's sign-in and own logs; voice settings; the app window's
+Chromium profile), what goes to model providers or into the project folder, and disk blocks from
+before the book was protected.
+
+A book without a password keeps its conversations with the providers so they can continue: each
+helper run's Codex thread (a plaintext rollout in the Codex profile, `CODEX_HOME/sessions/…/
+rollout-<time>-<threadId>.jsonl`) or Claude Code session (`~/.claude/projects/<folder>/<id>.jsonl`,
+a folder of the same name beside it, and `file-history/<id>`, `tasks/<id>`, `session-env/<id>`,
+`todos/<id>-*.json`), recorded on the run as `providerSession`, and the voice helper's Codex thread,
+recorded in the `voice-helper-thread` document so the next call can resume it (voice/startup.cjs).
+None of that is inside the book. When a password is set (or changed), and when a protected book is
+deleted, every session the book stored an id for is deleted where the provider keeps it
+(`provider-sessions.cjs`): Codex threads through the app-server's own `thread/delete`, which finds a
+thread's rollout by id wherever Codex keeps it; Claude Code sessions by deleting exactly the paths
+above named by the session id (the CLI has no per-session delete; `claude purge` would delete the
+user's own sessions in that folder too). Nothing else in those folders is touched. The ids are then
+cleared from the runs and the helper-thread record, so nothing tries to resume them, and the user is
+told the outcome (how many were removed, and each that could not be, by provider, id and run). From
+then on a protected book keeps none: its runs use ephemeral Codex threads and Claude Code with
+`--no-session-persistence`, decided on every completion, and its voice helper an ephemeral thread; a
+completion stopped while its thread was being made deletes that thread again. What the providers
+keep elsewhere (Codex's own logs and indexes, the Claude CLI's logs) is not reached this way. The embedded browser's sessions use
+in-memory Chromium partitions that are cleared when a session closes, so they leave nothing on disk.

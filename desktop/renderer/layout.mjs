@@ -1,0 +1,120 @@
+// Layout containers: how wide a panel is in columns, how its size and padding are painted, and
+// how the workspace's container settings (page width and margin, column gap and padding) are
+// applied to the canvas. Pure helpers here; the interactions are in resize.mjs and outlines.mjs.
+
+export const MAX_SPAN = 2;
+
+// The page's zoom factor (Ctrl+Plus and Ctrl+Minus change it), from the window's width in screen
+// units and the page's in its own: a page pixel is that many screen units. Zoom moves in half
+// levels of 1.2, and the answer is the nearest of those, so the rounding of the two widths (or a
+// few units of window border) never shows.
+export function pageZoom(outer, inner) {
+  if (!(outer > 0) || !(inner > 0)) return 1;
+  const level = Math.round(Math.log(outer / inner) / Math.log(1.2) * 2) / 2;
+  return Number(Math.pow(1.2, level).toFixed(4));
+}
+
+// How many columns a panel covers in a layout of `columns`: never more than there are.
+export function spanOf(placement, columns) {
+  const asked = Number.isInteger(placement?.columnSpan) ? placement.columnSpan : 1;
+  return Math.max(1, Math.min(asked, MAX_SPAN, columns));
+}
+
+// The 1-based column a panel starts in: a wide panel that would run off the right edge starts
+// further left, so a two-column panel stored in the last column covers the last two.
+export function startOf(column, span, columns) {
+  return Math.max(1, Math.min(column, columns - span + 1));
+}
+
+// How many adjacent columns something of a natural width needs (a table: its width comes from its
+// content): the fewest whose width, gutters included, holds it; never more than max.
+export function spanFor(natural, columnWidth, gutter, max) {
+  if (!(natural > columnWidth + 1) || max < 2) return 1;
+  const needed = Math.ceil((natural - columnWidth - 1) / Math.max(1, columnWidth + gutter)) + 1;
+  return Math.max(1, Math.min(max, needed));
+}
+
+// Snap a dragged width to whole columns: the result changes as the width crosses half a column.
+// columnWidth is one column's width and pitch the distance from one column's start to the next.
+export function snapSpan(width, columnWidth, pitch, max) {
+  const extra = (width - columnWidth) / Math.max(1, pitch);
+  return Math.max(1, Math.min(max, 1 + Math.round(extra)));
+}
+
+// After a resize, where the panel starts: dragging the right edge keeps the left column, the
+// left edge keeps the right one.
+export function resizedStart(start, span, next, side) {
+  return side === 'start' ? start + span - next : start;
+}
+
+// A panel's own size and padding, from its placement; height is the panel body's height.
+export function paintPanelSize(node, placement, minimumHeight = 60) {
+  const height = Number(placement?.height);
+  if (Number.isFinite(height)) {
+    node.dataset.sized = 'true';
+    node.style.setProperty('--panel-body-height', Math.max(minimumHeight, height) + 'px');
+  } else {
+    delete node.dataset.sized;
+    node.style.removeProperty('--panel-body-height');
+  }
+  const padding = Number(placement?.padding);
+  if (Number.isFinite(padding) && padding > 0) node.style.setProperty('--panel-padding', padding + 'px');
+  else node.style.removeProperty('--panel-padding');
+}
+
+// Whether a panel of this natural height must be capped to fit a column of this capacity (its
+// margin below included): the panel then takes the column's height and its body scrolls.
+export function needsCap(natural, capacity, margin = 0) {
+  return natural + margin > capacity + 1;
+}
+
+// Cap a panel at its column's height, or let it go again when its content fits. The natural
+// height is what it would be uncapped: its chrome plus its body's whole content (or the body's
+// own set height). Returns whether that changed.
+export function capPanel(node, capacity) {
+  const body = node.querySelector(':scope > .panel-body');
+  if (!body || node.classList.contains('voice')) return false;
+  const margin = Number.parseFloat(getComputedStyle(node).marginBottom) || 0;
+  const set = node.dataset.sized === 'true' ? Number.parseFloat(node.style.getPropertyValue('--panel-body-height')) : NaN;
+  const natural = node.offsetHeight - body.offsetHeight + (Number.isFinite(set) ? set : body.scrollHeight);
+  const capped = needsCap(natural, capacity, margin);
+  if (capped === (node.dataset.capped === 'true')) return false;
+  if (capped) node.dataset.capped = 'true';
+  else delete node.dataset.capped;
+  return true;
+}
+
+// The workspace's container settings, applied to the canvas.
+export function paintLayout(canvas, config) {
+  const style = canvas.style;
+  style.setProperty('--gutter', 'calc(var(--gutter-base) * ' + (config.columnGap ?? 1) + ')');
+  style.setProperty('--page-margin', 'calc(var(--gutter-base) * ' + (config.pageMargin ?? 1) + ')');
+  style.setProperty('--column-padding', (config.columnPadding ?? 0) + 'px');
+  style.maxWidth = (config.pageWidth ?? 100) + '%';
+  canvas.dataset.ctrlScroll = config.ctrlScrollAdjusts ?? 'size';
+}
+
+// What Ctrl+scroll changes, by container and by the workspace's ctrlScrollAdjusts switch. Each
+// entry names the setting, where it is kept (the workspace config or the panel's placement),
+// its step per wheel notch, its range, and how it reads.
+export const ADJUSTERS = {
+  page: {
+    size: { key: 'pageWidth', store: 'config', step: 2, min: 40, max: 100, label: 'Page width', show: v => Math.round(v) + '%' },
+    padding: { key: 'pageMargin', store: 'config', step: .1, min: 0, max: 4, label: 'Page margin', show: v => v.toFixed(1) + '×' },
+  },
+  column: {
+    size: { key: 'columnGap', store: 'config', step: .1, min: 0, max: 4, label: 'Column gap', show: v => v.toFixed(1) + '×' },
+    padding: { key: 'columnPadding', store: 'config', step: 2, min: 0, max: 80, label: 'Column padding', show: v => Math.round(v) + 'px' },
+  },
+  panel: {
+    size: { key: 'height', store: 'placement', step: 20, min: 60, max: 1600, label: 'Panel height', show: v => Math.round(v) + 'px' },
+    padding: { key: 'padding', store: 'placement', step: 2, min: 0, max: 120, label: 'Panel padding', show: v => Math.round(v) + 'px' },
+  },
+};
+
+// One adjustment: steps notches from value, kept in range and rounded to the step.
+export function adjust(adjuster, value, steps) {
+  const next = Math.min(adjuster.max, Math.max(adjuster.min, value + steps * adjuster.step));
+  const digits = adjuster.step < 1 ? 2 : 0;
+  return Number(next.toFixed(digits));
+}

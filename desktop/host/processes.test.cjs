@@ -1,0 +1,115 @@
+// The process law, checked against the operating system: after each way an owner can end, the
+// process ids are gone from /proc (zombies count as gone only once collected by someone).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const path = require('node:path');
+const { once } = require('node:events');
+const processes = require('./processes.cjs');
+const cancel = require('./cancel.cjs');
+const { Commands } = require('./commands.cjs');
+// These check the operating system itself: on Windows, runtime/windows.test.mjs checks the same law there.
+const posixOnly = { skip: processes.platform !== 'posix' && 'checks POSIX processes (sh, /proc, signals); runtime/windows.test.mjs has the Windows equivalents' };
+
+const exited = (child) => child.exitCode !== null || child.signalCode !== null ? Promise.resolve([child.exitCode, child.signalCode]) : once(child, 'exit');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function gone(pids, ms = 3000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (!pids.some(processes.alive)) return true;
+    await sleep(25);
+  }
+  assert.deepEqual(pids.filter(processes.alive), [], 'still running after ' + ms + ' ms');
+}
+// Read "NAME=pid" lines a process prints until every name has one.
+async function pidsFrom(stream, names, ms = 5000) {
+  const found = {};
+  let text = '';
+  const until = Date.now() + ms;
+  stream.setEncoding?.('utf8');
+  stream.on('data', (chunk) => { text += chunk; });
+  while (Date.now() < until) {
+    for (const [, name, pid] of text.matchAll(/([A-Z]+)=(\d+)/g)) found[name] = Number(pid);
+    if (names.every((name) => found[name])) return found;
+    await sleep(20);
+  }
+  assert.fail('No pids for ' + names.join(', ') + ' in: ' + text);
+}
+// A tree with every kind of descendant: a background job, nohup, a double fork into a new session.
+const TREE = 'sleep 300 & echo BG=$!; nohup sleep 301 >/dev/null 2>&1 & echo NOHUP=$!; ' +
+  '(setsid sh -c \'echo ESC=$$; exec sleep 302\' &); echo SH=$$; wait';
+const NAMES = ['BG', 'NOHUP', 'ESC', 'SH'];
+
+test('the guard runs here; a tree ends with its owner, grandchildren, nohup and setsid double forks included', posixOnly, async () => {
+  assert.equal(processes.guardAvailable(), true, 'python3 runs the guard');
+  const owner = new processes.Owner('test');
+  const child = processes.launch('sh', ['-c', TREE], { stdio: ['ignore', 'pipe', 'inherit'], owner });
+  const pids = Object.values(await pidsFrom(child.stdout, NAMES));
+  assert.ok(pids.every(processes.alive));
+  await owner.end();
+  await gone([child.pid, ...pids]);
+  // Adopted after its owner ended: killed at once.
+  const late = processes.launch('sleep', ['303'], { stdio: 'ignore', owner });
+  await gone([late.pid]);
+});
+
+test('a command that exits takes what it left in the background with it', posixOnly, async () => {
+  const child = processes.launch('sh', ['-c', 'sleep 304 & echo BG=$!; (setsid sleep 305 & echo ESC=$!)'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const pids = await pidsFrom(child.stdout, ['BG', 'ESC']);
+  const [code] = await exited(child);
+  assert.equal(code, 0, 'the command\'s own exit code comes through');
+  await gone(Object.values(pids));
+});
+
+test('a cancelled or timed-out command kills its process tree; one that returns leaves no process it did not hand over', posixOnly, async () => {
+  cancel.install();
+  const commands = new Commands({ timeoutMs: 300 });
+  const principal = { id: 'agent', grants: new Set(['slow', 'quick', 'kept']) };
+  const started = {};
+  // A raw child_process spawn, as any handler might do: the scope still owns its tree.
+  commands.add('slow', {}, [], async () => {
+    const child = childProcess.spawn('sh', ['-c', 'sleep 306 & echo BG=$!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    started.slow = { child: child.pid, ...(await pidsFrom(child.stdout, ['BG'])) };
+    await sleep(10_000);
+  });
+  commands.add('quick', {}, [], async () => {
+    const child = childProcess.spawn('sh', ['-c', 'sleep 307 & echo BG=$!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    started.quick = { child: child.pid, ...(await pidsFrom(child.stdout, ['BG'])) };
+    return 'returned';
+  });
+  const owner = new processes.Owner('book');
+  commands.add('kept', {}, [], () => { started.kept = processes.launch('sleep', ['308'], { stdio: 'ignore', owner }).pid; return 'handed over'; });
+  await assert.rejects(commands.call('slow', {}, principal), /did not finish within 0.3 s/);
+  await gone(Object.values(started.slow));
+  assert.equal(await commands.call('quick', {}, principal), 'returned');
+  await gone(Object.values(started.quick));
+  assert.equal(await commands.call('kept', {}, principal), 'handed over');
+  await sleep(200);
+  assert.ok(processes.alive(started.kept), 'a process handed to a longer owner outlives the call');
+  await owner.end();
+  await gone([started.kept]);
+});
+
+test('Adam killed with SIGKILL: the kernel ends every guarded tree within a couple of seconds', posixOnly, async (t) => {
+  const script = `
+    const processes = require(${JSON.stringify(path.join(__dirname, 'processes.cjs'))});
+    const child = processes.launch('sh', ['-c', ${JSON.stringify(TREE)}], { stdio: ['ignore', 'inherit', 'inherit'], scope: true });
+    console.log('GUARD=' + child.pid);
+    setInterval(() => {}, 1000);`;
+  // No systemd scope: the guard alone (the kernel's PR_SET_PDEATHSIG and its parent check) does it.
+  const host = childProcess.spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, ADAM_PROCESS_SCOPE: '0' } });
+  t.after(() => host.kill('SIGKILL'));
+  const pids = await pidsFrom(host.stdout, ['GUARD', ...NAMES]);
+  assert.ok(Object.values(pids).every(processes.alive));
+  host.kill('SIGKILL');
+  await exited(host);
+  await gone(Object.values(pids), 2500);
+});
+
+test('a process that kills its own guard is still ended through its systemd scope, where there is one', { skip: (processes.platform !== 'posix' && 'checks POSIX processes (sh, /proc, signals); runtime/windows.test.mjs has the Windows equivalents') || (!processes.scopeAvailable() && 'no systemd user manager') }, async () => {
+  const child = processes.launch('sh', ['-c', '(setsid sleep 309 & echo ESC=$!); echo SH=$$; sleep 0.3; kill -9 $PPID; sleep 310'], { stdio: ['ignore', 'pipe', 'inherit'], scope: true });
+  assert.ok(child.unit, 'the tree has a scope');
+  const { ESC, SH } = await pidsFrom(child.stdout, ['ESC', 'SH']);
+  await exited(child);
+  await gone([ESC, SH]);
+});

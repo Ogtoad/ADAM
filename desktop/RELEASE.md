@@ -1,0 +1,124 @@
+# Releasing Adam
+
+One command per target builds a package from a clean checkout:
+
+```sh
+npm ci --prefix desktop
+npm run build:linux     # work/dist/adam-<version>-linux-x64.tar.gz
+npm run build:win       # work/dist/adam-<version>-win32-x64.zip
+```
+
+Each build writes three things into `work/dist/`. The first is the archive. The second is `<archive>.files.sha256`, with the SHA-256 of every file in the package. The third is `SHA256SUMS`, which holds one line per archive and is updated in place. The unpacked folder stays in `work/dist/<name>/` so it can be run or inspected. Inside the package, `resources/app/build-info.json` records:
+
+- the commit, and whether the app folder had uncommitted changes (`dirty`)
+- the Electron version and the SHA-256 of its zip
+- the native modules
+- for Windows, whether the executable was stamped and signed
+
+The script is [packaging/build.cjs](packaging/build.cjs). It needs Node 22.12 or later, which it uses for `zlib.crc32` and `fetch`, plus npm and Git. The other options are:
+
+- `--out=DIR`, or the `ADAM_BUILD_DIR` environment variable, sets the output folder.
+- `ADAM_ELECTRON_CACHE` sets where the Electron zips are kept. The default is `work/electron-cache`.
+- `SOURCE_DATE_EPOCH` sets the archive timestamp. The default is the time of the last commit.
+- `npm run build:linux-system`, or `--electron-dir=DIR`, builds the Linux package around an Electron folder already installed on the machine, such as `/usr/lib/electron43`, instead of downloading one. That folder's version must match the pin. The package name then ends in `-system-electron`, and the package runs only where that Electron's shared libraries are present.
+
+## What is pinned
+
+- **Electron 43.8.9**, the version the app is developed against. [packaging/release.json](packaging/release.json) pins the version and the SHA-256 of `electron-v43.8.9-{linux,win32}-x64.zip`. The build downloads each zip once from the Electron project's GitHub release and refuses any zip whose checksum differs. When the checksums were pinned on 2026-11-30, two independent sources agreed on them: the release's `SHASUMS256.txt` and `checksums.json` in the npm package `electron@43.8.9`. To move to another Electron, repeat that comparison and update `release.json`. The unit test requires major version 43 until the app moves.
+- **The app version** comes from `desktop/package.json`.
+- **Dependencies** come from `desktop/package-lock.json`. The build installs the production dependencies again inside the package with `npm ci --omit=dev --os=<target> --cpu=x64`, so a cross build gets the target's optional packages.
+
+## Reproducibility
+
+The archives are written by [packaging/archive.cjs](packaging/archive.cjs), which uses only Node's own zlib. Entries are sorted, every file gets the same timestamp, owners are fixed, and there are no extra fields. Building the same commit twice on the same machine produces byte-identical archives. Deflate output can differ between zlib builds, and Node's zlib picks CPU-specific code paths, so two machines can produce different archive bytes from identical files. To compare builds across machines, compare `<archive>.files.sha256`, which lists the contents.
+
+## Native modules
+
+Today the app has none: `nativeModules` in `build-info.json` is `[]`. If one is added (for example `node-pty` for the terminal on Windows), the build handles it in one of two ways:
+
+- **Building for this platform.** Install scripts are held back during `npm ci`. The build then runs `npm rebuild <module>` with `npm_config_runtime=electron`, `npm_config_target=<pinned Electron>` and `npm_config_disturl=https://electronjs.org/headers`, so node-gyp compiles against Electron's ABI. This is the method in Electron's own guide, *Using native Node modules*, and it needs no extra package. It does need a C++ toolchain and Python on the build machine. GitHub's `windows-latest` and `ubuntu-latest` images have both.
+- **Building for another platform.** The build stops with the module's name unless the module ships a prebuilt binary for the target in `prebuilds/<platform>-x64/` (the prebuildify layout). `node-pty` 1.1.0 ships `prebuilds/win32-x64` but nothing for Linux. A Linux host can therefore package it for Windows, but Linux packages must compile it. CI builds each package on its own platform, so both cases are covered there.
+
+## How Adam is packaged: the choice
+
+Four approaches were compared. The facts below come from each tool's own documentation and npm metadata, checked on 2026-11-30. Install counts were measured with `npm install --ignore-scripts` in an empty folder.
+
+| | Own script (chosen) | `@electron/packager` 20.3 | Electron Forge 8.0 | `electron-builder` 26.18 |
+|---|---|---|---|---|
+| What it is | Official Electron zip, app in `resources/app`, archived | The same layout, as a library | Packager plus "makers" (installers) plus publishers | Packaging, installers, signing, auto-update in one |
+| npm packages added | 2 (`resedit` and `pe-library`, for the exe icon and version) | 49, about 29 MB | 225, about 114 MB (with zip, squirrel, wix, msix, deb, rpm makers) | 276, about 89 MB |
+| Windows package from Linux | Yes, zip; exe metadata in pure JS, no Wine | Yes; uses `resedit`, no Wine | zip maker yes. Squirrel needs Mono and Wine. WiX needs WiX v3 (Windows). AppX/MSIX need Windows 10/11 and the Windows SDK | Needs Wine 2.0 or later (or its Docker image). NSIS needs no Mono; Squirrel needs Mono. AppX/MSIX only on Windows |
+| Windows package on Windows | Yes | Yes | Yes, all makers | Yes, all targets |
+| Native modules | node-gyp against Electron headers on the target; prebuilds for cross builds | `@electron/rebuild` | `@electron/rebuild` | Its own rebuild. "Can only be compiled on the target platform unless prebuild is used" |
+| Installers | Portable zip / tar.gz | None (folder) | zip, Squirrel, MSI (WiX), AppX, MSIX, deb, rpm | NSIS, portable, MSI, MSIX (beta), AppX, Squirrel (deprecated), AppImage, deb, rpm, snap, flatpak |
+| `.librorum` association | Registered by the app itself, per user, on request (below) | None | deb/rpm write `MimeType=` in the .desktop file; Squirrel/WiX have no option | `fileAssociations`: "macOS, NSIS and MSI only"; on NSIS only with a per-machine install |
+| Code signing | A command the publisher supplies (below) | `windowsSign` via `@electron/windows-sign` (runs signtool, on Windows) | Same, plus certificate options on the Squirrel and WiX makers | `WIN_CSC_LINK`/`CSC_LINK` and password, or signtool/HSM/PKCS#11/Azure. On Linux via osslsigncode |
+| Auto-update | Not provided | Not provided | Squirrel.Windows with `update-electron-app` and update.electronjs.org (needs a public GitHub repo) | `electron-updater`: NSIS on Windows; AppImage, deb, rpm, pacman on Linux |
+
+**Choice: our own script.** It does what Electron's *Application packaging* tutorial documents as the manual method, and adds the official distribution per target, pinned checksums, Windows exe metadata, archives and checksum files. The reasons:
+
+- **Dependencies.** Two small pure-JavaScript development packages, against 49 to 276. The project prefers what ships with Node and Electron, and archives, hashing and download all use Node built-ins here. `resedit` is the one exception (next point).
+- **Everything an Adam release needs today works from Linux and from Windows, with no Wine, Mono or Windows SDK.** That covers a runnable folder for each platform, a checksum, the icon and version information, and a file association. The installers the other tools add (NSIS, MSI, MSIX, Squirrel) bring installation, uninstallation and Start-menu entries. They do not change whether Adam runs, and each needs a Windows-only toolchain or Wine to build. Of the tools that can register `.librorum` on Windows, electron-builder does it only through a per-machine (administrator) NSIS install. Our per-user registration needs neither.
+- **Nothing hidden.** The package is exactly Electron plus `resources/app`, which is the layout the real-app check has always run against.
+
+What we give up: an installer and uninstaller, Start-menu shortcuts, and auto-update. If those become wanted, the step is electron-builder's NSIS target. It takes the same `resources/app` content, needs `perMachine` for its file association, and pairs with `electron-updater` and a publish location. Forge's MSIX maker is the alternative, but it must run on Windows. The build script would then hand its unpacked folder to that tool rather than be replaced.
+
+**Why `resedit`, and not rcedit or no metadata.** Without stamping, `Adam.exe` shows Electron's icon and says "Electron, GitHub, Inc." in Explorer and in Windows' properties dialog. That is wrong, and it is what SmartScreen and antivirus prompts show. Electron's docs name `rcedit`, which is a Windows executable and therefore needs Wine on Linux. `resedit` (MIT, version 3.1.1 pinned, one dependency, `pe-library`) is a pure-JavaScript PE resource editor, and `@electron/packager` uses it for the same job. It is a development dependency only and is not shipped. The build replaces the icon group and the version strings: ProductName and FileDescription "Adam", FileVersion and ProductVersion from `package.json`, OriginalFilename `Adam.exe`. It removes Electron's CompanyName and LegalCopyright, and writes them back only if `release.json` names a company (`"company": null` today). As the Electron docs require, `electron_wer.dll` would be renamed to `Adam_wer.dll`. Electron 43's zip has no such file, so nothing is renamed today.
+
+## Metadata
+
+- **Name:** Adam. **Executables:** `adam` (Linux) and `Adam.exe` (Windows). **Windows AppUserModelID:** `Adam.Workspace`. **Version:** from `desktop/package.json`. **Company:** not set; fill `company` in `release.json`.
+- **Icon:** [packaging/icons/](packaging/icons/). The source is `adam.svg`. The PNG files (256, 512) and the multi-size `adam.ico` (16 to 256) were rendered from it with ImageMagick (`magick -background none -density 384 adam.svg -resize NxN`, then combined into the ICO). They are committed, so the build needs no image tools. The window uses the icon on both platforms. The Windows exe and the registered file type use the ICO.
+
+## `.librorum` files
+
+A book file opens in Adam when it is passed on the command line (`adam "My book.librorum"`, `Adam.exe "C:\...\My book.librorum"`) or double-clicked once the type is registered. If Adam is already running, the new instance hands the path to it and exits. The running Adam then opens the book, which closes the current one, as **Open book file…** does. The code is in [packaging/file-type.cjs](packaging/file-type.cjs) and `main.cjs`.
+
+Registration is per user, needs no administrator, and happens only when the user runs it, because the packages have no installer:
+
+```sh
+./adam --register-file-type          # Linux
+Adam.exe --register-file-type        # Windows
+```
+
+Running the same command with `--unregister-file-type` removes the registration. What each platform gets:
+
+- **Windows:** `HKCU\Software\Classes\.librorum`, which points to the ProgID `Adam.Book`. The ProgID has a description, the ICO as `DefaultIcon`, and `shell\open\command` = `"<Adam.exe>" "%1"`. These are written with `reg.exe`, as Microsoft's *How to register a file type for a new application* describes. Run the command again after moving the folder.
+- **Linux:** a shared-mime-info type `application/x-adam-librorum` for `*.librorum` and an `adam.desktop` entry, both under `$XDG_DATA_HOME` (default `~/.local/share`). Then `update-mime-database`, `update-desktop-database` and `xdg-mime default` run, each only where installed. Unregistering also removes the default line that `xdg-mime` wrote to `mimeapps.list`.
+
+## Code signing (Windows)
+
+**Releases are unsigned for now.** The signing hook below stays in the build for when that changes.
+
+The packages are **unsigned**. On first run, Windows SmartScreen will say "Windows protected your PC", and the user must choose *More info → Run anyway*. Signing needs:
+
+- **A code-signing certificate whose private key is on hardware.** Since 1 June 2023 the CA/Browser Forum requires FIPS 140-2 Level 2 tokens or HSMs, so a downloadable `.pfx` alone no longer qualifies for new certificates. The options are an OV or EV certificate from a CA, delivered on a token or in a cloud HSM, or Microsoft's **Azure Artifact Signing** (formerly Trusted Signing). Artifact Signing needs a paid Azure subscription and identity validation, which is limited to some countries. The sources disagree on whether EV still buys immediate SmartScreen reputation: Electron's docs say EV is required, while electron-builder's docs say Microsoft has treated OV and EV alike since 2024. Either way, reputation builds as the signed builds are downloaded.
+- **A signing tool:** `signtool.exe` from the Windows SDK (for Artifact Signing, with its `/dlib`). On Linux, `osslsigncode` or `jsign` work with token, PKCS#11 and Azure backends.
+
+**Where the certificate goes.** Set `ADAM_SIGN_COMMAND` to a JSON array. The build appends the path of each executable and runs it after stamping. For example, on Windows with a token:
+
+```sh
+ADAM_SIGN_COMMAND='["signtool","sign","/fd","SHA256","/tr","<the CA timestamp URL>","/td","SHA256","/sha1","<certificate thumbprint>"]'
+```
+
+In CI this becomes a repository secret plus a signing step. The [workflow](../.github/workflows/build.yml) marks the place. No certificate is invented here. `build-info.json` records whether a package was signed.
+
+## Auto-update
+
+Out of scope, and not nearly free. On Windows it would mean either Squirrel.Windows through Forge plus update.electronjs.org, which needs a public GitHub repository with releases, or electron-builder's NSIS target plus `electron-updater` and a publish location. In both cases a signed build is effectively required for a smooth update. Electron's `autoUpdater` has no Linux support. There, `electron-updater` updates AppImage, deb, rpm and pacman packages, not a tar.gz.
+
+## Proving a build
+
+The packaged app's `--verify-workspace` check is the release self-check. [packaging/self-check.cjs](packaging/self-check.cjs) runs it on throwaway state in the system temporary folder and prints `SELF-CHECK PASSED` or `FAILED`. Either Node or the package's own executable can run it:
+
+```sh
+ELECTRON_RUN_AS_NODE=1 work/dist/adam-<version>-linux-x64/adam \
+  work/dist/adam-<version>-linux-x64/resources/app/packaging/self-check.cjs
+```
+
+On Windows, `check-adam.ps1` in the package root does the same. For a tester, see [WINDOWS-CHECK.md](WINDOWS-CHECK.md). CI runs it on both platforms ([.github/workflows/build.yml](../.github/workflows/build.yml)).
+
+## What has been verified
+
+- **Linux package:** the workflow builds it from the pinned official Electron and runs the self-check with the package's own executable on every push. At run time it needs Python 3 for the terminal bridge and process guard (see `runtime/PLATFORMS.md`), Git for the Git source, and the `codex` and `claude` command-line tools for model features.
+- **Windows package:** the workflow builds it on Windows and runs the same self-check there. A package can also be cross-built on Linux; the process guard and terminal helper `resources/app/runtime/win/adam-win.exe` is compiled during the build (clang, lld and llvm-dlltool; on Linux also Windows headers from Wine or mingw-w64) and needs no Python on Windows. Beyond the automated check the Windows package has had little use on real machines; [WINDOWS-CHECK.md](WINDOWS-CHECK.md) is the check for a tester to run, and the two PLATFORMS files list what is still unverified on Windows item by item.

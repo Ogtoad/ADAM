@@ -1,0 +1,987 @@
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { createServer } = require('node:http');
+const { setTimeout: delay } = require('node:timers/promises');
+const { spawn } = require('node:child_process');
+const { createInterface } = require('node:readline');
+const path = require('node:path');
+async function wait(check, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await check();
+    if (v) return v;
+    await delay(100);
+  }
+  throw Error('Timed out: ' + String(check).slice(0, 180));
+}
+async function verify({ window, workspace, browser, stateDir, model }) {
+  assert(
+    process.env.ADAM_STATE_DIR,
+    'Set an isolated ADAM_STATE_DIR for workspace verification',
+  );
+  const js = (source) => window.webContents.executeJavaScript(source, true);
+  const call = workspace.call;
+  await wait(() => js('!!document.querySelector(".voice-control canvas")'));
+  if (process.env.ADAM_SHOTS) {
+    await require('./shots-check.cjs').shots({ window, call, dir: process.env.ADAM_SHOTS });
+    console.log('PASS screenshots in ' + process.env.ADAM_SHOTS);
+    if (process.env.ADAM_SHOTS_ONLY === '1') return;
+  }
+  // ADAM_CHECK_ONLY=canvas-features runs that one group (while working on it).
+  if (process.env.ADAM_CHECK_ONLY === 'canvas-features') { await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call }); return; }
+  if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
+  await js(`(async()=>{
+    // The page is read-only until asked: a double click on a block starts editing.
+    const block=document.querySelector('#canvas .block')
+    block.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}))
+    const editor=document.querySelector('#canvas[contenteditable=true]')
+    editor.focus()
+    document.execCommand('insertText',false,'Durable formatted document')
+  })()`);
+  await wait(() =>
+    call('canvas.read', {}).then((v) =>
+      JSON.stringify(v.pages).includes('Durable formatted document'),
+    ),
+  );
+  let doc = await call('canvas.read', {});
+  await assert.rejects(
+    call('canvas.save', { baseRevision: doc.revision - 1, canvas: doc }),
+    /Revision conflict/,
+  );
+  window.reload();
+  await wait(() =>
+    js('document.body.innerText.includes("Durable formatted document")').catch(() => false),
+  );
+  console.log('PASS in-place edit, stale revision rejection, renderer reload');
+  await verifyVoiceLog({ window, js, call });
+  await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call });
+  // Copy from the context menu puts the selection on the clipboard, as the keyboard shortcut does.
+  const { clipboard } = require('electron');
+  const menuCopy = (label, select) => js(`(async()=>{
+    const block=[...document.querySelectorAll('#canvas .block')].find(node=>node.textContent.includes('Durable formatted document'))
+    const selection=getSelection(); selection.removeAllRanges()
+    if (${select}) { const range=document.createRange(); range.selectNodeContents(block); selection.addRange(range) }
+    const box=block.getBoundingClientRect()
+    block.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.x+4,clientY:box.y+4}))
+    const item=[...document.querySelectorAll('#context button')].find(node=>node.textContent===${JSON.stringify('LABEL')}.replace('LABEL', '${label}'))
+    item.click()
+  })()`);
+  clipboard.writeText('stale');
+  await menuCopy('Copy', true);
+  await wait(() => clipboard.readText().includes('Durable formatted document'));
+  clipboard.writeText('stale');
+  await menuCopy('Copy text', false);
+  await wait(() => clipboard.readText().includes('Durable formatted document'));
+  console.log('PASS context-menu Copy reaches the clipboard for a selection and for a block');
+  await verifyTextColour({ window, js, call, clipboard });
+  await require('./undo-check.cjs').verifyUndo({ window, call });
+  if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
+  await verifyThemes({ window, js, call });
+  await require('./layout-check.cjs').verifyLayout({ window, call });
+  await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call });
+  await verifyHelperRuns({ workspace, call });
+  await require('./command-status-check.cjs').verifyCommandStatus({ window, workspace, call });
+  // A result too long to hand to the voice comes back in parts that can be read on, never cut short.
+  const long = Array.from({ length: 60 }, (_, index) => '## Section ' + index + '\n\n' + 'Lorem ipsum dolor sit amet. '.repeat(12)).join('\n\n');
+  await call('canvas.write', { markdown: long });
+  const layout = await workspace.callAsVoice('canvas.overview', {});
+  assert.equal(layout.partial, true);
+  let text = layout.part;
+  for (let next = layout.next; next !== null;) {
+    const more = await workspace.callAsVoice('result.read', { resultId: layout.resultId, offset: next });
+    text += more.part;
+    next = more.next;
+  }
+  assert.equal(text.length, layout.totalChars);
+  assert.equal(JSON.parse(text).pages[0].blocks.filter((block) => block.kind === 'heading2').length, 60, 'the parts add up to the whole result');
+  // The whole result is in a file; it can be searched like grep and read around a hit.
+  assert.deepEqual(JSON.parse(fs.readFileSync(layout.file, 'utf8')), JSON.parse(text));
+  const hits = await workspace.callAsVoice('result.search', { resultId: layout.resultId, pattern: 'Section 41' });
+  assert.equal(hits.matchingLines, 1);
+  const near = await workspace.callAsVoice('result.read', { resultId: layout.resultId, fromLine: hits.matches[0].line, lines: 1 });
+  assert(near.part.includes('Section 41'));
+  const outline = await workspace.callAsVoice('canvas.search', { kinds: ['heading2'] });
+  assert.equal(outline.results.length, 60);
+  assert.equal(outline.partial, undefined, 'the outline alone fits');
+  const pageRef = await workspace.callAsVoice('content.read', { ref: { kind: 'page', number: 1 } });
+  assert((pageRef.partial ? pageRef.part : JSON.stringify(pageRef)).replace(/\s/g, '').includes('"number":1'), 'a page can be read by reference');
+  await assert.rejects(workspace.callAsVoice('content.read', { ref: { kind: 'chapter', id: 'x' } }), /cannot read a reference of kind "chapter".*Kinds: page/);
+  console.log('PASS long results come in parts, outline and page references work');
+  // Workspace search: Ctrl+F from anywhere opens the bar; typing lists matches from every page;
+  // arrow keys and Enter open one, which turns to its page and highlights the block.
+  const key = (keyCode, modifiers = []) => {
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+  };
+  const typeText = (text) => { for (const keyCode of text) window.webContents.sendInputEvent({ type: 'char', keyCode }); };
+  await call('page.show', { number: 1 });
+  await js('document.activeElement?.blur(), getSelection().removeAllRanges()');
+  key('F', ['control']);
+  await wait(() => js('!document.getElementById("search").hidden && document.activeElement === document.querySelector("#search input")'));
+  const searchStarted = Date.now();
+  typeText('zebra quokka');
+  await wait(() => js('document.querySelector("#search .search-status")?.dataset.empty === "true"'));
+  assert.match(await js('document.querySelector("#search .search-status").textContent'), /Nothing on any page matches “zebra quokka”/);
+  await js('document.querySelector("#search input").select()');
+  typeText('section 41');
+  const listed = await wait(() => js('(() => { const items = [...document.querySelectorAll("#search .search-result")]; return items.length && items[0].textContent.includes("Section 41") ? items.map(item => item.textContent) : null })()'));
+  assert(Date.now() - searchStarted < 5000, 'search answered in ' + (Date.now() - searchStarted) + 'ms');
+  const blocksSearched = (await call('canvas.read', {})).pages.reduce((sum, page) => sum + page.blocks.length, 0);
+  assert(blocksSearched > 120, 'searched ' + blocksSearched + ' blocks');
+  const target = (await call('canvas.search', { text: 'section 41' })).results[0];
+  assert.match(listed[0], new RegExp('^Page ' + target.page + ' · '));
+  key('Down');
+  key('Up');
+  key('Enter');
+  await wait(() => js(`document.getElementById("search").hidden && !!document.querySelector('[data-block-id="${target.blockId}"].highlight')`), 5000);
+  assert.equal((await call('canvas.read', {})).pageId, target.pageId);
+  // Escape closes the bar and hands focus back; in a terminal Ctrl+F is the program's.
+  key('F', ['control']);
+  await wait(() => js('!document.getElementById("search").hidden'));
+  key('Escape');
+  await wait(() => js('document.getElementById("search").hidden'));
+  const terminalKeeps = await js(`(() => {
+    const surface = Object.assign(document.createElement('div'), { className: 'xterm' });
+    const field = document.createElement('textarea');
+    surface.append(field); document.body.append(surface); field.focus();
+    const press = (shiftKey) => { const event = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', ctrlKey: true, shiftKey, bubbles: true, cancelable: true }); field.dispatchEvent(event); return [event.defaultPrevented, !document.getElementById('search').hidden]; };
+    const plain = press(false); const shifted = press(true);
+    document.querySelector('#search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    surface.remove();
+    return { plain, shifted };
+  })()`);
+  assert.deepEqual(terminalKeeps, { plain: [false, false], shifted: [true, true] });
+  console.log('PASS Ctrl+F search over ' + blocksSearched + ' blocks: empty state, keyboard choice opens the page and highlights the block, Escape, terminal keeps Ctrl+F');
+  // A scripted widget: its JavaScript runs in a frame of its own, draws there, and reaches the
+  // workspace through the bridge with the tools of whoever made it (here, the voice assistant).
+  const scripted = await workspace.callAsVoice('widget.create', { title: 'Scripted check', panelId: 'panel.widget.scripted', pinned: true, spec: { elements: [{ kind: 'html',
+    html: '<p id="out" class="h-text">starting</p><button id="add" class="h-button">Add page</button>',
+    script: [
+      'const out = root.querySelector("#out");',
+      'const show = async () => { const pages = await adam.call("page.list"); out.textContent = "pages:" + pages.length; };',
+      'out.addEventListener("refresh", () => show());',
+      'root.querySelector("#add").onclick = async () => { await adam.call("page.new"); await show(); await adam.setState({ status: "added" }); };',
+      'adam.on("state", (state) => { root.dataset.status = state.status; });',
+      'try { await adam.call("permissions.set", { commands: { voice: "allow" } }); } catch (error) { root.dataset.refused = error.message; }',
+      'await show();',
+    ].join('\n') }] } });
+  assert.equal(scripted.created, true);
+  const widgetFrame = await wait(() => window.webContents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/panel.widget.scripted/')));
+  const inFrame = (source) => widgetFrame.executeJavaScript(source, true);
+  // The page count is read fresh: the renderer may still be flowing the long text written above
+  // onto more pages when the widget first asks.
+  const pageCount = () => call('canvas.read', {}).then((doc) => doc.pages.length);
+  await wait(async () => {
+    if ((await inFrame('document.querySelector("#out").textContent').catch(() => '')) === 'pages:' + await pageCount()) return true;
+    await inFrame('document.querySelector("#out").dispatchEvent(new Event("refresh"))').catch(() => {});
+    await delay(300);
+  });
+  assert.match(await inFrame('document.getElementById("root").dataset.refused'), /No permission for permissions\.set/, 'a widget has its author\'s tools, not the user\'s controls');
+  assert.equal(await inFrame('(() => { try { return typeof window.parent.adam; } catch (error) { return "blocked"; } })()'), 'blocked', 'the frame cannot reach the page\'s bridge');
+  const beforeClick = await pageCount();
+  await inFrame('document.querySelector("#add").click()');
+  await wait(() => pageCount().then((count) => count >= beforeClick + 1));
+  await wait(async () => (await inFrame('document.querySelector("#out").textContent + "|" + document.getElementById("root").dataset.status').catch(() => '')) === 'pages:' + await pageCount() + '|added');
+  // The page turned and the canvas was laid out again; the frame was moved, not reloaded.
+  assert.equal(window.webContents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/panel.widget.scripted/')), widgetFrame, 'the widget kept running through a re-render');
+  await call('widget.close', { panelId: scripted.panelId });
+  console.log('PASS scripted widget renders, calls the workspace with its author\'s tools, follows its state');
+  await require('./context-check.cjs').verifyContextLinks({ js, call, workspace, wait });
+  await require('./libraries-check.cjs').verifyLibraries({ window, call, workspace, wait });
+  const effect = await call('ui.effect', {
+    target: { canvasId: 'workspace', element: { kind: 'panel', id: 'panel.voice' } },
+    action: 'highlight',
+    ack: true,
+  });
+  assert.equal(effect.outcome, 'applied');
+  const terminal = await call('terminal.open', {});
+  await call('terminal.write', {
+    ...{ sessionId: terminal.sessionId },
+    text: "printf '%s%s\\n' 6 3\n",
+  });
+  await wait(() =>
+    call('terminal.read', { sessionId: terminal.sessionId }).then((r) => /\b63\b/.test(r.text)),
+  );
+  await call('terminal.resize', { sessionId: terminal.sessionId, cols: 62, rows: 18 });
+  await call('terminal.stop', { sessionId: terminal.sessionId });
+  console.log('PASS addressed effect acknowledgement and interactive PTY');
+  const page = createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<title>Target</title><h1>Browser evidence</h1>');
+  });
+  page.listen(0, '127.0.0.1');
+  await once(page, 'listening');
+  try {
+    const { sessionId } = await call('browser.open', {
+      url: 'http://127.0.0.1:' + page.address().port,
+      bounds: { x: 10, y: 10, width: 320, height: 180 },
+    });
+    const info = await call('browser.inspect', { sessionId });
+    assert.deepEqual(info.headings, ['Browser evidence']);
+    await call('browser.devtools', { sessionId });
+    await call('browser.close', { sessionId });
+  } finally {
+    page.close();
+  }
+  console.log('PASS isolated browser inspection and DevTools');
+  await require('./browser-workflow-check.cjs').verifyBrowserWorkflow({ window, workspace, browser, wait });
+  // Electron's own executable runs the bridge as Node, so a packaged app needs no Node installed.
+  const client = spawn(
+    process.execPath,
+    [path.join(__dirname, '..', 'mcp-client.cjs'), workspace.api.descriptor],
+    { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } },
+  );
+  const lines = createInterface({ input: client.stdout })[Symbol.asyncIterator]();
+  async function rpc(id, method, params) {
+    client.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    return JSON.parse((await lines.next()).value);
+  }
+  try {
+    assert(
+      (
+        await rpc(1, 'initialize', {
+          protocolVersion: '2025-06-18',
+          clientInfo: { name: 'smoke', version: '1' },
+          capabilities: {},
+        })
+      ).result.capabilities.tools,
+    );
+    const answer = await rpc(2, 'tools/call', { name: 'sources.list', arguments: {} });
+    assert(JSON.parse(answer.result.content[0].text).some((s) => s.id === 'workspace.processes'));
+    assert(
+      (
+        await rpc(3, 'tools/call', {
+          name: 'terminal.write',
+          arguments: { sessionId: 'x', text: 'x' },
+        })
+      ).error,
+    );
+  } finally {
+    client.stdin.end();
+  }
+  console.log('PASS real MCP stdio round-trip and scope rejection');
+  await require('./moves-check.cjs').verifyMoves({ window, call });
+  await require('./moves-check.cjs').verifyBookDelete({ window, call, books: workspace.books });
+  await verifyBooks({ window, js, call, stateDir, workspace });
+  if (process.argv.includes('--verify-hardware')) {
+    if (process.env.ADAM_FAKE_MEDIA === '1')
+      throw Error('Hardware check requires real media devices');
+    const observation = await js(`(async()=>{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true})
+      const ctx=new AudioContext()
+      try {
+        await ctx.resume()
+        const analyser=ctx.createAnalyser()
+        ctx.createMediaStreamSource(stream).connect(analyser)
+        let peak=0
+        const wave=new Float32Array(analyser.fftSize)
+        for(let i=0;i<15;i++){
+          await new Promise(r=>setTimeout(r,40))
+          analyser.getFloatTimeDomainData(wave)
+          for(const sample of wave)peak=Math.max(peak,Math.abs(sample))
+        }
+        const tone=ctx.createOscillator(),gain=ctx.createGain()
+        gain.gain.value=0.012
+        tone.connect(gain).connect(ctx.destination);tone.start();tone.stop(ctx.currentTime+0.15)
+        await new Promise(r=>tone.onended=r)
+        return {input:stream.getAudioTracks()[0].label,peak,outputChannels:ctx.destination.channelCount,sampleRate:ctx.sampleRate}
+      } finally {stream.getTracks().forEach(t=>t.stop());await ctx.close()}
+    })()`);
+    assert(observation.peak > 0 && observation.outputChannels > 0);
+    console.log('PASS real microphone and local output path', JSON.stringify(observation));
+  }
+  await require('./mcp-check.cjs').verifyMcp({ js, workspace, call, stateDir });
+  if (
+    process.argv.includes('--verify-live-voice') ||
+    process.argv.includes('--verify-voice-conversation') ||
+    process.argv.includes('--verify-voice-cancellation')
+  ) {
+    await verifyVoice({
+      js,
+      workspace,
+      call,
+      conversation: process.argv.includes('--verify-voice-conversation'),
+      cancellation: process.argv.includes('--verify-voice-cancellation'),
+    });
+  } else if (model) {
+    let child;
+    const observe = (run) => {
+      if (run.role === 'worker') child = run;
+    };
+    workspace.agents.on('added', observe);
+    try {
+      const resultPromise = workspace.coordinate('Write one brief sentence about the sky.');
+      resultPromise.catch(() => {});
+      await wait(() => child, 120000);
+      // A run works in the background; its panel opens when someone asks to see it.
+      await call('agent.show', { runId: child.runId });
+      await wait(
+        () =>
+          call('canvas.read', {}).then((d) =>
+            d.panels.some((p) => p.config?.runId === child.runId),
+          ),
+        10000,
+      );
+      const before = await call('canvas.read', {});
+      await js('document.querySelector("[aria-label=\'New page\']").click()');
+      await wait(() => call('canvas.read', {}).then((d) => d.pages.length > before.pages.length));
+      const result = await resultPromise;
+      assert(result.output.trim().length > 0);
+      assert.equal(workspace.agents.get(result.runId).state, 'complete');
+      const snapshot = workspace.agents.snapshot(result.chatUri);
+      assert(snapshot.state.turns.length);
+      console.log(
+        'PASS a helper on the routed provider (' + (await call('models.read', {})).routes.worker.provider + ') completed: AHP output, page turn, result',
+        result.runId,
+      );
+    } finally {
+      workspace.agents.off('added', observe);
+    }
+  }
+}
+// Dispatched helpers end to end in the app, on a stand-in OpenAI-compatible endpoint served here:
+// the provider calls a workspace tool, which goes through the run's broker; the answer, the tool
+// call and the log are recorded; a run cancelled mid-completion has its request aborted; the
+// access report and the diagnosis say where helpers run.
+// Text colour from the page menu, with real input: select a word, right-click it, click a swatch;
+// the colour is in the document and on the page after a reload, and copying gives plain text.
+// Themes (renderer/DESIGN.md, "Theme contract"): dark, 1930s and plain each applied through
+// workspace.configure with no element changed, every visible text at its contrast, focus visible
+// at every keyboard stop, widget frames switched with the page; menus work by keyboard.
+async function verifyThemes({ window, js, call }) {
+  const { acceptance, menuKeys } = require('./theme-acceptance.cjs');
+  const key = async (keyCode) => { window.webContents.sendInputEvent({ type: 'keyDown', keyCode }); window.webContents.sendInputEvent({ type: 'keyUp', keyCode }); };
+  window.webContents.focus();
+  const frameClasses = async () => Promise.all(window.webContents.mainFrame.framesInSubtree
+    .filter((frame) => frame.url.startsWith('adam-widget:')).map((frame) => frame.executeJavaScript('document.documentElement.className').catch(() => null)));
+  const report = await acceptance({ js, key, configure: async (patch) => {
+    await call('workspace.configure', patch);
+    // A scripted widget frame follows the page.
+    await wait(async () => (await frameClasses()).every((classes) => classes === null || classes.includes('theme-' + patch.theme)), 5000);
+  } });
+  const keys = await menuKeys({ js, key });
+  await assert.rejects(call('workspace.configure', { theme: 'nope' }), /No theme nope/);
+  assert.equal((await call('workspace.config', {})).theme, 'dark');
+  console.log('PASS themes: ' + Object.entries(report).map(([name, r]) => name + ' (' + r.texts + ' texts, ' + r.focusStops + ' focus stops)').join(', ') +
+    ' switched live with no element changed, contrast and focus held, frames followed; menu keys reached the ' + keys.submenuRow + ' submenu and back');
+}
+
+async function verifyTextColour({ window, js, call, clipboard }) {
+  const mouse = (type, button, { x, y }) => window.webContents.sendInputEvent({ type, button, x: Math.round(x), y: Math.round(y), clickCount: 1 });
+  const click = async (button, point) => { mouse('mouseDown', button, point); mouse('mouseUp', button, point); };
+  const target = 'formatted';
+  // Select the word, and say where it is on screen.
+  const select = () => js(`(()=>{
+    const block=[...document.querySelectorAll('#canvas .block')].find(node=>node.textContent.includes('Durable formatted document'))
+    const walker=document.createTreeWalker(block,NodeFilter.SHOW_TEXT); let text
+    while((text=walker.nextNode())&&!text.nodeValue.includes(${JSON.stringify(target)}));
+    const at=text.nodeValue.indexOf(${JSON.stringify(target)}); const range=document.createRange()
+    range.setStart(text,at); range.setEnd(text,at+${target.length})
+    getSelection().removeAllRanges(); getSelection().addRange(range)
+    const box=range.getBoundingClientRect(); return { x: box.x+box.width/2, y: box.y+box.height/2 }
+  })()`);
+  const swatch = (name) => js(`(()=>{const node=document.querySelector('#context .swatch[title=${JSON.stringify(name)}]'); if(!node||document.getElementById('context').hidden) return null; const box=node.getBoundingClientRect(); return { x: box.x+box.width/2, y: box.y+box.height/2, checked: node.getAttribute('aria-checked'), label: node.getAttribute('aria-label'), role: node.getAttribute('role') }})()`);
+  const blockRuns = async () => {
+    const doc = await call('canvas.read', {});
+    return doc.pages.flatMap((page) => page.blocks).find((block) => block.runs.map((run) => run.text).join('').includes('Durable formatted document'))?.runs ?? [];
+  };
+  let point = await select();
+  await click('right', point);
+  await wait(() => swatch('Blue'));
+  const offered = await swatch('Blue');
+  assert.equal(offered.label, 'Blue');
+  assert.equal(offered.role, 'menuitemradio');
+  assert.equal((await swatch('Default')).checked, 'true', 'uncoloured text has Default checked');
+  await click('left', offered);
+  await wait(() => blockRuns().then((runs) => runs.some((run) => run.text === target && run.color === 'blue')));
+  assert.equal(await js('getSelection().toString()'), target, 'the selection is kept');
+  const runs = await blockRuns();
+  assert.ok(runs.every((run) => run.text === target ? run.color === 'blue' : !run.color), JSON.stringify(runs));
+  // Copying the coloured text gives its plain text.
+  clipboard.writeText('stale');
+  await js(`document.execCommand('copy')`);
+  await wait(() => clipboard.readText() === target);
+  window.reload();
+  await wait(() => js(`(()=>{const node=document.querySelector('#canvas .block [data-color="blue"]'); return !!node && node.textContent===${JSON.stringify(target)} && getComputedStyle(node).color==='rgb(108, 171, 255)'})()`).catch(() => false));
+  // After the reload the menu shows the colour as the selection's, and Default takes it away again.
+  point = await select();
+  await click('right', point);
+  await wait(() => swatch('Blue').then((found) => found?.checked === 'true'));
+  await click('left', await swatch('Default'));
+  await wait(() => blockRuns().then((runs) => runs.length && runs.every((run) => !run.color)));
+  // Coloured again for the rest of the checks to carry along, and for the export.
+  point = await select();
+  await click('right', point);
+  await wait(() => swatch('Purple'));
+  await click('left', await swatch('Purple'));
+  await wait(() => blockRuns().then((runs) => runs.some((run) => run.color === 'purple')));
+  const read = await call('page.read', {});
+  assert.ok(read.blocks.some((block) => block.markdown?.includes('[formatted]{color=purple}')), JSON.stringify(read.blocks));
+  console.log('PASS text colour: right-click a selection, pick a swatch, kept with the selection, in the document after a reload, removed with Default, read back as [text]{color=purple}');
+}
+
+async function verifyHelperRuns({ workspace, call }) {
+  const seen = { requests: 0, holding: false, aborted: false };
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const { messages, tools } = JSON.parse(body);
+    seen.requests += 1;
+    seen.tools = tools?.map((tool) => tool.function.name);
+    // Usage as OpenAI reports it: the second request of the loop reuses the first one's prefix.
+    seen.bodies = [...(seen.bodies ?? []), body];
+    const reused = seen.bodies.length > 1 && body.startsWith(seen.bodies.at(-2).slice(0, -2)) ? 1024 : 0;
+    const reply = (message) => response.end(JSON.stringify({ choices: [{ message }],
+      usage: { prompt_tokens: 1500, completion_tokens: 9, prompt_tokens_details: { cached_tokens: reused } } }));
+    if (messages.some((message) => message.role === 'user' && message.content.startsWith('Hold'))) {
+      seen.holding = true;
+      response.on('close', () => { if (!response.writableFinished) seen.aborted = true; });
+      return;
+    }
+    if (messages.at(-1).role === 'tool') return reply({ role: 'assistant', content: 'Wrote the line. ' + messages.at(-1).content.slice(0, 40) });
+    reply({ role: 'assistant', content: null, tool_calls: [{ id: 'call-1', type: 'function',
+      function: { name: 'canvas_write', arguments: JSON.stringify({ markdown: 'Helper line from the stand-in provider' }) } }] });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const before = (await call('models.read', {})).routes.worker;
+  try {
+    await call('models.save', { providers: { openai: { baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1', apiKey: 'stand-in' } },
+      routes: { worker: { provider: 'openai', model: 'stand-in' } } });
+    const run = await call('agent.dispatch', { prompt: 'Write one line on the canvas.' });
+    const done = await wait(() => {
+      const current = workspace.agents.get(run.runId);
+      if (['error', 'cancelled'].includes(current.state)) throw Error('Helper run ' + current.state + ': ' + current.error);
+      return current.state === 'complete' && current;
+    }, 30000);
+    assert.match(done.output, /^Wrote the line\./);
+    assert(seen.tools.includes('canvas_write'), 'the run\'s tools reach the provider as functions');
+    assert.deepEqual(done.tools.map((tool) => [tool.toolName, tool.success]), [['workspace.recent', true], ['canvas.write', true]]);
+    const pages = (await call('canvas.read', {})).pages;
+    assert(JSON.stringify(pages).includes('Helper line from the stand-in provider'), 'the tool call wrote to the canvas');
+    const events = (await call('agent.logs', { runId: run.runId, stream: 'events' })).entries.map((entry) => entry.text);
+    assert(events.some((text) => text.startsWith('Started worker in Adam\'s own process on openai')));
+    assert(events.some((text) => text.startsWith('Tool call canvas.write')));
+    assert((await call('agent.logs', { runId: run.runId, stream: 'output' })).entries.length > 0);
+    const diagnosis = await call('agent.diagnose', { runId: run.runId });
+    assert.deepEqual([diagnosis.stage, diagnosis.ranOn, diagnosis.toolCalls], ['finished', 'openai, in Adam\'s own process', 1]);
+    assert.equal('cleanup' in diagnosis, false);
+    // Each request of the loop was measured, counts only, and is readable by the cache.metrics tool.
+    const cache = (await call('cache.metrics', { route: 'openai' })).groups.find((group) => group.kind === 'tool-loop');
+    assert.deepEqual([cache.requests, cache.hits, cache.countersMissing, cache.models], [2, 1, 0, ['stand-in']]);
+    assert(!JSON.stringify(await call('cache.metrics', {})).includes('Helper line'), 'no prompt or tool text in the metrics');
+    const access = await call('access.report', { agent: 'worker' });
+    assert.match(access.description, /one run in Adam\'s own process, completed by the provider routed for helpers \(openai\)/);
+    assert.equal(access.tools.some((tool) => tool.tool === 'model.complete'), false);
+    // Cancelled mid-completion: the run ends at once and its request to the provider is aborted.
+    const held = await call('agent.dispatch', { prompt: 'Hold until cancelled.' });
+    await wait(() => seen.holding, 15000);
+    const stopped = await call('agent.cancelHandoff', { runId: held.runId, turnId: held.turnId });
+    assert.equal(stopped.state, 'cancelled');
+    await wait(() => seen.aborted, 5000);
+    const sessions = await call('agent.sessions', {});
+    assert(JSON.stringify(sessions).includes(held.runId));
+    console.log('PASS helper runs in the host: tool call through the broker, answer and log recorded, append-only prefix measured in cache.metrics, cancellation aborts the provider request, access report and diagnosis');
+  } finally {
+    await call('models.save', { routes: { worker: before }, providers: { openai: { apiKey: '-' } } }).catch(() => {});
+    server.close();
+  }
+}
+// The voice widget's log: oldest first with the newest at the foot, following new lines,
+// staying put while scrolled back, and expanding (kept with the widget through a reload).
+async function verifyVoiceLog({ window, js, call }) {
+  const mark = (label) => window.webContents.send('voice:event', { kind: 'mark', label });
+  const log = () => js(`(()=>{const log=document.querySelector('.voice-log');const newer=document.querySelector('.voice-log-newer');
+    return {expanded:log.dataset.expanded,height:log.clientHeight,top:log.scrollTop,rest:log.scrollHeight-log.scrollTop-log.clientHeight,
+      last:log.lastElementChild?.textContent,first:log.firstElementChild?.textContent,count:log.children.length,newer:newer.hidden?'':newer.textContent,
+      follow:document.querySelector('.voice-control').dataset.follow}})()`);
+  const menu = (label) => js(`(async()=>{const v=document.querySelector('.panel.voice');const r=v.getBoundingClientRect();
+    v.querySelector('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+r.width/2,clientY:r.y+8}));
+    // The menu lists the conversation's context links, which it asks the host for first.
+    for (let n = 0; n < 40; n++) {
+      const item=[...document.querySelectorAll('#context button')].find(b=>b.textContent===${JSON.stringify(label)});
+      if (item) { item.click(); return }
+      await new Promise(r=>setTimeout(r,50));
+    }
+    throw Error('The voice menu has no ' + ${JSON.stringify(label)})})()`);
+  for (let i = 1; i <= 40; i++) mark(i % 4 ? 'Tool · step ' + i : 'Helper answered · Reply ' + i + ', said aloud and kept in the log.');
+  await wait(() => log().then((v) => v.last === 'Reply 40, said aloud and kept in the log.'));
+  let state = await log();
+  assert(state.first.startsWith('Reply 4,') && state.rest <= 1, 'oldest first, newest in view: ' + JSON.stringify(state));
+  const compactHeight = state.height;
+  await js(`(()=>{const log=document.querySelector('.voice-log');log.scrollTop=0;log.dispatchEvent(new Event('scroll'))})()`);
+  for (let i = 41; i <= 43; i++) mark('Helper answered · Reply ' + i + ' arrived while reading.');
+  await wait(() => log().then((v) => v.newer === '3 newer'));
+  state = await log();
+  assert(state.top === 0 && state.follow === 'false', 'scrolled back stays put: ' + JSON.stringify(state));
+  await js(`document.querySelector('.voice-log-newer').click()`);
+  await wait(() => log().then((v) => v.rest <= 1 && v.follow === 'true' && !v.newer));
+  await menu('Expand log');
+  await wait(() => log().then((v) => v.expanded === 'true' && v.height > compactHeight * 2 && v.rest <= 1));
+  // The expanded state is kept with the widget, so it holds through a reload.
+  await wait(() => call('canvas.read', {}).then((doc) => JSON.stringify(doc).includes('"logExpanded":true')));
+  window.reload();
+  await wait(() => js('document.querySelector(".voice-log")?.dataset.expanded').catch(() => null).then((v) => v === 'true'));
+  await js(`document.querySelector('.voice-log-collapse').click()`);
+  await wait(() => log().then((v) => v.expanded === 'false'));
+  console.log('PASS voice log order, following, scroll-back, expansion kept through a reload');
+}
+
+// Books and chapters through the footer controls, as the user reaches them: the chapter selector
+// for chapters, the book control for the book. Run twice on the same state folder, the second run
+// also checks that the first run's chapter came back. Each book is a whole workspace of its own:
+// opening one reloads the window on it. Names are typed in place, with the window's own keys.
+async function verifyBooks({ window, js, call, stateDir, workspace }) {
+  const books = workspace.books;
+  // A run before this one, on the same state, left its chapter in some book: it must be there.
+  const opened = (await call('chapter.list', {})).bookId;
+  for (const book of (await call('book.list', {})).books.filter((item) => !item.protected)) {
+    await call('book.open', { bookId: book.bookId });
+    const earlier = (await call('chapter.list', {})).chapters.find((chapter) => chapter.title === 'Verified chapter');
+    if (!earlier) continue;
+    await call('chapter.open', { chapterId: earlier.chapterId });
+    assert((await call('page.read', {})).blocks.some((block) => block.text.includes('Kept across a restart')));
+    await call('chapter.open', { number: 1 });
+    console.log('PASS chapters and their pages are restored when the workspace reopens');
+  }
+  await call('book.open', { bookId: opened });
+  await wait(() => js('!!document.getElementById("chapter")'));
+  const chapterLabel = () => js('document.getElementById("chapter")?.textContent');
+  const pageCount = () => js('document.querySelectorAll("#pages ol li").length - 1');
+  const menuEntry = (label) => js(`(()=>{const item=[...document.querySelectorAll('#context button')].find(node=>node.firstChild?.textContent===${JSON.stringify(label)}); if(!item) return false; item.click(); return true})()`);
+  // Opening another book reloads the window: the controls are there once it has loaded the book.
+  // openMenu: the book's menu; openChapters: the chapter list.
+  const opener = (id) => async () => {
+    await wait(() => js(`!!document.getElementById(${JSON.stringify(id)}) && !document.getElementById("dialog").open`).catch(() => false));
+    await js(`document.getElementById(${JSON.stringify(id)}).click()`);
+  };
+  const openMenu = opener('book');
+  const openChapters = opener('chapter');
+  // A name typed into the field that took an entry's place, and Enter.
+  const nameIt = async (name) => {
+    await wait(() => js('document.activeElement?.matches("input.naming")'));
+    window.webContents.focus();
+    for (const keyCode of name) window.webContents.sendInputEvent({ type: 'char', keyCode });
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+  };
+  const startTitle = await chapterLabel();
+  const startPages = await pageCount();
+  await openChapters();
+  await wait(() => menuEntry('New chapter'));
+  await nameIt('Verified chapter');
+  await wait(async () => (await chapterLabel()) === 'Verified chapter' && (await pageCount()) === 1);
+  await call('canvas.write', { markdown: 'Kept across a restart' });
+  await wait(() => js('document.body.innerText.includes("Kept across a restart")'));
+  const listed = await call('chapter.list', {});
+  const mine = listed.chapters.find((chapter) => chapter.current);
+  const found = await call('canvas.search', { text: 'Kept across a restart' });
+  assert(found.results.some((result) => result.chapter === mine.number), 'search reports the chapter of a match');
+  // Back to the first chapter from the list: the footer shows its pages again.
+  await openChapters();
+  await wait(() => menuEntry(startTitle));
+  await wait(async () => (await chapterLabel()) === startTitle && (await pageCount()) === startPages);
+  // A book of its own, and back, from the book menu: only the user switches books.
+  const original = (await call('book.list', {})).books.find((item) => item.current);
+  await openMenu();
+  await wait(() => menuEntry('New book'));
+  await nameIt('Verify book');
+  await wait(async () => (await chapterLabel()) === 'Chapter 1' && (await pageCount()) === 1 && !(await js('document.body.innerText.includes("Kept across a restart")')));
+  const book = (await call('book.list', {})).books.find((item) => item.current);
+  assert.equal(book.title, 'Verify book');
+  // No agent can: the voice's own call of a book tool gets the registry's answer, and nothing switches.
+  for (const name of ['book.open', 'book.create', 'book.import', 'book.lock'])
+    await assert.rejects(workspace.callAsVoice(name, { bookId: original.bookId }), new RegExp('Unknown operation ' + name.replace('.', '\\.')));
+  assert.equal((await call('book.list', {})).books.find((item) => item.current).bookId, book.bookId);
+  // The process law in the real app: a shell widget's process and its grandchild are gone once
+  // the book they belong to is closed (here: switched away from).
+  const started = await call('shell.run', { command: 'sleep 341 & echo BG=$!; echo SH=$$; wait', title: 'Process law check', show: true });
+  const pids = await wait(async () => {
+    const found = Object.fromEntries([...(await call('shell.read', { processId: started.processId })).text.matchAll(/([A-Z]+)=(\d+)/g)].map(([, k, v]) => [k, Number(v)]));
+    return found.BG && found.SH && found;
+  });
+  const running = (pid) => { try { const stat = fs.readFileSync('/proc/' + pid + '/stat', 'latin1'); return stat[stat.lastIndexOf(')') + 2] !== 'Z'; } catch { return false; } };
+  assert(running(pids.SH) && running(pids.BG), 'the shell and its sleep run while the book is open');
+  assert((await call('canvas.read', {})).panels.some((panel) => panel.kind === 'shell' && panel.config.processId === started.processId), 'it has its shell widget');
+  const index = (await call('book.list', {})).books.findIndex((item) => item.bookId === original.bookId);
+  await openMenu();
+  await wait(() => js(`(()=>{const item=[...document.querySelectorAll('#context menu[aria-label="Switch to"] button')][${index}]; if(!item) return false; item.click(); return true})()`));
+  await wait(async () => (await chapterLabel()) === startTitle);
+  assert.equal((await call('book.list', {})).books.find((item) => item.current).bookId, original.bookId);
+  await wait(() => !running(pids.SH) && !running(pids.BG), 5000);
+  console.log('PASS footer controls: a new chapter named in place, its own pages, back again; search names the chapter; books switch from the book menu only; a shell widget\'s process tree ended with its book');
+  // Export from the right-click menu: the form asks what and in which format; the check's save
+  // dialog stands in with a file in the isolated state folder.
+  // The page has no menu until the book just switched to is loaded: asked for until it opens.
+  await wait(async () => {
+    if (await menuEntry('Export…')) return true;   // found and chosen
+    await js(`(()=>{const box=document.getElementById('canvas').getBoundingClientRect(); document.getElementById('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.right-30,clientY:box.bottom-30}))})()`);
+    return false;
+  });
+  await wait(() => js('document.getElementById("dialog").open'));
+  await js(`(()=>{const [what, format]=document.querySelectorAll('#dialog select'); what.value='chapter'; format.value='pdf'; document.getElementById('dialog-form').requestSubmit()})()`);
+  const exported = await wait(() => js('(document.getElementById("message").textContent.match(/^Exported to (.+)$/) || [])[1] || ""'), 60000);
+  assert.equal(fs.readFileSync(exported).subarray(0, 5).toString(), '%PDF-', 'a PDF was printed');
+  const markdown = await call('document.export', { what: 'book', format: 'markdown' });
+  assert(fs.readFileSync(markdown.saved, 'utf8').includes('# ' + startTitle), 'the book export has its chapters');
+  const html = await call('document.export', { what: 'page', format: 'html' });
+  assert(fs.readFileSync(html.saved, 'utf8').startsWith('<!doctype html>'));
+  console.log('PASS export from the page menu to PDF, and Markdown and HTML through the tool');
+  // Each book is one file in the library folder; the library holds the list and nothing else.
+  const libraryDir = books.library.dir;
+  for (const name of fs.readdirSync(libraryDir)) assert(name === 'library.json' || name.endsWith('.librorum') || name.endsWith('.librorum-wal'), 'only book files and the list: ' + name);
+  console.log('PASS each book is one file in the library folder: ' + fs.readdirSync(libraryDir).filter((name) => name.endsWith('.librorum')).length + ' books');
+  await verifyPasswords({ js, call, stateDir, menuEntry, openMenu, home: original.bookId, workspace });
+  // A later run on this state starts in an empty book, as the checks before this one expect.
+  await call('book.create', { title: 'Verify run' });
+}
+
+// A password-protected book: set, locked, unlocked, changed and removed from the footer menu. The
+// whole book is sealed while it is closed: text written into it, spoken into the voice memory and
+// recorded in its journal is nowhere under the state folder once it is locked, and its runtime
+// folder is gone. Its password stays set, so the next run on this state reopens it locked. Then a
+// page with a widget and a saved login are imported from it, through the menu, into another book.
+async function verifyPasswords({ js, call, stateDir, menuEntry, openMenu, home, workspace }) {
+  const books = workspace.books;
+  const bookFile = require('../host/librorum-file.cjs');
+  const PASSWORD = 'verify-pass-2';
+  const SECRET = 'Sealed whole: periwinkle harmonium';
+  const fill = (values) => js(`(()=>{const inputs=[...document.querySelectorAll('#dialog input')]; ${JSON.stringify(values)}.forEach((value,index)=>{inputs[index].value=value}); document.querySelector('#dialog .error').textContent=''; document.getElementById('dialog-form').requestSubmit()})()`);
+  const dialogError = () => js('document.getElementById("dialog").open && document.querySelector("#dialog .error").textContent');
+  const locked = () => js('!!document.querySelector(".book-locked") && document.querySelectorAll("#pages ol li").length === 0').catch(() => false);
+  const shows = (text) => js(`document.body.innerText.includes(${JSON.stringify(text)})`).catch(() => false);
+  const unlockWith = async (password) => {
+    await wait(() => js('!!document.querySelector(".book-locked button")').catch(() => false));
+    await js('document.querySelector(".book-locked button").click()');
+    await wait(() => js('document.getElementById("dialog").open'));
+    await fill([password]);
+  };
+  // Every file under the state folder (the app's profile included) and the runtime folders.
+  const grep = (dir, text) => fs.readdirSync(dir, { recursive: true }).map((name) => path.join(dir, String(name)))
+    .filter((file) => { try { return fs.statSync(file).isFile(); } catch { return false; } })
+    .filter((file) => { try { return fs.readFileSync(file).includes(Buffer.from(text)); } catch { return false; } });
+  const earlier = (await call('book.list', {})).books.find((book) => book.title === 'Sealed book');
+  if (earlier) {
+    assert(earlier.protected && earlier.locked, 'a protected book is locked after a restart');
+    await call('book.open', { bookId: earlier.bookId });
+    await wait(locked);
+    await unlockWith(PASSWORD);
+    await wait(() => shows('Sealed text'), 30000);
+    assert((await call('canvas.search', { text: 'periwinkle' })).matches >= 1, 'everything it had is back');
+    console.log('PASS a protected book reopens locked after a restart and unlocks with its password, whole');
+    await call('book.lock', {});
+    // The session purge runs on every run of the check, on a book of its own, removed after.
+    const purged = await call('book.create', { title: 'Sessions purged' });
+    await verifySessionPurge({ call, stateDir, books });
+    await call('book.removePassword', { current: 'temporary' });
+    await call('book.open', { bookId: home });
+    await call('book.delete', { bookId: purged.bookId });
+    return;
+  }
+  const book = await call('book.create', { title: 'Sealed book' });
+  await call('canvas.write', { markdown: 'Sealed text' });
+  await call('widget.create', { title: 'Sealed widget', spec: { elements: [{ kind: 'text', key: 'note', text: 'kept with its page' }] } });
+  await call('wallet.save', { name: 'Sealed login', kind: 'login', username: 'reader', secret: 'sealed-login-value', allow: ['browser:https://example.com'], site: 'https://example.com' });
+  await call('page.new', {});
+  await call('canvas.write', { markdown: SECRET });
+  await call('page.show', { number: 1 });
+  await openMenu();
+  await wait(() => menuEntry('Set password…'));
+  await wait(() => js('document.getElementById("dialog").open'));
+  await fill(['verify-pass', 'verify-pass']);
+  await wait(async () => (await call('book.list', {})).books.find((item) => item.bookId === book.bookId).protected, 60000);
+  const entry = books.library.entry(book.bookId);
+  assert.equal(bookFile.kindOf(entry.file), 'sealed');
+  assert.deepEqual(fs.readdirSync(path.dirname(entry.file)).filter((name) => name.startsWith(book.bookId)), [book.bookId + '.librorum'], 'only the sealed file is in the library folder');
+  const runtimeDir = path.join(books.library.runtime.dir, book.bookId);
+  // While open its plaintext is in the runtime folder where that is memory-backed (Linux), and in
+  // Adam's memory only where it is not (Windows; ADAM_RUNTIME_MEMORY=0 here).
+  if (books.library.inMemory) {
+    assert.equal(books.current.session.inMemory, true, 'the protected book is held in memory');
+    assert(!fs.existsSync(path.join(runtimeDir, 'book.sqlite')), 'no decrypted file in the runtime folder: ' + runtimeDir);
+  } else assert(fs.existsSync(path.join(runtimeDir, 'book.sqlite')), 'while open, its plaintext is in the runtime folder: ' + runtimeDir);
+  // Into its voice memory and journal, as a call and the live store record them.
+  await wait(() => shows('Sealed text'), 30000);
+  workspace.voiceMemory.record({ call: 'verify-call', role: 'user', text: SECRET });
+  await workspace.callAsVoice('memory.remember', { text: 'Remember: ' + SECRET });
+  workspace.sources.publish({ id: 'node-host', kind: 'host' }, { type: 'voice.state', subject: { kind: 'panel', id: 'panel.voice' }, scope: { workspaceId: 'workspace' }, payload: { heard: SECRET } });
+  assert.match(JSON.stringify(await call('changes.search', { text: 'periwinkle' })), /periwinkle/, 'the journal has it while the book is open');
+  if (books.library.inMemory) {
+    await books.current.session.sealNow();
+    assert.deepEqual(grep(books.library.runtime.root.dir, 'periwinkle'), [], 'held in memory: while open and after a seal, nothing of it is in the runtime folders');
+  }
+  // Lock it from the menu: the pages go, tools say it is locked, and nothing of it is left in the clear.
+  await openMenu();
+  await wait(() => menuEntry('Lock now'));
+  await wait(locked, 30000);
+  await assert.rejects(call('canvas.search', { text: 'Sealed' }), /is locked/);
+  await assert.rejects(call('canvas.write', { markdown: 'x' }), /is locked/);
+  assert.deepEqual(grep(stateDir, 'periwinkle'), [], 'locked: the text is nowhere under the state folder');
+  assert.deepEqual(grep(stateDir, 'Sealed text'), [], 'nor the document\'s other text');
+  assert.deepEqual(grep(stateDir, 'sealed-login-value'), [], 'nor the saved login');
+  assert.equal(fs.existsSync(runtimeDir), false, 'the runtime folder is gone after the lock');
+  assert.deepEqual(grep(books.library.runtime.dir, 'periwinkle'), [], 'nor in any runtime folder');
+  console.log('PASS locked: the book\'s text, voice memory, journal and wallet are nowhere in the clear under ' + stateDir + ' or the runtime folder, which is gone');
+  await unlockWith('wrong password');
+  await wait(async () => String(await dialogError()).includes('Wrong password'), 30000);
+  assert(await locked(), 'a wrong password leaves it locked');
+  await fill(['verify-pass']);
+  await wait(() => shows('Sealed text'), 30000);
+  assert.match(JSON.stringify(await call('changes.search', { text: 'periwinkle' })), /periwinkle/, 'its journal came back with it');
+  // A new password from the menu; the old one stops working.
+  await openMenu();
+  await wait(() => menuEntry('Change password…'));
+  await wait(() => js('document.getElementById("dialog").open'));
+  await fill(['verify-pass', PASSWORD, PASSWORD]);
+  await wait(async () => !(await js('document.getElementById("dialog").open')), 30000);
+  await call('book.lock', {});
+  await assert.rejects(call('book.unlock', { password: 'verify-pass' }), /Wrong password/);
+  await call('book.unlock', { password: PASSWORD });
+  await wait(() => shows('Sealed text'), 30000);
+  // Removing a password from the menu, on a book of its own: it is a plain file again.
+  const plain = await call('book.create', { title: 'Unsealed again' });
+  await verifySessionPurge({ call, stateDir, books });
+  await wait(() => js('!!document.getElementById("chapter")').catch(() => false));
+  await openMenu();
+  await wait(() => menuEntry('Remove password…'));
+  await wait(() => js('document.getElementById("dialog").open'));
+  await fill(['temporary']);
+  await wait(async () => !(await call('book.list', {})).books.find((item) => item.bookId === plain.bookId).protected, 30000);
+  assert.equal(bookFile.kindOf(books.library.entry(plain.bookId).file), 'plain');
+  console.log('PASS book password: set from the menu, sealed on disk, locked, wrong password refused, unlocked, changed, removed');
+  await call('book.open', { bookId: book.bookId });
+  await call('book.unlock', { password: PASSWORD });
+  await call('book.lock', {});
+  await call('book.open', { bookId: home });
+  await verifyImport({ js, call, books, fill, dialogError, menuEntry, openMenu, source: book, password: PASSWORD });
+}
+
+// Setting a password deletes what the providers kept of the book's conversations: here a helper
+// run's Codex thread and the voice helper's thread, in the check's own Codex profile, deleted by the
+// real Codex app-server (thread/delete), and a run's Claude Code session in the check's stand-in for
+// Claude's folder. Another thread and session in the same folders, not the book's, stay.
+async function verifySessionPurge({ call, stateDir, books }) {
+  const { randomUUID } = require('node:crypto');
+  const profile = process.env.ADAM_VOICE_PROFILE;
+  // Only ever the check's own profile: without ADAM_VOICE_PROFILE the app uses the user's.
+  assert(profile && !profile.includes('Adam Voice'), 'Set ADAM_VOICE_PROFILE to a folder of the check\'s own; it is ' + profile);
+  const day = path.join(profile, 'sessions', '2026', '11', '30');
+  fs.mkdirSync(day, { recursive: true });
+  const rollout = (id) => {
+    const file = path.join(day, 'rollout-2026-11-30T00-00-00-' + id + '.jsonl');
+    const at = new Date().toISOString();
+    fs.writeFileSync(file, JSON.stringify({ timestamp: at, type: 'session_meta', payload: { id, timestamp: at, cwd: stateDir, originator: 'adam-check', cli_version: '0', source: 'vscode' } }) + '\n');
+    return file;
+  };
+  const claudeProject = path.join(stateDir, 'claude-config', 'projects', '-adam-check');
+  fs.mkdirSync(claudeProject, { recursive: true });
+  const [runThread, voiceThread, otherThread, claudeId, otherClaude] = Array.from({ length: 5 }, () => randomUUID());
+  const files = { runThread: rollout(runThread), voiceThread: rollout(voiceThread), otherThread: rollout(otherThread),
+    claude: path.join(claudeProject, claudeId + '.jsonl'), otherClaude: path.join(claudeProject, otherClaude + '.jsonl') };
+  fs.writeFileSync(files.claude, '{}\n');
+  fs.writeFileSync(files.otherClaude, '{}\n');
+  // Runs from before, as the book recorded them, and the voice helper's thread record.
+  const workspace = books.workspace;
+  const earlier = (provider, id) => {
+    const runId = randomUUID();
+    workspace.agents.change({ runId, sessionUri: 'ahp-session:/' + runId, chatUri: 'ahp-chat:/' + runId, turnId: randomUUID(), commandId: 'check-' + runId,
+      parentRunId: null, role: 'worker', prompt: 'Earlier work', created: new Date().toISOString(), deadline: Date.now(), state: 'complete', output: 'Done.', tools: [],
+      admission: 'started', providerSession: { provider, model: '', id, fingerprint: 'check' } });
+    return runId;
+  };
+  earlier('codex', runThread);
+  earlier('claude', claudeId);
+  workspace.voiceMemory.saveHelperThread({ threadId: voiceThread, fingerprint: 'check', created: Date.now(), lastActive: Date.now(), ended: 'user' });
+  const result = await call('book.setPassword', { password: 'temporary' });
+  assert.equal(result.protected, true);
+  assert.deepEqual([result.sessions.removed, result.sessions.alreadyGone, result.sessions.failed], [3, undefined, []], JSON.stringify(result.sessions));
+  assert.deepEqual([files.runThread, files.voiceThread, files.claude].filter((file) => fs.existsSync(file)), [], 'the book\'s sessions are deleted');
+  assert.deepEqual([files.otherThread, files.otherClaude].filter((file) => !fs.existsSync(file)), [], 'nothing else in those folders is touched');
+  assert.ok(books.workspace.agents.list().every((run) => !run.providerSession), 'no run names a session any more');
+  assert.equal(books.workspace.voiceMemory.helperThread(), null);
+  assert.match(result.sessions.message, /^Removed 3 conversations of this book/);
+  fs.rmSync(files.otherThread, { force: true });
+  console.log('PASS book password: the book\'s Codex threads (real app-server thread/delete) and Claude Code session were deleted, the ids cleared, other sessions left alone');
+}
+
+// Import from another book through the menu: a page with its widget and a saved login, from the
+// protected book, after a wrong password.
+async function verifyImport({ js, call, books, fill, dialogError, menuEntry, openMenu, source, password }) {
+  await wait(() => js('!!document.getElementById("chapter")').catch(() => false));
+  const pagesBefore = (await call('canvas.read', {})).pages.length;
+  await openMenu();
+  await wait(() => menuEntry('Import from another book…'));
+  await wait(() => js('document.getElementById("dialog").open'));
+  await js(`(()=>{const select=document.querySelector('#dialog select'); select.value=${JSON.stringify(source.bookId)}; document.getElementById('dialog-form').requestSubmit()})()`);
+  await wait(() => js('document.getElementById("dialog").open && document.querySelector("#dialog h2").textContent.startsWith("Unlock")'));
+  await fill(['not the password']);
+  await wait(async () => String(await dialogError()).includes('Wrong password'), 30000);
+  assert.equal(await js('!!document.querySelector("#dialog .import-list")'), false, 'a wrong password shows nothing of the book');
+  assert.deepEqual(fs.readdirSync(books.library.runtime.dir).filter((name) => name.startsWith('import-')), [], 'and leaves nothing behind');
+  await fill([password]);
+  await wait(() => js('!!document.querySelector("#dialog .import-list")'), 30000);
+  const listed = await js('document.querySelector("#dialog .import-list").innerText');
+  assert(!listed.includes('sealed-login-value'), 'no secret value is shown');
+  assert.match(await js('document.getElementById("dialog-form").innerText'), /Not imported: the journal, the voice transcript and memory/);
+  assert.equal(fs.readdirSync(books.library.runtime.dir).filter((name) => name.startsWith('import-')).length, 1, 'the other book is open for the import only');
+  await js(`(()=>{
+    const tick=(text)=>{const label=[...document.querySelectorAll('#dialog .import-list label')].find(node=>node.textContent.includes(text)); if(!label) throw Error('no item '+text); label.querySelector('input').checked=true};
+    tick('Sealed text'); tick('Sealed login');
+    document.getElementById('dialog-form').requestSubmit()})()`);
+  await wait(() => js('!document.getElementById("dialog").open && document.getElementById("message").textContent.startsWith("Imported")'), 60000);
+  await wait(() => js('!!document.getElementById("chapter")').catch(() => false));
+  const doc = await call('canvas.read', {});
+  assert.equal(doc.pages.length, pagesBefore + 1, 'the page came in');
+  assert((await call('canvas.search', { text: 'Sealed text' })).matches >= 1);
+  assert((await call('widget.list', {})).some((widget) => widget.title === 'Sealed widget'), 'with the widget on it: ' + JSON.stringify(await call('widget.list', {})));
+  assert((await call('wallet.names', {})).some((item) => item.name === 'Sealed login'), 'and the saved login');
+  assert.equal((await call('canvas.search', { text: 'periwinkle' })).matches, 0, 'only what was ticked');
+  assert.deepEqual(fs.readdirSync(books.library.runtime.dir).filter((name) => name.startsWith('import-')), [], 'the import\'s runtime folder is gone');
+  assert(books.library.entry(source.bookId).protected, 'the source is unchanged and still protected');
+  console.log('PASS import from a protected book through the menu: wrong password refused, a page with its widget and a saved login imported, the temporary copy removed');
+}
+
+async function verifyVoice({ js, workspace, call, conversation, cancellation }) {
+  const beforeRunIds = new Set(workspace.agents.list().map((run) => run.runId));
+  const newRuns = () => workspace.agents.list().filter((run) => !beforeRunIds.has(run.runId));
+  const started = await js(`(async () => {
+    const card = document.querySelector('.voice-control');
+    const proof = globalThis.voiceProof = {kinds: [], routes: [], playbackTransitions: 0};
+    new MutationObserver(() => {
+      const playing = card.dataset.input === 'playback';
+      if (playing && !proof.playing) {
+        proof.playbackTransitions++;
+        if (proof.speechSubmitted) proof.resultPlayback = true;
+      }
+      proof.playing = playing;
+      if (playing && proof.userTranscript) proof.conversationPlayback = true;
+    }).observe(card, {attributes: true, attributeFilter: ['data-input']});
+    if (!await window.voice.account()) return false;
+    window.voice.onEvent(event => {
+      const label = event.label ?? '';
+      if (event.kind === 'answer') proof.answer = true;
+      if (event.kind === 'ended') proof.ended = label;
+      if (event.kind === 'wire') proof.kinds.push(event.type);
+      if (event.kind === 'routing') proof.routes.push({decision: event.decision, origin: event.origin, turnId: event.turnId});
+      if (label.startsWith('User transcript final')) proof.userTranscript = true;
+      if (label.startsWith('Assistant transcript final') && proof.userTranscript) {
+        proof.assistantTranscript = true;
+        if (proof.speechSubmitted && label.startsWith('Assistant transcript final · ')) {
+          (proof.postResultTranscripts ??= []).push(label.slice('Assistant transcript final · '.length));
+        }
+      }
+      if (label === 'Adam reply submitted for speech') proof.speechSubmitted = true;
+    });
+    // The card has no buttons; its actions are in its context menu.
+    card.querySelector('.voice-scope').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 8, clientY: 8}));
+    [...document.querySelectorAll('#context button')].find((item) => item.textContent === 'Start voice').click();
+    return true;
+  })()`);
+  assert(started, 'ChatGPT sign-in required');
+  async function voiceProof() {
+    const state = await js('voiceProof');
+    if (state.ended) throw Error(state.ended);
+    const message = await js('document.querySelector("#message").textContent');
+    if (/sign in|could not|denied|invalid|timed out/i.test(message)) throw Error(message);
+    return state;
+  }
+  try {
+    await wait(async () => {
+      const state = await voiceProof();
+      return state.answer && state.userTranscript;
+    }, 65000);
+    if (conversation || cancellation) {
+      await wait(async () => {
+        const state = await voiceProof();
+        if (cancellation) return state.routes.some((route) => route.decision === 'cancel');
+        return state.assistantTranscript && state.conversationPlayback;
+      }, 45000);
+      const until = Date.now() + 12000;
+      while (Date.now() < until) {
+        assert.deepEqual(
+          newRuns(),
+          [],
+          'A conversation or inline cancellation dispatched a model run',
+        );
+        const state = await voiceProof();
+        assert(
+          !state.speechSubmitted,
+          'A conversation or inline cancellation submitted a worker result',
+        );
+        await delay(100);
+      }
+      console.log(
+        cancellation
+          ? 'PASS authenticated inline cancellation left zero local runs'
+          : 'PASS authenticated ordinary conversation received reply audio with zero local runs',
+      );
+      return;
+    }
+    const worker = await wait(async () => {
+      await voiceProof();
+      return newRuns().find((run) => run.role === 'worker');
+    }, 120000);
+    console.log('PASS authenticated voice request dispatched a managed worker');
+    const panel = await wait(() =>
+      call('canvas.read', {}).then((doc) =>
+        doc.panels.find((item) => item.config?.runId === worker.runId),
+      ),
+    );
+    const before = await call('canvas.read', {});
+    await js('document.querySelector("[aria-label=\'New page\']").click()');
+    const next = await wait(() =>
+      call('canvas.read', {}).then((doc) => doc.pages.length > before.pages.length && doc),
+    );
+    assert.equal(
+      next.panels.find((item) => item.id === panel.id)?.placement.pageId,
+      next.pageId,
+      'Running panel must carry forward',
+    );
+    const completed = await wait(() => {
+      const run = workspace.agents.get(worker.runId);
+      if (['error', 'cancelled'].includes(run.state)) throw Error(run.error || run.state);
+      return run.state === 'complete' && run;
+    }, 120000);
+    assert(completed.output.trim());
+    const chat = workspace.agents.snapshot(completed.chatUri);
+    const turn = chat.state.turns.find((item) => item.id === completed.turnId);
+    assert(turn?.responseParts.some((part) => part.kind === 'toolCall' && part.toolCall.success));
+    assert(
+      turn.responseParts.some(
+        (part) => part.kind === 'markdown' && part.content === completed.output,
+      ),
+    );
+    await wait(async () => {
+      const state = await voiceProof();
+      return state.speechSubmitted && state.resultPlayback;
+    }, 45000);
+    // Playback activity can arrive before the final transcript notification.
+    for (
+      let elapsed = 0;
+      elapsed < 4000 && !(await voiceProof()).postResultTranscripts?.length;
+      elapsed += 200
+    ) {
+      await delay(200);
+    }
+    assert.equal(newRuns().length, 1, 'one run does the assignment');
+    console.log(
+      'PASS real model completed, AHP output and tool result observed, panel carried forward',
+      worker.runId,
+    );
+    console.log('PASS submitted model result for speech and observed subsequent WebRTC playback');
+    console.log(
+      'Voice lifecycle',
+      JSON.stringify({
+        workerId: worker.runId,
+        chatUri: worker.chatUri,
+        output: completed.output,
+      }),
+    );
+  } finally {
+    console.log('Voice observations', await js('JSON.stringify(voiceProof)'));
+    await js('window.voice.stop()');
+  }
+}
+
+module.exports = { verify };

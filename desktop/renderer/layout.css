@@ -1,0 +1,41 @@
+/* Layout containers: page width and margins, column gap and padding, wide panels, the
+   column-snapped resize handle, and the outlines shown while Ctrl is held. --gutter,
+   --page-margin and --column-padding come from the workspace config (layout.mjs). */
+#canvas { padding-inline: var(--page-margin, var(--gutter)); justify-self: center; }
+.column { padding-inline: var(--column-padding, 0); }
+
+/* a panel's own size and padding (from its placement) */
+.panel { padding: var(--panel-padding, 0); }
+.panel[data-sized="true"] > .panel-body { height: var(--panel-body-height); overflow: auto; display: flex; flex-direction: column; }
+.panel[data-sized="true"] > .panel-body > :is(.output, .browser-surface) { flex: 1 1 auto; height: auto; min-height: 40px; }
+
+/* a panel wider than one column sits over the columns it spans; each keeps an empty slot of
+   its height (.panel-space) at the same place, so text in all of them flows around it */
+#canvas > .panel:not(.voice), #canvas > .block { position: absolute; z-index: var(--layer-panel); margin: 0; }
+.panel-space { margin: 0 0 1.1em; pointer-events: none; }
+
+/* the resize handle: a quiet strip on one side edge, shown on hover */
+.span-handle { position: absolute; top: 0; bottom: 0; right: -3px; width: 8px; cursor: ew-resize; touch-action: none; }
+.panel[data-handle="start"] > .span-handle { right: auto; left: -3px; }
+.span-handle::after { content: ""; position: absolute; top: 30%; bottom: 30%; left: 3px; width: 3px; border-radius: var(--radius-round); background: var(--dim); opacity: 0; transition: opacity var(--motion-fast); }
+.panel:hover > .span-handle::after, .panel[data-resizing="true"] > .span-handle::after { opacity: 1; }
+#canvas[data-columns="1"] .span-handle { display: none; }
+.span-ghost { position: absolute; z-index: var(--layer-ghost); pointer-events: none; border: 1px dashed var(--quiet); border-radius: var(--radius-s); background: var(--veil); }
+.span-ghost[data-changed="true"] { border-style: solid; border-color: var(--ink-soft); }
+.span-ghost span { position: absolute; right: var(--space-4); bottom: var(--space-3); }
+body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none; }
+
+/* Ctrl held: the containers show */
+body.layout-outlines #canvas { box-shadow: inset 0 0 0 1px var(--line-strong); }
+body.layout-outlines .column { box-shadow: inset 0 0 0 1px var(--line), inset 0 0 0 var(--column-padding, 0) var(--veil); }
+body.layout-outlines .panel:not(.voice) { outline: 1px solid var(--line-strong); outline-offset: 3px; border-radius: var(--radius-xs); }
+body.layout-outlines .panel-space { box-shadow: inset 0 0 0 1px var(--hairline); }
+body.layout-outlines [data-layout-target="true"] { box-shadow: inset 0 0 0 1px var(--dim) !important; }
+body.layout-outlines .panel[data-layout-target="true"] { outline-color: var(--quiet); box-shadow: none !important; }
+/* …and what can be Ctrl-dragged shows it can be grabbed (drag.mjs, moves.mjs) */
+body.layout-outlines :is(#canvas .block, .panel:not(.voice) > .panel-head, #pages ol button[data-page-id], .menu [data-entry^="chapter:"]:not([data-entry="chapter:new"])) { cursor: grab; }
+body.layout-outlines #canvas .block:hover { background: var(--veil-faint); border-radius: var(--radius-xs); }
+body.layout-outlines #canvas[data-layout-target="true"] { box-shadow: inset 0 0 0 1px var(--dim), inset 0 0 0 9999px var(--veil-faint) !important; }
+.layout-guides { position: absolute; inset: 0; pointer-events: none; z-index: var(--layer-guides); }
+.layout-guides i { position: absolute; top: 14px; bottom: 10px; width: 1px; background: var(--line-strong); }
+.layout-readout { position: fixed; z-index: var(--layer-readout); pointer-events: none; padding: 3px var(--space-4); border-radius: var(--radius-s); background: var(--overlay); border: var(--rule); color: var(--ink-soft); font: var(--size-label)/var(--leading-ui) var(--ui-font); font-variant-numeric: tabular-nums; white-space: pre; }

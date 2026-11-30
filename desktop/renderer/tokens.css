@@ -1,0 +1,198 @@
+/* Adam design tokens: the only place a colour, typeface, size, space, radius, line, motion
+   or layer value is written. Every other stylesheet, and the frames scripted widgets run in,
+   uses these by name (DESIGN.md says what each is for; design.test.mjs keeps literals out).
+
+   The reading values (--text-*, --heading-*, --block-gap) and the layout values (--gutter,
+   --page-margin, --column-padding) are defaults: the renderer overwrites them on :root from the
+   workspace config (main.mjs paintConfig, layout.mjs), so the agent-editable config drives them. */
+:root {
+  color-scheme: dark;
+
+  /* ---------- colour: ink on paper ---------- */
+  --paper: #000;            /* the page, the bar, the voice card */
+  --ink: #f4f4f2;           /* primary text, the primary button */
+  --ink-strong: #fff;       /* the primary button on hover */
+  --ink-soft: #d2d2cf;      /* body text in interface, values */
+  --quiet: #9c9c99;         /* secondary text, labels, the focus ring (7.6:1 on paper) */
+  --faint: #82827f;         /* the faintest readable text: hints, counts, kbd (>= 4.5:1 on every surface) */
+  --dim: #686866;           /* marks that are not text to read: handles, icons at rest, link underlines, placeholders, fading lines */
+
+  /* ---------- colour: surfaces, darkest to lightest ---------- */
+  --sunk: #060606;          /* an embedded page (browser panel) */
+  --overlay: #141413;       /* menus, dialogs, the search bar, readouts */
+  --well: #161615;          /* inputs, code, cards, filled buttons */
+  --selected: #1c1c1b;      /* the current item of a list, a focused input */
+  --raised: #1f1f1e;        /* hover on any control; chips */
+
+  /* ---------- colour: lines ---------- */
+  --hairline: #1d1d1c;      /* every rule and border */
+  --line: #262625;          /* scrollbar thumbs, column outlines */
+  --line-strong: #2c2c2b;   /* page and panel outlines while Ctrl is held, column guides */
+  --veil: #ffffff06;        /* a light wash over black: resize ghost, column padding, a menu's top edge */
+  --veil-faint: #ffffff03;  /* the lightest wash: the outlined page */
+
+  /* ---------- colour: the voice card's drawing (read by voice-eye.mjs and scope.mjs) ---------- */
+  --voice-wave: var(--ink);       /* the waveform while sound comes in */
+  --voice-line: #7a7a77;          /* the line at rest and the eye's lids */
+  --voice-pupil: var(--quiet);    /* the centre dot on the line */
+  --voice-pupil-open: #b9b9b5;    /* the pupil of the open eye */
+
+  /* ---------- colour: meaning ---------- */
+  --ok: #9fd3a8;
+  --warn: #e3c98a;
+  --bad: #e0a9a3;
+  --danger: #b3322b;        /* the surface behind Close on hover; never text */
+  --code-keyword: #c4b5e0;
+  --code-string: #a9d1b3;
+  --code-number: #e3c98a;
+  --code-title: #a8c7e8;
+  --backdrop: #0008;
+  --updated: var(--selected);  /* the tint of a value that just changed (is-recently-updated) */
+
+  /* ---------- colour: text the user coloured ----------
+     The first hue that is not state: a run of text may carry one of these names (the run's
+     color field), and the page paints it with --hue-<name>. The -print value is the same name
+     on the export's white page. Each is >= 5.6:1 on paper and on overlay, and >= 5.7:1 printed
+     (DESIGN.md has the figures). Adding a line here adds a swatch, a markdown name and an
+     export colour; nothing else lists them. */
+  --hue-red: #ff7a72;       --hue-red-print: #b42318;
+  --hue-orange: #f5a04a;    --hue-orange-print: #a84a05;
+  --hue-green: #5cc98a;     --hue-green-print: #08703f;
+  --hue-blue: #6cabff;      --hue-blue-print: #1d5bc6;
+  --hue-purple: #b994ff;    --hue-purple-print: #6b3fc4;
+  --hue-grey: #8e8e8b;      --hue-grey-print: #5f5f5c;
+  --shadow-popover: 0 14px 40px #000c, 0 1px 0 var(--veil) inset;
+  --shadow-dialog: 0 24px 60px #000d;
+
+  /* ---------- type ---------- */
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Times New Roman", serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ui-font: var(--sans);   /* interface chrome */
+  --root-size: 15px;        /* 1rem; the interface scale below is in rem */
+  --size-micro: .6rem;      /* small capitals inside the voice card and on code blocks */
+  --size-label: .7rem;      /* small-capital labels: panel titles, group headings, menu titles */
+  --size-small: .76rem;     /* status lines, hints, notes, quiet buttons */
+  --size-ui: .8rem;         /* interface text: menus, the bar, buttons, tables, monospace output */
+  --size-body: .86rem;      /* lists and rows, settings controls, widget content */
+  --size-text: .92rem;      /* running text in interface, inputs, search excerpts */
+  --size-large: 1rem;       /* the search field, long text inputs */
+  --size-title: 1.2rem;     /* dialog and widget titles, in the serif */
+  --size-display: 1.6rem;   /* a single figure (stat, count) */
+  --leading-tight: 1.2;
+  --leading-snug: 1.3;
+  --leading-ui: 1.4;
+  --leading-text: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+  --weight-bold: 700;
+  --tracking-caps: .09em;   /* small capitals at label size */
+  --tracking-micro: .2em;   /* small capitals at micro size */
+  --tracking-field: .02em;  /* field labels */
+
+  /* reading (page text): defaults; the workspace config overwrites them */
+  --text-size: 16px;
+  --text-leading: 1.58;
+  --text-font: var(--serif);
+  --heading-font: var(--serif);
+  --block-gap: .78em;
+  --heading-scale: 1;
+
+  /* ---------- space ---------- */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 16px;
+  --space-8: 20px;
+  --space-9: 24px;
+  --gutter-base: clamp(20px, 4vw, 60px);   /* the window-relative spacing the layout config multiplies */
+  --gutter: var(--gutter-base);
+
+  /* ---------- size of controls and chrome ---------- */
+  --control-h: 26px;        /* page numbers, the chapter button, list rows */
+  --icon-button: 30px;      /* round icon buttons */
+  --bar-height: 38px;       /* the window bar */
+  --strip-height: 44px;     /* the footer with chapter and pages */
+  --dot: 6px;               /* a status dot */
+  --scrollbar-bar-width: 6px;  /* one segment of the segmented scrollbar */
+  --scrollbar-bar-height: 2px;
+  --scrollbar-room: 10px;      /* the gutter an area keeps for the segmented scrollbar */
+
+  /* ---------- radii ---------- */
+  --radius-xs: 2px;         /* outlines, small marks */
+  --radius-s: 4px;          /* controls, inputs, outputs, inline marks */
+  --radius-m: 6px;          /* cards, list rows inside overlays */
+  --radius-l: 10px;         /* overlays: menus, dialogs, search (= item radius + overlay padding) */
+  --radius-round: 999px;
+
+  /* ---------- lines and focus ---------- */
+  --rule: 1px solid var(--hairline);
+  --focus-ring: 1px solid var(--quiet);
+  --focus-offset: 1px;
+
+  /* ---------- motion ---------- */
+  --motion-fast: 120ms;     /* hover and focus colour */
+  --motion-enter: 90ms;     /* a menu or overlay appearing */
+  --motion-slow: 300ms;     /* the settings cog, the voice state */
+  --motion-line: 360ms;     /* a new voice log line */
+  --motion-highlight: 950ms; /* a panel or block flashing when shown */
+  --motion-pulse: 1.4s;     /* a running shell's dot */
+  --motion-breathe: 2.4s;   /* a live call's dot */
+  --motion-spin: 800ms;     /* a busy button's ring */
+  --motion-updated: 1.6s;   /* how long a just-changed value stays marked */
+  --ease-out: ease-out;
+
+  /* ---------- layers ---------- */
+  --layer-guides: 1;
+  --layer-panel: 2;         /* a panel spanning columns */
+  --layer-voice: 3;         /* the floating voice card */
+  --layer-chrome: 4;        /* bar and strip */
+  --layer-drop: 5;          /* the drop line while dragging */
+  --layer-drag: 6;          /* the panel being dragged */
+  --layer-ghost: 7;         /* the resize ghost */
+  --layer-search: 15;
+  --layer-menu: 20;
+  --layer-lift: 25;         /* what is being dragged, as it follows the pointer */
+  --layer-readout: 30;
+
+  /* ---------- theme hooks (DESIGN.md, "Theme contract") ----------
+     Left unset (initial), each falls back to today's look where it is used: page and widget
+     titles follow the heading font of the workspace config (widget titles: the serif), page
+     headings keep their own case, tracking and alignment, list items their dash. A theme sets
+     them to restyle what is not a role class: the page's own blocks. */
+  --title-font: initial;
+  --title-case: initial;
+  --title-tracking: initial;
+  --title-align: initial;
+  --title-scale: initial;   /* page heading sizes, times this */
+  --code-surface: initial;  /* behind inline code in the page (default: the well) */
+  --list-marker: initial;
+  --list-marker-nested: initial;  /* the marker of a nested page list item (default: a dim dash) */
+  --list-mark-colour: initial;    /* the colour of page list markers (default: quiet; nested: dim) */
+  --list-circle: initial;         /* a size: draw the top-level marker as a circle of it instead of a glyph */
+  --list-circle-fill: initial;    /* that circle's fill */
+  --branch-width: initial;        /* the width of the branches from a list item to its sub-items (default: none) */
+  --branch-colour: initial;       /* their colour (default: the text's) */
+  --body-font: initial;           /* the page's body face, over the workspace's (1930s: Caladea) */
+}
+
+/* Density "compact" (workspace.config.density): tighter spacing and lower controls. */
+:root.density-compact {
+  --space-3: 4px;
+  --space-4: 6px;
+  --space-5: 8px;
+  --space-6: 10px;
+  --space-7: 12px;
+  --space-8: 16px;
+  --space-9: 20px;
+  --control-h: 22px;
+  --h-gap: var(--space-2);
+  --h-pad-y: var(--space-2);
+  --h-pad-x: var(--space-4);
+  --h-cell-y: var(--space-1);
+}
+

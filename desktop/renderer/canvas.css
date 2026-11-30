@@ -1,0 +1,481 @@
+/* Adam renderer stylesheet: base elements, the shared components, then each surface.
+   Every value comes from tokens.css; DESIGN.md describes the system.
+   Document tree:
+     body > header#bar (status line + settings cog) | main#canvas (the column grid) | footer#strip | menu#context | dialog
+     #canvas > section.column* > (div.block | aside.panel)*  +  aside.panel.voice (floating)
+     aside.panel > header.panel-head (h2.panel-title + menu.panel-tools) + .panel-body [+ footer.panel-foot]
+   Button rows are <menu> lists; status lines are <p class="panel-status"> inside a panel footer.
+*/
+
+/* ---------- base ---------- */
+html { font: var(--weight-regular) var(--root-size)/var(--leading-ui) var(--ui-font); background: var(--paper); color: var(--ink); }
+body { margin: 0; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; }
+a { color: inherit; }
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; color: inherit; }
+menu { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--space-1); }
+menu > li:has(> [hidden]) { display: none; }
+summary { cursor: pointer; width: max-content; max-width: 100%; }
+.quiet { color: var(--quiet); }
+
+/* ---------- components: buttons ---------- */
+/* A plain button: no surface until hovered or focused. */
+button { cursor: pointer; border: 0; background: transparent; padding: var(--space-2) var(--space-4); border-radius: var(--radius-s); transition: background-color var(--motion-fast), color var(--motion-fast); }
+button:hover, button:focus-visible { background: var(--raised); color: var(--ink); }
+button:disabled { cursor: default; opacity: .55; }
+/* ---------- components: menus ---------- */
+.menu { position: fixed; z-index: var(--layer-menu); left: 0; top: 0; min-width: 220px; max-width: 300px; }
+.menu-parent { position: relative; }
+.menu.submenu { position: absolute; top: calc(-1px - var(--space-3)); left: calc(100% + var(--space-1)); min-width: 150px; display: none; }
+.menu[data-side="left"] .submenu { left: auto; right: calc(100% + var(--space-1)); }
+.menu-parent:is(:hover, :focus-within, [data-open="true"]) > .submenu { display: grid; }
+.menu-title { padding: var(--space-2) var(--space-5) var(--space-1); color: var(--faint); }
+/* a quiet line of text in a menu: what a book is, where its file is */
+.menu-note { min-width: 0; padding: var(--space-1) var(--space-5); }
+.menu-row { display: flex; gap: var(--space-1); padding: 1px var(--space-2); }
+.menu-row button { justify-content: center; white-space: nowrap; padding: var(--space-2) var(--space-3); font-size: var(--size-small); color: var(--quiet); }
+/* text colour: a row of dots, Default hollow; the selection's colour is ringed */
+.menu-row.swatches { gap: var(--space-3); padding: var(--space-2) var(--space-5); }
+.menu-row button.swatch { flex: none; width: 16px; height: 16px; padding: 0; border-radius: var(--radius-round); background: var(--swatch, transparent); border: 1px solid var(--swatch, var(--quiet)); }
+.menu-row button.swatch:is(:hover, :focus-visible) { background: var(--swatch, var(--raised)); box-shadow: 0 0 0 2px var(--overlay), 0 0 0 3px var(--quiet); outline: none; }
+.menu-row button.swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--overlay), 0 0 0 3px var(--ink); }
+/* the current entry of a menu: the chapter showing, the paragraph style in use */
+:is(.menu-row button[aria-current="true"], .menu > li > button[aria-current="true"]) { color: var(--ink); background: var(--selected); }
+
+/* ---------- components: overlays (dialog, search) ---------- */
+
+/* ---------- components: lists of rows ---------- */
+/* A list whose entries are separated by hairlines (settings: access, memory, files, tools). */
+.rows { list-style: none; margin: 0 0 var(--space-5); padding: 0; }
+.row { display: grid; grid-template-columns: 11.5em 6.5em minmax(0, 1fr); gap: var(--space-5); align-items: baseline; padding: var(--space-2) 0; border-top: var(--rule); font-size: var(--size-ui); }
+.row-pair { grid-template-columns: minmax(0, 1fr) auto; }
+.row-name { color: var(--ink-soft); overflow-wrap: anywhere; }
+.row-detail { font-size: var(--size-small); overflow-wrap: anywhere; }
+/* An entry: one thing with a heading, its state, a few lines and its actions (a provider, a server, a library, a client). */
+:is(.entry, .model-provider) { padding: var(--space-5) 0; border-top: var(--rule); display: grid; gap: var(--space-3); }
+:is(.entry, .model-provider) header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-6); }
+:is(.entry, .model-provider) h4 { margin: 0; font-size: var(--size-text); font-weight: var(--weight-medium); }
+:is(.entry, .model-provider) > p { margin: 0; font-size: var(--size-small); }
+:is(.entry, .model-provider) label { margin: 0; }
+:is(.entry-state, .model-state) { font-size: var(--size-small); color: var(--quiet); text-align: right; }
+:is(.entry-state, .model-state)[data-ready="true"] { color: var(--ink-soft); --tone: var(--ok); }
+:is(.entry-state, .model-state)[data-ready="false"] { --tone: var(--bad); }
+/* The outcome of an action, under it. */
+:is(.result, .model-result) { min-height: 1.1em; color: var(--quiet); }
+:is(.result, .model-result)[data-ok="true"] { color: var(--ok); }
+:is(.result, .model-result)[data-ok="false"] { color: var(--bad); }
+.disclosure p { margin: var(--space-3) 0 0; font-size: var(--size-small); line-height: var(--leading-text); }
+/* A notice: an error or a passing message in a dialog or pane. */
+.error { margin: 0; font-size: var(--size-ui); color: var(--bad); }
+.error:empty { display: none; }
+
+/* ---------- app bar and page strip ---------- */
+#bar, #strip { position: relative; z-index: var(--layer-chrome); display: flex; align-items: center; justify-content: space-between; min-height: var(--strip-height); padding: 0 var(--gutter); color: var(--quiet); font-size: var(--size-ui); }
+/* the window bar: pitch black, no title; the whole bar drags the window, its buttons do not */
+#bar { min-height: var(--bar-height); padding: 0 var(--space-2) 0 var(--gutter); gap: var(--space-1); background: var(--paper); -webkit-app-region: drag; user-select: none; }
+#bar button { -webkit-app-region: no-drag; }
+#message { flex: 1; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#settings, #close { display: grid; place-items: center; width: var(--icon-button); height: var(--icon-button); padding: 0; color: var(--dim); border-radius: 50%; transition: color var(--motion-fast), background-color var(--motion-fast), transform var(--motion-slow); }
+#settings:hover, #settings:focus-visible { color: var(--ink); background: var(--raised); transform: rotate(40deg); }
+#close { width: calc(var(--icon-button) + 4px); height: calc(var(--icon-button) + 4px); color: var(--quiet); border-radius: var(--radius-m); }
+#close:hover, #close:focus-visible { color: var(--ink-strong); background: var(--danger); }
+
+/* the chapter button before the page numbers: the chapter showing, and the book menu */
+#pages { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+#chapter { max-width: 15em; height: var(--control-h); padding: 0 var(--space-5) 0 var(--space-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); border-right: var(--rule); border-radius: var(--radius-s) 0 0 var(--radius-s); }
+#chapter[data-locked="true"] { color: var(--faint); font-style: italic; }
+/* the book control before it: the book's title, quieter, and the book's own menu */
+#book { max-width: 12em; height: var(--control-h); padding: 0 var(--space-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+#book[data-locked="true"] { font-style: italic; }
+/* naming in place (naming.mjs): a text field where the name was, in the strip or a menu */
+.naming { width: 14em; height: var(--control-h); padding: 0 var(--space-3); font-size: var(--size-ui); }
+.menu .naming { width: 100%; margin: 1px 0; }
+#pages ol { display: flex; gap: var(--space-1); flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+#pages button { position: relative; min-width: var(--control-h); height: var(--control-h); padding: 0 var(--space-3); font-variant-numeric: tabular-nums; color: var(--quiet); }
+#pages button[aria-current="page"] { color: var(--ink); background: var(--selected); }
+#pages [data-active="true"]::before { content: ""; position: absolute; left: var(--space-3); right: var(--space-3); bottom: 3px; height: 1px; background: var(--quiet); }
+#pages [data-finished="true"]::after { content: ""; position: absolute; top: var(--space-2); right: var(--space-2); width: 3px; height: 3px; border-radius: 50%; background: var(--ink-soft); }
+#pages button[aria-label="New page"] { color: var(--faint); }
+#pages button[aria-label="New page"]:hover { color: var(--ink); }
+/* a locked book: one line and Unlock, where the pages would be */
+.book-locked { grid-column: 1 / -1; justify-self: center; align-self: center; display: grid; justify-items: center; gap: var(--space-5); margin-top: 18vh; color: var(--quiet); font-size: var(--size-text); }
+.book-locked p { margin: 0; }
+.book-locked .h-button-quiet { font-size: inherit; padding: var(--space-2) var(--space-4); }
+
+/* ---------- canvas: the column grid ---------- */
+#canvas {
+  --columns: 4;
+  position: relative; min-width: 0; width: 100%; padding: 14px var(--gutter) var(--space-5); caret-color: var(--ink);
+  display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: var(--space-8) var(--gutter); align-items: start;
+  min-height: var(--column-height, calc(100dvh - 148px));
+}
+#canvas:focus { outline: none; }
+#canvas[data-editing="false"] { caret-color: transparent; }
+#canvas[data-editing="false"]:focus-visible { box-shadow: inset 0 0 0 1px var(--dim); }
+#canvas[data-editing="false"] .block:empty { cursor: text; }
+.column { position: relative; min-width: 0; min-height: min(var(--column-height, 200px), 100%); max-height: var(--column-height, calc(100dvh - 148px)); overflow-y: auto; scrollbar-gutter: stable; }
+.column[data-overflow="true"], .scrolling[data-overflow="true"] { mask-image: linear-gradient(#000 0%, #000 calc(100% - 20px), transparent); }
+
+/* Text wraps around the voice widget: each column it reaches into has one invisible float at its
+   edge, pushed down by a spacer to where the widget is and shaped to its outline (voice-wrap.mjs). */
+.voice-wrap-spacer { width: 0; pointer-events: none; }
+.voice-wrap { pointer-events: none; user-select: none; }
+/* drop target line while a panel is dragged over a column */
+:is(.column, .menu)[data-drop]::after { content: ""; position: absolute; left: 0; right: 0; top: var(--drop-at, 0); height: 2px; margin-top: -1px; border-radius: var(--radius-xs); background: var(--ink-soft); box-shadow: 0 0 0 3px var(--paper); z-index: var(--layer-drop); pointer-events: none; }
+
+/* ---------- blocks (rich text): sized by the workspace config through --text-* ---------- */
+.block {
+  margin: 0 0 var(--block-gap); min-height: 1.5em;
+  font: var(--weight-regular) var(--text-size) / var(--text-leading) var(--body-font, var(--text-font));
+  font-kerning: normal; font-variant-numeric: oldstyle-nums proportional-nums; text-rendering: optimizeLegibility;
+  hyphens: auto; -webkit-hyphens: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none;
+}
+.block[data-kind="heading1"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.6125 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: 1.14; letter-spacing: var(--title-tracking, -.012em); text-transform: var(--title-case, none); text-align: var(--title-align, start); font-variant-numeric: lining-nums; padding-top: .32em; margin-bottom: .55em; text-wrap: balance; hyphens: manual; }
+.block[data-kind="heading2"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.1437 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: 1.28; letter-spacing: var(--title-tracking, -.006em); text-transform: var(--title-case, none); text-align: var(--title-align, start); padding-top: .75em; margin-bottom: .4em; text-wrap: balance; hyphens: manual; }
+.block[data-kind="heading1"]:first-child, .block[data-kind="heading2"]:first-child { padding-top: 0; }
+.block[data-kind="heading1"] + .block[data-kind="heading2"] { padding-top: .2em; }
+/* A list item sits one step in per level (--level, lists.mjs); wrapped lines align with its text.
+   Its gap below is padding, not margin, so the branches a theme draws (--branch-width) run on
+   unbroken from item to item: --rail-<d> through the whole item for each depth that goes on below
+   it, --stem from its marker down when it has sub-items, and an elbow (::before) from its parent's
+   marker to its own text. Unset (dark), the branches have no width and nested markers are dim. */
+.block[data-kind="listItem"] {
+  --level: 0; --stem: 0; --rail-1: 0; --rail-2: 0; --rail-3: 0; --rail-4: 0;
+  --list-step: 1.25em; --branch-w: var(--branch-width, 0px); --branch-ink: var(--branch-colour, currentColor); --mark-x: .4em; --rail-x: calc(var(--mark-x) - var(--branch-w) / 2); --mark-y: calc(var(--text-leading) * .5em);
+  position: relative; padding-inline-start: calc(var(--list-step) * (var(--level) + 1)); margin-bottom: 0; padding-bottom: .3em;
+  background-image: linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink));
+  background-repeat: no-repeat;
+  background-size: var(--branch-w) calc(var(--rail-1) * 100%), var(--branch-w) calc(var(--rail-2) * 100%), var(--branch-w) calc(var(--rail-3) * 100%), var(--branch-w) calc(var(--rail-4) * 100%), var(--branch-w) calc(var(--stem) * 100%);
+  background-position: var(--rail-x) 0, calc(var(--rail-x) + var(--list-step)) 0, calc(var(--rail-x) + 2 * var(--list-step)) 0, calc(var(--rail-x) + 3 * var(--list-step)) 0, calc(var(--rail-x) + var(--level) * var(--list-step)) var(--mark-y);
+}
+.block[data-kind="listItem"] + .block:not([data-kind="listItem"]) { padding-top: .45em; }
+.block[data-kind="listItem"]::after {
+  content: var(--list-marker, "–"); position: absolute; left: calc(.15em + var(--level) * var(--list-step)); color: var(--list-mark-colour, var(--quiet));
+  /* a theme may draw the marker as a circle instead of a glyph */
+  width: var(--list-circle, auto); height: var(--list-circle, auto); top: calc((var(--text-leading) * 1em - var(--list-circle, calc(var(--text-leading) * 1em))) / 2);
+  border-radius: 50%; background: var(--list-circle-fill, none);
+}
+.block[data-kind="listItem"][data-level]::after { content: var(--list-marker-nested, "–"); color: var(--list-mark-colour, var(--dim)); width: auto; height: auto; top: 0; background: none; }
+.block[data-kind="listItem"][data-level]::before {
+  content: ""; position: absolute; top: 0; height: var(--mark-y); pointer-events: none;
+  left: calc(var(--mark-x) + (var(--level) - 1) * var(--list-step) - var(--branch-w) / 2);
+  width: calc(var(--list-step) * 2 - var(--mark-x) - .25em);
+  border-left: var(--branch-w) solid var(--branch-ink); border-bottom: var(--branch-w) solid var(--branch-ink);
+}
+.block[data-kind="listItem"]:is([data-align="center"], [data-align="right"]) { padding-inline-start: 0; background: none; }
+.block[data-kind="listItem"]:is([data-align="center"], [data-align="right"])::after, .block[data-kind="listItem"]:is([data-align="center"], [data-align="right"])::before { content: none; }
+#canvas[data-justify="true"] .block:is([data-kind="paragraph"], [data-kind="listItem"])[data-align="left"] { text-align: justify; }
+#canvas[data-hyphenate="false"] .block { hyphens: manual; -webkit-hyphens: manual; }
+/* an image block: scaled to the column, never taller than it, flowing with the text */
+.block[data-kind="image"] { min-height: 0; line-height: 0; white-space: normal; user-select: none; }
+.block[data-kind="image"] img { display: block; max-width: 100%; max-height: calc(var(--column-height, 80vh) - 24px); height: auto; object-fit: contain; }
+.block[data-kind="image"][data-align="center"] img { margin-inline: auto; }
+.block[data-kind="image"][data-align="right"] img { margin-inline-start: auto; }
+/* maths, typeset by KaTeX: inline as a unit in the line, displayed as a block of its own */
+.block .katex { font-size: 1.06em; }
+.block .math { white-space: nowrap; hyphens: manual; cursor: default; }
+.block[data-kind="math"] { white-space: normal; hyphens: manual; overflow-x: auto; overflow-y: hidden; padding: .35em 0; cursor: default; user-select: none; }
+.block[data-kind="math"] .katex-display { margin: 0; }
+.block[data-kind="math"][data-align="left"] .katex-display { text-align: left; }
+.block[data-kind="math"][data-align="right"] .katex-display { text-align: right; }
+.block[data-kind="math"] .katex { font-size: 1.16em; }
+/* a code block: verbatim, monospaced, wrapped to the column */
+.block[data-kind="code"] {
+  position: relative; padding: .7em .9em; border-radius: var(--radius-s); background: var(--well); color: var(--ink-soft);
+  font: var(--weight-regular) calc(var(--text-size) * .8) / var(--leading-text) var(--mono); font-variant-numeric: normal; font-kerning: none;
+  white-space: pre-wrap; overflow-wrap: anywhere; hyphens: manual; -webkit-hyphens: manual; tab-size: 2; text-align: left;
+}
+/* syntax colours: few and quiet, in keeping with the page */
+.block[data-kind="code"] :is(.hljs-comment, .hljs-quote, .hljs-meta) { color: var(--faint); font-style: italic; }
+.block[data-kind="code"] :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag, .hljs-section) { color: var(--code-keyword); }
+.block[data-kind="code"] :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attr-value, .hljs-template-string) { color: var(--code-string); }
+.block[data-kind="code"] :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable.constant_) { color: var(--code-number); }
+.block[data-kind="code"] :is(.hljs-title, .hljs-title.function_, .hljs-title.class_, .hljs-name, .hljs-selector-id, .hljs-selector-class) { color: var(--code-title); }
+.block[data-kind="code"] :is(.hljs-built_in, .hljs-type, .hljs-attr, .hljs-attribute, .hljs-property, .hljs-params) { color: var(--ink); }
+.block[data-kind="code"] .hljs-deletion { color: var(--bad); }
+.block[data-kind="code"][data-lang]:not(:empty)::after { content: attr(data-lang); position: absolute; top: .35em; right: .7em; font: var(--weight-medium) var(--size-micro)/1 var(--ui-font); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--faint); pointer-events: none; }
+.block[data-align="center"] { text-align: center; }
+.block[data-align="right"] { text-align: right; }
+.block:empty::after { content: attr(data-placeholder); position: static; color: var(--dim); font-style: italic; pointer-events: none; }
+.block strong { font-weight: var(--weight-bold); }
+.block em { font-style: italic; }
+.block u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .14em; text-decoration-color: var(--quiet); }
+.block [data-color] { color: var(--run-color); }
+.block [data-color] code { color: inherit; }
+.block code { font: var(--weight-medium) .84em / 1 var(--mono); color: var(--ink-soft); background: var(--code-surface, var(--well)); padding: .12em .38em; border-radius: var(--radius-xs); font-variant-numeric: normal; }
+/* a table: an island in the text, in the page's type; each cell takes up to a comfortable measure
+   (CELL_MEASURE_EM, page-blocks.mjs), and a table that needs more spans adjacent columns */
+.block[data-kind="table"] { white-space: normal; hyphens: manual; -webkit-hyphens: manual; overflow-x: auto; overflow-y: hidden; padding-bottom: .1em; }
+.block[data-kind="table"] .h-table { width: 100%; font: inherit; font-size: .9em; line-height: var(--leading-text); font-variant-numeric: lining-nums tabular-nums; }
+.block[data-kind="table"] .h-table th { font-weight: var(--weight-medium); }
+.block[data-kind="table"] .cell { max-width: 16em; min-width: 2em; outline: none; overflow-wrap: break-word; }
+.block[data-kind="table"] .h-cell-number:not(.h-center) .cell { margin-inline-start: auto; text-align: right; }
+.block[data-kind="table"] .cell[contenteditable="true"] { cursor: text; box-shadow: 0 1px 0 var(--quiet); }
+.block[data-kind="table"] td:last-child, .block[data-kind="table"] th:last-child { padding-right: 0; }
+
+/* ---------- panels: chrome ---------- */
+.panel { position: relative; display: flow-root; min-width: 0; margin: 0 0 1.1em; font-variant-numeric: tabular-nums; }
+.panel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.panel-tools { flex-shrink: 0; opacity: 0; transition: opacity var(--motion-fast); }
+.panel:is(:hover, :focus-within) .panel-tools, .panel[data-preview="true"] .panel-tools { opacity: 1; }
+.panel-tools button { font-size: var(--size-label); line-height: var(--leading-tight); }
+.panel-tools .grip { cursor: grab; font-size: var(--size-ui); line-height: 1; }
+.panel-body { min-width: 0; }
+.panel-status { margin: 0; font-size: var(--size-small); color: var(--quiet); }
+.panel-status:empty { display: none; }
+.panel-actions button { padding-inline: 0; }
+.panel-actions button:is(:hover, :focus-visible) { background: none; }
+.panel.highlight, .block.highlight { animation: focus var(--motion-highlight) var(--ease-out); }
+@keyframes focus { from { box-shadow: 0 0 0 1px var(--ink-soft); } to { box-shadow: 0 0 0 5px transparent; } }
+
+/* A panel never grows past its column: past the column's height it is capped there, and its body
+   scrolls (main.mjs capPanel), so the page never scrolls because of one widget. */
+.panel[data-capped="true"] { display: flex; flex-direction: column; max-height: calc(var(--column-height, 80vh) - 1.1em); }
+.panel[data-capped="true"] > .panel-body { flex: 1 1 auto; min-height: 0; height: auto; overflow-y: auto; scrollbar-gutter: stable; }
+.panel[data-capped="true"] > :is(.panel-head, .panel-foot) { flex: none; }
+
+/* the segmented scrollbar is shown (a theme displays .h-scrollbar): the native bar is not drawn
+   and the area keeps a gutter of its own for the track, whether or not it scrolls, so nothing
+   moves when the track appears (a panel's body only where it can scroll: capped or sized), and
+   the terminal's own bar gives way to it */
+[data-scrollbar="segmented"] { scrollbar-width: none; }
+[data-scrollbar="segmented"]:not(.panel-body, .voice-log), .panel:is([data-capped="true"], [data-sized="true"]) > .panel-body[data-scrollbar="segmented"],
+.voice-log[data-expanded="true"][data-scrollbar="segmented"] { border-inline-end: var(--scrollbar-room) solid transparent; }
+[data-scrollbar="segmented"] .xterm-scrollable-element > .scrollbar { opacity: 0 !important; pointer-events: none; }
+
+/* dragging a panel */
+.panel[data-dragging="true"] { opacity: .5; z-index: var(--layer-drag); pointer-events: none; transition: none; }
+/* dragging anything else (drag.mjs): it dims where it is, the drop line shows where it goes */
+:is(.block, #pages button, .menu button)[data-dragging="true"] { opacity: .4; }
+/* what is dragged follows the pointer as a ghost above everything (drag.mjs): a still copy, the
+   real thing stays where it is until the drop */
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: var(--layer-lift); pointer-events: none; margin: 0; opacity: .85; transform-origin: 0 0; box-shadow: var(--shadow-popover); background: var(--paper); border-radius: var(--radius-s); contain: layout paint; }
+.drag-ghost .drag-ghost-frame { display: block; background: var(--sunk); border: var(--rule); border-radius: var(--radius-s); }
+.drag-ghost[data-kind="chapter"] { background: var(--overlay); }
+.menu[data-drop]::after { left: var(--space-3); right: var(--space-3); box-shadow: 0 0 0 3px var(--overlay); }
+#pages ol[data-drop] { position: relative; }
+#pages ol[data-drop]::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--drop-at, 0); width: 2px; margin-left: -1px; border-radius: var(--radius-xs); background: var(--ink-soft); box-shadow: 0 0 0 3px var(--paper); z-index: var(--layer-drop); pointer-events: none; }
+/* what a drag would be dropped onto: a page number, the chapter selector, a chapter in the list */
+:is(#pages button, #chapter, .menu button)[data-drop-target="true"] { color: var(--ink); background: var(--raised); box-shadow: inset 0 0 0 1px var(--ink-soft); }
+.panel[data-preview="true"] { box-shadow: 0 0 0 1px var(--quiet); border-radius: var(--radius-s); }
+body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+
+/* ---------- panels: source rows ---------- */
+.source-rows { display: grid; font-size: var(--size-body); list-style: none; padding: 0; margin: 0; }
+.source-rows li { display: flex; align-items: baseline; gap: 1em; min-height: var(--control-h); padding: var(--space-2) 0; border-bottom: var(--rule); }
+.source-rows li > :first-child { flex: 1; overflow-wrap: anywhere; color: var(--ink-soft); }
+.source-rows li > .quiet { font-size: var(--size-small); flex-shrink: 0; }
+.source-rows button { text-align: left; padding: 0; border-radius: 0; }
+.source-rows button:hover, .source-rows button:focus-visible { background: none; color: var(--ink); text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: .18em; }
+
+/* ---------- panels: terminal and runs ---------- */
+.output { height: var(--panel-height, 150px); overflow: auto; margin: 0; padding: 0; font: var(--size-ui)/1.34 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; border: var(--rule); border-radius: var(--radius-s); }
+pre.output { padding: var(--space-4) var(--space-5); color: var(--ink-soft); }
+.terminal-surface { overflow: hidden; cursor: text; }
+.terminal-surface .xterm { height: 100%; }
+.run-actions, .decision-actions { gap: var(--space-2); margin-top: var(--space-2); }
+.decision { padding-top: var(--space-4); font-size: var(--size-ui); }
+.decision h3 { margin: 0; font-weight: var(--weight-medium); font-size: var(--size-ui); color: var(--ink); }
+.decision p { margin: var(--space-1) 0 0; }
+
+/* ---------- panels: shell ---------- */
+.shell { display: grid; gap: var(--space-3); }
+.shell-command { margin: 0; padding: var(--space-3) var(--space-4); font: var(--size-ui)/1.34 var(--mono); color: var(--ink-soft); background: var(--well); border-radius: var(--radius-s); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6.4em; overflow: auto; }
+.shell-command::before { content: "$ "; color: var(--faint); }
+.shell-approval { gap: var(--space-3); }
+.panel[data-kind="shell"]:has(.shell[data-state="running"]) .shell-state { --tone: var(--ok); }
+.panel[data-kind="shell"]:has(.shell[data-state="awaiting-approval"]) .shell-state { --tone: var(--warn); }
+.panel[data-kind="shell"]:has(.shell[data-state="failed"]) .shell-state { --tone: var(--bad); }
+.panel[data-kind="shell"]:has(.shell[data-state="exited"]) .shell-state { --tone: var(--ink-soft); }
+
+/* ---------- panels: browser ---------- */
+.browser-controls { display: flex; gap: var(--space-4); align-items: center; margin-bottom: var(--space-3); }
+.browser-address { background: transparent; border: 0; border-bottom: var(--rule); width: 100%; font: var(--size-small) var(--mono); color: var(--ink-soft); padding: var(--space-2) 0; outline: none; transition: border-color var(--motion-fast); }
+.browser-address:focus { border-bottom-color: var(--quiet); color: var(--ink); }
+.browser-surface { height: var(--panel-height, 160px); background: var(--sunk); border: var(--rule); border-radius: var(--radius-s); }
+.browser-tools { margin-top: var(--space-3); font-size: var(--size-small); }
+.browser-log { list-style: none; margin: 0; padding: 0; max-height: 9.5em; overflow: auto; font: var(--size-small)/var(--leading-text) var(--mono); }
+.browser-log li { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: var(--space-4); padding: 1px 0; color: var(--ink-soft); }
+.browser-log li span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.browser-log li[data-state="bad"] span:last-child { color: var(--bad); }
+.browser-log:empty::after { content: "Nothing recorded yet"; color: var(--faint); font-family: var(--ui-font); }
+.browser-controls .browser-record { white-space: nowrap; }
+.browser-controls .browser-record[aria-pressed="true"] { color: var(--ink); }
+.browser-controls .browser-record[aria-pressed="true"]::before { content: '● '; color: var(--bad); }
+.browser-recording, .browser-notice { margin: 0 0 var(--space-3); font-size: var(--size-small); display: flex; flex-wrap: wrap; gap: 0 var(--space-2); align-items: baseline; }
+
+/* ---------- panels: widgets (the built-in elements; agents' own markup uses classes.css) ---------- */
+.widget { display: grid; gap: var(--space-5); font-size: var(--size-body); }
+.widget textarea { min-height: 64px; }
+.widget fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--space-1); }
+.widget legend { padding: 0; margin-bottom: var(--space-2); }
+.widget-option { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-1) 0; color: var(--ink-soft); cursor: pointer; }
+.widget-option input { margin: 0; }
+.widget-checklist ul { list-style: none; margin: 0; padding: 0; }
+.widget-checklist li[data-done="true"] span { color: var(--quiet); text-decoration: line-through; text-decoration-color: var(--dim); }
+.widget-html { display: block; width: 100%; border: 0; background: transparent; color-scheme: dark; }
+.widget-actions { gap: var(--space-3); justify-content: flex-end; margin-top: var(--space-1); }
+.widget-list { display: grid; gap: var(--space-2); min-width: 0; }
+.widget-list .h-nav-item { font-size: var(--size-body); overflow-wrap: anywhere; }
+.widget-list .h-nav-item:disabled { cursor: default; color: var(--quiet); background: none; }
+.widget-list .h-nav-item:is(.h-indent-1, .h-indent-2, .h-indent-3) { font-size: var(--size-ui); color: var(--quiet); }
+
+/* ---------- the voice card ---------- */
+/* A keyhole opening in the text, with no edge of its own: the columns wrap around it and that
+   is what draws it. The round head holds the call state above, the oscilloscope's line through
+   its exact centre (which opens into an eye while the voice listens, voice-eye.mjs), and the top
+   of the log; the log goes on down out of the head as a narrower rectangular stem, so the head's
+   shoulders stand clear of it. Its measurements (--voice-size, --voice-log-top, --voice-tail,
+   --voice-tail-width, --voice-corner) come from voice-log.mjs, which also gives the text its
+   outline to wrap around. */
+.voice {
+  --voice-size: clamp(168px, 15vw, 204px);
+  width: var(--voice-size); aspect-ratio: 1; margin: 4px auto calc(1.2em + var(--voice-tail, 0px));
+  border-radius: 50%; background: var(--paper); cursor: context-menu;
+}
+/* floating: centred on the canvas, over the middle gutter */
+.voice[data-floating="true"] { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; z-index: var(--layer-voice); cursor: grab; touch-action: none; }
+.voice[data-dragging="true"] { cursor: grabbing; opacity: .8; }
+.voice-control { position: relative; width: 100%; height: 100%; --foot: 18px; }
+/* no outline around the card: keyboard focus brightens and underlines its state instead */
+.voice-control:focus-visible { outline: none; }
+.voice-control:focus-visible .voice-state { color: var(--ink); text-decoration: underline; text-underline-offset: .3em; }
+/* the tail is as black as the circle, so whatever the widget is dragged over stays behind it */
+.voice-control::before {
+  content: ""; position: absolute; left: 50%; top: 50%; bottom: calc(0px - var(--voice-tail, 0px)); width: var(--voice-tail-width, 80%);
+  transform: translateX(-50%); border-radius: 0 0 var(--voice-corner, 24px) var(--voice-corner, 24px); background: var(--paper);
+}
+.voice-control:is([data-show="none"], [data-empty="true"])::before { display: none; }
+.voice-scope { display: contents; }
+/* the line spans the whole circle and fades out towards both ends */
+.voice-scope canvas { position: absolute; left: 0; top: 31%; width: 100%; height: 38%; display: block; }
+/* the state: small capitals resting just above the line */
+.voice-state {
+  position: absolute; left: 0; right: 0; bottom: 71%; margin: 0; text-align: center; user-select: none;
+  font: var(--weight-medium) var(--size-micro)/1 var(--ui-font); letter-spacing: var(--tracking-micro); text-indent: var(--tracking-micro); text-transform: uppercase; color: var(--faint);
+  transition: color var(--motion-slow);
+}
+.voice-state[data-live="true"] { color: var(--ink-soft); }
+.voice-state[data-live="true"]::before { content: ""; display: inline-block; width: 4px; height: 4px; margin-right: .7em; border-radius: 50%; background: var(--ink-soft); vertical-align: 1px; animation: voice-live var(--motion-breathe) ease-in-out infinite; }
+@keyframes voice-live { 50% { opacity: .25; } }
+/* the log: oldest first, the newest line at the foot. Older lines rise into the lower half of
+   the oscilloscope and dissolve there; scrolled back, the foot fades too, to say there is more. */
+.voice-log {
+  position: absolute; left: 50%; top: var(--voice-log-top, 60%); bottom: calc(var(--foot) - var(--voice-tail, 0px));
+  width: var(--voice-tail-width, 80%); transform: translateX(-50%);
+  list-style: none; box-sizing: border-box; margin: 0; padding: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  display: flex; flex-direction: column; gap: 3px;
+  font: var(--size-micro)/var(--leading-snug) var(--ui-font); letter-spacing: .01em; color: var(--dim); text-align: center; text-wrap: balance;
+  mask-image: linear-gradient(transparent, #000 2.8em);
+  transition: mask-image var(--motion-fast);
+}
+.voice-control[data-follow="false"] .voice-log { mask-image: linear-gradient(transparent, #000 2.8em, #000 calc(100% - 1.8em), transparent); }
+.voice-control[data-show="none"] :is(.voice-log, .voice-log-foot) { display: none; }
+.voice-log li:first-child { margin-top: auto; }
+.voice-log li { flex-shrink: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; animation: voice-line var(--motion-line) var(--ease-out); }
+/* older lines are fading out of the log (dim), the last few are readable (faint), the newest quiet */
+.voice-log li:nth-last-child(-n+3) { color: var(--faint); }
+.voice-log li:last-child { color: var(--quiet); }
+/* what the assistant said, set like a quotation in the page's own typeface */
+.voice-log li.reply { font: italic var(--size-small)/var(--leading-snug) var(--serif); letter-spacing: 0; color: var(--ink-soft); -webkit-line-clamp: 3; }
+.voice-log li[data-tone="warn"] { color: var(--bad); }
+/* expanded: the tail is as wide as the circle and several times as tall, lines are whole and can be selected */
+.voice-log[data-expanded="true"] { gap: var(--space-3); font-size: var(--size-label); line-height: var(--leading-ui); user-select: text; cursor: text; scrollbar-width: thin; }
+.voice-log[data-expanded="true"] li { display: block; overflow: visible; }
+.voice-log[data-expanded="true"]:not(:hover) { scrollbar-color: transparent transparent; }
+.voice-log[data-expanded="true"] li.reply { font-size: var(--size-ui); line-height: var(--leading-snug); }
+/* the foot, mirroring the state above the line: what arrived while scrolled back, and Collapse */
+.voice-log-foot {
+  position: absolute; left: 50%; bottom: calc(0px - var(--voice-tail, 0px)); height: var(--foot); transform: translateX(-50%);
+  display: flex; align-items: flex-end; justify-content: center; gap: 1.2em; white-space: nowrap;
+}
+.voice-log-foot button {
+  padding: var(--space-1) var(--space-2); border-radius: var(--radius-xs); background: none; user-select: none;
+  font: var(--weight-medium) var(--size-micro)/1 var(--ui-font); letter-spacing: var(--tracking-micro); text-indent: var(--tracking-micro); text-transform: uppercase; color: var(--faint);
+}
+.voice-log-foot button:hover, .voice-log-foot button:focus-visible { background: none; color: var(--ink-soft); }
+.voice-log-newer { color: var(--quiet) !important; animation: voice-line var(--motion-line) var(--ease-out); }
+.voice-log-newer::after { content: " \2193"; letter-spacing: 0; }
+.voice-log-collapse { display: none; }
+.voice-control[data-log="expanded"] .voice-log-collapse { display: inline-block; }
+@keyframes voice-line { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+/* ---------- dialog ---------- */
+dialog { width: min(92vw, 440px); padding: var(--space-9) var(--space-9) var(--space-8); }
+dialog :is(h2, .h-title) { margin: 0 0 18px; }
+dialog h3 { margin-bottom: var(--space-4); }
+dialog label { margin: 0 0 var(--space-6); }
+dialog textarea { min-height: 96px; font-size: var(--size-large); }
+dialog .actions { justify-content: flex-end; gap: var(--space-4); margin-top: 14px; }
+dialog .actions button:not([type="submit"]) { min-height: var(--control-h); padding: 0 var(--space-6); color: var(--ink-soft); font-size: inherit; }
+dialog pre.output { height: auto; max-height: 60vh; }
+/* Import from another book: what it holds, by kind, to tick. */
+dialog[data-import="true"] { width: min(94vw, 560px); }
+.import-list { max-height: min(56vh, 460px); overflow-y: auto; margin: 0 0 var(--space-6); padding-right: var(--space-3); }
+.import-list h3 { margin: var(--space-6) 0 var(--space-3); }
+.import-list label.setting-check { margin: 0 0 var(--space-3); }
+.import-choice { width: auto; margin-left: auto; flex-shrink: 0; }
+
+/* ---------- settings dialog: a head with tabs, then one pane ---------- */
+dialog[data-settings="true"] { width: min(94vw, 720px); padding-top: var(--space-8); }
+.settings-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-7); margin-bottom: var(--space-7); padding-bottom: var(--space-6); border-bottom: var(--rule); }
+.settings-head h2 { margin: 0; }
+.settings-tabs { justify-content: flex-end; }
+.settings-content { height: min(62vh, 520px); overflow-y: auto; padding-right: var(--space-3); margin-right: calc(0px - var(--space-3)); }
+.settings-group { margin: 0 0 var(--space-8); }
+.settings-group > h3, .settings-advanced > summary { margin: 0 0 var(--space-5); }
+.settings-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+.settings-note { margin: 0 0 var(--space-6); font-size: var(--size-small); }
+.setting-hint { display: block; font-size: var(--size-label); letter-spacing: 0; }
+dialog label.setting-range { grid-template-columns: 9.5em minmax(0, 1fr) 4.5em; align-items: center; gap: var(--space-6); font-size: var(--size-body); color: var(--ink-soft); letter-spacing: 0; }
+.setting-range input { padding: 0; background: none; border: 0; }
+.setting-range output { text-align: right; font-variant-numeric: tabular-nums; color: var(--quiet); font-size: var(--size-small); }
+dialog label.setting-check { display: flex; align-items: baseline; gap: var(--space-4); font-size: var(--size-body); color: var(--ink-soft); letter-spacing: 0; cursor: pointer; }
+.setting-check input { width: auto; margin: 0; flex-shrink: 0; translate: 0 1px; }
+.settings-actions, .model-actions { gap: var(--space-3); }
+.settings-pane textarea { min-height: 72px; font: var(--size-body)/var(--leading-text) var(--ui-font); }
+/* Access: who may do what */
+.access-permissions { margin-bottom: var(--space-8); }
+.access-heading { margin: var(--space-5) 0 var(--space-2); font-size: var(--size-small); font-weight: var(--weight-medium); color: var(--quiet); }
+.access-state { font-size: var(--size-small); color: var(--quiet); --tone: var(--bad); }
+.row[data-allowed="true"] .access-state { --tone: var(--ok); }
+.wallet-row { grid-template-columns: 10em 8.5em minmax(0, 1fr) auto; }
+.wallet-editor textarea { min-height: 84px; font: var(--size-ui)/var(--leading-text) var(--mono); }
+/* Models (models.mjs): its routes table and title line */
+.model-title { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+.model-title p { margin: 0; font-size: var(--size-ui); }
+.model-routes, .model-providers { margin-bottom: 18px; }
+.model-route { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-4); align-items: center; padding: var(--space-3) 0; border-top: var(--rule); }
+.model-route-name { display: grid; gap: 1px; }
+.model-route-name strong { font-weight: var(--weight-medium); font-size: var(--size-text); }
+.model-route-name span { font-size: var(--size-label); }
+
+/* ---------- workspace search (search.mjs): Ctrl+F bar over the page ---------- */
+.search { position: fixed; z-index: var(--layer-search); top: calc(var(--bar-height) + var(--space-3)); left: 0; right: 0; margin: 0 auto; width: min(92vw, 560px); display: grid; overflow: hidden; animation: menu-in var(--motion-enter) var(--ease-out); }
+.search[hidden] { display: none; }
+.search input { width: 100%; background: transparent; color: var(--ink); border: 0; border-bottom: var(--rule); padding: var(--space-6) var(--space-7); font: var(--weight-regular) var(--size-large)/var(--leading-snug) var(--serif); outline: none; }
+.search input::-webkit-search-cancel-button { display: none; }
+.search-status { margin: 0; padding: var(--space-3) var(--space-7); color: var(--faint); font-size: var(--size-small); }
+.search-status:empty { display: none; }
+.search-status[data-empty="true"] { padding: var(--space-7); color: var(--quiet); font-size: var(--size-body); }
+.search-results { list-style: none; margin: 0; padding: 0 var(--space-3) var(--space-3); max-height: min(60vh, 480px); overflow-y: auto; }
+.search-results:empty { display: none; }
+.search-result { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-5); border-radius: var(--radius-m); cursor: pointer; }
+.search-result[aria-selected="true"] { background: var(--selected); }
+.search-where { display: flex; gap: var(--space-4); justify-content: space-between; color: var(--faint); font-size: var(--size-label); letter-spacing: var(--tracking-field); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-excerpt { color: var(--ink-soft); font: var(--size-text)/var(--leading-ui) var(--serif); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.search-result[data-kind^="heading"] .search-excerpt { color: var(--ink); font-weight: var(--weight-medium); }
+.search-excerpt mark { background: none; color: var(--ink); text-decoration: underline; text-decoration-color: var(--quiet); text-underline-offset: 3px; }
+
+/* ---------- narrow windows: one column, everything in flow ---------- */
+@media (max-width: 680px) {
+  #canvas { grid-template-columns: minmax(0, 1fr); gap: var(--space-7); }
+  .column { min-height: 0; max-height: none; overflow: visible; }
+  .panel-tools .grip { display: none; }
+  .settings-head { flex-direction: column; align-items: flex-start; }
+  .settings-pair, .model-route { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; }
+  .panel.highlight, .block.highlight { outline: 1px solid var(--ink-soft); }
+}

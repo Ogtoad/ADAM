@@ -1,0 +1,268 @@
+/* Adam shared components and widget classes.
+
+   The pieces the app and agent-made widgets share, each defined once on the tokens
+   (tokens.css). This file is loaded on the page after tokens.css and before canvas.css, and
+   into every widget frame (with tokens.css and frame.css), so a class renders the same in
+   both places. Agents apply the h-* and is-* classes by name; each is declared with an
+   "@class name: purpose" comment, which is what agents are shown (widget.classes) and what
+   widget specs are checked against. The app's own elements join a component by being listed
+   in its selector, so they cannot drift from it. */
+
+/* ---------- shared base ---------- */
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+::selection { background: var(--ink); color: var(--paper); }
+::placeholder { color: var(--dim); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); }
+input[type="range"] { accent-color: var(--ink-soft); }
+/* Keyboard focus: one ring everywhere. Text fields show focus by their border instead. */
+:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+:is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea):focus-visible { outline: none; }
+/* Density: stacks, rows, padding and table cells read these; h-compact tightens them. */
+:root { --h-gap: var(--space-4); --h-pad-y: var(--space-4); --h-pad-x: var(--space-6); --h-cell-y: var(--space-2); }
+
+/* ---------- text roles ---------- */
+/* (h-text first: a built-in widget text element is .widget-text, and a role class an agent adds to it wins) */
+/* @class h-text: Running text, in the page's serif. */
+.widget-text, .h-text { margin: 0; font: var(--weight-regular) var(--size-text)/var(--leading-text) var(--serif); color: var(--ink-soft); }
+/* @class h-title: The title of a widget or section, in the page's serif at title size. */
+dialog h2, .h-title { margin: 0; font: var(--weight-medium) var(--size-title)/var(--leading-tight) var(--title-font, var(--serif)); letter-spacing: -.01em; color: var(--ink); }
+/* @class h-heading: A heading inside a component, in the interface sans. */
+.h-heading { margin: 0; font: var(--weight-medium) var(--size-text)/var(--leading-snug) var(--ui-font); color: var(--ink); }
+/* @class h-label: Small capitals over a group or a value, like a panel title. */
+.panel-title, .settings-group > h3, .settings-advanced > summary, dialog h3, .menu-title, .span-ghost span, .h-label {
+  margin: 0; font: var(--weight-medium) var(--size-label)/var(--leading-snug) var(--ui-font);
+  letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--quiet);
+}
+
+/* ---------- layout ---------- */
+/* @class h-stack: Children stacked vertically with the regular gap. */
+.h-stack { display: grid; gap: var(--h-gap); }
+/* @class h-stack-tight: Children stacked vertically with the smallest gap. */
+.h-stack-tight { display: grid; gap: var(--space-1); }
+/* @class h-stack-loose: Children stacked vertically with a large gap. */
+.h-stack-loose { display: grid; gap: var(--space-7); }
+/* @class h-row: Children in a row with the regular gap, wrapping when out of room. */
+.h-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--h-gap); }
+/* @class h-grid: Children in equal columns at least 8em wide, as many as fit. */
+.h-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8em, 1fr)); gap: var(--h-gap); }
+/* @class h-between: In a row, the first child at the start and the last at the end. */
+.h-between { display: flex; align-items: baseline; justify-content: space-between; gap: var(--h-gap); }
+/* @class h-grow: Takes the remaining room in a row. */
+.h-grow { flex: 1; min-width: 0; }
+/* @class h-left: Left-aligned text and content. */
+.h-left { text-align: left; justify-items: start; justify-content: flex-start; }
+/* @class h-center: Centred text and content. */
+.h-center { text-align: center; justify-items: center; justify-content: center; }
+/* @class h-right: Right-aligned text and content. */
+.h-right { text-align: right; justify-items: end; justify-content: flex-end; }
+/* @class h-pad: The regular inner padding. */
+.h-pad { padding: var(--h-pad-y) var(--h-pad-x); }
+/* @class h-pad-s: A small inner padding. */
+.h-pad-s { padding: var(--space-2) var(--space-3); }
+/* @class h-indent-1: Indented one level, as a sub-entry. */
+.h-indent-1 { padding-inline-start: var(--space-7); }
+/* @class h-indent-2: Indented two levels. */
+.h-indent-2 { padding-inline-start: calc(2 * var(--space-7)); }
+/* @class h-indent-3: Indented three levels. */
+.h-indent-3 { padding-inline-start: calc(3 * var(--space-7)); }
+/* @class h-divider: A hairline above, separating this from what precedes it. */
+.h-divider { border-top: var(--rule); padding-top: var(--h-gap); }
+/* @class h-compact: Denser: tightens the gaps, padding and table rows of everything inside. */
+.h-compact { --h-gap: var(--space-2); --h-pad-y: var(--space-2); --h-pad-x: var(--space-4); --h-cell-y: var(--space-1); }
+
+/* ---------- surfaces ---------- */
+/* @class h-card: A raised, rounded surface with the regular padding. */
+.h-card { background: var(--well); border-radius: var(--radius-m); padding: var(--h-pad-y) var(--h-pad-x); }
+/* @class h-chip: A small rounded tag; add h-ok, h-warn or h-bad to colour it. */
+.h-chip { display: inline-block; padding: 1px var(--space-3); border-radius: var(--radius-round); background: var(--raised); font-size: var(--size-small); color: var(--ink-soft); }
+/* @class h-badge: A state with a dot before it, as in the app's lists; add h-ok, h-warn, h-bad or h-quiet to colour it. */
+.h-badge { font-size: var(--size-small); color: var(--ink-soft); }
+.shell-state::before, .access-state::before, .entry-state::before, .model-state::before, .h-badge::before {
+  content: ""; display: inline-block; width: var(--dot); height: var(--dot); margin-right: var(--space-3);
+  border-radius: 50%; background: var(--tone, var(--dim)); vertical-align: 1px;
+}
+
+/* ---------- composites ---------- */
+/* @class h-stat: A single figure with its label: put an h-stat-value and an h-label inside. */
+.h-stat { display: grid; gap: var(--space-1); align-content: start; }
+/* @class h-stat-value: The figure of an h-stat, large and in tabular numerals. */
+.source-count, .h-stat-value { margin: 0; font: var(--weight-medium) var(--size-display)/var(--leading-tight) var(--ui-font); font-variant-numeric: tabular-nums; color: var(--ink); }
+/* @class h-kv: A key-value list on a dl: each dt (the key, quiet) beside its dd (the value). */
+.h-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-6); margin: 0; font-size: var(--size-body); }
+.h-kv > dt { color: var(--quiet); }
+.h-kv > dd { margin: 0; color: var(--ink-soft); overflow-wrap: anywhere; }
+/* @class h-table: A table with quiet headings and hairlines between rows. */
+.widget-table, .h-table { width: 100%; border-collapse: collapse; font-size: var(--size-ui); }
+:is(.widget-table, .h-table) th { text-align: left; font-weight: var(--weight-medium); color: var(--quiet); padding: var(--space-1) var(--space-4) var(--space-3) 0; border-bottom: var(--rule); }
+:is(.widget-table, .h-table) td { padding: var(--h-cell-y) var(--space-4) var(--h-cell-y) 0; border-bottom: var(--rule); color: var(--ink-soft); vertical-align: top; }
+:is(.widget-table, .h-table) :is(th, td).h-right { text-align: right; padding-right: 0; }
+/* @class h-toolbar: A row of buttons with the smallest gap, wrapping when out of room. */
+.h-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+/* @class h-progress: A thin bar on a progress element; add h-ok, h-warn or h-bad to colour the bar. */
+.widget-progress progress, .h-progress { width: 100%; height: 4px; appearance: none; border: 0; background: var(--well); border-radius: var(--radius-round); overflow: hidden; }
+:is(.widget-progress progress, .h-progress)::-webkit-progress-bar { background: var(--well); }
+:is(.widget-progress progress, .h-progress)::-webkit-progress-value { background: var(--tone, var(--ink-soft)); }
+:is(.widget-progress progress, .h-progress)::-moz-progress-bar { background: var(--tone, var(--ink-soft)); }
+.widget-progress { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-5); align-items: center; color: var(--quiet); font-size: var(--size-small); }
+.widget-progress progress { grid-column: 1; }
+.widget-progress span { grid-column: 2; grid-row: 1 / span 2; font-variant-numeric: tabular-nums; }
+
+/* ---------- controls ---------- */
+/* @class h-button: A filled button, quiet until hovered, as in the app's panels and settings. */
+:where(:is(.run-actions, .decision-actions, .shell-approval, .widget-actions, .settings-actions, .model-actions) button), .h-button {
+  min-height: var(--control-h); padding: 0 var(--space-6); border: 0; border-radius: var(--radius-s);
+  background: var(--well); color: var(--ink-soft); font: inherit; font-size: var(--size-ui); cursor: pointer;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+:where(:is(.run-actions, .decision-actions, .shell-approval, .widget-actions, .settings-actions, .model-actions) button):is(:hover, :focus-visible), .h-button:is(:hover, :focus-visible) { background: var(--raised); color: var(--ink); }
+:is(.h-button, .h-button-primary, .h-button-quiet, .h-nav-item, .h-menu-item, .h-tab):active:not(:disabled) { translate: 0 1px; }
+/* @class h-button-primary: The one main action of a component: ink on paper, inverted. */
+:where(button.primary, dialog .actions button[type="submit"]), .h-button-primary {
+  min-height: var(--control-h); padding: 0 var(--space-6); border: 0; border-radius: var(--radius-s);
+  background: var(--ink); color: var(--paper); font: inherit; font-size: var(--size-ui); font-weight: var(--weight-medium); cursor: pointer;
+  transition: background-color var(--motion-fast);
+}
+:where(button.primary, dialog .actions button[type="submit"]):is(:hover, :focus-visible), .h-button-primary:is(:hover, :focus-visible) { background: var(--ink-strong); color: var(--paper); }
+:where(button.primary, dialog .actions button[type="submit"]):disabled, .h-button-primary:disabled { background: var(--raised); color: var(--quiet); opacity: 1; cursor: default; }
+/* @class h-button-quiet: A text-only button with no surface until hovered or focused, for tools and secondary actions. */
+:where(:is(.panel-tools, .panel-actions, .browser-controls, .browser-recording, .model-title) button), .h-button-quiet {
+  padding: var(--space-1) var(--space-3); border: 0; border-radius: var(--radius-s); background: transparent;
+  color: var(--quiet); font: inherit; font-size: var(--size-small); cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+.h-button-quiet:is(:hover, :focus-visible) { background: var(--raised); color: var(--ink); }
+/* @class h-link: Text that can be activated, underlined like a link in the document. */
+.block a, .h-link { color: inherit; cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .16em; text-decoration-color: var(--dim); background: none; border: 0; padding: 0; font: inherit; transition: text-decoration-color var(--motion-fast), color var(--motion-fast); }
+:is(.block a, .h-link):is(:hover, :focus-visible) { text-decoration-color: var(--ink); color: var(--ink); }
+/* @class h-input: A text field, as in the app's dialogs. */
+/* @class h-select: A select, sized and focused like h-input. */
+/* @class h-textarea: A text area for longer text, in the page's serif, like h-input otherwise. */
+:where(dialog :is(input, select, textarea), .widget :is(input[type="text"], input[type="number"], input[type="date"], textarea, select)), .h-input, .h-select, .h-textarea {
+  width: 100%; background: var(--well); color: var(--ink); border: 1px solid transparent; border-radius: var(--radius-s);
+  padding: var(--space-3) var(--space-5); font: inherit; font-size: var(--size-text); outline: none;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+:where(dialog :is(input, select, textarea), .widget :is(input, textarea, select)):focus, :is(.h-input, .h-select, .h-textarea):focus { border-color: var(--quiet); background: var(--selected); }
+:where(:is(dialog, .widget) textarea), textarea.h-input, .h-textarea { resize: vertical; font-family: var(--serif); line-height: var(--leading-text); }
+/* @class h-field: A label with its control and any hint under it, stacked; the words are a quiet field label. */
+:where(dialog label, .widget-field, .widget legend), .h-field { color: var(--quiet); font-size: var(--size-small); letter-spacing: var(--tracking-field); }
+:where(dialog label, .widget-field), .h-field { display: grid; gap: var(--space-2); }
+/* @class h-field-error: The explanation beside a field or form that is not valid; empty, it takes no room. */
+.h-field-error { margin: 0; font-size: var(--size-ui); color: var(--bad); }
+.h-field-error:empty { display: none; }
+/* @class h-cell-number: A table cell holding a number: right-aligned, in equal-width digits. */
+:is(.widget-table, .h-table) :is(th, td).h-cell-number, .h-cell-number { text-align: right; font-variant-numeric: tabular-nums lining-nums; }
+
+/* ---------- menus ---------- */
+/* @class h-menu: A context menu's surface: an overlay with a hairline, the overlay radius and a shadow, its entries in a column. */
+:where(.menu), .h-menu {
+  display: grid; gap: 0; padding: var(--space-3); background: var(--overlay); border: var(--rule); border-radius: var(--radius-l);
+  box-shadow: var(--shadow-popover); font-size: var(--size-ui); list-style: none; margin: 0; animation: menu-in var(--motion-enter) var(--ease-out);
+}
+@keyframes menu-in { from { opacity: 0; transform: translateY(-3px); } }
+/* @class h-menu-item: One action of a menu: a full-width row, label at the start and any shortcut (kbd) at the end. */
+:where(.menu button), .h-menu-item {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-7); width: 100%; text-align: left;
+  color: var(--ink-soft); padding: var(--space-3) var(--space-5); border: 0; border-radius: var(--radius-s); background: transparent; font: inherit; cursor: pointer;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+:where(.menu button):is(:hover, :focus-visible), .h-menu-item:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--ink); background: var(--raised); }
+:where(.menu) kbd, .h-menu kbd { font: inherit; font-size: var(--size-label); color: var(--faint); }
+.h-menu-item[aria-checked="true"]::after { content: "✓"; color: var(--ink-soft); }
+/* @class h-menu-item-submenu: A menu action that opens a submenu: a chevron at the end, and highlighted while its submenu is open. */
+.h-menu-item-submenu::after { content: "›"; color: var(--faint); }
+/* @class h-submenu: A menu opened from a row of another menu, with the same surface and items. */
+.h-submenu { min-width: 150px; animation: none; }
+/* @class h-menu-separator: A hairline between groups of a menu's actions. */
+:where(.menu-sep), .h-menu-separator { height: 1px; margin: var(--space-2); background: var(--hairline); list-style: none; }
+
+/* ---------- overlays and panels ---------- */
+/* @class h-dialog: A modal surface: the overlay colour, a hairline, the overlay radius and the dialog shadow. */
+:where(dialog, .search), .h-dialog { background: var(--overlay); color: var(--ink); border: var(--rule); border-radius: var(--radius-l); box-shadow: var(--shadow-dialog); }
+/* @class h-dialog-backdrop: The dimmed layer behind a modal surface, covering the view. */
+:where(dialog)::backdrop, .h-dialog::backdrop { background-color: var(--backdrop); }
+.h-dialog-backdrop { position: fixed; inset: 0; background-color: var(--backdrop); }
+/* @class h-panel: A panel on the page: no frame of its own; its parts are h-panel-header, h-panel-body and h-panel-footer. */
+.h-panel { position: relative; min-width: 0; }
+/* @class h-panel-header: A panel's title row: the title (an h-label) at the start, its tools at the end, a hairline under it. */
+:where(.panel-head), .h-panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin: 0 0 var(--space-3); padding: var(--space-2) 0; border-bottom: var(--rule); }
+/* @class h-panel-body: A panel's content. */
+.h-panel-body { min-width: 0; }
+/* @class h-panel-footer: A panel's status lines and actions, under its content. */
+:where(.panel-foot), .h-panel-footer { margin-top: var(--space-3); display: grid; gap: var(--space-1); justify-items: start; }
+/* @class h-tabs: A row of tabs that switch between views. */
+:where(.settings-tabs), .h-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+/* @class h-tab: One tab of an h-tabs; the current one carries is-active (or aria-selected). */
+:where(.settings-tabs button), .h-tab { font-size: var(--size-ui); padding: var(--space-2) var(--space-5); color: var(--quiet); border: 0; border-radius: var(--radius-s); background: transparent; font-family: inherit; cursor: pointer; }
+:where(.settings-tabs button)[aria-selected="true"], .h-tab:is([aria-selected="true"], .is-active) { color: var(--ink); background: var(--selected); }
+/* @class h-disclosure: A section that opens below a quiet summary line, on a details element. */
+:where(.disclosure, .run-controls, .browser-tools) > summary, .h-disclosure > summary { font-size: var(--size-small); padding: var(--space-1) 0; cursor: pointer; width: max-content; max-width: 100%; }
+
+/* ---------- feedback ---------- */
+/* @class h-notice: A message that stays in place, such as a status line; add h-bad, h-warn or h-ok for its meaning. */
+.h-notice { margin: 0; font-size: var(--size-small); color: var(--quiet); }
+.h-notice:empty { display: none; }
+/* @class h-toast: Brief feedback that goes away by itself, on one line. */
+.h-toast { margin: 0; font-size: var(--size-ui); color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* @class h-empty: What an empty view says instead of its content. */
+.h-empty { color: var(--quiet); }
+
+/* ---------- navigation ---------- */
+/* @class h-nav: A list of entries with no bullets, as navigation. */
+.h-nav { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; text-align: left; }
+/* @class h-nav-item: One entry of an h-nav; shows hover, focus and is-active. */
+.h-nav-item { display: block; width: 100%; text-align: left; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-s); background: transparent; color: var(--ink-soft); font: inherit; cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast); }
+.h-nav-item:is(:hover, :focus-visible) { background: var(--raised); color: var(--ink); }
+.h-nav-item.is-active { color: var(--ink); background: var(--selected); }
+/* Nested entries (h-indent-*) carry --branch-depth and the rails of their branches
+   (--rail-1…3, set by the app, lists.mjs); a theme may draw them (1930s does). */
+
+/* ---------- scrollbars (scrollbar.mjs) ---------- */
+/* @class h-scrollbar: The segmented scrollbar of a scrollable area: a column of short bars over the area's right edge; not shown unless a theme displays it (it then replaces the native bar). */
+.h-scrollbar {
+  display: none; position: absolute; z-index: var(--layer-panel); flex-direction: column; justify-content: space-between; align-items: center;
+  padding-block: var(--space-1); cursor: pointer; touch-action: none; user-select: none; border-radius: var(--radius-xs);
+}
+.h-scrollbar[data-scrollable="false"] { visibility: hidden; }
+/* @class h-scrollbar-segment: One short bar of an h-scrollbar; is-active when its part of the area is in view. */
+.h-scrollbar-segment { display: block; flex: none; width: var(--scrollbar-bar-width); height: var(--scrollbar-bar-height); border-radius: var(--radius-xs); background: var(--line); transition: background-color var(--motion-fast); }
+.h-scrollbar-segment.is-active { background: var(--quiet); }
+.h-scrollbar:is(:hover, :focus-visible, [data-pressed]) .h-scrollbar-segment.is-active { background: var(--ink-soft); }
+.h-scrollbar:is(:hover, [data-pressed]) .h-scrollbar-segment:not(.is-active) { background: var(--line-strong); }
+
+/* ---------- emphasis (modifiers: after the components, so they win over them) ---------- */
+/* @class h-small: Smaller supporting text, at status-line size. */
+.h-small { font-size: var(--size-small); line-height: var(--leading-ui); }
+/* @class h-mono: Monospaced, for code, ids and paths; a little smaller than the text around it. */
+.h-mono { font-family: var(--mono); font-size: .86em; font-variant-numeric: normal; }
+/* @class h-truncate: One line, cut with an ellipsis. */
+.h-truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* @class h-strong: Emphasised weight, in the brightest ink. */
+.h-strong { font-weight: var(--weight-strong); color: var(--ink); }
+/* @class h-italic: Italic, as for a quotation. */
+.h-italic { font-style: italic; }
+/* @class h-quiet: Muted: the secondary text colour, and a grey dot on h-badge. */
+.h-quiet { color: var(--quiet); --tone: var(--dim); }
+/* @class h-faint: The faintest readable text, for hints and counts. */
+.h-faint { color: var(--faint); }
+
+/* ---------- state ---------- */
+/* @class h-ok: Went well: green text, and a green dot or bar on h-badge and h-progress. */
+.h-ok { color: var(--ok); --tone: var(--ok); }
+/* @class h-warn: Needs attention: amber text, dot or bar. */
+.h-warn { color: var(--warn); --tone: var(--warn); }
+/* @class h-bad: Failed or an error: red text, dot or bar. */
+.h-bad { color: var(--bad); --tone: var(--bad); }
+/* @class is-active: The entry that is current or selected. */
+.is-active { color: var(--ink); background: var(--selected); }
+/* @class is-disabled: Not available right now: dimmed and not clickable. */
+.is-disabled { opacity: .5; pointer-events: none; cursor: default; }
+/* @class is-busy: Work in progress: a dot pulses (h-badge and the app's state lines), a button spins a small ring after its label. */
+.is-busy { cursor: progress; }
+:is(.h-badge, .shell-state).is-busy::before { animation: busy-pulse var(--motion-pulse) ease-in-out infinite; }
+:is(.h-button, .h-button-primary, .h-button-quiet).is-busy::after { content: ""; display: inline-block; width: .7em; height: .7em; margin-left: var(--space-3); border: 1px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -1px; animation: busy-spin var(--motion-spin) linear infinite; }
+@keyframes busy-pulse { 50% { opacity: .35; } }
+@keyframes busy-spin { to { transform: rotate(1turn); } }
+/* @class is-recently-updated: A value or row that just changed: a brief tint that fades back to rest (still, under reduced motion). */
+.is-recently-updated { animation: recently-updated var(--motion-updated) var(--ease-out); }
+@keyframes recently-updated { from { background-color: var(--updated); } }
+@media (prefers-reduced-motion: reduce) { .is-recently-updated { background-color: var(--updated); } }

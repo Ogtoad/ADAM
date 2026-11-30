@@ -1,0 +1,130 @@
+// What agents can see of the canvas: the document, where each block and panel currently sits in
+// the rendered columns (from the renderer's measurements), how much room each column has, and
+// what the user has selected. The selection is live state, not part of the document.
+
+const { runsMarkdown, formatted, cutRuns } = require('./canvas-write.cjs');
+const { tablePlain } = require('./tables.cjs');
+const plain = (block) => (block.kind === 'image' ? '[image] ' + (block.alt ?? '') : block.kind === 'table' ? tablePlain(block) : (block.runs ?? []).map((run) => run.text).join(''));
+const preview = (text, max = 240) => (text.length > max ? text.slice(0, max - 1) + '…' : text);
+
+// options narrow what comes back: page (a number) or pageId for one page, kinds to keep only
+// some block kinds (for instance the headings), preview for how much of each block's text.
+function overviewOf(doc, geometry, selection, viewId, options = {}) {
+  const only = options.pageId ?? (Number.isInteger(options.page) ? doc.pages[options.page - 1]?.id : undefined);
+  if ((options.pageId !== undefined || options.page !== undefined) && !doc.pages.some((page) => page.id === only))
+    throw Error('canvas.overview: unknown page ' + (options.pageId ?? options.page) + '. The document has ' + doc.pages.length + ' pages.');
+  const kinds = Array.isArray(options.kinds) && options.kinds.length ? new Set(options.kinds) : null;
+  const length = Number.isInteger(options.preview) ? Math.max(0, Math.min(options.preview, 2000)) : 240;
+  const fresh = geometry && geometry.revision === doc.revision && geometry.pageId === doc.pageId;
+  const currentPage = doc.pages.find((p) => p.id === doc.pageId);
+  const pages = doc.pages.map((page, index) => ({ page, index })).filter(({ page }) => !only || page.id === only).map(({ page, index }) => ({
+    id: page.id,
+    number: index + 1,
+    current: page.id === doc.pageId,
+    blocks: page.blocks.map((block, position) => ({ block, position })).filter(({ block }) => !kinds || kinds.has(block.kind)).map(({ block, position }) => {
+      const text = plain(block);
+      // Formatted text (marks, links, colour) also comes as the inline Markdown canvas.write takes, cut to the same preview.
+      const markdown = length && !['image', 'math', 'code', 'table'].includes(block.kind) && formatted(block.runs)
+        ? runsMarkdown(cutRuns(block.runs, text.length > length ? length - 1 : length)) + (text.length > length ? '…' : '') : undefined;
+      return { id: block.id, position: position + 1, kind: block.kind, align: block.align, ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}), length: text.length, ...(length ? { text: preview(text, length) } : {}), ...(markdown ? { markdown } : {}) };
+    }),
+    panels: doc.panels
+      .filter((panel) => panel.placement.kind === 'workspace' || panel.placement.pageId === page.id)
+      .map((panel) => panelSummary(panel)),
+  }));
+  const columns = fresh
+    ? geometry.columns.map((column) => ({
+        column: column.column,
+        height: Math.round(column.height),
+        occupied: Math.round(column.occupied),
+        available: Math.round(column.available),
+        overflow: column.overflow,
+        items: (column.items ?? []).map((item) => ({
+          ...item,
+          ...(item.kind === 'block'
+            ? { preview: preview(plain(currentPage?.blocks.find((b) => b.id === item.id) ?? {}), 80) }
+            : { title: doc.panels.find((p) => p.id === item.id)?.config?.title, panelKind: doc.panels.find((p) => p.id === item.id)?.kind }),
+        })),
+      }))
+    : [];
+  const roomiest = columns.length ? columns.reduce((best, c) => (c.available > best.available ? c : best)) : null;
+  return {
+    canvasId: doc.id,
+    viewId,
+    revision: doc.revision,
+    pageId: doc.pageId,
+    pages,
+    view: {
+      measured: Boolean(fresh),
+      columnCount: columns.length,
+      columnHeight: fresh ? Math.round(geometry.height) : undefined,
+      columns,
+      // Where a new panel would fit best right now: the column with the most free space, just below its content.
+      suggestedPlacement: roomiest ? { column: roomiest.column, top: Math.round((roomiest.occupied / Math.max(1, roomiest.height)) * 1000) / 1000 } : null,
+    },
+    selection: selectionOf(doc, selection),
+  };
+}
+
+function panelSummary(panel) {
+  return {
+    id: panel.id,
+    kind: panel.kind,
+    title: panel.config?.title ?? panel.config?.sourceId ?? panel.config?.url ?? panel.kind,
+    pinned: panel.placement.kind === 'workspace',
+    column: panel.placement.column ?? 1,
+    top: panel.placement.top ?? 0,
+    ...require('./panel-layout.cjs').sizeSummary(panel.placement),
+  };
+}
+
+function selectionOf(doc, selection) {
+  if (!selection) return null;
+  const page = doc.pages.find((p) => p.id === selection.pageId);
+  if (!page) return null;
+  const blocks = selection.blocks
+    .map((range) => {
+      const position = page.blocks.findIndex((b) => b.id === range.id);
+      if (position === -1) return null;
+      const text = plain(page.blocks[position]);
+      const start = Math.max(0, Math.min(text.length, range.start));
+      const end = Math.max(start, Math.min(text.length, range.end));
+      return { id: range.id, position: position + 1, kind: page.blocks[position].kind, start, end, text: text.slice(start, end), blockText: preview(text) };
+    })
+    .filter(Boolean);
+  if (!blocks.length) return null;
+  const collapsed = blocks.length === 1 && blocks[0].start === blocks[0].end;
+  return {
+    pageId: selection.pageId,
+    pageNumber: doc.pages.indexOf(page) + 1,
+    collapsed,
+    text: collapsed ? '' : selection.text || blocks.map((b) => b.text).join('\n'),
+    blocks,
+    reportedAt: selection.at,
+  };
+}
+
+function registerCanvasView({ add, canvas, geometry, viewId }) {
+  const str = { type: 'string' };
+  let selection = null;
+  add(
+    'canvas.selectionReport',
+    { pageId: str, blocks: { type: 'array' }, text: { type: 'string', maxLength: 16000 } },
+    ['pageId', 'blocks'],
+    (a) => {
+      if (a.blocks.length > 200 || !a.blocks.every((b) => b && typeof b.id === 'string' && Number.isSafeInteger(b.start) && Number.isSafeInteger(b.end)))
+        throw Error('Invalid selection');
+      selection = a.blocks.length ? { pageId: a.pageId, blocks: a.blocks, text: a.text ?? '', at: new Date().toISOString() } : null;
+      return { recorded: true };
+    },
+    'Record the current selection in the document view.',
+  );
+  add('canvas.selection', {}, [], () => selectionOf(canvas.read(), selection),
+    'What the user currently has selected in the document: the page, the blocks with character ranges, and the selected text. Null when nothing is selected. A collapsed selection is just the caret position.');
+  add('canvas.overview', { page: { type: 'integer' }, pageId: { type: 'string' }, kinds: { type: 'array' }, preview: { type: 'integer' } }, [],
+    (options) => overviewOf(canvas.read(), geometry(), selection, viewId, options),
+    'The canvas as the user sees it: every page with its blocks (kind, position, text preview, and markdown when the block has formatting: **bold**, _italic_, <u>underline</u>, `code`, [links](…), coloured text as [text]{color=name}) and panels; for the current page, each column\'s measured items with their top offset and height, the free space per column, and a suggested placement for something new; plus the current selection. On a large document ask for less: page or pageId for one page, kinds (for example ["heading1", "heading2"]) to keep only those blocks, preview for how many characters of each block (0 for none). Use block and panel ids with show_target to highlight, select, or scroll to them.');
+  return { selection: () => selection };
+}
+
+module.exports = { registerCanvasView, overviewOf, selectionOf };

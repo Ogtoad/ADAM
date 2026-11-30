@@ -1,0 +1,134 @@
+# Adam
+
+Adam is a desktop workspace you talk to. It is a book of pages, laid out in columns like a printed page, with a voice assistant that can read and write those pages, put live panels and small interactive widgets on them, run commands on your machine with your approval, and hand longer work to helper models that run in the background while you keep talking.
+
+It exists to keep one piece of work in one place: the notes, the running processes, the Git status, the browser session you recorded and the helpers working on it are all on the same pages, and all of it is saved in one file you can copy, back up or protect with a password.
+
+Adam runs locally on Linux and Windows (x64). It is an Electron application; the models it uses are the ones you are already signed in to through the Codex and Claude Code command-line tools, or any OpenAI-compatible endpoint.
+
+## Screenshots
+
+*Screenshots will be added here.*
+
+## Install
+
+Download the archive for your system and the `SHA256SUMS` file from the Releases page of this repository. There is no installer: Adam is a folder you unpack and run.
+
+**Linux**
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf adam-<version>-linux-x64.tar.gz
+./adam-<version>-linux-x64/adam
+```
+
+**Windows** (PowerShell)
+
+```powershell
+Get-FileHash .\adam-<version>-win32-x64.zip -Algorithm SHA256   # compare with the line in SHA256SUMS
+Expand-Archive .\adam-<version>-win32-x64.zip -DestinationPath .
+.\adam-<version>-win32-x64\Adam.exe
+```
+
+The Windows package is **not code-signed**. On first run Windows SmartScreen shows "Windows protected your PC"; choose *More info*, then *Run anyway*, or run `Unblock-File .\Adam.exe` first. Checking the checksum above is what tells you the file is the one that was published.
+
+To open `.librorum` book files by double-click, run `adam --register-file-type` (Linux) or `Adam.exe --register-file-type` (Windows) once; `--unregister-file-type` undoes it. Both are per user and need no administrator rights.
+
+## What you need
+
+| | |
+|---|---|
+| **Linux** | Python 3 (standard library only) for terminals and for the guard that ends every process Adam starts when its owner ends. Chromium's sandbox needs either unprivileged user namespaces or `chrome-sandbox` made setuid root. |
+| **Windows** | Windows 10 version 1809 or later, or Windows 11. Nothing else: the process helper is in the package. |
+| **Both** | Git, for the Git panel. A microphone and speakers for voice. |
+| **Models** | The `codex` command-line tool on `PATH`, signed in to a ChatGPT account: it carries the voice call and is the default provider for helpers. Optionally the `claude` command-line tool (Claude Code), signed in, or an OpenAI-compatible endpoint with an API key, as the provider for helpers. |
+| **Optional** | The `gh` command-line tool, signed in, to show GitHub Actions runs in the Git panel. On Linux, a systemd user manager: Adam then also puts long-running process trees in a scope, which catches the rare tree that outlives its guard. |
+
+Adam only uses the two command-line tools; it does not sign in for you outside them. If `codex` or `claude` is missing or signed out, Settings › Models and Settings › Voice say so by name.
+
+## First run
+
+1. Start Adam. It opens an empty book in a private folder. To work in a project folder, start it with `--workspace=/absolute/path`, or choose the folder in Settings › Workspace.
+2. **Click the voice card** in the middle of the window. If you are not signed in yet it offers *Sign in*, otherwise *Start voice*. Speak; the assistant answers aloud and acts on the page. Click the card again for *Mute microphone* and *End call*.
+3. **Click a paragraph to write** in place. **Right-click the page** for everything else: *Write*, *New page*, *Export…*, *Import from another book…*, *Add here* (*Terminal*, *Browser…*, *Record a workflow…*, *Processes*), *Dispatch work…*, *Add file or directory to context*, *Search recent changes…*. Ctrl+F searches the whole book; Ctrl+Shift+P opens Processes. **Turn the mouse wheel** over a part of the page that does not scroll to go to the next or previous page. Every key and gesture is listed in [desktop/guide/keys-and-gestures.md](desktop/guide/keys-and-gestures.md).
+4. **The footer** holds the book's title (the book menu: new book, open a book file, save a copy, password, lock), the chapter showing (the chapter list) and the page numbers.
+5. **The cog** in the top bar opens Settings, with the tabs Workspace, Voice, Models, Secrets, Connections, MCP, Sharing, Libraries and Access.
+
+A fuller walk-through is in [desktop/guide/tutorial.md](desktop/guide/tutorial.md). The same guide is available to the assistant itself, so you can also ask it how to do something.
+
+## Books
+
+A book is the whole workspace in one file with the extension `.librorum`: chapters, pages and widgets, the record of what changed, the voice transcript and the assistant's notes, helper runs and their logs, the Secrets Wallet, connections, settings and themes. It is an ordinary SQLite database in Adam's own layout; copy, move or back it up as one file. A book can be protected with a password, which seals the whole file (scrypt and AES-256-GCM); while it is open its decrypted contents are kept in memory-backed storage, not on disk. The format is described in [desktop/host/LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md).
+
+## Where things are kept
+
+| What | Linux | Windows |
+|---|---|---|
+| App state: the list of books per project folder, the books made in Adam, voice settings, the window's browser profile | `~/.config/Adam` | `%APPDATA%\Adam` |
+| The voice sign-in profile (a Codex profile of Adam's own, with that call's thread history) | `~/.config/Adam Voice/codex-profile` | `%APPDATA%\Adam Voice\codex-profile` |
+| The open book's runtime folder: the local socket's descriptor, files written out for tools, a protected book's decrypted copy | `$XDG_RUNTIME_DIR/adam-…`, else `/dev/shm`, else the temporary folder | `%TEMP%\adam-…`; a protected book is held in the app's memory instead |
+| A book you opened from elsewhere | where you put it | where you put it |
+
+Set `ADAM_STATE_DIR` to run a separate instance with its own state.
+
+Some things stay with the providers, outside any book: Codex keeps the threads of helper runs in its own profile and Claude Code keeps its sessions under `~/.claude` (so a later run can continue them), and both keep their own logs. When you set a password on a book, Adam deletes the provider sessions that book had recorded, and a protected book keeps none from then on. What is sent to a model provider is subject to that provider's terms.
+
+## Security model
+
+Adam is a local application that acts with your user account. Read this before pointing it at anything you care about.
+
+- **Commands.** The assistant and its helpers can run commands on your machine in the project folder. By default **the voice assistant asks**: each command waits in its widget on the page until you click *Run* or *Decline*. **Dispatched helpers are allowed** to run commands without asking, because they work unattended. Both settings are yours to change in Settings › Access (*Ask me for each command*, *Allow*, *Off*). Helpers that run on Codex or Claude Code also use those tools' own file and command access, under those tools' own sandbox and permission rules. **Adam adds no sandbox of its own.**
+- **Processes.** Every process Adam starts belongs to the command, helper run, voice call or book that started it and is ended with it, with everything it started, also when Adam crashes. A process an agent started outlives its run only if you click *Keep running* in its widget.
+- **What only you can do.** No agent has a tool to open, create, delete, lock or unlock a book, to set or remove a password, to read a secret's value, to approve its own command, a widget library, a theme or an API utility, to change permissions or model settings, or to share the workspace. These are in the menus and in Settings.
+- **Secrets.** The Secrets Wallet stores credentials encrypted with the operating system's keyring where there is one. Agents see names, never values; a secret is supplied at the moment of use, only for the site, connection, utility or shell use you allowed, and is masked in output. Traffic recorded from the embedded browser has credentials, cookies and tokens redacted before an agent can read it.
+- **Protected books.** A password seals the book file. It does not cover the list of your books (titles, paths), exports you saved, what was sent to model providers, files in the project folder, or the provider folders described above.
+- **Other programs.** Nothing is shared until you turn it on in Settings › Sharing; each client then gets its own token and its own scope, revocable at once. The local endpoint is a private socket (a named pipe on Windows) and, if you enable it, an HTTP port on `127.0.0.1` only. External MCP servers you add in Settings › MCP run with your account and can be switched on or off per kind of agent.
+- **Widgets.** A scripted widget runs in a sandboxed frame with no network and no storage, and reaches the workspace only through the tools of whoever wrote it. Libraries it loads are ones you approved, checked against their hash.
+
+## Known limits
+
+- The Windows package has passed automated checks but has had little use on real Windows machines. [desktop/WINDOWS-CHECK.md](desktop/WINDOWS-CHECK.md) is the check to run if you want to help.
+- No installer, no Start-menu entry and no automatic updates. To update, unpack a newer release; your state is not in the program folder.
+- x64 only. No macOS package.
+- Voice needs the `codex` tool, a ChatGPT sign-in and a network connection. Without them the pages, panels and terminal still work.
+- The spoken shortcuts for cancelling or correcting dispatched work ("never mind", "actually, instead …") are recognised in English only.
+- Remote access is not provided. Sharing is local; reaching it from another machine needs a tunnel of your own.
+- Keep an open book out of folders that a sync client (OneDrive, Dropbox) is watching; copy it there when it is closed.
+
+## Build and test
+
+You need Node 24 (the version the checks run on), npm, Git, Python 3 on Linux, and for running from source an Electron 43 executable. The scripts call it `electron43`, the name some Linux distributions install it under; with another Electron 43, run `<electron> desktop` instead of `npm start`.
+
+```sh
+npm ci --prefix desktop
+npm start                # run from source
+npm test                 # unit tests
+npm run build:linux      # work/dist/adam-<version>-linux-x64.tar.gz
+npm run build:win        # work/dist/adam-<version>-win32-x64.zip
+```
+
+Both build commands work on Linux and on Windows and need no installed Electron: they download the pinned Electron once and verify its checksum. Each build also writes checksum files, and the package can check itself (`desktop/packaging/self-check.cjs`).
+
+- [desktop/README.md](desktop/README.md): how the application is put together, its command-line options and how to verify a build.
+- [desktop/RELEASE.md](desktop/RELEASE.md): packaging, what is pinned, file association, code signing.
+- [desktop/guide/](desktop/guide/index.md): the user and agent guide.
+- [desktop/sources/SOURCES.md](desktop/sources/SOURCES.md): live sources, signals and subscriptions.
+- [desktop/host/LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md): the book file.
+- [desktop/host/PLATFORMS.md](desktop/host/PLATFORMS.md) and [desktop/runtime/PLATFORMS.md](desktop/runtime/PLATFORMS.md): what differs between Linux and Windows.
+- [desktop/renderer/DESIGN.md](desktop/renderer/DESIGN.md): the design system and themes.
+
+## Licence
+
+Adam is released under the MIT licence; see [LICENSE](LICENSE). Copyright (c) 2026 ogtoad.
+
+The packages contain third-party software under its own licences:
+
+| Component | Licence |
+|---|---|
+| Electron, with Chromium and Node.js | MIT (Electron); Chromium's and Node's own licences are in the package as `LICENSE` and `LICENSES.chromium.html` |
+| KaTeX (maths typesetting, with its fonts) | MIT |
+| xterm.js (`@xterm/xterm`, the terminal) | MIT |
+| highlight.js (`@highlightjs/cdn-assets`, code colouring) | BSD 3-Clause |
+| Liberation Mono, a subset embedded in the 1930s theme as "Adam Title Mono" | SIL Open Font License 1.1 ([text](desktop/renderer/themes/OFL-1930s.txt)) |
+| Caladea, embedded in the 1930s theme | SIL Open Font License 1.1 ([text](desktop/renderer/themes/OFL-Caladea.txt)) |
+| D3 and uPlot, used only as test fixtures (`desktop/test/fixtures/widget-libraries/`) | ISC (D3), MIT (uPlot) |
