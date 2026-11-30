@@ -62,12 +62,14 @@ export function wrapReport({ gap = 6, slack = 4 } = {}) {
           chars.push({ ch: node.data[i], left: rect.left - lead, right: rect.right + tail, top: rect.top, bottom: rect.bottom });
         }
       }
-      // Grouped into lines in reading order: a new line starts where the text steps back left
-      // and down.
+      // Grouped into lines in reading order: a new line starts where the text steps down by a good
+      // part of a line. (Stepping back left is not asked for: beside a shape that widens downwards
+      // each line starts further right than the one above, and two lines taken as one would seem
+      // to reach into the shape.)
       const ordered = [];
       let prev = null;
       for (const c of chars) {
-        if (!prev || (c.left < prev.left - 1 && c.top > prev.top + 2)) ordered.push([]);
+        if (!prev || c.top > prev.top + lineHeight * .5) ordered.push([]);
         ordered.at(-1).push(c);
         prev = c;
       }

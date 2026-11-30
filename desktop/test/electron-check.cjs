@@ -33,6 +33,19 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   await call('workspace.configure', { theme: 'dark' });
   // ADAM_CHECK_ONLY=canvas-features runs that one group (while working on it).
   if (process.env.ADAM_CHECK_ONLY === 'canvas-features') { await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call }); return; }
+  // ADAM_CHECK_ONLY=voice-wrap: the page text around the voice widget, in every body face and at
+  // several sizes, since what fits beside the keyhole depends on the face's widths.
+  if (process.env.ADAM_CHECK_ONLY === 'voice-wrap') {
+    const before = await call('workspace.config', {});
+    try {
+      for (const font of (process.env.ADAM_WRAP_FONTS ?? 'serif,sans,mono').split(',')) for (const fontSize of (process.env.ADAM_WRAP_SIZES ?? '14,16,17,19').split(',').map(Number)) {
+        await call('workspace.configure', { font, fontSize });
+        await require('./voice-eye-check.cjs').verifyVoiceWrap({ window, js }).then(() => console.log('PASS wrap in ' + font + ' at ' + fontSize),
+          (error) => console.log('FAIL wrap in ' + font + ' at ' + fontSize + ': ' + error.message.replace(/\s+/g, ' ').slice(0, process.env.ADAM_WRAP_DIAG ? 3000 : 400)));
+      }
+    } finally { await call('workspace.configure', { font: before.font, fontSize: before.fontSize }); }
+    return;
+  }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
   await js(`(async()=>{
     // The page is read-only until asked: a double click on a block starts editing.

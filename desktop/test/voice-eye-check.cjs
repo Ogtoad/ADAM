@@ -154,7 +154,7 @@ async function verifyVoiceWrap({ window, js }) {
       const r = await report();
       const key = name + '/' + level + (logExpanded ? '+expanded' : '');
       results[key] = { ok: r.ok, beside: r.beside, clearance: r.clearance, stem: !!r.stem };
-      if (!r.ok) failures.push({ key, intersecting: r.intersecting, unmet: r.unmet, heldAway: r.heldAway });
+      if (!r.ok) failures.push({ key, intersecting: r.intersecting, unmet: r.unmet, heldAway: r.heldAway, ...(process.env.ADAM_WRAP_DIAG ? { diag: await js(fs.readFileSync(process.env.ADAM_WRAP_DIAG, 'utf8')) } : {}) });
       if (!r.stem !== (level === 'none')) failures.push({ key, stem: 'the stem is there exactly when the log shows lines' });
       if (name === 'gutter' && !r.beside) failures.push({ key, beside: 'no text beside the widget on the gutter: the check would prove nothing' });
       if (shots && level === 'essential') fs.writeFileSync(path.join(shots, 'wrap-' + name + '.png'), (await window.webContents.capturePage()).toPNG());
