@@ -199,11 +199,11 @@ test('maths and code blocks are parsed from Markdown and accepted by the canvas 
 
 test('the outline can be listed without a search term, and a page can be read in full', async () => {
   const { call, doc } = fixture();
-  await call('canvas.write', { markdown: '# Roadmap\n\nIntro text.\n\n## Loopia\n\nMail notes.' });
+  await call('canvas.write', { markdown: '# Roadmap\n\nIntro text.\n\n## Mail\n\nMail notes.' });
   await call('page.new', {});
   await call('canvas.write', { markdown: '# Issues\n\n## Widgets\n\nSomething about widgets.' });
   const outline = await call('canvas.search', { kinds: ['heading1', 'heading2'] });
-  assert.deepEqual(outline.results.map((r) => [r.page, r.kind, r.text]), [[1, 'heading1', 'Roadmap'], [1, 'heading2', 'Loopia'], [2, 'heading1', 'Issues'], [2, 'heading2', 'Widgets']]);
+  assert.deepEqual(outline.results.map((r) => [r.page, r.kind, r.text]), [[1, 'heading1', 'Roadmap'], [1, 'heading2', 'Mail'], [2, 'heading1', 'Issues'], [2, 'heading2', 'Widgets']]);
   assert.deepEqual((await call('canvas.search', { kinds: ['heading2'], page: 2 })).results.map((r) => r.text), ['Widgets']);
   assert.deepEqual((await call('canvas.search', { text: 'widgets', kinds: ['paragraph'] })).results.map((r) => r.kind), ['paragraph']);
   await assert.rejects(async () => call('canvas.search', {}), /give text to look for, or kinds to list/);
