@@ -40,10 +40,10 @@ else setInterval(() => {}, 1000);
 }
 const NAMES = ['BG', 'DETACHED', 'ORPHAN', 'ME'];
 // By name: in a terminal's output a name can follow straight on an escape sequence's last letter.
-const pidsIn = (text) => Object.fromEntries([...text.matchAll(new RegExp('(' + NAMES.join('|') + ')=(\\d+)', 'g'))].map(([, name, pid]) => [name, Number(pid)]));
+const pidsIn = (text, names = NAMES) => Object.fromEntries([...text.matchAll(new RegExp('(' + names.join('|') + ')=(\\d+)', 'g'))].map(([, name, pid]) => [name, Number(pid)]));
 async function pidsFrom(read, names = NAMES, ms = 15000) {
   for (const until = Date.now() + ms; Date.now() < until; await delay(30)) {
-    const found = pidsIn(read());
+    const found = pidsIn(read(), names);
     if (names.every((name) => found[name])) return found;
   }
   assert.fail('No pids for ' + names.join(', ') + ' in: ' + read());

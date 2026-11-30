@@ -844,7 +844,9 @@ async function verifyImport({ js, call, books, fill, dialogError, menuEntry, ope
     const tick=(text)=>{const label=[...document.querySelectorAll('#dialog .import-list label')].find(node=>node.textContent.includes(text)); if(!label) throw Error('no item '+text); label.querySelector('input').checked=true};
     tick('Sealed text'); tick('Sealed login');
     document.getElementById('dialog-form').requestSubmit()})()`);
-  await wait(() => js('!document.getElementById("dialog").open && document.getElementById("message").textContent.startsWith("Imported")'), 60000);
+  // Done when the dialog has closed and the page is in the book. (The "Imported" notice is not
+  // waited for: on a machine without the Codex CLI the voice card's own notice follows it at once.)
+  await wait(async () => !(await js('document.getElementById("dialog").open')) && (await call('canvas.read', {}).then((read) => read.pages.length === pagesBefore + 1, () => false)), 60000);
   await wait(() => js('!!document.getElementById("chapter")').catch(() => false));
   const doc = await call('canvas.read', {});
   assert.equal(doc.pages.length, pagesBefore + 1, 'the page came in');
