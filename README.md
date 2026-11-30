@@ -65,7 +65,7 @@ A fuller walk-through is in [desktop/guide/tutorial.md](desktop/guide/tutorial.m
 | **Page** | One screen of the book: text laid out in columns, with panels placed among the text. A page that fills continues on the next. |
 | **Block** | One piece of a page's text: a paragraph, a heading, a list item, a table, a code block, a formula or an image. |
 | **Panel** | A live box placed on a page: a terminal, a browser, the list of running processes, a Git or file view, a widget. It takes real space, and text flows around it. |
-| **Widget** | A small interactive panel the assistant builds for you from a description: a table that updates, a form, a chart, buttons that do something. |
+| **Widget** | A small interactive panel the assistant builds for you on request: a table that updates, a form, a chart, buttons that do something (see [Widgets made on the fly](#widgets-made-on-the-fly)). |
 | **Source** | Something Adam watches and keeps current: the project's files, its Git state, running processes, a news feed, a mailbox. Panels and widgets show sources. |
 | **Signal** | A recorded change in a source ("this file changed", "this run finished"). The assistant can be told about signals, and a trigger can act on them. |
 | **Voice assistant** | The model you talk to. It hears you, speaks, and acts on the book through its tools. |
@@ -108,6 +108,25 @@ Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 - **What the model providers keep.** Codex keeps the threads of helper runs in its own profile, and Claude Code keeps its sessions under `~/.claude`, so a later run can continue them; both keep their own logs. When you set a password on a book, Adam deletes the provider sessions that book had recorded, and a protected book keeps none from then on.
 - **What was sent to a model provider**, which is subject to that provider's terms.
 - **Files in the project folder**, and anything you exported.
+
+## Widgets made on the fly
+
+A widget is not something you pick from a catalogue or fill in a form to get. You say what you want, and the assistant builds it on the page while you talk:
+
+> "Show me the open issues in a table and let me tick the ones to close."
+> "Put a progress bar here for the import and update it as it runs."
+> "Chart this week's temperatures."
+
+What happens:
+
+1. **The assistant writes a description of the widget**, not a program: a list of parts. The parts are text, input fields, a select, a single choice, a checklist, a table, a list, a progress bar, action buttons, and free markup or SVG.
+2. **Adam builds the panel from that description** and places it on the page, where it takes real space among the text. It looks like the rest of the page because it is drawn with the page's own styles and follows the theme.
+3. **It stays live.** The assistant can update values, rows, text and progress without redrawing it. A table or checklist can instead be bound to a source, and then fills and refreshes itself: your files, Git status, running processes, or a utility built from a web app.
+4. **What you do in it goes back to the assistant.** Tick a box, choose an option or press a button, and the assistant is told, in the call or the next time it looks. Buttons can also be wired straight to actions ("go to this page", "run this utility") so they work with no model in the loop.
+5. **For anything the built-in parts cannot do**, the assistant can give a widget a script. It runs in a sealed frame with no network and no storage, draws freely, and reaches the workspace only through the tools of whoever wrote it. It can use charting or diagram libraries, but only ones you approved once in Settings › Libraries, loaded from the book and checked against their hash.
+6. **It is kept in the book.** A widget, its settings and its current state are saved with the page and are there when you open the book again, on any machine.
+
+You can move a widget, resize it to one or two columns, or close it like any panel. To change what it shows or how it works, say so: the assistant rewrites its description in place. Helpers can make widgets too, for example to show the progress of the work you dispatched.
 
 ## Connections built from web apps
 
