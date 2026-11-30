@@ -254,7 +254,11 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
       if (body.contains(document.elementFromPoint(x, y))) return { x, y };
     }
     return null; })()`);
-  assert(tallBody, 'some part of the tall widget is not covered');
+  assert(tallBody, 'some part of the tall widget is not covered: ' + JSON.stringify(await js(`(() => { const body = ${panel}?.querySelector('.panel-body'); const r = body?.getBoundingClientRect();
+    const name = (n) => n ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (n.className && typeof n.className === 'string' ? '.' + n.className.trim().split(/\\s+/).join('.') : '') : null;
+    const top = r && document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+    const chain = []; for (let n = top; n && chain.length < 6; n = n.parentElement) chain.push(name(n));
+    return { viewport: [innerWidth, innerHeight], body: r && [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], page: document.getElementById('canvas').dataset.pageId, over: chain }; })()`)));
   const scrollOf = () => js(`${panel}?.querySelector('.panel-body')?.scrollTop ?? 0`);
   const scrollBefore = await scrollOf();
   for (let n = 0; n < 3; n++) { wheelAt(tallBody, -120); await pause(60); }
