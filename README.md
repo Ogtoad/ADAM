@@ -56,22 +56,58 @@ Adam only uses the two command-line tools; it does not sign in for you outside t
 
 A fuller walk-through is in [desktop/guide/tutorial.md](desktop/guide/tutorial.md). The same guide is available to the assistant itself, so you can also ask it how to do something.
 
-## Books
+## The words Adam uses
 
-A book is the whole workspace in one file with the extension `.librorum`: chapters, pages and widgets, the record of what changed, the voice transcript and the assistant's notes, helper runs and their logs, the Secrets Wallet, connections, settings and themes. It is an ordinary SQLite database in Adam's own layout; copy, move or back it up as one file. A book can be protected with a password, which seals the whole file (scrypt and AES-256-GCM); while it is open its decrypted contents are kept in memory-backed storage, not on disk. The format is described in [desktop/host/LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md).
+| Word | What it means here |
+|---|---|
+| **Book** | Your whole workspace as **one file** (`.librorum`). Everything you make or connect in Adam is inside it. You can have several books and switch between them. |
+| **Chapter** | A named group of pages inside a book, like a chapter of a printed book. |
+| **Page** | One screen of the book: text laid out in columns, with panels placed among the text. A page that fills continues on the next. |
+| **Block** | One piece of a page's text: a paragraph, a heading, a list item, a table, a code block, a formula or an image. |
+| **Panel** | A live box placed on a page: a terminal, a browser, the list of running processes, a Git or file view, a widget. It takes real space, and text flows around it. |
+| **Widget** | A small interactive panel the assistant builds for you from a description: a table that updates, a form, a chart, buttons that do something. |
+| **Source** | Something Adam watches and keeps current: the project's files, its Git state, running processes, a news feed, a mailbox. Panels and widgets show sources. |
+| **Signal** | A recorded change in a source ("this file changed", "this run finished"). The assistant can be told about signals, and a trigger can act on them. |
+| **Voice assistant** | The model you talk to. It hears you, speaks, and acts on the book through its tools. |
+| **Helper** | A model run in the background for one piece of work, started by you or by the assistant ("dispatching" work). It reports back when it is done. |
+| **Command** | A shell command the assistant or a helper runs on your machine. It appears in a panel on the page, where you approve it, watch it or stop it. |
+| **Secrets Wallet** | Where saved logins and API keys are kept, inside the book. Agents can use a secret by name; they never see its value. |
+| **Connection** | An outside feed wired into the book as a source: an RSS feed, a mail folder, the repository's CI runs. |
+| **Theme** | The look of the pages. Three are built in; a book can keep its own. |
+| **Project folder** | The folder on disk a book works in: where commands run and which files and Git repository the sources show. |
+| **Guide** | The manual in `desktop/guide/`, which the assistant and helpers can also read, so you can ask them how to do something. |
 
-## Where things are kept
+## Your data is the book
+
+**Everything you make or connect in Adam lives in the book file.** That means your pages and widgets, the voice transcript and the assistant's notes, helper runs and their logs, saved logins and keys, connections (your mail folder or feeds, for example), recorded browser sessions, settings and themes. Nothing of it is in the program folder, and nothing of it is in this repository. The few things kept outside a book are listed below.
+
+A book is an ordinary SQLite database in Adam's own layout, with the extension `.librorum`. You can copy it, move it or back it up as one file, and open it on another machine.
+
+**Give a book a password and the whole file is encrypted** (scrypt and AES-256-GCM): not single fields, the entire database. A protected book is unreadable while it is closed or locked. While it is open, its decrypted contents are held in memory-backed storage and never written to disk, and it is sealed again a few seconds after each change. Without a password the file is plain, like any document.
+
+The format is described in [desktop/host/LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md).
+
+### Where the book file is
+
+A new book is created in Adam's own folder, so that is where your data is until you put the book somewhere else (*Save a copy* in the book menu, then open the copy).
 
 | What | Linux | Windows |
 |---|---|---|
-| App state: the list of books per project folder, the books made in Adam, voice settings, the window's browser profile | `~/.config/Adam` | `%APPDATA%\Adam` |
-| The voice sign-in profile (a Codex profile of Adam's own, with that call's thread history) | `~/.config/Adam Voice/codex-profile` | `%APPDATA%\Adam Voice\codex-profile` |
-| The open book's runtime folder: the local socket's descriptor, files written out for tools, a protected book's decrypted copy | `$XDG_RUNTIME_DIR/adam-…`, else `/dev/shm`, else the temporary folder | `%TEMP%\adam-…`; a protected book is held in the app's memory instead |
-| A book you opened from elsewhere | where you put it | where you put it |
+| **Books made in Adam** (your data), with the list of books for each project folder | `~/.config/Adam/libraries/` | `%APPDATA%\Adam\libraries\` |
+| A book you saved or opened elsewhere | where you put it | where you put it |
+| App settings that are not personal content: voice device settings, the window's browser profile | `~/.config/Adam` | `%APPDATA%\Adam` |
+| The voice sign-in (a Codex profile of Adam's own, with the thread history of voice calls) | `~/.config/Adam Voice/codex-profile` | `%APPDATA%\Adam Voice\codex-profile` |
+| An open book's working folder: a local socket, files written out for tools, a protected book's decrypted copy | `$XDG_RUNTIME_DIR/adam-…` (memory-backed), else `/dev/shm`, else the temporary folder | `%TEMP%\adam-…`; a protected book is held in the app's memory instead |
 
-Set `ADAM_STATE_DIR` to run a separate instance with its own state.
+Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 
-Some things stay with the providers, outside any book: Codex keeps the threads of helper runs in its own profile and Claude Code keeps its sessions under `~/.claude` (so a later run can continue them), and both keep their own logs. When you set a password on a book, Adam deletes the provider sessions that book had recorded, and a protected book keeps none from then on. What is sent to a model provider is subject to that provider's terms.
+### What a book's password does not cover
+
+- **The voice sign-in profile** in the table above: Codex keeps the thread history of voice calls there.
+- **The list of your books**: their titles and file paths, kept beside them in plain text.
+- **What the model providers keep.** Codex keeps the threads of helper runs in its own profile, and Claude Code keeps its sessions under `~/.claude`, so a later run can continue them; both keep their own logs. When you set a password on a book, Adam deletes the provider sessions that book had recorded, and a protected book keeps none from then on.
+- **What was sent to a model provider**, which is subject to that provider's terms.
+- **Files in the project folder**, and anything you exported.
 
 ## Security model
 
@@ -81,7 +117,7 @@ Adam is a local application that acts with your user account. Read this before p
 - **Processes.** Every process Adam starts belongs to the command, helper run, voice call or book that started it and is ended with it, with everything it started, also when Adam crashes. A process an agent started outlives its run only if you click *Keep running* in its widget.
 - **What only you can do.** No agent has a tool to open, create, delete, lock or unlock a book, to set or remove a password, to read a secret's value, to approve its own command, a widget library, a theme or an API utility, to change permissions or model settings, or to share the workspace. These are in the menus and in Settings.
 - **Secrets.** The Secrets Wallet stores credentials encrypted with the operating system's keyring where there is one. Agents see names, never values; a secret is supplied at the moment of use, only for the site, connection, utility or shell use you allowed, and is masked in output. Traffic recorded from the embedded browser has credentials, cookies and tokens redacted before an agent can read it.
-- **Protected books.** A password seals the book file. It does not cover the list of your books (titles, paths), exports you saved, what was sent to model providers, files in the project folder, or the provider folders described above.
+- **Protected books.** A password encrypts the whole book file; what it does not cover is listed under [Your data is the book](#your-data-is-the-book).
 - **Other programs.** Nothing is shared until you turn it on in Settings › Sharing; each client then gets its own token and its own scope, revocable at once. The local endpoint is a private socket (a named pipe on Windows) and, if you enable it, an HTTP port on `127.0.0.1` only. External MCP servers you add in Settings › MCP run with your account and can be switched on or off per kind of agent.
 - **Widgets.** A scripted widget runs in a sandboxed frame with no network and no storage, and reaches the workspace only through the tools of whoever wrote it. Libraries it loads are ones you approved, checked against their hash.
 
@@ -119,7 +155,7 @@ Both build commands work on Linux and on Windows and need no installed Electron:
 
 ## Licence
 
-Adam is released under the MIT licence; see [LICENSE](LICENSE). Copyright (c) 2026 ogtoad.
+Adam is released under the MIT licence; see [LICENSE](LICENSE). Copyright (c) 2026 Ogtoad.
 
 The packages contain third-party software under its own licences:
 
