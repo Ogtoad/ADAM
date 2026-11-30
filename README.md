@@ -72,14 +72,14 @@ A fuller walk-through is in [desktop/guide/tutorial.md](desktop/guide/tutorial.m
 | **Helper** | A model run in the background for one piece of work, started by you or by the assistant ("dispatching" work). It reports back when it is done. |
 | **Command** | A shell command the assistant or a helper runs on your machine. It appears in a panel on the page, where you approve it, watch it or stop it. |
 | **Secrets Wallet** | Where saved logins and API keys are kept, inside the book. Agents can use a secret by name; they never see its value. |
-| **Connection** | An outside feed wired into the book as a source: an RSS feed, a mail folder, the repository's CI runs. |
+| **Connection** | Something outside wired into the book as a source: an RSS feed, a mail folder, the repository's CI runs, or a web app you recorded (see [Connections built from web apps](#connections-built-from-web-apps)). |
 | **Theme** | The look of the pages. Three are built in; a book can keep its own. |
 | **Project folder** | The folder on disk a book works in: where commands run and which files and Git repository the sources show. |
 | **Guide** | The manual in `desktop/guide/`, which the assistant and helpers can also read, so you can ask them how to do something. |
 
 ## Your data is the book
 
-**Everything you make or connect in Adam lives in the book file.** That means your pages and widgets, the voice transcript and the assistant's notes, helper runs and their logs, saved logins and keys, connections (your mail folder or feeds, for example), recorded browser sessions, settings and themes. Nothing of it is in the program folder, and nothing of it is in this repository. The few things kept outside a book are listed below.
+**Everything you make or connect in Adam lives in the book file.** That means your pages and widgets, the transcript of every voice call and the assistant's notes, every helper run with its full log, the record of commands and of what changed in your sources, saved logins and keys, connections (your mail folder or feeds, for example), recorded browser sessions, settings and themes. Nothing of it is in the program folder, and nothing of it is in this repository. The few things kept outside a book are listed below.
 
 A book is an ordinary SQLite database in Adam's own layout, with the extension `.librorum`. You can copy it, move it or back it up as one file, and open it on another machine.
 
@@ -108,6 +108,21 @@ Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 - **What the model providers keep.** Codex keeps the threads of helper runs in its own profile, and Claude Code keeps its sessions under `~/.claude`, so a later run can continue them; both keep their own logs. When you set a password on a book, Adam deletes the provider sessions that book had recorded, and a protected book keeps none from then on.
 - **What was sent to a model provider**, which is subject to that provider's terms.
 - **Files in the project folder**, and anything you exported.
+
+## Connections built from web apps
+
+Many services you use have no feed and no public API you could plug in, only a web app. Adam can turn what that web app does into a connection of your own:
+
+1. **You do the task once, by hand.** Open the embedded browser (*Record a workflow…* in the page menu), sign in and do what you normally do: open your inbox, list your orders, search for something. Adam records the requests the page makes while you work.
+2. **Secrets are taken out first.** Passwords, cookies and tokens are removed from the recording before any agent can read it. If you allow it in Settings › Secrets, the login you typed is saved to the Secrets Wallet under a name, tied to that site.
+3. **The assistant reads the recording** and works out which calls the web app made and what they mean: "list messages", "open one", "search". It writes this down as a **contract**: the service's address, its calls, and the *name* of the saved login to use. Never the login itself.
+4. **You approve the contract** in Settings › Connections. Nothing can call the service before that.
+5. **The assistant builds utilities on it**: small named actions such as "unread mail" or "open orders", which you can run, put on a schedule, or ask for by voice. A utility that only reads is ready once the contract is approved. One that changes anything waits for you to review and enable it.
+6. **A utility can publish its result as a source.** It then behaves like any other source: a widget table shows it and stays current, the assistant can be told when it changes, and a trigger can act on it.
+
+The recording, the contract, the utilities and the saved login are all kept in the book, so they are covered by its password and travel with the file. When a utility runs, Adam supplies the login at that moment and only for that site; the model sees the name and the result, with secrets masked.
+
+This works for services that answer the same calls outside the browser. It is your own account doing what you could do by hand, so the service's terms of use still apply to it.
 
 ## Security model
 
