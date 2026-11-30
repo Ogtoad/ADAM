@@ -244,6 +244,9 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
   // Over the tall widget the wheel scrolls it, and the page stays.
+  // In a small window the floating voice card can lie over the whole widget. The step is about the
+  // widget under the pointer, so the card lets the pointer through while it runs.
+  await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = 'none'; return true; })()`);
   // A point of the widget's body that nothing floats over (in a small window the voice card can).
   const tallBody = await js(`(() => { const body = ${panel}.querySelector('.panel-body'); const r = body.getBoundingClientRect();
     for (const fy of [.5, .25, .75, .1, .9]) for (const fx of [.5, .25, .75, .1, .9]) {
@@ -266,6 +269,7 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await wait(async () => (await shownPage()) === tallPage);
   await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
+  await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = ''; return true; })()`);
   console.log('PASS the wheel over a part of the page that does not scroll turns the page; over a scrolling panel it scrolls the panel');
 
   // ---------- dragging a panel shows its ghost outside the column ----------
