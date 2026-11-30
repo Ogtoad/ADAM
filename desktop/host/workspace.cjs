@@ -483,7 +483,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const currentTheme = () => {
     const { theme, density } = workspaceConfig.read();
     try { return { name: theme, css: themesStore.read(theme), density }; }
-    catch { return { name: 'dark', css: themesStore.read('dark'), density }; }
+    catch { const fallback = require('./themes.cjs').DEFAULT; return { name: fallback, css: themesStore.read(fallback), density }; }
   };
   // Outside feeds are backend connections, made by agents; they start from what was stored.
   const { createConnections, registerConnections } = require('./connections.cjs');

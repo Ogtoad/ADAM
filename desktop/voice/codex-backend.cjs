@@ -1,6 +1,6 @@
 const { join } = require('node:path')
 const { readFileSync, writeFileSync, renameSync } = require('node:fs')
-const { sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS } = require('./settings.cjs')
+const { DEFAULT_VOICE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS } = require('./settings.cjs')
 const { Codex, loginURL, safeFailure } = require('./codex.cjs')
 
 const { VoiceRouting } = require('./routing.cjs')
@@ -99,7 +99,9 @@ function createCodexBackend({ userData, bind, notify, openExternal, bridged, man
   }
   async function voiceCatalog() {
     const { voices } = await (await accountServer()).request('thread/realtime/listVoices')
-    return { voices: voices.v3 ?? [], defaultVoice: voices.defaultV1 }
+    const list = voices.v3 ?? []
+    // Adam's own default voice where the catalog has it; otherwise the provider's.
+    return { voices: list, defaultVoice: list.includes(DEFAULT_VOICE) ? DEFAULT_VOICE : voices.defaultV1 }
   }
   // autoStart: whether the renderer should start a call as soon as it is ready. On by default;
   // the host can rule it out for a whole run (automated checks).
@@ -245,7 +247,10 @@ function createCodexBackend({ userData, bind, notify, openExternal, bridged, man
       session.showTranscripts = saved.showTranscripts === true
       session.greet = saved.greetingEnabled === true
       session.remember = saved.memory !== false
-      const options = sessionOptions(saved, saved.voice ? (await voiceCatalog()).voices : [])
+      // No voice chosen: Adam's default, when the catalog has it (else the provider picks).
+      const catalog = await voiceCatalog()
+      const voice = saved.voice || (catalog.voices.includes(catalog.defaultVoice) ? catalog.defaultVoice : undefined)
+      const options = sessionOptions({ ...saved, voice }, catalog.voices)
       session.voiceModel = options.model ?? 'default'
       // Two models share a call. The voice model listens and speaks; the helper, the backing
       // Codex model it hands requests to, holds the tools. The helper's role and tool guide are

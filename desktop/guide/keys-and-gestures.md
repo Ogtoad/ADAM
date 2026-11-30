@@ -40,7 +40,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | Reorder chapters | Opens the chapter list, holds Ctrl and drags a chapter. |
 | Resize a panel | Drags its edge; the width snaps to one or two columns. |
 | See the layout's containers | Holds Ctrl: outlines and dividers appear, and go when Ctrl is released. |
-| Adjust a container | Holds Ctrl and turns the wheel over it. Whether that changes its size or its padding is the workspace setting `ctrlScrollAdjusts`. |
+| Adjust a container | Holds Ctrl and turns the wheel over it; a readout shows the value. Over the page background it changes the page's width, over a column the gap between columns, over a panel the panel's height. With the workspace setting `ctrlScrollAdjusts` on `padding` it changes the page's margin, the columns' padding or the panel's padding instead. Ctrl+wheel never zooms. |
 | Cancel a drag | Presses Esc, or releases Ctrl. |
 
 ## Menus and panels

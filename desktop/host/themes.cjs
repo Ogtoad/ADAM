@@ -12,7 +12,8 @@ const path = require('node:path');
 
 const BUILT_IN = path.join(__dirname, '..', 'renderer', 'themes');
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const DEFAULT = 'dark';
+// The theme a new book starts in.
+const DEFAULT = '1930s';
 const MAX_BYTES = 2 * 1024 * 1024;   // room for an embedded font or two
 const DENSITIES = ['regular', 'compact'];
 

@@ -1,5 +1,6 @@
 // The settings dialog behind the cog: how the workspace looks, the voice and the models.
 // Workspace appearance applies as you change it; the other panes are saved with Save.
+import { DEFAULT_THEME } from './theme.mjs';
 import { button, call, commandList, element, get, notice } from './ui.mjs';
 import { attachScrollbar } from './scrollbar.mjs';
 import { modelsPane } from './models.mjs';
@@ -101,7 +102,7 @@ async function workspacePane({ current, preview }) {
   const { themes = [], pending: offeredThemes = [] } = await call('theme.list').catch(() => ({}));
   const look = element('section', 'settings-group');
   const lookPair = element('div', 'settings-pair');
-  const themeInput = selectInput((themes.length ? themes : [{ name: config.theme ?? 'dark' }]).map(theme => [theme.name, theme.name + (theme.source === 'book' ? ' (this book)' : '')]), config.theme);
+  const themeInput = selectInput((themes.length ? themes : [{ name: config.theme ?? DEFAULT_THEME }]).map(theme => [theme.name, theme.name + (theme.source === 'book' ? ' (this book)' : '')]), config.theme);
   themeInput.onchange = () => push({ theme: themeInput.value });
   setters.push(() => { themeInput.value = config.theme; });
   const densityInput = selectInput([['regular', 'Regular'], ['compact', 'Compact']], config.density ?? 'regular');

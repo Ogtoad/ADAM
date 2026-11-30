@@ -173,8 +173,8 @@ own class. The workspace config names it; switching it changes no element.
 ### Choosing one
 
 - **`workspace.config.theme`** names the theme, e.g. `"theme": "1930s"` loads `1930s.css`.
-  Names are lowercase letters, digits and hyphens. The default is `dark`, whose sheet is
-  empty.
+  Names are lowercase letters, digits and hyphens. A new book starts in `1930s`
+  (`host/themes.cjs` `DEFAULT`). The sheet of `dark` is empty: it is the look of the base styles.
   - Agents switch it with `workspace.configure { theme }`; `workspace.config` lists the names in
     `themes`. The user switches it in Settings › Workspace › Theme.
   - An unknown name is refused. A stored name whose theme is gone falls back to `dark`.
@@ -282,8 +282,8 @@ the menu. Enter or Space presses an entry.
 
 ### The themes
 
-- **`dark`:** the default look; the sheet is empty.
-- **`1930s`:** a printed book of the 1930s, in the dark.
+- **`dark`:** the look of the base styles; the sheet is empty.
+- **`1930s`:** the default. A printed book of the 1930s, in the dark.
   - Page: a near-black page, three greys, wider margins (`--gutter-base`).
   - Titles: page headings and widget, panel and table titles centred, in spaced capitals of a
     monospaced face. The face is "Adam Title Mono", a subset of Liberation Mono under the SIL

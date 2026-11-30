@@ -19,6 +19,9 @@ function channelPrefixes(value) {
   return value
 }
 
+// The voice a call uses when the user has chosen none in Settings, Voice.
+const DEFAULT_VOICE = 'arbor'
+
 // Construct separate allowlisted payloads for realtime startup and backing thread startup.
 function sessionOptions(input, voices) {
   const result = { includeStartupContext: input.includeStartupContext === true }
@@ -105,4 +108,4 @@ function preferences(input, voices) {
   }
   return result
 }
-module.exports = { sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS }
+module.exports = { DEFAULT_VOICE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS }

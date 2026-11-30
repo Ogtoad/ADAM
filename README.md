@@ -73,7 +73,7 @@ A fuller walk-through is in [desktop/guide/tutorial.md](desktop/guide/tutorial.m
 | **Command** | A shell command the assistant or a helper runs on your machine. It appears in a panel on the page, where you approve it, watch it or stop it. |
 | **Secrets Wallet** | Where saved logins and API keys are kept, inside the book. Agents can use a secret by name; they never see its value. |
 | **Connection** | Something outside wired into the book as a source: an RSS feed, a mail folder, the repository's CI runs, or a web app you recorded (see [Connections built from web apps](#connections-built-from-web-apps)). |
-| **Theme** | The look of the pages. Three are built in; a book can keep its own. |
+| **Theme** | The look of the pages. Three are built in (`1930s`, the default, `dark` and `plain`); a book can keep its own. |
 | **Project folder** | The folder on disk a book works in: where commands run and which files and Git repository the sources show. |
 | **Guide** | The manual in `desktop/guide/`, which the assistant and helpers can also read, so you can ask them how to do something. |
 
@@ -108,6 +108,35 @@ Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 - **What the model providers keep.** Codex keeps the threads of helper runs in its own profile, and Claude Code keeps its sessions under `~/.claude`, so a later run can continue them; both keep their own logs. When you set a password on a book, Adam deletes the provider sessions that book had recorded, and a protected book keeps none from then on.
 - **What was sent to a model provider**, which is subject to that provider's terms.
 - **Files in the project folder**, and anything you exported.
+
+## Holding Ctrl: adjust the layout and move things
+
+Ctrl is the key for changing the page itself rather than what is written on it. Nothing below needs a settings dialog; you do it where you are looking.
+
+**Hold Ctrl and the layout shows itself.** After a moment, outlines appear around the page, the columns and every panel, with dividers between the columns, and anything that can be moved shows that it can be grabbed. Release Ctrl and they are gone.
+
+**Hold Ctrl and turn the wheel over something to adjust it.** The thing under the pointer is highlighted and a small readout shows its value as it changes:
+
+| Pointer over | The wheel changes | Or, with the setting on *padding* |
+|---|---|---|
+| The page background | How wide the page is (40 to 100% of the window) | The page's margin |
+| A column | The gap between columns | The padding inside columns |
+| A panel | The panel's height | The panel's inner padding |
+
+Which of the two it changes is one workspace setting (`ctrlScrollAdjusts`: `size` or `padding`). There is no control for it in Settings yet: ask the assistant, for example "make Ctrl and scroll adjust padding". The change is saved with the book a moment after you stop, and Ctrl+wheel never zooms the page.
+
+**Hold Ctrl and drag to move things:**
+
+| Drag | To |
+|---|---|
+| A paragraph or any other block | Another place on the page, or onto a page number in the footer to send it to that page |
+| A panel, by its header | Another column or height on the page. (The grip in the header does the same without Ctrl.) |
+| A page number in the footer | Another position, to reorder the pages |
+| A chapter in the chapter list | Another position, to reorder the chapters |
+
+While you drag, a line or outline shows where the thing will land, and a panel is followed by a copy of itself so what it is running is not disturbed until you drop. Press Esc or release Ctrl to cancel. Every one of these is a single step for Ctrl+Z.
+
+A panel's width is changed without Ctrl: drag its edge and it snaps to one or two columns.
 
 ## Widgets made on the fly
 

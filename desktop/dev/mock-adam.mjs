@@ -127,7 +127,7 @@ const entries = {
 };
 
 const configDefaults = { columns: 4, font: 'serif', headingFont: 'serif', fontSize: 16, lineHeight: 1.58, paragraphSpacing: .78, headingScale: 1, justify: false, hyphenate: true,
-  pageWidth: 100, pageMargin: 1, columnGap: 1, columnPadding: 0, ctrlScrollAdjusts: 'size', theme: 'dark', density: 'regular' };
+  pageWidth: 100, pageMargin: 1, columnGap: 1, columnPadding: 0, ctrlScrollAdjusts: 'size', theme: '1930s', density: 'regular' };
 // Themes: the built-in files under renderer/themes/ (listed here; the host reads the folder), and any
 // a test kept with theme.save. ?theme=<name> in the URL starts with that theme.
 const builtInThemes = ['dark', '1930s', 'plain'];

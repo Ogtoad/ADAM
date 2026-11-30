@@ -28,6 +28,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     console.log('PASS screenshots in ' + process.env.ADAM_SHOTS);
     if (process.env.ADAM_SHOTS_ONLY === '1') return;
   }
+  // A new book starts in the default theme (unit-tested). The steps below were written against
+  // the dark theme's layout, and switch themes themselves where a theme is what they check.
+  await call('workspace.configure', { theme: 'dark' });
   // ADAM_CHECK_ONLY=canvas-features runs that one group (while working on it).
   if (process.env.ADAM_CHECK_ONLY === 'canvas-features') { await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }

@@ -10,10 +10,10 @@ const { frameDocument } = require('./widget-frame.cjs');
 
 const temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 
-test('the built-in themes are the files in renderer/themes, dark first, and each keeps to the contract', () => {
+test('the built-in themes are the files in renderer/themes, the default first, and each keeps to the contract', () => {
   const themes = createThemes();
   const names = themes.list().map((theme) => theme.name);
-  assert.equal(names[0], 'dark');
+  assert.equal(names[0], '1930s', 'the default theme leads the list');
   for (const name of ['dark', '1930s', 'plain']) assert(names.includes(name), name);
   for (const file of fs.readdirSync(BUILT_IN).filter((name) => name.endsWith('.css')))
     assert.deepEqual(lintTheme(fs.readFileSync(path.join(BUILT_IN, file), 'utf8')), [], file);
@@ -48,10 +48,10 @@ test('a book keeps its own themes, which win over a built-in of the same name; b
 test('the workspace config names the theme and the density, and refuses a theme that does not exist', (t) => {
   const themes = createThemes({ files: folderFiles(temp(t)) });
   const config = createWorkspaceConfig({ stateDir: temp(t), themes });
-  assert.equal(config.read().theme, 'dark');
+  assert.equal(config.read().theme, '1930s', 'a new book starts in the default theme');
   assert.equal(config.read().density, 'regular');
-  assert.equal(config.set({ theme: '1930s', density: 'compact' }).theme, '1930s');
-  assert.throws(() => config.set({ theme: 'nope' }), /No theme nope\. Themes: dark/);
+  assert.equal(config.set({ theme: 'plain', density: 'compact' }).theme, 'plain');
+  assert.throws(() => config.set({ theme: 'nope' }), /No theme nope\. Themes: 1930s/);
   assert.throws(() => config.set({ theme: '../x' }), /theme name|No theme/);
   assert.throws(() => config.set({ density: 'roomy' }), /density must be one of/);
 });

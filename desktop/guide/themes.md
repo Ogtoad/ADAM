@@ -34,8 +34,8 @@ It returns the settings now in effect. The user has the same controls in Setting
 
 A theme restyles the whole application, the page and every widget, without changing any content. Built in:
 
-- `dark`: the default. White text on black, hairlines instead of boxes.
-- `1930s`: a printed book of the 1930s, in the dark: centred titles in spaced capitals, the Caladea body face, translucent menus.
+- `1930s`: the default. A printed book of the 1930s, in the dark: centred titles in spaced capitals, the Caladea body face, translucent menus.
+- `dark`: white text on black, hairlines instead of boxes.
 - `plain`: black on white with one sans face; a light starting point.
 
 The theme is kept in the book, so each book has its own look. Widgets follow a switch live.

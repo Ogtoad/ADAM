@@ -3,6 +3,9 @@
 // The workspace config names the theme and the density; nothing else chooses them.
 import { call } from './ui.mjs';
 
+// The theme a new book starts in, as the host has it (host/themes.cjs DEFAULT).
+export const DEFAULT_THEME = '1930s';
+
 let applied = { name: null, density: null, css: '' };
 let sequence = 0;
 const listeners = new Set();
@@ -17,7 +20,7 @@ export function onTheme(listener) { listeners.add(listener); return () => listen
 
 // config: { theme, density }. force: read the stylesheet again even if the name is the same
 // (the book's copy of the theme changed).
-export async function applyTheme({ theme = 'dark', density = 'regular' } = {}, { force = false } = {}) {
+export async function applyTheme({ theme = DEFAULT_THEME, density = 'regular' } = {}, { force = false } = {}) {
   if (!force && theme === applied.name && density === applied.density) return applied;
   const mine = ++sequence;
   let { name, css } = applied;
