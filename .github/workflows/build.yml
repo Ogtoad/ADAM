@@ -53,7 +53,8 @@ jobs:
           ADAM_SIGN_COMMAND: ${{ matrix.target == 'win32' && secrets.ADAM_SIGN_COMMAND || '' }}
 
       # The packaged app's own check, on throwaway state in the runner's temporary folder.
-      # Linux: Electron needs a display (xvfb-run). Ubuntu's AppArmor blocks the unprivileged user
+      # Linux: Electron needs a display (xvfb-run), large enough for the window: its default screen
+      # is too small for the layout checks. Ubuntu's AppArmor blocks the unprivileged user
       # namespaces Chromium's sandbox uses when chrome-sandbox is not setuid root, so allow them here.
       - name: Self-check (Linux)
         if: runner.os == 'Linux'
@@ -62,7 +63,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends xvfb
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          xvfb-run -a node desktop/packaging/self-check.cjs --exe="$(ls -d work/dist/*-linux-x64)/adam"
+          xvfb-run -a -s "-screen 0 1920x1200x24" node desktop/packaging/self-check.cjs --exe="$(ls -d work/dist/*-linux-x64)/adam"
       # Windows: hosted runners log in to a desktop session, where the window opens. The script is the
       # one a tester runs (WINDOWS-CHECK.md), with the package's own executable as Node.
       - name: Self-check (Windows)

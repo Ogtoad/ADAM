@@ -17,9 +17,12 @@ const HELPER = path.join(__dirname, '..', 'win', 'adam-win.exe');
 // CreateProcess takes at most 32767 characters of command line, and an environment variable as many.
 const MAX_LINE = 32767;
 
+// Where taskkill is, from the system folder an environment names (a default parameter below cannot
+// see what the function's body declares, so this lives out here).
+const taskkillPath = (env) => path.win32.join(command.getEnv(env, 'SystemRoot') || 'C:\\Windows', 'System32', 'taskkill.exe');
 // deps are injected by tests (platform.test.cjs); the defaults are the real system.
 function createWindows({
-  spawnTaskkill = (args) => require('../../host/cancel.cjs').detached(() => childProcess.execFile(taskkill(), args, { windowsHide: true }, () => {})),
+  spawnTaskkill = (args) => require('../../host/cancel.cjs').detached(() => childProcess.execFile(taskkillPath(process.env), args, { windowsHide: true }, () => {})),
   exists = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } },
   kill = (pid, signal) => process.kill(pid, signal),
   env: ownEnv = process.env,
@@ -30,7 +33,6 @@ function createWindows({
   resolveCommand = require('../../host/platform.cjs').platformFor({ platform: 'win32', env: ownEnv,
     fs: { ...fs, statSync: (file) => ({ isFile: () => exists(file) }) } }).resolveCommand,
 } = {}) {
-  const taskkill = () => path.win32.join(command.getEnv(ownEnv, 'SystemRoot') || 'C:\\Windows', 'System32', 'taskkill.exe');
   let available;
   const guardAvailable = () => (available ??= exists(helper));
   const comspec = () => command.getEnv(ownEnv, 'ComSpec') || path.win32.join(command.getEnv(ownEnv, 'SystemRoot') || 'C:\\Windows', 'System32', 'cmd.exe');
