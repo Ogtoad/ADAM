@@ -244,7 +244,14 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
   // Over the tall widget the wheel scrolls it, and the page stays.
-  const tallBody = await at(`() => ${panel}.querySelector('.panel-body')`);
+  // A point of the widget's body that nothing floats over (in a small window the voice card can).
+  const tallBody = await js(`(() => { const body = ${panel}.querySelector('.panel-body'); const r = body.getBoundingClientRect();
+    for (const fy of [.5, .25, .75, .1, .9]) for (const fx of [.5, .25, .75, .1, .9]) {
+      const x = Math.round(r.left + r.width * fx), y = Math.round(r.top + r.height * fy);
+      if (body.contains(document.elementFromPoint(x, y))) return { x, y };
+    }
+    return null; })()`);
+  assert(tallBody, 'some part of the tall widget is not covered');
   const scrollOf = () => js(`${panel}?.querySelector('.panel-body')?.scrollTop ?? 0`);
   const scrollBefore = await scrollOf();
   for (let n = 0; n < 3; n++) { wheelAt(tallBody, -120); await pause(60); }
