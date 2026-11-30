@@ -23,7 +23,7 @@ which system it runs on for processes or terminals. Two interfaces (described in
 | what holds the tree | subreaper: orphans stay below the guard | Job Object, kill-on-close, no breakaway |
 | Adam killed | `PR_SET_PDEATHSIG` + a parent check every 0.25 s | the helper waits on a handle to Adam's process |
 | guard killed | systemd user scope, where one runs | the kernel closes the job, which kills the tree |
-| stop | SIGTERM to the tree, 0.5 s, SIGKILL | CTRL_BREAK to the console (pty: CTRL_CLOSE), 0.5 s, TerminateJobObject |
+| stop | SIGTERM to the tree, 0.5 s, SIGKILL | CTRL_BREAK to the command's process group (pty: CTRL_CLOSE), 0.5 s, TerminateJobObject |
 | kill (after `graceMs`) | SIGKILL to group, descendants, scope | TerminateProcess on the helper: its job closes |
 | a raw spawn nobody guarded | SIGTERM/SIGKILL to group and `/proc` descendants | `taskkill /PID n /T /F` |
 | left from a crash | scopes swept at the next start | nothing can be left: no sweep needed |
@@ -124,9 +124,11 @@ Candidates considered:
   follows PowerShell's own `-Command` rules. sh-like (Git Bash's bash.exe and the like): `-i`, or
   `-c command`. Any other shell can run interactively but not run a command: refused by name
   (`ADAM_UNKNOWN_SHELL`). On Linux a command still runs through `/bin/sh` whatever the shell.
-- **Consoles:** helpers are spawned with `windowsHide` and not `detached`, so each gets a hidden console
-  of its own that its command inherits: console programs open no window, and CTRL_BREAK has a console to
-  go to. Terminal resize is `ResizePseudoConsole`.
+- **Consoles:** helpers are spawned with `windowsHide` and not `detached`: under Adam (a program
+  without a console) each gets a hidden console of its own that its command inherits, so console
+  programs open no window. Started from a console program (the tests under Node), a helper shares
+  that program's console. The command therefore runs in a process group of its own, and the stop's
+  CTRL_BREAK goes to that group only, never to whatever else is on the console. Terminal resize is `ResizePseudoConsole`.
 
 ### What it costs the packaged build
 

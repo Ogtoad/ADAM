@@ -197,7 +197,9 @@ static int guard(WCHAR *command) {
     return 125;
   }
   PROCESS_INFORMATION process;
-  if (!start(command, &info, count > 0, 0, &process)) return 127;
+  /* A process group of its own: the stop below reaches the command and what it starts, and nothing
+     else on the console (a console the helper shares with the program that started Adam). */
+  if (!start(command, &info, count > 0, CREATE_NEW_PROCESS_GROUP, &process)) return 127;
   /* The helper keeps no end of the command's standard streams: those are the command's alone. */
   for (DWORD j = 0; j < count; j++) CloseHandle(passed[j]);
   SetStdHandle(STD_INPUT_HANDLE, NULL);
@@ -213,8 +215,8 @@ static int guard(WCHAR *command) {
     GetExitCodeProcess(process.hProcess, &code);
     TerminateJobObject(job, EXIT_STOPPED);
   } else if (which == WAIT_OBJECT_0 + 2) {
-    /* Asked to stop: CTRL_BREAK to every process on this console, a moment, then the job. */
-    GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0);
+    /* Asked to stop: CTRL_BREAK to the command's process group, a moment, then the job. */
+    GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process.dwProcessId);
     end_job(GRACE_MS, EXIT_STOPPED);
     if (WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0) GetExitCodeProcess(process.hProcess, &code);
   } else {

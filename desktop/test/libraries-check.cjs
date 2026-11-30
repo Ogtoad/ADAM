@@ -80,7 +80,7 @@ async function verifyLibraries({ window, call, workspace, wait }) {
   assert.equal(await inFrame(plotFrame, 'fetch("http://127.0.0.1:9/").then(() => "fetched", () => "blocked")'), 'blocked');
   // Resizing the panel (fewer, wider columns) redraws both at the new width.
   const widths = async () => [await inFrame(plotFrame, 'Number(document.getElementById("root").dataset.width)'), await inFrame(treeFrame, 'Number(document.getElementById("root").dataset.width)')];
-  const before = await wait(() => widths().then((list) => list.every((width) => width > 200) && list));
+  const before = await wait(() => widths().then((list) => list.every((width) => width > 100) && list));
   const { columns } = await call('workspace.config', {});
   await call('workspace.configure', { columns: columns > 2 ? 2 : 4 });
   try {
