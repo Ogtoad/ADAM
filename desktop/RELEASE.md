@@ -61,7 +61,7 @@ Four approaches were compared. The facts below come from each tool's own documen
 - **Everything an Adam release needs today works from Linux and from Windows, with no Wine, Mono or Windows SDK.** That covers a runnable folder for each platform, a checksum, the icon and version information, and a file association. The installers the other tools add (NSIS, MSI, MSIX, Squirrel) bring installation, uninstallation and Start-menu entries. They do not change whether Adam runs, and each needs a Windows-only toolchain or Wine to build. Of the tools that can register `.librorum` on Windows, electron-builder does it only through a per-machine (administrator) NSIS install. Our per-user registration needs neither.
 - **Nothing hidden.** The package is exactly Electron plus `resources/app`, which is the layout the real-app check has always run against.
 
-What we give up: an installer and uninstaller, Start-menu shortcuts, and auto-update. If those become wanted, the step is electron-builder's NSIS target. It takes the same `resources/app` content, needs `perMachine` for its file association, and pairs with `electron-updater` and a publish location. Forge's MSIX maker is the alternative, but it must run on Windows. The build script would then hand its unpacked folder to that tool rather than be replaced.
+What we give up: auto-update. A Windows installer is made separately, with NSIS (see *Installer* below).
 
 **Why `resedit`, and not rcedit or no metadata.** Without stamping, `Adam.exe` shows Electron's icon and says "Electron, GitHub, Inc." in Explorer and in Windows' properties dialog. That is wrong, and it is what SmartScreen and antivirus prompts show. Electron's docs name `rcedit`, which is a Windows executable and therefore needs Wine on Linux. `resedit` (MIT, version 3.1.1 pinned, one dependency, `pe-library`) is a pure-JavaScript PE resource editor, and `@electron/packager` uses it for the same job. It is a development dependency only and is not shipped. The build replaces the icon group and the version strings: ProductName and FileDescription "Adam", FileVersion and ProductVersion from `package.json`, OriginalFilename `Adam.exe`. It removes Electron's CompanyName and LegalCopyright, and writes them back only if `release.json` names a company (`"company": null` today). As the Electron docs require, `electron_wer.dll` would be renamed to `Adam_wer.dll`. Electron 43's zip has no such file, so nothing is renamed today.
 
@@ -74,7 +74,7 @@ What we give up: an installer and uninstaller, Start-menu shortcuts, and auto-up
 
 A book file opens in Adam when it is passed on the command line (`adam "My book.librorum"`, `Adam.exe "C:\...\My book.librorum"`) or double-clicked once the type is registered. If Adam is already running, the new instance hands the path to it and exits. The running Adam then opens the book, which closes the current one, as **Open book file…** does. The code is in [packaging/file-type.cjs](packaging/file-type.cjs) and `main.cjs`.
 
-Registration is per user, needs no administrator, and happens only when the user runs it, because the packages have no installer:
+Registration is per user and needs no administrator. The Windows installer does it; from the zip or on Linux it happens only when the user runs it:
 
 ```sh
 ./adam --register-file-type          # Linux
@@ -85,6 +85,22 @@ Running the same command with `--unregister-file-type` removes the registration.
 
 - **Windows:** `HKCU\Software\Classes\.librorum`, which points to the ProgID `Adam.Book`. The ProgID has a description, the ICO as `DefaultIcon`, and `shell\open\command` = `"<Adam.exe>" "%1"`. These are written with `reg.exe`, as Microsoft's *How to register a file type for a new application* describes. Run the command again after moving the folder.
 - **Linux:** a shared-mime-info type `application/x-adam-librorum` for `*.librorum` and an `adam.desktop` entry, both under `$XDG_DATA_HOME` (default `~/.local/share`). Then `update-mime-database`, `update-desktop-database` and `xdg-mime default` run, each only where installed. Unregistering also removes the default line that `xdg-mime` wrote to `mimeapps.list`.
+
+## Installer (Windows)
+
+`npm run build:win` also makes `adam-<version>-win32-x64-setup.exe` when NSIS (`makensis`) is on the build machine; without it the zip is built alone and the build says so. `ADAM_REQUIRE_INSTALLER=1` makes a missing NSIS an error, which the CI build sets. `ADAM_MAKENSIS` names the program when it is not on `PATH`.
+
+**Why NSIS.** It is one small, long-established program under the zlib licence. It runs on Windows and on Linux, so the installer can be built on either. It needs no Wine, Mono or Windows SDK. It is a tool on the build machine, not a dependency of the app: nothing of it is added to `package.json`, and the installed program is byte for byte the zip's contents. The alternatives in the table above (Squirrel, WiX, MSIX) need Windows-only toolchains or bring in a large packaging framework.
+
+**What the installer does** (`packaging/installer.nsi`):
+
+- Installs **for the current user**, with no administrator rights: `%LOCALAPPDATA%\Programs\Adam` by default. It installs only into a folder that is empty, new, or already holds Adam, because uninstalling removes the folder.
+- Adds a Start menu shortcut and an entry under Settings › Apps (`HKCU\…\Uninstall\Adam`).
+- Registers the `.librorum` file type by running the app's own `--register-file-type`.
+- **Uninstalling** unregisters the file type and removes the program, the shortcut and the entry. It never touches `%APPDATA%\Adam`, where the user's books and settings are, and says so.
+- Silent use: `adam-…-setup.exe /S` (add `/D=C:\folder` last to choose the folder); `"<folder>\Uninstall Adam.exe" /S`.
+
+The CI workflow installs with it silently on a Windows runner, checks the files, the shortcut, the Apps entry and the file type, uninstalls, and checks that they are gone. The installer is signed with the same `ADAM_SIGN_COMMAND` as the program when one is set.
 
 ## Code signing (Windows)
 

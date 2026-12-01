@@ -587,8 +587,10 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
     window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
   };
+  // The footer as it is once the book that just reopened is drawn: as many page numbers as the
+  // chapter has pages (read a moment too early, the strip is still the one before).
+  const startPages = await wait(async () => { const shown = await pageCount(); return shown > 0 && shown === (await call('page.list', {})).length && shown; });
   const startTitle = await chapterLabel();
-  const startPages = await pageCount();
   await openChapters();
   await wait(() => menuEntry('New chapter'));
   await nameIt('Verified chapter');

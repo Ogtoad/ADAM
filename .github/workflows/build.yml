@@ -44,9 +44,17 @@ jobs:
         with:
           path: work/electron-cache
           key: electron-${{ matrix.target }}-${{ hashFiles('desktop/packaging/release.json') }}
+      # The Windows installer is made with NSIS (RELEASE.md, Installer): on the runner already, or put there.
+      - name: NSIS for the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
       - name: Build the package
         run: node desktop/packaging/build.cjs ${{ matrix.target }}
         env:
+          # On Windows the build must produce the installer too.
+          ADAM_REQUIRE_INSTALLER: ${{ matrix.target == 'win32' && '1' || '' }}
           # Signing: the owner's command as a repository secret (RELEASE.md, Code signing). Unset,
           # the package is unsigned. A hardware token cannot reach a hosted runner; a cloud HSM or
           # Azure Artifact Signing can.
@@ -81,6 +89,31 @@ jobs:
           $package = Get-ChildItem work/dist -Directory -Filter '*-win32-x64' | Select-Object -First 1
           & (Join-Path $package.FullName 'check-adam.ps1')
 
+      # The installer, as a user would run it but silently: installed for this user into a folder
+      # of its own, its entries checked, uninstalled again, and nothing of it left.
+      - name: Install and uninstall with the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem work/dist -Filter '*-setup.exe' | Select-Object -First 1
+          $folder = Join-Path $env:RUNNER_TEMP 'Adam installed'
+          $installing = Start-Process $setup.FullName -ArgumentList '/S', "/D=$folder" -Wait -PassThru
+          if ($installing.ExitCode -ne 0) { throw "The installer exited with $($installing.ExitCode)" }
+          foreach ($file in 'Adam.exe', 'Uninstall Adam.exe', 'resources\app\main.cjs', 'resources\app\runtime\win\adam-win.exe') {
+            if (-not (Test-Path (Join-Path $folder $file))) { throw "Not installed: $file" }
+          }
+          $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Adam'
+          if ($entry.InstallLocation -ne $folder) { throw "The uninstall entry names $($entry.InstallLocation)" }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Adam.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'No Start menu shortcut' }
+          if (-not (Test-Path 'HKCU:\Software\Classes\.librorum')) { throw 'The .librorum file type is not registered' }
+          $removing = Start-Process (Join-Path $folder 'Uninstall Adam.exe') -ArgumentList '/S', "_?=$folder" -Wait -PassThru
+          if ($removing.ExitCode -ne 0) { throw "The uninstaller exited with $($removing.ExitCode)" }
+          if (Test-Path (Join-Path $folder 'Adam.exe')) { throw 'Adam.exe is still there after uninstalling' }
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Adam') { throw 'The uninstall entry is still there' }
+          if (Test-Path $shortcut) { throw 'The Start menu shortcut is still there' }
+          Write-Host 'PASS the installer installs for the user, registers its entries, and uninstalls leaving nothing'
+
       - uses: actions/upload-artifact@v7
         with:
           name: packages-${{ matrix.target }}
@@ -88,6 +121,7 @@ jobs:
           path: |
             work/dist/*.tar.gz
             work/dist/*.zip
+            work/dist/*-setup.exe
             work/dist/*.files.sha256
             work/dist/SHA256SUMS
       - uses: actions/upload-artifact@v7
@@ -117,7 +151,7 @@ jobs:
           for dir in dist/packages-*; do (cd "$dir" && sha256sum -c SHA256SUMS); done
           mkdir upload
           cat dist/packages-*/SHA256SUMS > upload/SHA256SUMS
-          cp dist/packages-*/*.tar.gz dist/packages-*/*.zip dist/packages-*/*.files.sha256 upload/
+          cp dist/packages-*/*.tar.gz dist/packages-*/*.zip dist/packages-*/*-setup.exe dist/packages-*/*.files.sha256 upload/
           version=$(node -p "require('./desktop/package.json').version")
           gh release create "v$version" upload/* --draft --target "$GITHUB_SHA" \
             --title "Adam $version" --notes "Unsigned. Windows: unverified until WINDOWS-CHECK.md passes on Windows."

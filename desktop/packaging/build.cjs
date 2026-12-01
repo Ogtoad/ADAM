@@ -207,6 +207,34 @@ function signWindows(files) {
   return 'signed with ' + path.basename(file);
 }
 
+// makensis, from NSIS: on PATH, or where its Windows installer puts it.
+function findMakensis() {
+  const names = process.platform === 'win32' ? ['makensis.exe'] : ['makensis'];
+  const dirs = [...String(process.env.PATH ?? '').split(path.delimiter).filter(Boolean),
+    ...(process.platform === 'win32' ? [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter(Boolean).map((dir) => path.join(dir, 'NSIS')) : [])];
+  for (const dir of dirs) for (const file of names) { const found = path.join(dir, file); if (fs.existsSync(found)) return found; }
+  return null;
+}
+
+// The installer (packaging/installer.nsi): one setup .exe made from the unpacked package. Without
+// NSIS on this machine it is skipped, and the build says so; ADAM_REQUIRE_INSTALLER=1 makes that
+// an error (a release build).
+function buildInstaller({ dir, out, name, version, exe }) {
+  const makensis = process.env.ADAM_MAKENSIS || findMakensis();
+  if (!makensis) {
+    if (process.env.ADAM_REQUIRE_INSTALLER === '1') throw Error('NSIS (makensis) was not found, and ADAM_REQUIRE_INSTALLER=1 asks for the installer');
+    console.error('No installer: NSIS (makensis) is not installed here. The zip package is complete without it.');
+    return { skipped: 'NSIS (makensis) not found on the build machine' };
+  }
+  const file = path.join(out, name + '-setup.exe');
+  fs.rmSync(file, { force: true });
+  const define = (key, value) => (process.platform === 'win32' ? '/D' : '-D') + key + '=' + value;
+  sh(makensis, [process.platform === 'win32' ? '/V2' : '-V2', define('VERSION', version.split(/[+-]/)[0]), define('SOURCE', dir), define('OUTFILE', file),
+    define('ICON', path.join(__dirname, 'icons', 'adam.ico')), define('PRODUCT', release.productName), define('EXE', path.basename(exe)),
+    define('PUBLISHER', release.company ?? ''), path.join(__dirname, 'installer.nsi')]);
+  return { file, signature: signWindows([file]) };
+}
+
 function updateSums(out, name, hash) {
   const file = path.join(out, 'SHA256SUMS');
   const lines = (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [])
@@ -276,6 +304,10 @@ async function build(argv) {
     fs.writeFileSync(archivePath + '.files.sha256', manifest);
     const hash = fileHash(archivePath);
     updateSums(out, file, hash);
+    // 6. The Windows installer, where NSIS is at hand (RELEASE.md, Installer).
+    const setup = target === 'win32' ? buildInstaller({ dir, out, name, version: pkg.version, exe }) : null;
+    if (setup?.file) updateSums(out, path.basename(setup.file), fileHash(setup.file));
+    if (setup) info.windows.installer = setup.file ? { file: path.basename(setup.file), sha256: fileHash(setup.file), signature: setup.signature } : { skipped: setup.skipped };
     console.log(JSON.stringify({ archive: archivePath, sha256: hash, unpacked: dir, executable: exe, files: entries.filter((e) => e.file).length,
       bytes: fs.statSync(archivePath).size, ...info }, null, 2));
   } catch (error) {

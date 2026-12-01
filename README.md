@@ -12,7 +12,7 @@ Adam runs locally on Linux and Windows (x64). It is an Electron application; the
 
 ## Install
 
-Download the archive for your system and the `SHA256SUMS` file from the Releases page of this repository. There is no installer: Adam is a folder you unpack and run.
+Download the file for your system and the `SHA256SUMS` file from the Releases page of this repository.
 
 **Linux**
 
@@ -22,17 +22,21 @@ tar -xzf adam-<version>-linux-x64.tar.gz
 ./adam-<version>-linux-x64/adam
 ```
 
-**Windows** (PowerShell)
+**Windows**
+
+Run the installer, `adam-<version>-win32-x64-setup.exe`. It installs for your user only and asks for no administrator rights: the program goes to `%LOCALAPPDATA%\Programs\Adam` (you can choose another folder), Adam appears in the Start menu and under Settings › Apps, and `.librorum` book files open in it. Uninstalling removes all of that and leaves your books and settings where they are.
+
+To check the download first, in PowerShell:
 
 ```powershell
-Get-FileHash .\adam-<version>-win32-x64.zip -Algorithm SHA256   # compare with the line in SHA256SUMS
-Expand-Archive .\adam-<version>-win32-x64.zip -DestinationPath .
-.\adam-<version>-win32-x64\Adam.exe
+Get-FileHash .\adam-<version>-win32-x64-setup.exe -Algorithm SHA256   # compare with the line in SHA256SUMS
 ```
 
-The Windows package is **not code-signed**. On first run Windows SmartScreen shows "Windows protected your PC"; choose *More info*, then *Run anyway*, or run `Unblock-File .\Adam.exe` first. Checking the checksum above is what tells you the file is the one that was published.
+If you would rather not install, the same program is in `adam-<version>-win32-x64.zip`: unpack it anywhere and run `Adam.exe`.
 
-To open `.librorum` book files by double-click, run `adam --register-file-type` (Linux) or `Adam.exe --register-file-type` (Windows) once; `--unregister-file-type` undoes it. Both are per user and need no administrator rights.
+The Windows installer and program are **not code-signed**. On first run Windows SmartScreen shows "Windows protected your PC"; choose *More info*, then *Run anyway*, or run `Unblock-File` on the downloaded file first. Checking the checksum above is what tells you the file is the one that was published.
+
+The Windows installer registers `.librorum` book files for you. Without it, to open them by double-click, run `adam --register-file-type` (Linux) or `Adam.exe --register-file-type` (Windows) once; `--unregister-file-type` undoes it. Both are per user and need no administrator rights.
 
 ## What you need
 
@@ -187,7 +191,7 @@ Adam is a local application that acts with your user account. Read this before p
 ## Known limits
 
 - The Windows package has passed automated checks but has had little use on real Windows machines. [desktop/WINDOWS-CHECK.md](desktop/WINDOWS-CHECK.md) is the check to run if you want to help.
-- No installer, no Start-menu entry and no automatic updates. To update, unpack a newer release; your state is not in the program folder.
+- No automatic updates. To update, run a newer installer (or unpack a newer release) over the old one; your books are not in the program folder. On Linux there is no installer or menu entry: Adam is a folder you unpack.
 - x64 only. No macOS package.
 - Voice needs the `codex` tool, a ChatGPT sign-in and a network connection. Without them the pages, panels and terminal still work.
 - The spoken shortcuts for cancelling or correcting dispatched work ("never mind", "actually, instead …") are recognised in English only.
