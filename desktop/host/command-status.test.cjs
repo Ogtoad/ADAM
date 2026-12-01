@@ -119,7 +119,9 @@ test('voice: a change while no call is active reaches the next call once, marked
   await until(() => notes.pending() === 1 && call.notes.length === 0);
   await new Promise((r) => setTimeout(r, 100));
   call.active = true;
-  assert.equal(await notes.flush(), 1);
+  // Delivered by this flush, or by the one the command's own exit started a moment before it.
+  await notes.flush();
+  await until(() => call.notes.length === 1);
   const note = parse(call.notes[0]);
   assert.deepEqual([note.state, note.exitCode, note.late], ['exited', 0, true]);
   assert.equal(await notes.flush(), 0, 'not twice');
