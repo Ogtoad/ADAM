@@ -604,7 +604,9 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
   // Back to the first chapter from the list: the footer shows its pages again.
   await openChapters();
   await wait(() => menuEntry(startTitle));
-  await wait(async () => (await chapterLabel()) === startTitle && (await pageCount()) === startPages).catch(async (error) => {
+  // Its pages, as the book has them now: a page of it that overflows in this window's fonts is
+  // continued on a new page when it is shown again, so the count may have grown by then.
+  await wait(async () => (await chapterLabel()) === startTitle && (await pageCount()) >= startPages && (await pageCount()) === (await call('page.list', {})).length).catch(async (error) => {
     throw Error(error.message + ' — ' + JSON.stringify({ label: await chapterLabel(), startTitle, shown: await pageCount(), startPages, chapters: (await call('chapter.list', {})).chapters,
       menu: await js(`document.getElementById('context').hidden ? null : [...document.querySelectorAll('#context button')].map(b => b.textContent).slice(0, 12)`), message: await js('document.getElementById("message").textContent') }));
   });
