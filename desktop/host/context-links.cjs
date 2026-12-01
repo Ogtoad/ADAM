@@ -45,7 +45,9 @@ function createContextLinks({ db, root = null, now = () => new Date() }) {
   const view = (row) => {
     const current = measure(row.path);
     const inside = root && (row.path === root || row.path.startsWith(root.endsWith(path.sep) ? root : root + path.sep));
-    const link = { id: row.id, path: row.path, ...(inside ? { relative: path.relative(root, row.path) || '.' } : {}), kind: row.kind,
+    // relative: the link's name inside the workspace folder, with forward slashes on every system
+    // (a name to show and to say; path is the file system's own spelling).
+    const link = { id: row.id, path: row.path, ...(inside ? { relative: path.relative(root, row.path).split(path.sep).join('/') || '.' } : {}), kind: row.kind,
       ...(row.kind === 'file' ? { size: row.size } : { entries: row.entries }), added: row.added, addedBy: row.addedBy, missing: current.missing };
     if (current.missing) link.note = 'Not found at this path any more: it was moved or deleted.';
     else if (current.kind !== row.kind) Object.assign(link, { kind: current.kind, note: 'It was a ' + row.kind + ' when added and is a ' + current.kind + ' now.' });
