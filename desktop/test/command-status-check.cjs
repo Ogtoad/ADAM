@@ -2,6 +2,7 @@
 // started it learns of it without asking. The voice call gets an ADAM_COMMAND note tied to the
 // command; a dispatched helper whose provider answered while its command was still waiting for
 // approval (the incident) is not complete until it has been given the outcome and has finished.
+const { say } = require('./shell-text.cjs');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { createServer } = require('node:http');
@@ -35,7 +36,7 @@ async function verifyCommandStatus({ window, workspace, call }) {
   const notes = [];
   workspace.attachVoice({ say: async () => {}, note: async (text) => { notes.push(text); } });
   try {
-    const command = "printf 'approved in the widget\\n'";
+    const command = say('approved in the widget');
     const started = await workspace.callAsVoice('shell.run', { command, title: 'Approval check' });
     assert.equal(started.state, 'awaiting-approval');
     await approveInWidget(command);
@@ -57,7 +58,7 @@ async function verifyCommandStatus({ window, workspace, call }) {
   // Helpers run commands without approval by default; this check is about one that is asked for.
   await call('permissions.set', { commands: { worker: 'ask' } });
   const seen = { prompts: [] };
-  const command = "printf 'helper outcome\\n'";
+  const command = say('helper outcome');
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
@@ -100,7 +101,7 @@ async function verifyCommandStatus({ window, workspace, call }) {
     }, 30000);
     const process = await processOf(command);
     assert.deepEqual([process.state, process.exitCode, process.decision], ['exited', 0, 'approved']);
-    assert(done.output.includes('[Adam: command ' + process.processId + " (printf 'helper outcome\\n') was approved and finished with exit code 0."), done.output);
+    assert(done.output.includes('[Adam: command ' + process.processId + ' (' + command + ') was approved and finished with exit code 0.'), done.output);
     assert.match(done.output, /Continued: exit 0, helper outcome$/);
     assert.equal(seen.prompts.filter((prompt) => prompt.includes('Adam, since then:')).length, 1);
     console.log('PASS helper: a command approved in its shell widget after the provider answered; the run waited, was given the outcome and completed');
@@ -116,7 +117,7 @@ async function verifyCommandStatus({ window, workspace, call }) {
 // told it waits (tied to the dispatch and the command), the dispatch shows it, the user clicks Run in
 // the widget, the call is told the outcome, and the helper completes with its result.
 const DISPATCHED = 'Dispatched approval check';
-const DISPATCHED_COMMAND = "printf 'dispatched helper ran\\n'";
+const DISPATCHED_COMMAND = say('dispatched helper ran');
 async function verifyDispatchedApproval({ workspace, call, approveInWidget, seen }) {
   const notes = [];
   workspace.attachVoice({ say: async (text) => { notes.push('SAID ' + text); }, note: async (text) => { notes.push(text); } });
@@ -129,7 +130,7 @@ async function verifyDispatchedApproval({ workspace, call, approveInWidget, seen
     assert.match(waiting.note, /in its shell widget/);
     assert.equal(workspace.agents.get(waiting.runId).origin, dispatchId);
     const entry = (await workspace.callAsVoice('voice.dispatches', {})).find((item) => item.id === dispatchId);
-    assert.match(entry.waiting, /for the user to approve the command printf/);
+    assert(entry.waiting.includes('for the user to approve the command ' + DISPATCHED_COMMAND.split(' ')[0]), entry.waiting);
     assert.equal(entry.sessions[0].awaitingApproval[0].processId, waiting.processId);
     await approveInWidget(DISPATCHED_COMMAND);
     const outcome = await wait(() => commandNotes().find((note) => note.processId === waiting.processId && note.state === 'exited'), 20000);

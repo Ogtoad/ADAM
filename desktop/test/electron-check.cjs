@@ -219,7 +219,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   const terminal = await call('terminal.open', {});
   await call('terminal.write', {
     ...{ sessionId: terminal.sessionId },
-    text: "printf '%s%s\\n' 6 3\n",
+    text: require('./shell-text.cjs').typedSum,
   });
   await wait(() =>
     call('terminal.read', { sessionId: terminal.sessionId }).then((r) => /\b63\b/.test(r.text)),
@@ -617,13 +617,14 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
   assert.equal((await call('book.list', {})).books.find((item) => item.current).bookId, book.bookId);
   // The process law in the real app: a shell widget's process and its grandchild are gone once
   // the book they belong to is closed (here: switched away from).
-  const started = await call('shell.run', { command: 'sleep 341 & echo BG=$!; echo SH=$$; wait', title: 'Process law check', show: true });
+  const shellText = require('./shell-text.cjs');
+  const started = await call('shell.run', { command: shellText.tree, title: 'Process law check', show: true });
   const pids = await wait(async () => {
-    const found = Object.fromEntries([...(await call('shell.read', { processId: started.processId })).text.matchAll(/([A-Z]+)=(\d+)/g)].map(([, k, v]) => [k, Number(v)]));
-    return found.BG && found.SH && found;
-  });
-  const running = (pid) => { try { const stat = fs.readFileSync('/proc/' + pid + '/stat', 'latin1'); return stat[stat.lastIndexOf(')') + 2] !== 'Z'; } catch { return false; } };
-  assert(running(pids.SH) && running(pids.BG), 'the shell and its sleep run while the book is open');
+    const found = Object.fromEntries([...(await call('shell.read', { processId: started.processId })).text.matchAll(/(BG|SH)=(\d+)/g)].map(([, k, v]) => [k, Number(v)]));
+    return shellText.treeNames.every((name) => found[name]) && { BG: found.SH, ...found };
+  }, 60000);
+  const running = shellText.running;
+  assert(running(pids.SH) && running(pids.BG), 'the shell and what it started run while the book is open');
   assert((await call('canvas.read', {})).panels.some((panel) => panel.kind === 'shell' && panel.config.processId === started.processId), 'it has its shell widget');
   const index = (await call('book.list', {})).books.findIndex((item) => item.bookId === original.bookId);
   await openMenu();
