@@ -151,7 +151,10 @@ async function verifyVoiceWrap({ window, js }) {
   for (const [name, at] of Object.entries(places)) {
     for (const [level, logExpanded] of [['essential', false], ['none', false], ['debug', true]]) {
       await show({ at, show: level, logExpanded });
-      const r = await report();
+      // The wrap is measured from the page a moment after it changes (and again a little later):
+      // a report that is not yet in order is taken again until it is, or stays wrong.
+      let r = await report();
+      for (let tries = 0; !r.ok && tries < 20; tries++) { await delay(150); r = await report(); }
       const key = name + '/' + level + (logExpanded ? '+expanded' : '');
       results[key] = { ok: r.ok, beside: r.beside, clearance: r.clearance, stem: !!r.stem };
       if (!r.ok) failures.push({ key, intersecting: r.intersecting, unmet: r.unmet, heldAway: r.heldAway, ...(process.env.ADAM_WRAP_DIAG ? { diag: await js(fs.readFileSync(process.env.ADAM_WRAP_DIAG, 'utf8')) } : {}) });

@@ -227,6 +227,7 @@ through these tokens, which are `initial` (the `dark` look) unless a theme sets 
 | `--list-circle`, `--list-circle-fill` | draw the top-level marker as a circle of this size and fill |
 | `--branch-width`, `--branch-colour` | the square branches from an item to its sub-items (default: none) |
 | `--body-font` | the page's body face, over the workspace's (unset: the workspace's) |
+| `--panel-min-width` | the least width a panel takes beside something floating in its column (the voice widget's wrap); with less left, it goes below |
 | `--code-surface` | behind inline code |
 
 The voice card and terminals draw on canvases. They read the colour tokens `--voice-wave`,

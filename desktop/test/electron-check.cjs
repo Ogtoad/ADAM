@@ -28,6 +28,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     console.log('PASS screenshots in ' + process.env.ADAM_SHOTS);
     if (process.env.ADAM_SHOTS_ONLY === '1') return;
   }
+  // ADAM_CHECK_SIZE=1024x720 runs the check in a window of that size (a small screen, a build runner's).
+  if (/^\d+x\d+$/.test(process.env.ADAM_CHECK_SIZE ?? '')) { window.setContentSize(...process.env.ADAM_CHECK_SIZE.split('x').map(Number)); await delay(400); }
   // A new book starts in the default theme (unit-tested). The steps below were written against
   // the dark theme's layout, and switch themes themselves where a theme is what they check.
   await call('workspace.configure', { theme: 'dark' });
@@ -72,6 +74,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   console.log('PASS in-place edit, stale revision rejection, renderer reload');
   await verifyVoiceLog({ window, js, call });
   await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call });
+  // The voice checks size the window themselves; a small screen's size is put back after them.
+  if (/^\d+x\d+$/.test(process.env.ADAM_CHECK_SIZE ?? '')) { window.setContentSize(...process.env.ADAM_CHECK_SIZE.split('x').map(Number)); await delay(400); }
   // Copy from the context menu puts the selection on the clipboard, as the keyboard shortcut does.
   const { clipboard } = require('electron');
   const menuCopy = (label, select) => js(`(async()=>{
@@ -95,6 +99,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
   await verifyThemes({ window, js, call });
   await require('./layout-check.cjs').verifyLayout({ window, call });
+  if (process.env.ADAM_CHECK_SIZE) console.log('CONFIG ' + JSON.stringify(await call('workspace.config', {})));
   await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call });
   await verifyHelperRuns({ workspace, call });
   await require('./command-status-check.cjs').verifyCommandStatus({ window, workspace, call });

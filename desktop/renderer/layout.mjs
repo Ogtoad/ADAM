@@ -77,11 +77,32 @@ export function capPanel(node, capacity) {
   const margin = Number.parseFloat(getComputedStyle(node).marginBottom) || 0;
   const set = node.dataset.sized === 'true' ? Number.parseFloat(node.style.getPropertyValue('--panel-body-height')) : NaN;
   const natural = node.offsetHeight - body.offsetHeight + (Number.isFinite(set) ? set : body.scrollHeight);
-  const capped = needsCap(natural, capacity, margin);
-  if (capped === (node.dataset.capped === 'true')) return false;
+  // A panel that something floating in its column pushed down (the voice widget's wrap, when too
+  // little width is left beside it) has only the rest of the column below that.
+  const room = roomBelowFloat(node, capacity);
+  const capped = needsCap(natural, room, margin);
+  const before = node.style.getPropertyValue('--panel-room');
+  const now = room < capacity ? Math.round(room) + 'px' : '';
+  if (now) node.style.setProperty('--panel-room', now); else node.style.removeProperty('--panel-room');
+  if (capped === (node.dataset.capped === 'true')) return now !== before;
   if (capped) node.dataset.capped = 'true';
   else delete node.dataset.capped;
   return true;
+}
+
+// The height left for a panel in its column: all of it, or, when the panel starts lower than the
+// end of what comes before it (it was moved below a float), what is left from where it starts.
+export function roomBelowFloat(node, capacity) {
+  const column = node.parentElement;
+  if (!column?.classList?.contains('column')) return capacity;
+  const flow = (item) => item && !item.hidden && !/\bvoice-wrap(-spacer)?\b/.test(item.className);
+  let before = node.previousElementSibling;
+  while (before && !flow(before)) before = before.previousElementSibling;
+  const columnBox = column.getBoundingClientRect();
+  const start = columnBox.top + column.clientTop + (Number.parseFloat(getComputedStyle(column).paddingTop) || 0) - column.scrollTop;
+  const expected = before ? before.getBoundingClientRect().bottom + (Number.parseFloat(getComputedStyle(before).marginBottom) || 0) : start;
+  const top = node.getBoundingClientRect().top;
+  return top - expected > 2 ? Math.max(0, capacity - (top - start)) : capacity;
 }
 
 // The workspace's container settings, applied to the canvas.

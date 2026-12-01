@@ -177,6 +177,7 @@
   --list-circle-fill: initial;    /* that circle's fill */
   --branch-width: initial;        /* the width of the branches from a list item to its sub-items (default: none) */
   --branch-colour: initial;       /* their colour (default: the text's) */
+  --panel-min-width: 11rem;       /* the least width a panel takes beside something that floats in its column */
   --body-font: initial;           /* the page's body face, over the workspace's (1930s: Caladea) */
 }
 

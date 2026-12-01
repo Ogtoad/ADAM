@@ -66,6 +66,11 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1200x24" node desktop/packaging/self-check.cjs --exe="$(ls -d work/dist/*-linux-x64)/adam"
       # Windows: hosted runners log in to a desktop session, where the window opens. The script is the
       # one a tester runs (WINDOWS-CHECK.md), with the package's own executable as Node.
+      # The runner's desktop is 1024x768, smaller than the window the check lays its pages out in.
+      - name: A desktop large enough for the check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Self-check (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

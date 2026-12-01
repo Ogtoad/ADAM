@@ -214,7 +214,10 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-kind="table"] td:last-child, .block[data-kind="table"] th:last-child { padding-right: 0; }
 
 /* ---------- panels: chrome ---------- */
-.panel { position: relative; display: flow-root; min-width: 0; margin: 0 0 1.1em; font-variant-numeric: tabular-nums; }
+/* A panel is laid out beside the voice widget's wrap float only while a usable width is left
+   there; with less it goes below the float. (With no least width it would take whatever is
+   left, down to nothing.) */
+.panel { position: relative; display: flow-root; min-width: min(100%, var(--panel-min-width)); margin: 0 0 1.1em; font-variant-numeric: tabular-nums; }
 .panel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-tools { flex-shrink: 0; opacity: 0; transition: opacity var(--motion-fast); }
 .panel:is(:hover, :focus-within) .panel-tools, .panel[data-preview="true"] .panel-tools { opacity: 1; }
@@ -230,7 +233,7 @@ button:disabled { cursor: default; opacity: .55; }
 
 /* A panel never grows past its column: past the column's height it is capped there, and its body
    scrolls (main.mjs capPanel), so the page never scrolls because of one widget. */
-.panel[data-capped="true"] { display: flex; flex-direction: column; max-height: calc(var(--column-height, 80vh) - 1.1em); }
+.panel[data-capped="true"] { display: flex; flex-direction: column; max-height: calc(var(--panel-room, var(--column-height, 80vh)) - 1.1em); }
 .panel[data-capped="true"] > .panel-body { flex: 1 1 auto; min-height: 0; height: auto; overflow-y: auto; scrollbar-gutter: stable; }
 .panel[data-capped="true"] > :is(.panel-head, .panel-foot) { flex: none; }
 

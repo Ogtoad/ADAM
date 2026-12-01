@@ -258,7 +258,9 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
     const name = (n) => n ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (n.className && typeof n.className === 'string' ? '.' + n.className.trim().split(/\\s+/).join('.') : '') : null;
     const top = r && document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
     const chain = []; for (let n = top; n && chain.length < 6; n = n.parentElement) chain.push(name(n));
-    return { viewport: [innerWidth, innerHeight], body: r && [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], page: document.getElementById('canvas').dataset.pageId, over: chain }; })()`)));
+    const p = ${panel}; const pr = p?.getBoundingClientRect(); const ps = p && getComputedStyle(p); const bs = body && getComputedStyle(body);
+    const cols = [...document.querySelectorAll('#canvas > .column')].map(c => { const q = c.getBoundingClientRect(); const cs = getComputedStyle(c); return [c.dataset.column, Math.round(q.left), Math.round(q.right), cs.paddingLeft, cs.paddingRight]; });
+    return { cols, panel: pr && [Math.round(pr.left), Math.round(pr.right), ps.paddingLeft, ps.paddingRight, ps.width, p.style.cssText.slice(0, 200), JSON.stringify(p.dataset)], bodyStyle: bs && [bs.width, bs.paddingLeft, bs.paddingRight, bs.display, bs.minWidth], kids: [...p.children].map(k => k.className + ':' + Math.round(k.getBoundingClientRect().width)), viewport: [innerWidth, innerHeight], body: r && [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], page: document.getElementById('canvas').dataset.pageId, over: chain }; })()`)));
   const scrollOf = () => js(`${panel}?.querySelector('.panel-body')?.scrollTop ?? 0`);
   const scrollBefore = await scrollOf();
   for (let n = 0; n < 3; n++) { wheelAt(tallBody, -120); await pause(60); }
