@@ -15,7 +15,7 @@ const D3 = path.join(fixtures, 'd3.min.js');
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-libraries-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return { dir, open: () => createLibraries({ dir: path.join(dir, 'state', 'widget-libraries') }) };
 }
 

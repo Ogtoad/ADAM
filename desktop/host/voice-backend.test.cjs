@@ -28,7 +28,7 @@ class FakeCodex extends EventEmitter {
 
 async function call(t, extra = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-voice-'));
-  t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const servers = [], handlers = {}, marks = [], tools = [], dispatched = [];
   let cancelled = 0, relay = null;
   const backend = createCodexBackend({

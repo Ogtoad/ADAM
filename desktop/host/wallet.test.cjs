@@ -7,7 +7,7 @@ const { createWallet, browserUse } = require('./wallet.cjs');
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-wallet-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const file = path.join(dir, 'wallet.json');
   const vault = { protection: 'test', encrypt: (text) => 'enc:' + Buffer.from(text).toString('hex'), decrypt: (data) => Buffer.from(data.slice(4), 'hex').toString() };
   return { file, vault, wallet: createWallet({ file, vault }) };

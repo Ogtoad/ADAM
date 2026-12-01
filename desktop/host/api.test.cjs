@@ -17,7 +17,7 @@ const contract = { id: 'tracker', name: 'Tracker', baseUrl: 'https://api.tracker
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-api-'));
   const sources = new LiveSources(path.join(dir, 'live.sqlite'), { authorize: () => true });
-  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const wallet = createWallet({ file: path.join(dir, 'wallet.json') });
   wallet.save({ name: 'Tracker token', kind: 'token', secret: 'trk_live_0123456789', allow: ['api:tracker'] });
   const calls = [];

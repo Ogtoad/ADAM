@@ -8,7 +8,7 @@ const { folderFiles } = require('./librorum-file.cjs');
 const { createWorkspaceConfig } = require('./workspace-config.cjs');
 const { frameDocument } = require('./widget-frame.cjs');
 
-const temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })); return dir; };
 
 test('the built-in themes are the files in renderer/themes, the default first, and each keeps to the contract', () => {
   const themes = createThemes();

@@ -19,7 +19,7 @@ const { Commands } = require('./commands.cjs');
 const { createPermissions, registerShell } = require('./shell.cjs');
 const { createCommandNotes } = require('./command-notes.cjs');
 
-const temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-command-status-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-command-status-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })); return dir; };
 const until = async (check, ms = 5000) => { const end = Date.now() + ms; while (!(await check())) { if (Date.now() > end) throw Error('timed out waiting'); await new Promise((r) => setTimeout(r, 10)); } };
 const parse = (note) => JSON.parse(note.slice('ADAM_COMMAND '.length));
 

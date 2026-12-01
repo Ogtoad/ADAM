@@ -56,7 +56,7 @@ function setup(t) {
     managers.push(mcp);
     return { commands, mcp };
   };
-  t.after(() => { for (const mcp of managers) mcp.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { for (const mcp of managers) mcp.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   return { dir, script, wallet, make };
 }
 

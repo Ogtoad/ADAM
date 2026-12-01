@@ -62,7 +62,7 @@ test('atomic projection, idempotent batch and scoped cursor survive restart', ()
       resumed.close();
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -179,7 +179,7 @@ test('workspace contracts index a real Git tree, retain diff content and merge p
     assert.equal(live.entries(workspace.ids.processes)[0].runState, 'exited');
   } finally {
     live.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -228,7 +228,7 @@ test('committed AHP actions reconcile once without replaying UI output', () => {
   } finally {
     live.close();
     agents.db.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -266,7 +266,7 @@ test('directory index honors Git ignores, retains tracked ignored files, and sup
     assert.equal(live.recent(actor, { selector: { scope: { workspaceId: 'git' }, sourceIds: [workspace.ids.files] } }).length, eventCount);
   } finally {
     live.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -352,7 +352,7 @@ test('a store prunes when it opens and on its timer, and stops when closed', asy
     second.close();
     assert.throws(() => new LiveSources(':memory:', { ...config, retention: { ...RETENTION, eventRows: 0 } }), /Invalid retention/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -380,6 +380,6 @@ test('file entry ids use forward slashes on every system, in a git tree and in a
     assert.deepEqual(live.entries(plain.ids.files).map(({ id }) => id), expected);
   } finally {
     live.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

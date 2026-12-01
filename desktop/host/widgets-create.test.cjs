@@ -22,7 +22,7 @@ const index = { elements: [
 function workspace(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-widget-create-'));
   const sources = new LiveSources(path.join(dir, 'workspace.sqlite'), { authorize: () => true });
-  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const canvas = new Canvas(sources.db);
   const commands = new Map();
   const afterSave = [];

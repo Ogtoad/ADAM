@@ -136,7 +136,7 @@ test('scoped AHP snapshot, pending approval, reconnect and cancellation of a tur
   } finally {
     api.close();
     await agents.close();
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -187,7 +187,7 @@ test('a dispatch runs to completion in the host: evidence, provider, tool calls 
     assert.equal(done.output, 'Whole answer');
   } finally {
     await agents.close();
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -220,7 +220,7 @@ test('granted workspace tools reach the broker under the run, and nothing else d
     assert.equal(calls.length, 2, 'a cancelled run calls nothing more');
   } finally {
     await agents.close();
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -270,7 +270,7 @@ test('a run that reaches its deadline fails with a named error and its provider 
     await assert.rejects(agents.dispatch({ prompt: 'Too late', deadline: Date.now() - 1 }), /deadline has passed/);
   } finally {
     await agents.close();
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -311,7 +311,7 @@ test('every failure ends the run with a named error', async () => {
     try { assert.equal(reopened.logs(failed.runId).total, all.total, 'read back after a restart'); } finally { reopened.db.close(); }
   } finally {
     await agents.close();
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -344,7 +344,7 @@ test('a run in flight when Adam stops is failed on restart with its partial outp
       const quit = reread.list().find((run) => run.prompt === 'Working at quit');
       assert.deepEqual([quit.state, quit.errorType], ['error', 'hostShutdown']);
     } finally { reread.db.close(); }
-  } finally { await rm(stateDir, { recursive: true, force: true }); }
+  } finally { await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('a follow-up continues its task\'s provider session; the session is kept with each run; unrelated work starts afresh', async () => {
@@ -393,6 +393,6 @@ test('a follow-up continues its task\'s provider session; the session is kept wi
     await agents.cancel({ runId: busy.runId, turnId: busy.turnId }, true);
   } finally {
     await agents.close();
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

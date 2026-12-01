@@ -24,7 +24,7 @@ function traffic(recorder, secrets) {
 
 test('a named recording keeps only the requests made while it ran, redacted, and survives a restart', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-rec-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const typed = ['ada.l', 'pw-for-ada-1'];
   const recorder = new Recorder({ secrets: () => typed });
   const send = traffic(recorder);
@@ -63,7 +63,7 @@ test('a named recording keeps only the requests made while it ran, redacted, and
 test('a recording leads to a contract that signs in with the saved login of its site, and to utilities', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-rec-api-'));
   const sources = new LiveSources(path.join(dir, 'live.sqlite'), { authorize: () => true });
-  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const recorder = new Recorder();
   const send = traffic(recorder);
   send({ method: 'POST', url: '/api/login', headers: { 'Content-Type': 'application/json' }, postData: JSON.stringify({ username: 'ada', password: 'pw-for-ada-1' }), body: { token: 'tok-abcdef-123', user: { name: 'Ada' } } });

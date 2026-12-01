@@ -7,7 +7,7 @@ const { createGuide, registerGuide, GUIDE } = require('./guide.cjs');
 
 test('the guide lists its topics with title and summary, reads one, and names the topics when asked for one it lacks', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-guide-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   fs.writeFileSync(path.join(dir, 'widgets.md'), '# Widgets\nHow to make and change a widget.\n\n## Create\n…\n');
   fs.writeFileSync(path.join(dir, 'index.md'), '# Guide\n\n## Topics\n');
   fs.writeFileSync(path.join(dir, 'Not A Topic.md'), '# no\n');

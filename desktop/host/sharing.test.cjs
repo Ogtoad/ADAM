@@ -72,7 +72,7 @@ async function setup(t) {
     invoke: (id, name, args, grant) => grant?.kind === 'client' ? commands.call(name, args, grant) : commands.call(name, args, { id, grants: new Set(ownerTools()) }),
   });
   await api.start();
-  t.after(async () => { api.close(); await agents.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { api.close(); await agents.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const attach = async (token, protocol = 'mcp') => {
     const client = await socketClient(api.socket);
     const answer = await client.call('adam/attach', { token, protocol });

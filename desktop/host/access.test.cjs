@@ -16,7 +16,7 @@ const shape = { fields: { item: { required: ['label'], optional: [] } }, validat
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-access-'));
   const sources = new LiveSources(path.join(dir, 'live.sqlite'), { authorize: () => true });
-  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const commands = new Commands();
   const add = (...args) => commands.add(...args);
   const notes = [];

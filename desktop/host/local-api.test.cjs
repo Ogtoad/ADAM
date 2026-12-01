@@ -32,7 +32,7 @@ test('a worker run gets its own MCP attachment with exactly its tools, routed as
       return name === 'canvas.overview' && args.big ? 'x'.repeat(500000) : { pages: 2 };
     } });
   await api.start();
-  t.after(() => { api.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { api.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
   const attachment = api.grantRun({ runId: 'run-1', tools: ['canvas.write', 'canvas.overview'], maxCalls: 3 });
   // POSIX modes mean nothing on Windows, where the user profile's ACL keeps these files private (platform.cjs).
@@ -77,7 +77,7 @@ test('the attachment handshake never sends the token, and the bridge stops at an
   const net = require('node:net');
   const { proofOf } = require('./stdio-client.cjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-api-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const token = 'secret-token-' + 'x'.repeat(20);
   const seen = [];
   const standIn = net.createServer((socket) => {

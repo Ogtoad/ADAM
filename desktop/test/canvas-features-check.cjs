@@ -185,6 +185,9 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   console.log('PASS list items nest with Tab and lift with Shift+Tab (never two below their parent); 1930s draws circles and square branches');
 
   // ---------- a widget taller than the page stays in its column and scrolls inside ----------
+  // In a small window the floating voice card and its log can lie over part of the widget. These
+  // steps are about the widget under the pointer, so the card lets the pointer through meanwhile.
+  await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = 'none'; return true; })()`);
   const tallPage = await freshPage('Tall widget check');
   const rows = Array.from({ length: 180 }, (_, n) => ['Row ' + (n + 1), String(n * 7)]);
   await call('widget.create', { title: 'Tall widget', panelId: 'panel.widget.tall', column: 2, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
@@ -217,7 +220,11 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   // A click near the foot of the track jumps there.
   const track = await at(`() => ${bar}`);
   click({ x: track.x, y: track.bottom - 4 });
-  const jumped = await wait(async () => { const value = await lit(); return value.to === value.count - 1 && value; });
+  const jumped = await wait(async () => { const value = await lit(); return value.to === value.count - 1 && value; }).catch(async (error) => {
+    throw Error(error.message + ' — ' + JSON.stringify(await js(`(() => { const t = ${bar}; const r = t.getBoundingClientRect(); const p = ${panel}.getBoundingClientRect(); const b = ${panel}.querySelector('.panel-body');
+      const at = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.bottom - 4));
+      return { viewport: [innerWidth, innerHeight], track: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], panel: [Math.round(p.top), Math.round(p.bottom)], body: [b.scrollTop, b.clientHeight, b.scrollHeight], over: at && at.tagName + '.' + at.className, click: ${JSON.stringify('x')} }; })()`)) + ' lit=' + JSON.stringify(await lit()) + ' clicked=' + JSON.stringify(track));
+  });
   assert(jumped.top > scrolled.top, 'the click took the view to the end');
   // The keyboard: the track has focus after the click; Home goes back to the top.
   assert(await js(`document.activeElement === ${bar}`));
@@ -244,9 +251,6 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
   // Over the tall widget the wheel scrolls it, and the page stays.
-  // In a small window the floating voice card can lie over the whole widget. The step is about the
-  // widget under the pointer, so the card lets the pointer through while it runs.
-  await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = 'none'; return true; })()`);
   // A point of the widget's body that nothing floats over (in a small window the voice card can).
   const tallBody = await js(`(() => { const body = ${panel}.querySelector('.panel-body'); const r = body.getBoundingClientRect();
     for (const fy of [.5, .25, .75, .1, .9]) for (const fx of [.5, .25, .75, .1, .9]) {

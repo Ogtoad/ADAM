@@ -21,7 +21,7 @@ const user = { id: 'local-owner', kind: 'user' };
 function workspace(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-widget-actions-'));
   const sources = new LiveSources(path.join(dir, 'workspace.sqlite'), { authorize: () => true });
-  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const canvas = new Canvas(sources.db);
   const commands = new Commands();
   const add = (...args) => commands.add(...args);

@@ -23,7 +23,7 @@ class FakeTerminal extends EventEmitter {
 
 function setup(t, modes) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-shell-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const events = [], panels = [], tracked = [];
   const permissions = createPermissions({ file: path.join(dir, 'permissions.json'), notify: (event) => events.push(event) });
   if (modes) permissions.set(modes);

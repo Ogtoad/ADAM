@@ -10,7 +10,7 @@ test('the workspace folder comes from the argument, the settings file, or a priv
   delete process.env.ADAM_WORKSPACE;
   t.after(() => { if (saved !== undefined) process.env.ADAM_WORKSPACE = saved; });
   const state = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'adam-settings-')));
-  t.after(() => fs.rmSync(state, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const fallback = configuration(state);
   assert.equal(fallback.root, path.join(state, 'workspace'));
   // POSIX modes mean nothing on Windows, where the user profile's ACL keeps these files private (platform.cjs).

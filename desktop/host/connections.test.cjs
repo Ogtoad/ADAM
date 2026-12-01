@@ -13,7 +13,7 @@ function setup(t) {
   const live = new LiveSources(path.join(dir, 'live.sqlite'), { authorize: () => true });
   // Long intervals: these tests are about registration, not about fetching.
   const adapters = installWorkspaceSources(live, { workspaceId: 'workspace', root, intervalMs: 3_600_000, providerIntervalMs: 3_600_000 });
-  t.after(() => { adapters.close(); live.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { adapters.close(); live.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const listed = () => live.list({ id: 'local-owner', kind: 'user' }, { workspaceId: 'workspace' }).map((source) => source.id);
   return { dir, adapters, listed, file: path.join(dir, 'connections.json') };
 }

@@ -19,7 +19,7 @@ const { BooksHost } = require('./books-host.cjs');
 const { createWorkspace } = require('./workspace.cjs');
 
 const kdf = { N: 2 ** 10, r: 8, p: 1 };
-const temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-provider-sessions-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-provider-sessions-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })); return dir; };
 const until = async (read, ms = 5000) => { const end = Date.now() + ms; for (;;) { const value = await read(); if (value) return value; if (Date.now() > end) assert.fail('not observed'); await delay(10); } };
 
 // The Codex app-server's thread store: rollouts by id. thread/delete removes one, or answers as
@@ -147,7 +147,7 @@ async function library(t) {
     made.push(workspace);
     return workspace;
   } });
-  t.after(async () => { await books.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await books.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   await books.start();
   const ws = () => made.at(-1);
   const dispatch = async (args) => {

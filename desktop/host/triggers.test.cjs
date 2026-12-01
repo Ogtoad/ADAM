@@ -14,7 +14,7 @@ const shape = { fields: { message: { required: ['subject'], optional: ['sender']
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-triggers-'));
   const sources = new LiveSources(path.join(dir, 'live.sqlite'), { authorize: () => true });
-  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   sources.registerSource({ id: 'workspace.inbox', scope, schemaId: 'inbox/v1', ...shape });
   sources.registerSource({ id: 'workspace.files', scope, schemaId: 'files/v1', ...shape });
   const turns = [], notes = [];

@@ -8,7 +8,7 @@ const { Commands } = require('./commands.cjs');
 
 function stateDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-config-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return dir;
 }
 

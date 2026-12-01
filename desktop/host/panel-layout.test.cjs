@@ -61,7 +61,7 @@ test('panel.arrange saves the new placement, retries a conflict and names its er
 
 test('layout container settings validate and persist with the workspace config', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-layout-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const config = createWorkspaceConfig({ stateDir: dir });
   assert.equal(config.read().ctrlScrollAdjusts, 'size');
   config.set({ pageWidth: 80, pageMargin: 2, columnGap: 0.5, columnPadding: 12, ctrlScrollAdjusts: 'padding' });

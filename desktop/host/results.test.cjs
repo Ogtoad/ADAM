@@ -7,7 +7,7 @@ const { createResults } = require('./results.cjs');
 
 test('a large result is kept whole in a file that can be searched and read in ranges', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-results-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const results = createResults({ dir, keep: 3 });
   assert.deepEqual(results.hold({ small: true }), { small: true }, 'a small result is handed over as it is');
   assert.equal(results.hold('short text'), 'short text');

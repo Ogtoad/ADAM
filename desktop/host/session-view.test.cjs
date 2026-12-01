@@ -69,7 +69,7 @@ test('AHP: an orchestrator sees the session tree, tool calls, streamed output an
   });
   const api = new LocalAPI({ dir: path.join(dir, 'ipc'), agents, tools: {}, invoke: async () => null });
   await api.start();
-  t.after(async () => { api.close(); await agents.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { api.close(); await agents.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const view = createSessionView({ agents });
 
   const client = await socketClient(api.socket);
@@ -159,7 +159,7 @@ test('AHP cancellation is seen by followers as it happens', async (t) => {
   scripted(agents, {});
   const api = new LocalAPI({ dir: path.join(dir, 'ipc'), agents, tools: {}, invoke: async () => null });
   await api.start();
-  t.after(async () => { api.close(); await agents.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { api.close(); await agents.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const run = await agents.dispatch({ prompt: 'Long job' });
   await until(() => agents.get(run.runId).admission === 'started', 'start');
   const client = await socketClient(api.socket);

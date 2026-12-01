@@ -50,7 +50,7 @@ const spec = { elements: [{ kind: 'field', key: 'note', label: 'Note' }, { kind:
 
 test('a widget is a row: its definition, placement, settings and state are kept and restored', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-widget-rows-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   let w = open(dir);
   const made = await w.call('widget.create', { title: 'Plan', spec, column: 3, top: 0.25 });
   await w.call('widget.set', { panelId: made.panelId, values: { note: 'remember this', steps: ['b'] } });
