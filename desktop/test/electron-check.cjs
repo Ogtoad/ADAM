@@ -604,7 +604,10 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
   // Back to the first chapter from the list: the footer shows its pages again.
   await openChapters();
   await wait(() => menuEntry(startTitle));
-  await wait(async () => (await chapterLabel()) === startTitle && (await pageCount()) === startPages);
+  await wait(async () => (await chapterLabel()) === startTitle && (await pageCount()) === startPages).catch(async (error) => {
+    throw Error(error.message + ' — ' + JSON.stringify({ label: await chapterLabel(), startTitle, shown: await pageCount(), startPages, chapters: (await call('chapter.list', {})).chapters,
+      menu: await js(`document.getElementById('context').hidden ? null : [...document.querySelectorAll('#context button')].map(b => b.textContent).slice(0, 12)`), message: await js('document.getElementById("message").textContent') }));
+  });
   // A book of its own, and back, from the book menu: only the user switches books.
   const original = (await call('book.list', {})).books.find((item) => item.current);
   await openMenu();
