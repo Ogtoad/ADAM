@@ -254,7 +254,7 @@ class LocalAPI {
         if(protocol==='mcp'){
           initialized=true
           const version=MCP_VERSIONS.includes(p.protocolVersion)?p.protocolVersion:MCP_VERSIONS[0]
-          return {protocolVersion:version,serverInfo:{name:'Adam',version:'0.1.0'},
+          return {protocolVersion:version,serverInfo:{name:'Adam',version:require('../package.json').version},
             capabilities:{tools:{listChanged:true},...(isClient()?{resources:{subscribe:true,listChanged:true}}:{})},
             ...(isClient()?{instructions:'Adam workspace shared by its owner. What you can read and do is limited to the scope the owner gave this client; anything outside it answers "Scope denied".'}:{})}
         }

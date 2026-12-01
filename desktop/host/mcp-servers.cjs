@@ -227,7 +227,7 @@ async function openConnection(transport, { onToolsChanged, onClose, timeoutMs = 
   await transport.start({ onMessage: (message) => peer.receive(message), onClose: close });
   let info;
   try {
-    info = await peer.request('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'Adam', version: '0.1.0' } }, { timeoutMs });
+    info = await peer.request('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'Adam', version: require('../package.json').version } }, { timeoutMs });
     if (!info || typeof info.protocolVersion !== 'string') throw Error('The server did not answer initialize');
     transport.protocolVersion = info.protocolVersion;
     await peer.notify('notifications/initialized');

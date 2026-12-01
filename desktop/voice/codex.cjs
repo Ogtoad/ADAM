@@ -72,7 +72,7 @@ class Codex extends EventEmitter {
     })
   }
   async initialize() {
-    await this.request('initialize', { clientInfo: { name: 'adam_voice', title: 'Adam Voice', version: '0.1.0' },
+    await this.request('initialize', { clientInfo: { name: 'adam_voice', title: 'Adam Voice', version: require('../package.json').version },
       capabilities: { experimentalApi: true } })
     this.send({ method: 'initialized' })
   }
