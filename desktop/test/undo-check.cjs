@@ -84,7 +84,8 @@ async function verifyUndo({ window, call }) {
   // ---------- Ctrl+Z: the colour goes, the text stays; Ctrl+Z: the typing goes ----------
   undo();
   await wait(async () => { const now = await runs(); return now.length && now.every((run) => !run.color); });
-  assert.equal(await js('getSelection().toString()'), 'undo', 'the coloured word is selected again');
+  // The selection is put back when the page has been drawn again, a moment after the save.
+  await wait(() => js(`getSelection().toString() === 'undo'`), 5000).catch(async () => assert.equal(await js('getSelection().toString()'), 'undo', 'the coloured word is selected again'));
   assert.ok((await lines()).includes('Agent line between'), 'the agent\'s line is left alone');
   undo();
   await wait(async () => !(await lines()).some((line) => line.startsWith('Hello')));
@@ -93,7 +94,8 @@ async function verifyUndo({ window, call }) {
   await wait(async () => (await lines()).includes('Hello undo world'));
   redo();
   await wait(async () => (await runs()).some((run) => run.text === 'undo' && run.color === 'blue'));
-  assert.equal(await js('getSelection().toString()'), 'undo', 'the redone colour is selected');
+  // The selection is put back when the page has been drawn again, a moment after the save.
+  await wait(() => js(`getSelection().toString() === 'undo'`), 5000).catch(async () => assert.equal(await js('getSelection().toString()'), 'undo', 'the redone colour is selected'));
   assert.deepEqual(await lines(), ['Hello undo world', 'Agent line between']);
   console.log('PASS undo: Ctrl+Z took the colour, then the typing; Ctrl+Shift+Z put both back with the selection; an agent\'s write in between was left alone');
 
