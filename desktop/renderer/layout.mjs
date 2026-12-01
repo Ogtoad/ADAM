@@ -47,6 +47,12 @@ export function resizedStart(start, span, next, side) {
   return side === 'start' ? start + span - next : start;
 }
 
+// The height a panel's body gets when its bottom edge is dragged by delta pixels from start,
+// kept within what a panel may be (ADJUSTERS.panel.size).
+export function draggedHeight(start, delta, { min = 60, max = 1600 } = {}) {
+  return Math.round(Math.min(max, Math.max(min, start + delta)));
+}
+
 // A panel's own size and padding, from its placement; height is the panel body's height.
 export function paintPanelSize(node, placement, minimumHeight = 60) {
   const height = Number(placement?.height);

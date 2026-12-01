@@ -105,6 +105,35 @@ async function verifyLayout({ window, call }) {
   assert.equal(contents.getZoomFactor(), 1);
   console.log('PASS Ctrl shows the layout outlines, Ctrl+wheel adjusts a panel and the columns without zooming, shortcuts and blur clear the outlines');
   await call('workspace.configure', { columnGap: gapBefore, columns: config.columns });
+
+  // ---------- the bottom edge: drag for a height, double-click to fit the content again ----------
+  await wait(() => js(`!!document.querySelector(${selector})?.querySelector(':scope > .height-handle')`));
+  const heightOf = () => call('canvas.read', {}).then((doc) => doc.panels.find((p) => p.id === panelId)?.placement.height);
+  const bodyHeight = () => js(`Math.round(document.querySelector(${selector}).querySelector(':scope > .panel-body').getBoundingClientRect().height)`);
+  const edge = () => js(`(()=>{ const r=document.querySelector(${selector}).querySelector(':scope > .height-handle').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`);
+  const from = await edge();
+  const before = await bodyHeight();
+  send({ type: 'mouseMove', x: from.x, y: from.y });
+  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1 });
+  for (const step of [20, 45, 70]) { send({ type: 'mouseMove', x: from.x, y: from.y + step, button: 'left' }); await pause(40); }
+  // While dragging, the body already has the height and the handle says it.
+  await wait(async () => (await bodyHeight()) === before + 70);
+  assert.equal(await js(`document.querySelector(${selector}).querySelector(':scope > .height-handle').dataset.height`), before + 70 + ' px');
+  if (process.env.ADAM_SHOTS) require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, 'panel-height-drag.png'), (await contents.capturePage()).toPNG());
+  send({ type: 'mouseUp', x: from.x, y: from.y + 70, button: 'left', clickCount: 1 });
+  await wait(async () => (await heightOf()) === before + 70);
+  await wait(async () => (await bodyHeight()) === before + 70);
+  // Ctrl+Z takes the height back, as any change of the user's.
+  send({ type: 'keyDown', keyCode: 'z', modifiers: ['control'] }); send({ type: 'keyUp', keyCode: 'z', modifiers: ['control'] });
+  await wait(async () => (await heightOf()) !== before + 70);
+  send({ type: 'keyDown', keyCode: 'Z', modifiers: ['control', 'shift'] }); send({ type: 'keyUp', keyCode: 'Z', modifiers: ['control', 'shift'] });
+  await wait(async () => (await heightOf()) === before + 70);
+  // A double click on the edge lets the panel take its content's height again.
+  const again = await edge();
+  for (const clickCount of [1, 2]) { send({ type: 'mouseDown', x: again.x, y: again.y, button: 'left', clickCount }); send({ type: 'mouseUp', x: again.x, y: again.y, button: 'left', clickCount }); }
+  await wait(async () => (await heightOf()) === undefined);
+  assert.equal(await js(`document.querySelector(${selector}).dataset.sized`), undefined, 'the panel is as tall as its content');
+  console.log('PASS a panel\'s bottom edge is dragged for its height (shown while dragging, kept, undone and redone), and a double click fits the content again');
   await call('panel.close', { panelId });
 }
 

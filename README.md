@@ -140,7 +140,7 @@ Which of the two it changes is one workspace setting (`ctrlScrollAdjusts`: `size
 
 While you drag, a line or outline shows where the thing will land, and a panel is followed by a copy of itself so what it is running is not disturbed until you drop. Press Esc or release Ctrl to cancel. Every one of these is a single step for Ctrl+Z.
 
-A panel's width is changed without Ctrl: drag its edge and it snaps to one or two columns.
+A panel's own size is changed without Ctrl. Drag its **side edge** for the width, which snaps to one or two columns. Drag its **bottom edge** for the height; the height shows as you drag, and a panel made shorter than its content scrolls inside. Double-click the bottom edge to let the panel be as tall as its content again.
 
 ## Widgets made on the fly
 

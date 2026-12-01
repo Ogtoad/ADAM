@@ -1,7 +1,10 @@
 // Column-snapped resizing: every panel in a column has a handle on one side edge. Dragging it
 // shows an outline of where the panel will land, snapped to one or two columns, and releasing
 // keeps that width in the panel's placement (columnSpan, and column when the left edge moved).
-import { MAX_SPAN, resizedStart, snapSpan } from './layout.mjs';
+// Height: a handle along the bottom edge. Dragging it changes the height of the panel's body as
+// the pointer moves (the page re-flows on release), and releasing keeps it in the placement
+// (height). A double click on it lets the panel take the height of its content again.
+import { ADJUSTERS, MAX_SPAN, draggedHeight, resizedStart, snapSpan } from './layout.mjs';
 
 const columnsOf = canvas => [...canvas.querySelectorAll(':scope > .column')];
 
@@ -89,6 +92,61 @@ export function attachResize(node, { canvas, onResize }) {
     };
     // On the document, not the handle: a re-render while dragging may move the panel and
     // release the pointer capture.
+    document.addEventListener('pointermove', move, true);
+    document.addEventListener('pointerup', stop, true);
+    document.addEventListener('pointercancel', stop, true);
+    window.addEventListener('blur', stop, { once: true });
+  });
+  return handle;
+}
+
+// The bottom edge. minimum: the least body height of this kind of panel. preview(height) shows a
+// height while dragging (null: as the placement has it); onResize({ height }) keeps one;
+// onFit() goes back to the content's own height.
+export function attachHeightResize(node, { minimum = ADJUSTERS.panel.size.min, preview, onResize, onFit }) {
+  const handle = document.createElement('div');
+  handle.className = 'height-handle';
+  handle.title = 'Drag to change this panel\'s height; double-click to fit its content';
+  handle.setAttribute('aria-hidden', 'true');
+  node.append(handle);
+  handle.addEventListener('dblclick', event => { event.preventDefault(); event.stopPropagation(); onFit(); });
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    const body = node.querySelector(':scope > .panel-body');
+    if (!body) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const start = body.getBoundingClientRect().height;
+    const from = event.clientY;
+    const limits = { min: Math.max(minimum, ADJUSTERS.panel.size.min), max: ADJUSTERS.panel.size.max };
+    let next = Math.round(start);
+    let moved = false;
+    const pointerId = event.pointerId;
+    try { handle.setPointerCapture(pointerId); } catch {}
+    node.dataset.resizing = 'true';
+    document.body.classList.add('resizing', 'resizing-height');
+    const move = ev => {
+      if (ev.pointerId !== pointerId) return;
+      // A click without movement is not a resize (and may be the first half of a double click).
+      if (!moved && Math.abs(ev.clientY - from) < 2) return;
+      moved = true;
+      next = draggedHeight(start, ev.clientY - from, limits);
+      handle.dataset.height = next + ' px';
+      preview(next);
+    };
+    const stop = ev => {
+      if (ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+      document.removeEventListener('pointermove', move, true);
+      document.removeEventListener('pointerup', stop, true);
+      document.removeEventListener('pointercancel', stop, true);
+      window.removeEventListener('blur', stop);
+      delete node.dataset.resizing;
+      delete handle.dataset.height;
+      document.body.classList.remove('resizing', 'resizing-height');
+      if (!moved) return;
+      if (ev.type === 'pointerup' && next !== Math.round(start)) onResize({ height: next });
+      else preview(null);
+    };
     document.addEventListener('pointermove', move, true);
     document.addEventListener('pointerup', stop, true);
     document.addEventListener('pointercancel', stop, true);

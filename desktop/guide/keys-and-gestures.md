@@ -38,7 +38,9 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | Move a panel | Drags the grip in its header, or holds Ctrl and drags the header. A copy follows the pointer until the drop. |
 | Reorder pages | Holds Ctrl and drags a page number in the footer. |
 | Reorder chapters | Opens the chapter list, holds Ctrl and drags a chapter. |
-| Resize a panel | Drags its edge; the width snaps to one or two columns. |
+| Make a panel wider or narrower | Drags its side edge; the width snaps to one or two columns. |
+| Make a panel taller or shorter | Drags its bottom edge; the height shows while dragging. A panel shorter than its content scrolls inside. |
+| Let a panel be as tall as its content again | Double-clicks its bottom edge. |
 | See the layout's containers | Holds Ctrl: outlines and dividers appear, and go when Ctrl is released. |
 | Adjust a container | Holds Ctrl and turns the wheel over it; a readout shows the value. Over the page background it changes the page's width, over a column the gap between columns, over a panel the panel's height. With the workspace setting `ctrlScrollAdjusts` on `padding` it changes the page's margin, the columns' padding or the panel's padding instead. Ctrl+wheel never zooms. |
 | Cancel a drag | Presses Esc, or releases Ctrl. |

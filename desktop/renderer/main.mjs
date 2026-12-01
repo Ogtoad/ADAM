@@ -5,7 +5,7 @@ import { installSearch } from './search.mjs';
 import { applyTheme } from './theme.mjs';
 import { SHOW_LEVELS } from './voice.mjs';
 import { capPanel, paintLayout, paintPanelSize, spanFor, spanOf, startOf } from './layout.mjs';
-import { attachResize, placeHandle } from './resize.mjs';
+import { attachHeightResize, attachResize, placeHandle } from './resize.mjs';
 import { installOutlines } from './outlines.mjs';
 import { wheelTurner, wheelPixels, wheelIsTaken } from './page-wheel.mjs';
 import { addToContext, contextSection } from './context-links.mjs';
@@ -1267,6 +1267,13 @@ function getPanel(panel) {
       node.append(head);
       attachResize(node, { canvas, onResize: ({ column, columnSpan }) =>
         changePanel(panel.id, item => ({ ...item, placement: { ...item.placement, column, columnSpan } }), { show: false }) });
+      const least = definition.size.minimum.height;
+      attachHeightResize(node, {
+        minimum: least,
+        preview: height => { const now = panelById(panel.id); if (now) paintPanelSize(node, height === null ? now.placement : { ...now.placement, height }, least); },
+        onResize: ({ height }) => changePanel(panel.id, item => ({ ...item, placement: { ...item.placement, height } }), { show: false }),
+        onFit: () => { if (Number.isFinite(panelById(panel.id)?.placement.height)) changePanel(panel.id, item => { const { height: _height, ...placement } = item.placement; return { ...item, placement }; }, { show: false }); },
+      });
     }
     view.root.classList.add('panel-body', 'h-panel-body');
     node.append(view.root);

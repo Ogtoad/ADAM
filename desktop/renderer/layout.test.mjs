@@ -58,3 +58,12 @@ test('the page zoom is read from the window and page widths, at the nearest zoom
   assert.equal(pageZoom(0, 1150), 1);
   assert.equal(pageZoom(1150, 0), 1);
 });
+
+test('a dragged bottom edge gives the body its start height plus the movement, within a panel\'s limits', async () => {
+  const { draggedHeight } = await import('./layout.mjs');
+  assert.equal(draggedHeight(200, 80), 280);
+  assert.equal(draggedHeight(200, -80.4), 120);
+  assert.equal(draggedHeight(200, -500), 60, 'never below the least height');
+  assert.equal(draggedHeight(200, -500, { min: 110 }), 110, 'nor below the kind\'s own least');
+  assert.equal(draggedHeight(1500, 900), 1600, 'never above the most');
+});

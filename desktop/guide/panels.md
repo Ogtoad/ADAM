@@ -50,4 +50,4 @@ ui.effect { "target": { "canvasId": "workspace",
 
 ## In the window
 
-A panel's controls appear when the pointer is over it or it has focus. Drag a panel to move it; drag its edge to resize, snapping to one or two columns. Hold Ctrl to see the layout's containers and scroll over one to adjust it. Ctrl+Shift+P opens the Processes panel from any page.
+A panel's controls appear when the pointer is over it or it has focus. Drag a panel to move it. Drag its side edge for the width, snapping to one or two columns, and its bottom edge for the height; a double click on the bottom edge lets it take its content's height again (an agent does the same with `panel.arrange { panelId, height }` and `panel.arrange { panelId, automatic: ["height"] }`). Hold Ctrl to see the layout's containers and scroll over one to adjust it. Ctrl+Shift+P opens the Processes panel from any page.
