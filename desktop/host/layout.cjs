@@ -29,8 +29,8 @@ function validatePanel(panel, pages, catalog) {
     return;
   }
   if (kind === 'browser') {
-    if (!['http:', 'https:'].includes(new URL(config.url).protocol))
-      throw Error('Unsupported browser URL');
+    if (!['http:', 'https:'].includes(URL.parse(String(config.url))?.protocol))
+      throw Error('A browser panel needs a full http or https address, not ' + JSON.stringify(config.url));
     return;
   }
   if (kind !== 'source') throw Error('Unregistered panel kind');

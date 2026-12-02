@@ -8,6 +8,7 @@ import { capPanel, paintLayout, paintPanelSize, spanFor, spanOf, startOf } from 
 import { attachHeightResize, attachResize, placeHandle } from './resize.mjs';
 import { installOutlines } from './outlines.mjs';
 import { settle } from './settle.mjs';
+import { webAddress } from './address.mjs';
 import { wheelTurner, wheelPixels, wheelIsTaken } from './page-wheel.mjs';
 import { addToContext, contextSection } from './context-links.mjs';
 import { applyVoiceShape, voiceShape, voiceSize } from './voice-log.mjs';
@@ -1914,7 +1915,7 @@ async function openTerminal(place = 2) {
 }
 
 function openBrowser(place = 2) {
-  form('Open browser', [{ key: 'url', label: 'Address' }], ({ url }) => addPanel('browser', { url }, undefined, place), setModal);
+  form('Open browser', [{ key: 'url', label: 'Address' }], ({ url }) => addPanel('browser', { url: webAddress(url) }, undefined, place), setModal);
 }
 
 // A browser opened for one workflow recording; it closes again when the recording stops.

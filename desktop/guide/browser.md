@@ -3,7 +3,7 @@ A browser panel shows a web page inside Adam; agents can read the page and its t
 
 ## Open
 
-`panel.open { url }` opens a browser panel and returns its `panelId`. The user opens one with right-click, *Browser…*. Each browser has a session; `browser.sessions {}` lists the open ones with their address and title, whether traffic is being recorded, how many requests and console messages were captured, and where the session's HTTP Archive is.
+`panel.open { url }` opens a browser panel and returns its `panelId`. The user opens one with right-click, *Browser…*. The user may type an address without `http://` there and in the panel's address bar (`example.com` opens over https, `localhost:3000` over http); a tool's `url` is a full http or https address. Each browser has a session; `browser.sessions {}` lists the open ones with their address and title, whether traffic is being recorded, how many requests and console messages were captured, and where the session's HTTP Archive is.
 
 Browser sessions are isolated from the app and from each other, and are kept in memory: closing one clears its cookies and storage.
 

@@ -109,6 +109,24 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     };
     await wait(async () => (await placed()).ok, 8000).catch(async () => assert.fail('the browser view is not on its surface: ' + JSON.stringify(await placed())));
     console.log('PASS the browser page is drawn on its panel\'s surface', JSON.stringify(await placed()));
+    // From the page menu, as the user opens one: right-click, Browser…, an address typed the way
+    // people type them (no http:// in front), Open.
+    const fromMenu = async (typed) => {
+      const before = new Set((await call('canvas.read', {})).panels.map((item) => item.id));
+      await js(`(()=>{const box=document.getElementById('canvas').getBoundingClientRect(); document.getElementById('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.right-40,clientY:box.bottom-40}))})()`);
+      await wait(() => js(`(()=>{const item=[...document.querySelectorAll('#context button')].find(node=>node.firstChild?.textContent==='Browser…'); if(!item) return false; item.click(); return true})()`));
+      await wait(() => js('document.getElementById("dialog").open'));
+      await js(`(()=>{const form=document.getElementById('dialog-form'); const input=form.querySelector('input'); input.value=${JSON.stringify(typed)}; form.requestSubmit(); return true})()`);
+      const made = await wait(async () => (await call('canvas.read', {})).panels.find((item) => item.kind === 'browser' && !before.has(item.id)), 10000)
+        .catch(async () => assert.fail('no browser panel after typing ' + typed + ': ' + JSON.stringify({ dialog: await js('document.getElementById("dialog").open'), error: await js('document.querySelector("#dialog .error")?.textContent'), message: await js('document.getElementById("message").textContent') })));
+      return made;
+    };
+    const typedPanel = await fromMenu('127.0.0.1:' + port + '/login');
+    assert.match(typedPanel.config.url, /^https?:\/\/127\.0\.0\.1:/, 'the address is kept as a full address: ' + typedPanel.config.url);
+    await wait(() => js(`!document.getElementById('dialog').open`));
+    assert.equal(await js('!!document.getElementById("canvas")'), true, 'the window is still there');
+    await call('panel.close', { panelId: typedPanel.id });
+    console.log('PASS a browser opened from the page menu with an address typed without http:// gets its panel');
     // An address whose page sends the browser on still opens: the session is the caller's and shows
     // the page it ended on. One that cannot be reached keeps its session too, and says what failed.
     const nowhere = { x: 0, y: 0, width: 0, height: 0 };

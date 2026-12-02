@@ -2,6 +2,7 @@ import { button, call, commandList, element, form, markUpdated, notice, tokenVal
 import { voiceView } from './voice.mjs';
 import { currentTheme, onTheme, styleText, themeClasses } from './theme.mjs';
 import { frameHeight } from './layout.mjs';
+import { webAddress } from './address.mjs';
 import { createProjection, projectionRequest } from './projection.mjs';
 import { openSubscription, supported as subscriptionsSupported } from './subscriptions.mjs';
 import { branches, paintBranches } from './lists.mjs';
@@ -627,9 +628,9 @@ function browserView(config, hooks) {
 
   async function navigate(text) {
     if (opening || disposed) return;
-    const raw = text.trim();
-    if (!raw) return;
-    const url = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+    if (!text.trim()) return;
+    let url;
+    try { url = webAddress(text); } catch (err) { notice(err); return; }
     opening = true;
     try {
       const result = await call('browser.open', { ...(sessionId && { sessionId }), ...(config.panelId && { panelId: config.panelId }), url, bounds: preferredBounds || hiddenBounds });
