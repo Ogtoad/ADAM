@@ -4,6 +4,7 @@
 //   Windows:  set ELECTRON_RUN_AS_NODE=1 and run  Adam.exe resources\app\packaging\self-check.cjs
 //             (check-adam.ps1 in the package does exactly that)
 //   Linux:    ELECTRON_RUN_AS_NODE=1 ./adam resources/app/packaging/self-check.cjs
+//   macOS:    ELECTRON_RUN_AS_NODE=1 Adam.app/Contents/MacOS/Adam Adam.app/Contents/Resources/app/packaging/self-check.cjs
 //   CI:       node desktop/packaging/self-check.cjs --exe=<packaged executable>   (xvfb-run on Linux)
 //
 // State goes in a new folder in the system temporary folder (%TEMP% on Windows): the app's state,
@@ -20,7 +21,11 @@ const release = require('./release.json');
 
 const PASS = 'PASS packaged workspace checks';
 const arg = (name) => process.argv.find((a) => a.startsWith('--' + name + '='))?.slice(name.length + 3);
-const exe = path.resolve(arg('exe') ?? path.join(__dirname, '..', '..', '..', release.executable[process.platform] ?? 'adam'));
+// This file is in <resources>/app/packaging. The resources folder is beside the executable, except
+// in a macOS bundle: Adam.app/Contents/Resources, with the executable in Adam.app/Contents/MacOS.
+const mac = process.platform === 'darwin';
+const exe = path.resolve(arg('exe') ?? (mac ? path.join(__dirname, '..', '..', '..', 'MacOS', release.productName)
+  : path.join(__dirname, '..', '..', '..', release.executable[process.platform] ?? 'adam')));
 const timeout = Number(arg('timeout') ?? 700) * 1000;
 const keep = process.argv.includes('--keep');
 
@@ -58,7 +63,7 @@ async function main() {
     if (!keep) fs.rmSync(state, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     return 0;
   }
-  const info = path.join(path.dirname(exe), 'resources', 'app', 'build-info.json');
+  const info = path.join(path.dirname(exe), ...(mac ? ['..', 'Resources'] : ['resources']), 'app', 'build-info.json');
   const report = path.join(os.tmpdir(), path.basename(state) + '-report.txt');
   fs.writeFileSync(report, [
     `Adam self-check FAILED (${timedOut ? 'timed out after ' + timeout / 1000 + 's' : 'exit ' + code}) after ${seconds}s, ${steps} PASS lines`,

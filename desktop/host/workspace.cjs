@@ -1103,7 +1103,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // A helper's command concerns the call when the helper belongs to a voice dispatch.
     dispatchOf: (process) => dispatchOfRun(process.owner) });
   add('terminal.open', { sessionId: str }, [], async ({ sessionId }) => {
-    if (sessionId && terminal.sessions.has(sessionId)) return { sessionId };
+    // A session that is running is reused; one that ended (or is unknown after a restart) starts
+    // again under the same id, so the panel that shows it keeps working.
+    const known = sessionId ? terminal.sessions.get(sessionId) : null;
+    if (known?.running) return { sessionId };
+    if (known) terminal.sessions.delete(sessionId);
     const meta = await terminal.start({ cwd: settings.root, sessionId });
     adapters.upsertProcess({
       id: meta.sessionId,

@@ -60,4 +60,4 @@ When a command waits for approval, say so and say what it does; the user decides
 
 ## Terminals
 
-A terminal panel (right-click the page, *Terminal*) is the user's own interactive shell. It is not a tool for agents; use `shell.run`.
+A terminal panel (right-click the page, *Terminal*) is the user's own interactive shell. It is not a tool for agents; use `shell.run`. The panel stays in the book, but its shell ends with Adam (or when the user types `exit`): the panel then says so and offers *Start again*, which gives it a new shell.

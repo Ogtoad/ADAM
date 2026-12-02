@@ -317,12 +317,42 @@ function terminalView(config) {
         if (follow) output.scrollTop = output.scrollHeight;
         output.dataset.overflow = String(output.scrollHeight - output.scrollTop > output.clientHeight + 4);
       }
-      if (result.exited || result.closed) {
-        final = true;
-        footer.textContent = 'Session ended';
-      } else if (interactive) footer.textContent = 'Focus terminal to type';
-    } catch (err) { footer.textContent = err.message; }
+      if (result.exited || result.closed) ended('Session ended');
+      else if (interactive) footer.textContent = 'Focus terminal to type';
+    } catch (err) {
+      // The panel stays in the book; its shell does not outlive Adam. After a restart the host
+      // no longer knows the session: say so, and offer a new shell in this panel.
+      if (interactive && !config.runId && /Unknown terminal session/.test(err.message)) ended('This terminal ended when Adam closed');
+      else footer.textContent = err.message;
+    }
     finally { pending = false; }
+  }
+
+  // The session is over: nothing more is read or written until the user starts it again.
+  function ended(text) {
+    final = true;
+    footer.textContent = text;
+    if (stopButton) stopButton.hidden = true;
+    if (again) again.hidden = false;
+  }
+
+  // A new shell under this panel's session, on a cleared screen.
+  async function startAgain() {
+    try {
+      await call('terminal.open', { sessionId });
+      if (disposed) return;
+      cursor = 0;
+      dimensions = null;
+      final = false;
+      shell?.reset();
+      if (!shell) output.textContent = '';
+      again.hidden = true;
+      stopButton.hidden = false;
+      footer.textContent = '';
+      resize();
+      await update();
+      shell?.focus();
+    } catch (err) { notice(err); }
   }
 
   async function write(text) {
@@ -341,22 +371,25 @@ function terminalView(config) {
     measure.font = styles.font || '12px monospace';
     const cols = Math.max(2, Math.floor(output.clientWidth / measure.measureText('M').width));
     const rows = Math.max(2, Math.floor(output.clientHeight / Number.parseFloat(styles.lineHeight)));
-    if (dimensions === cols + ':' + rows) return;
+    // An ended session has nothing to size; the next one is sized when it starts.
+    if (final || dimensions === cols + ':' + rows) return;
     dimensions = cols + ':' + rows;
     shell?.resize(cols, rows);
     call('terminal.resize', { sessionId, cols, rows }).catch(err => {
       dimensions = null;
-      footer.textContent = err.message;
+      if (!final) footer.textContent = err.message;
     });
   }
 
   let stopButton;
+  let again;
   if (interactive) {
     output.onclick = () => shell?.focus();
     if (!shell) footer.textContent = 'Terminal emulator unavailable';
     stopButton = button('Stop session', async () => {
       try { await call('terminal.stop', { sessionId }); await update(); } catch (err) { notice(err); }
     }, 'quiet');
+    if (!config.runId) { again = button('Start again', startAgain, 'quiet'); again.hidden = true; }
   }
   output.onscroll = () => {
     output.dataset.overflow = String(output.scrollHeight - output.scrollTop > output.clientHeight + 4);
@@ -365,7 +398,7 @@ function terminalView(config) {
   observer.observe(output);
   timer = setInterval(() => { if (!shell || opened) update(); }, 600);
   if (!shell) update();
-  const foot = [footer, toolStatus, ...(stopButton ? [commandList('panel-actions', stopButton)] : [])];
+  const foot = [footer, toolStatus, ...(stopButton ? [commandList('panel-actions', ...[stopButton, again].filter(Boolean))] : [])];
   return { root, title: config.title || 'Terminal', foot, visible(shown) {
     if (shown && shell && !opened) {
       opened = true;

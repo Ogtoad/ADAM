@@ -41,6 +41,12 @@ let window,
 // in the running Adam: a second instance hands the path over and exits (packaging/file-type.cjs).
 const fileType = require('./packaging/file-type.cjs');
 let bookArgument = fileType.bookFileArgument(process.argv);
+// macOS hands a double-clicked book over as an event instead, before or after Adam is ready.
+app.on('open-file', (event, file) => {
+  event.preventDefault();
+  if (books) openBookArgument(file);
+  else bookArgument = file;
+});
 if (process.platform === 'win32') app.setAppUserModelId(require('./packaging/release.json').appUserModelId);
 if (process.argv.includes('--register-file-type') || process.argv.includes('--unregister-file-type')) {
   try {
@@ -243,11 +249,20 @@ async function launch() {
     if (subscriptions.size >= 64) throw Error('Too many subscriptions');
     const id = crypto.randomUUID();
     const { port1, port2 } = new MessageChannelMain();
-    const unsubscribe = books.subscribe(request, (frame) => {
-      if (subscriptions.has(id)) port1.postMessage(frame);
-    });
-    subscriptions.set(id, { port: port1, unsubscribe });
-    port1.on('close', () => { if (subscriptions.has(id)) { unsubscribe(); subscriptions.delete(id); } });
+    // Registered before subscribing: the host sends the first frame (the snapshot of what is
+    // there now) while it subscribes, and that frame must reach the port like every later one.
+    const entry = { port: port1, unsubscribe: () => {} };
+    subscriptions.set(id, entry);
+    try {
+      entry.unsubscribe = books.subscribe(request, (frame) => {
+        if (subscriptions.has(id)) port1.postMessage(frame);
+      });
+    } catch (error) {
+      subscriptions.delete(id);
+      port1.close();
+      throw error;
+    }
+    port1.on('close', () => { if (subscriptions.has(id)) { entry.unsubscribe(); subscriptions.delete(id); } });
     port1.start();
     window.webContents.postMessage('subscription:port', { id }, [port2]);
     return { id };

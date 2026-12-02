@@ -34,7 +34,9 @@ function dosTime(epoch) {
     date: ((d.getUTCFullYear() - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate(),
   };
 }
-// unix: store Unix modes (made-by 3) so a Linux unzip keeps executables executable.
+// unix: store Unix modes (made-by 3) so a Linux or macOS unzip keeps executables executable. A
+// symbolic link needs them: it is an entry whose mode says link and whose data is the target.
+// Directories are then entries too, so an empty one is kept (a macOS bundle's .lproj folders).
 function writeZip(file, entries, { epoch, unix = false } = {}) {
   const { time, date } = dosTime(epoch);
   const fd = fs.openSync(file, 'w');
@@ -43,25 +45,27 @@ function writeZip(file, entries, { epoch, unix = false } = {}) {
   const write = (buf) => { fs.writeSync(fd, buf); offset += buf.length; };
   try {
     for (const entry of sorted(entries)) {
-      if (entry.directory) continue; // implied by the files' paths
-      if (entry.link) throw Error('zip: symbolic links are not supported (' + entry.name + ')');
-      const data = contents(entry);
-      const packed = zlib.deflateRawSync(data, { level: 9 });
+      if (entry.directory && !unix) continue; // implied by the files' paths
+      if (entry.link && !unix) throw Error('zip: a symbolic link needs Unix modes (' + entry.name + ')');
+      const data = entry.directory ? Buffer.alloc(0) : entry.link ? Buffer.from(entry.link, 'utf8') : contents(entry);
+      const method = entry.directory ? 0 : 8;
+      const packed = method ? zlib.deflateRawSync(data, { level: 9 }) : data;
       const crc = zlib.crc32(data);
-      const name = Buffer.from(entry.name, 'utf8');
+      const name = Buffer.from(entry.name + (entry.directory ? '/' : ''), 'utf8');
       if (data.length >= 0xffffffff || offset >= 0xffffffff) throw Error('zip: entry too large for a zip without ZIP64: ' + entry.name);
       const local = Buffer.alloc(30);
       local.writeUInt32LE(0x04034b50, 0);
       local.writeUInt16LE(20, 4);
       local.writeUInt16LE(0x0800, 6); // names are UTF-8
-      local.writeUInt16LE(8, 8);
+      local.writeUInt16LE(method, 8);
       local.writeUInt16LE(time, 10);
       local.writeUInt16LE(date, 12);
       local.writeUInt32LE(crc, 14);
       local.writeUInt32LE(packed.length, 18);
       local.writeUInt32LE(data.length, 22);
       local.writeUInt16LE(name.length, 26);
-      central.push({ name, crc, packed: packed.length, size: data.length, offset, mode: entry.mode });
+      central.push({ name, crc, packed: packed.length, size: data.length, offset, method,
+        mode: entry.directory ? 0o040755 : entry.link ? 0o120777 : 0o100000 | entry.mode });
       write(local); write(name); write(packed);
     }
     const start = offset;
@@ -71,14 +75,14 @@ function writeZip(file, entries, { epoch, unix = false } = {}) {
       header.writeUInt16LE(unix ? (3 << 8) | 20 : 20, 4);
       header.writeUInt16LE(20, 6);
       header.writeUInt16LE(0x0800, 8);
-      header.writeUInt16LE(8, 10);
+      header.writeUInt16LE(c.method, 10);
       header.writeUInt16LE(time, 12);
       header.writeUInt16LE(date, 14);
       header.writeUInt32LE(c.crc, 16);
       header.writeUInt32LE(c.packed, 20);
       header.writeUInt32LE(c.size, 24);
       header.writeUInt16LE(c.name.length, 28);
-      header.writeUInt32LE(unix ? ((0o100000 | c.mode) << 16) >>> 0 : 0, 38);
+      header.writeUInt32LE(unix ? (c.mode << 16) >>> 0 : 0, 38);
       header.writeUInt32LE(c.offset, 42);
       write(header); write(c.name);
     }

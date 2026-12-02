@@ -2,10 +2,11 @@
 // Builds an Adam package: an official Electron distribution with the app in resources/app,
 // archived with a checksum file. See ../RELEASE.md for why it is done this way.
 //
-//   node desktop/packaging/build.cjs linux|win32 [--electron-dir=DIR] [--out=DIR]
+//   node desktop/packaging/build.cjs linux|win32|darwin [--arch=x64|arm64] [--electron-dir=DIR] [--out=DIR]
 //
-// linux -> <out>/adam-<version>-linux-x64.tar.gz
-// win32 -> <out>/adam-<version>-win32-x64.zip
+// linux  -> <out>/adam-<version>-linux-x64.tar.gz
+// win32  -> <out>/adam-<version>-win32-x64.zip
+// darwin -> <out>/adam-<version>-darwin-arm64.zip, holding Adam.app (--arch=x64 for Intel Macs)
 // Each with <archive>.files.sha256 (every file of the package and its hash) and an updated
 // <out>/SHA256SUMS. The unpacked package stays in <out>/<name>/ to run or inspect.
 //
@@ -24,17 +25,21 @@
 // also Windows headers from Wine or mingw-w64, see runtime/win/build.cjs). The executable gets Adam's icon and version information (stampWindows). Signing is
 // the owner's: ADAM_SIGN_COMMAND='["signtool","sign",...]' is run with each executable
 // appended (RELEASE.md, Code signing); without it the package is unsigned.
+// macOS: Electron.app becomes Adam.app (mac.cjs): names, Info.plist, icon. A Mac signs it ad hoc;
+// ADAM_MAC_SIGN_COMMAND is the owner's own signing (RELEASE.md, macOS).
 // SOURCE_DATE_EPOCH sets the archive timestamp (default: the last commit's time).
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const archive = require('./archive.cjs');
+const mac = require('./mac.cjs');
 const release = require('./release.json');
 
 const APP = path.resolve(__dirname, '..');
 const ROOT = path.resolve(APP, '..');
-const ARCH = 'x64';
+// The processor each target is built for unless --arch says otherwise. A Mac is Apple Silicon.
+const ARCHES = { linux: 'x64', win32: 'x64', darwin: 'arm64' };
 // What of desktop/ is not shipped: development tools, unit tests, installed modules (installed
 // again for the target) and caches.
 const SKIP_DIRS = new Set(['node_modules', 'dev', '__pycache__', '.vite', 'dist']);
@@ -51,11 +56,15 @@ function sh(file, args, options = {}) {
 
 function options(argv) {
   const target = argv.find((a) => !a.startsWith('--'));
-  if (!['linux', 'win32'].includes(target)) throw Error('Usage: build.cjs linux|win32 [--electron-dir=DIR] [--out=DIR]');
+  if (!Object.hasOwn(ARCHES, target ?? '')) throw Error('Usage: build.cjs linux|win32|darwin [--arch=x64|arm64] [--electron-dir=DIR] [--out=DIR]');
   const flag = (name) => argv.find((a) => a.startsWith('--' + name + '='))?.slice(name.length + 3);
   const electronDir = flag('electron-dir') ?? (target === 'linux' ? process.env.ADAM_ELECTRON_DIR : undefined);
+  const arch = flag('arch') ?? ARCHES[target];
+  // Only what release.json pins an Electron for can be built; the Windows helper is built for x64.
+  if (!release.electron.sha256[electronName(target, arch)] || (target === 'win32' && arch !== 'x64')) throw Error(`No ${target} build for ${arch}`);
   return {
     target,
+    arch,
     electronDir: electronDir ? path.resolve(electronDir) : null,
     out: path.resolve(flag('out') ?? process.env.ADAM_BUILD_DIR ?? path.join(ROOT, 'work', 'dist')),
     cache: path.resolve(process.env.ADAM_ELECTRON_CACHE ?? path.join(ROOT, 'work', 'electron-cache')),
@@ -70,8 +79,9 @@ function sourceEpoch() {
   return epoch;
 }
 
-async function electronZip(target, cache) {
-  const name = `electron-v${release.electron.version}-${target}-${ARCH}.zip`;
+const electronName = (target, arch) => `electron-v${release.electron.version}-${target}-${arch}.zip`;
+async function electronZip(target, arch, cache) {
+  const name = electronName(target, arch);
   const expected = release.electron.sha256[name];
   if (!expected) throw Error('release.json pins no checksum for ' + name);
   const file = path.join(cache, name);
@@ -151,23 +161,23 @@ function nativePackages(modules) {
   return found;
 }
 
-function installDependencies(appDir, target) {
-  const cross = target !== process.platform;
+function installDependencies(appDir, target, arch) {
+  const cross = target !== process.platform || arch !== process.arch;
   // No .bin links: nothing runs the modules' command-line tools, and a zip holds no symbolic links.
   // Install scripts are held back here and run below for the native modules only, against Electron.
-  sh('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts', '--no-bin-links', '--os=' + target, '--cpu=' + ARCH], { cwd: appDir });
+  sh('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts', '--no-bin-links', '--os=' + target, '--cpu=' + arch], { cwd: appDir });
   const native = nativePackages(path.join(appDir, 'node_modules'));
   if (cross) {
-    const missing = native.filter((p) => !fs.existsSync(path.join(p.dir, 'prebuilds', target + '-' + ARCH)));
+    const missing = native.filter((p) => !fs.existsSync(path.join(p.dir, 'prebuilds', target + '-' + arch)));
     if (missing.length)
-      throw Error(`Native modules cannot be compiled for ${target} on ${process.platform} and ship no prebuilt binary for ${target}-${ARCH}: ` +
+      throw Error(`Native modules cannot be compiled for ${target} on ${process.platform} and ship no prebuilt binary for ${target}-${arch}: ` +
         missing.map((p) => p.name).join(', ') + '. Build this package on ' + target + '.');
   } else if (native.length) {
     // node-gyp builds them against Electron's headers instead of Node's
     // (https://www.electronjs.org/docs/latest/tutorial/using-native-node-modules, "Using npm").
     sh('npm', ['rebuild', '--no-audit', '--no-fund', ...native.map((p) => p.name)], { cwd: appDir, env: { ...process.env,
       npm_config_runtime: 'electron', npm_config_target: release.electron.version, npm_config_disturl: 'https://electronjs.org/headers',
-      npm_config_arch: ARCH, npm_config_target_arch: ARCH } });
+      npm_config_arch: arch, npm_config_target_arch: arch } });
   }
   return native.map((p) => p.name);
 }
@@ -244,9 +254,9 @@ function updateSums(out, name, hash) {
 }
 
 async function build(argv) {
-  const { target, electronDir, out, cache } = options(argv);
+  const { target, arch, electronDir, out, cache } = options(argv);
   const pkg = require(path.join(APP, 'package.json'));
-  const name = `${release.packageName}-${pkg.version}-${target}-${ARCH}${electronDir ? '-system-electron' : ''}`;
+  const name = `${release.packageName}-${pkg.version}-${target}-${arch}${electronDir ? '-system-electron' : ''}`;
   const epoch = sourceEpoch();
   const dir = path.join(out, name);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -260,24 +270,29 @@ async function build(argv) {
       fs.cpSync(electronDir, dir, { recursive: true, verbatimSymlinks: true });
       electron = { version, source: electronDir };
     } else {
-      const zip = await electronZip(target, cache);
+      const zip = await electronZip(target, arch, cache);
       archive.extractZip(zip, dir);
       electron = { version: release.electron.version, source: release.electron.release + path.basename(zip), sha256: fileHash(zip) };
     }
-    fs.rmSync(path.join(dir, 'resources', 'default_app.asar'), { force: true });
     const exe = path.join(dir, release.executable[target]);
-    fs.renameSync(path.join(dir, target === 'win32' ? 'electron.exe' : 'electron'), exe);
+    // macOS: the distribution is a bundle, with the app inside it (mac.cjs).
+    const bundle = target === 'darwin' ? mac.brand(dir, { version: pkg.version, icons: path.join(__dirname, 'icons') }) : null;
+    const resources = bundle ? path.join(bundle, 'Contents', 'Resources') : path.join(dir, 'resources');
+    if (!bundle) {
+      fs.rmSync(path.join(resources, 'default_app.asar'), { force: true });
+      fs.renameSync(path.join(dir, target === 'win32' ? 'electron.exe' : 'electron'), exe);
+    }
     // Windows Error Reporting finds its helper by the executable's name (application-distribution docs).
     const wer = path.join(dir, 'electron_wer.dll');
     if (target === 'win32' && fs.existsSync(wer)) fs.renameSync(wer, path.join(dir, path.basename(exe, '.exe') + '_wer.dll'));
     // 2. The app.
-    const appDir = path.join(dir, 'resources', 'app');
+    const appDir = path.join(resources, 'app');
     copyApp(appDir);
     // Adam's own licence beside Electron's (LICENSE, LICENSES.chromium.html), which stay as they are.
     fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(dir, 'LICENSE.adam.txt'));
     // The self-check, where a Windows tester finds it (WINDOWS-CHECK.md).
     if (target === 'win32') fs.copyFileSync(path.join(__dirname, 'check-adam.ps1'), path.join(dir, 'check-adam.ps1'));
-    const native = installDependencies(appDir, target);
+    const native = installDependencies(appDir, target, arch);
     fs.rmSync(path.join(appDir, 'node_modules', '.package-lock.json'), { force: true });
     // The Windows process guard and terminal helper (runtime/PLATFORMS.md): built from its source for
     // the Windows package, with clang and lld on either system; no other package carries one.
@@ -287,18 +302,23 @@ async function build(argv) {
     // 3. Windows metadata and signature.
     const windows = target === 'win32' ? { metadata: await stampWindows(dir, exe), signature: signWindows([exe, helper]),
       processHelper: { file: 'resources/app/runtime/win/adam-win.exe', sha256: fileHash(helper) } } : undefined;
+    const signing = bundle ? mac.signing({ run: sh }) : null;
+    const macos = bundle ? { bundle: path.basename(bundle), bundleId: release.bundleId, signature: signing.signature } : undefined;
     // 4. What was built, inside the package (the self-check and support can read it).
     const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout?.trim() || null;
     // dirty: the app folder had changes not in that commit (a release is built from a clean checkout).
     const dirty = commit ? spawnSync('git', ['status', '--porcelain', '--', APP], { cwd: ROOT, encoding: 'utf8' }).stdout.trim() !== '' : null;
-    const info = { product: release.productName, version: pkg.version, target: target + '-' + ARCH, commit, dirty, sourceDateEpoch: epoch,
-      electron, nativeModules: native, ...(windows ? { windows } : {}) };
+    const info = { product: release.productName, version: pkg.version, target: target + '-' + arch, commit, dirty, sourceDateEpoch: epoch,
+      electron, nativeModules: native, ...(windows ? { windows } : {}), ...(macos ? { macos } : {}) };
     fs.writeFileSync(path.join(appDir, 'build-info.json'), JSON.stringify(info, null, 2) + '\n');
+    // The bundle's signature seals every file in it, this one included: it comes last.
+    if (bundle) signing.sign(bundle);
     // 5. Archive, manifest, checksums.
     const entries = archive.readTree(dir, name + '/');
-    const file = name + (target === 'win32' ? '.zip' : '.tar.gz');
+    // macOS: a zip, which Finder unpacks, with Unix modes for the programs and the frameworks' links.
+    const file = name + (target === 'linux' ? '.tar.gz' : '.zip');
     const archivePath = path.join(out, file);
-    if (target === 'win32') archive.writeZip(archivePath, entries, { epoch });
+    if (target !== 'linux') archive.writeZip(archivePath, entries, { epoch, unix: target === 'darwin' });
     else archive.writeTarGz(archivePath, entries, { epoch });
     const manifest = entries.filter((e) => e.file).map((e) => fileHash(e.file) + '  ' + e.name).join('\n') + '\n';
     fs.writeFileSync(archivePath + '.files.sha256', manifest);

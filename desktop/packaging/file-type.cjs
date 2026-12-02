@@ -86,6 +86,8 @@ function register({ remove = false, execPath = process.execPath, appDir, package
     }
     return log;
   }
+  // macOS reads the type from the bundle's Info.plist (mac.cjs) when Adam.app is first seen.
+  if (platform === 'darwin') return ['macOS takes the file type from Adam.app itself: there is nothing to ' + (remove ? 'remove' : 'register') + '.'];
   if (platform !== 'linux') throw Error('Registering the file type is implemented for Windows and Linux only');
   const share = dataHome(env);
   const mimeFile = path.join(share, 'mime', 'packages', release.packageName + '.xml');

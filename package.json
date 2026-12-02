@@ -12,6 +12,7 @@
     "build:linux": "node desktop/packaging/build.cjs linux",
     "build:linux-system": "node desktop/packaging/build.cjs linux --electron-dir=/usr/lib/electron43",
     "build:win": "node desktop/packaging/build.cjs win32",
+    "build:mac": "node desktop/packaging/build.cjs darwin",
     "desktop:start": "npm start",
     "desktop:test": "npm test",
     "desktop:build": "npm run build"

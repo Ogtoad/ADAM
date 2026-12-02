@@ -3,7 +3,8 @@
   "packageName": "adam",
   "executable": {
     "linux": "adam",
-    "win32": "Adam.exe"
+    "win32": "Adam.exe",
+    "darwin": "Adam.app/Contents/MacOS/Adam"
   },
   "appUserModelId": "Adam.Workspace",
   "company": null,
@@ -18,8 +19,11 @@
     "release": "https://github.com/electron/electron/releases/download/v43.8.9/",
     "sha256": {
       "electron-v43.8.9-linux-x64.zip": "c3ded54175b5e6dee523858a43ff765b679bbbd119d6fc830e827c62b8ddcbe8",
-      "electron-v43.8.9-win32-x64.zip": "cbbf40da8afa3990ce5ff84fa7bef78c531fd46e8202f3d4527a21437a7eeb9c"
+      "electron-v43.8.9-win32-x64.zip": "cbbf40da8afa3990ce5ff84fa7bef78c531fd46e8202f3d4527a21437a7eeb9c",
+      "electron-v43.8.9-darwin-arm64.zip": "4009ceb8ede9ca15da8039d1c626496ec4795dca5fa6f2fe64611f6501b881b6",
+      "electron-v43.8.9-darwin-x64.zip": "fed0b90a6075ba44ba06b64768b4786823404c4868f099cd4644cc974969cbfd"
     },
-    "checked": "2026-11-30: SHASUMS256.txt of the GitHub release and checksums.json of the npm package electron@43.8.9 agree on both files"
-  }
+    "checked": "2026-11-30: SHASUMS256.txt of the GitHub release and checksums.json of the npm package electron@43.8.9 agree on both files; the darwin files the same way on 2026-12-02"
+  },
+  "bundleId": "Adam.Workspace"
 }
