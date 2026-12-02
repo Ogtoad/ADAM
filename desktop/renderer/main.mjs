@@ -1460,7 +1460,8 @@ function placeVoice(node, count, capacity, width, panel) {
 // Drag the voice widget to wherever it is out of the way. Its place is kept with the widget, as
 // fractions of the canvas, so it holds through resizes and column changes.
 function dragVoice(event, node) {
-  if (event.button !== 0 || isNarrow() || !voiceSpot || event.target.closest('.voice-log[data-expanded="true"]')) return;
+  // Like every move on the page, it needs Ctrl held.
+  if (event.button !== 0 || !event.ctrlKey || isNarrow() || !voiceSpot || event.target.closest('.voice-log[data-expanded="true"]')) return;
   const origin = { x: event.clientX, y: event.clientY };
   const start = { ...voiceSpot };
   const pointerId = event.pointerId;

@@ -46,7 +46,7 @@ A panel appears with a checkbox per item and a button. Tick a few boxes. Press *
 
 *(`widget.create { title, spec: { elements: [ { kind: "checklist", key: "items", items: [...] }, { kind: "actions", buttons: [ { id: "done", label: "Done", primary: true } ] } ] } }`. Your ticks are the widget's live values; the button press reaches the assistant as a response with those values.)*
 
-Move the pointer over the panel to see its controls. Drag it to another column; drag its edge to make it wider.
+Move the pointer over the panel to see its controls. Hold Ctrl and drag its header to another column; with Ctrl held, drag its edge to make it wider.
 
 ## 4. Run a command, and approve it
 

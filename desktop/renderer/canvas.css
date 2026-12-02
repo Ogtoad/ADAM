@@ -336,7 +336,9 @@ pre.output { padding: var(--space-4) var(--space-5); color: var(--ink-soft); }
   border-radius: 50%; background: var(--paper); cursor: context-menu;
 }
 /* floating: centred on the canvas, over the middle gutter */
-.voice[data-floating="true"] { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; z-index: var(--layer-voice); cursor: grab; touch-action: none; }
+.voice[data-floating="true"] { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; z-index: var(--layer-voice); touch-action: none; }
+/* it moves while Ctrl is held, like everything on the page */
+body.layout-outlines .voice[data-floating="true"] { cursor: grab; }
 .voice[data-dragging="true"] { cursor: grabbing; opacity: .8; }
 .voice-control { position: relative; width: 100%; height: 100%; --foot: 18px; }
 /* no outline around the card: keyboard focus brightens and underlines its state instead */

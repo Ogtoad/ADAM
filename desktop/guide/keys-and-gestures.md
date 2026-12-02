@@ -64,6 +64,6 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | To do this | The user does |
 |---|---|
 | Start or end a voice call, mute the microphone | Clicks the voice card and chooses from its menu. The same menu expands or collapses the log of what was said. |
-| Move the voice card, or put it back | Drags it; its menu has *Move back to the centre*. |
+| Move the voice card, or put it back | Holds Ctrl and drags it; its menu has *Move back to the centre*. |
 | Rename a chapter or a book | Double-clicks the chapter's name or the book's title in the footer and types the new name in place; *Rename* in their menus does the same. |
 | Open the book menu | Clicks the book's title in the footer: new book, open a book file, save a copy, password, lock. |
