@@ -1433,6 +1433,9 @@ function dragVoice(event, node) {
   const origin = { x: event.clientX, y: event.clientY };
   const start = { ...voiceSpot };
   const pointerId = event.pointerId;
+  // The card keeps the pointer for the whole drag: over a widget's frame or a browser page the
+  // movement would otherwise go to that frame, and the card would stop where it met one.
+  try { node.setPointerCapture(pointerId); } catch {}
   let dragging = false;
   let at = null;
   const move = ev => {
@@ -1770,6 +1773,10 @@ function scheduleMeasure() {
         items.push({ kind: blocks.has(id) ? 'block' : 'panel', id,
           top: Math.round(box.top - rect.top + column.scrollTop), height: Math.round(box.height) });
       }
+      // The floating voice card takes room in the columns it reaches into (its wrap float there):
+      // that room is taken, so nothing new is placed under or against the card.
+      const float = column.querySelector(':scope > .voice-wrap:not([hidden])')?.getBoundingClientRect();
+      if (float?.height) items.push({ kind: 'panel', id: voiceId, top: Math.round(float.top - rect.top + column.scrollTop), height: Math.round(float.height) });
       // Columns stretch to full height, so occupancy comes from the last item's bottom edge.
       const used = overflow ? column.scrollHeight : items.reduce((max, item) => Math.max(max, item.top + item.height), 0);
       return { column: index + 1, x: rect.x, y: rect.y, width: rect.width, height: rect.height,

@@ -1,6 +1,10 @@
 # Widgets
 A widget is a panel you compose from elements: text, fields, choices, tables, progress, buttons and drawings, with live state the user and agents both change.
 
+**When not to make one.** A report, a summary, findings, or any text for the user to read goes on the page as text (`canvas.write`), where it is part of the document, can be edited, searched and exported. A widget is for something live or interactive: values that update, a form, a chart, buttons.
+
+**Where it goes.** Without a `column`, a widget is placed in the column with the most free room. The room the floating voice card takes counts as taken, so nothing is put under or against it. If you give a `column` yourself, look at `canvas.overview` first: each column lists what is in it, the voice card included.
+
 ## Two parts
 
 - The **spec** (structure) is part of the document: `widget.create` makes it, `widget.replace` changes it.

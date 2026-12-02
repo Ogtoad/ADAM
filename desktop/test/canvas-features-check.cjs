@@ -297,6 +297,18 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await wait(async () => (await shownPage()) === tallPage && (await hostPage()) === tallPage);
   console.log('PASS the page an agent brings the window to becomes the current page for the host, as a page the user turns to does');
 
+  // ---------- a widget placed by itself keeps clear of the voice card ----------
+  await settled();
+  const covered = await js(`[...document.querySelectorAll('#canvas > .column')].filter(c => c.querySelector(':scope > .voice-wrap:not([hidden])')).map(c => Number(c.dataset.column))`);
+  assert(covered.length, 'the voice card reaches into some column of this page');
+  const overviewNow = await call('canvas.overview', {});
+  assert(overviewNow.view.columns.filter((c) => covered.includes(c.column)).every((c) => c.items.some((item) => item.id === 'panel.voice')), 'the overview lists the voice card in the columns it covers');
+  const auto = await call('widget.create', { title: 'Placed by itself', panelId: 'panel.widget.auto', spec: { elements: [{ kind: 'text', text: 'No column asked for.' }] } });
+  const placedIn = (await call('canvas.read', {})).panels.find((item) => item.id === auto.panelId).placement.column;
+  assert(!covered.includes(placedIn), 'placed in column ' + placedIn + ', clear of the voice card in ' + covered.join(', '));
+  await call('widget.close', { panelId: auto.panelId });
+  console.log('PASS a widget placed without a column goes clear of the voice card, which the overview lists in the columns it covers');
+
   // ---------- a scripted widget shows whole, and follows a height the panel is given ----------
   await freshPage('Frame fit check');
   const fit = await call('widget.create', { title: 'Frame fit', panelId: 'panel.widget.fit', column: 1, top: 0.2, spec: { elements: [{ kind: 'html', height: 100,

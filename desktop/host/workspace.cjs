@@ -761,7 +761,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     complete: (run, { system, prompt, signal, resume, onSession }) => {
       const names = [...helperTools().filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
       const text = system +
-        '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics).' +
+        '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
         (models.routeFor(run.role) === 'openai' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       let attachment;
       return models.complete({ role: run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession,
