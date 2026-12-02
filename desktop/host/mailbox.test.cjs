@@ -6,6 +6,10 @@ const path = require('node:path');
 const { createMailbox } = require('./mailbox.cjs');
 const { folderFiles } = require('./librorum-file.cjs');
 
+// The mark before a message's flags, as mail programs write it on this system: a colon cannot be
+// in a Windows file name.
+const INFO = process.platform === 'win32' ? ';2,' : ':2,';
+
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-mailbox-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
@@ -18,7 +22,7 @@ function setup(t) {
 test('mail found in the folder is taken into the book and read from there', async (t) => {
   const { folder, put, store } = setup(t);
   put('new', '1700000000.a.host', 'First');
-  put('cur', '1700000001.b.host:2,S', 'Second', 'Two paragraphs.\r\n\r\nThe second.');
+  put('cur', '1700000001.b.host' + INFO + 'S', 'Second', 'Two paragraphs.\r\n\r\nThe second.');
   const mailbox = createMailbox({ folder, store });
   const rows = await mailbox.readMail();
   assert.deepEqual(rows.map((row) => [row.subject, row.sender, row.unread]).sort(), [['First', 'Ada <ada@example.com>', true], ['Second', 'Ada <ada@example.com>', false]]);
@@ -42,7 +46,7 @@ test('a message read elsewhere is marked read; a new one is added without taking
   const mailbox = createMailbox({ folder, store });
   const [first] = await mailbox.readMail();
   assert.equal(first.unread, true);
-  fs.renameSync(path.join(folder, 'new', '1700000000.a.host'), path.join(folder, 'cur', '1700000000.a.host:2,S'));
+  fs.renameSync(path.join(folder, 'new', '1700000000.a.host'), path.join(folder, 'cur', '1700000000.a.host' + INFO + 'S'));
   put('new', '1700000002.c.host', 'Third');
   const rows = await mailbox.readMail();
   assert.deepEqual(rows.map((row) => [row.subject, row.unread]).sort(), [['First', false], ['Third', true]]);

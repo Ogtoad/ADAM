@@ -48,7 +48,8 @@ function createMailbox({ folder = null, store, consume = false }) {
         if (!item.isFile()) continue;
         signal?.throwIfAborted();
         const file = path.join(folder, directory, item.name);
-        const [name, flags] = item.name.split(':2,');
+        // "name:2,flags"; where a colon cannot be in a file name (Windows) mail programs write ';' or '!'.
+        const [name, flags] = item.name.split(/[:;!]2,/);
         const id = crypto.createHash('sha256').update(name).digest('hex');
         const unread = !flags?.includes('S');
         if (!index[id]) {

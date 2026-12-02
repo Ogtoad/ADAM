@@ -116,7 +116,8 @@ test('zip: with Unix modes, symbolic links and empty directories are kept; witho
   assert(back.find((e) => e.name === 'pkg/empty.lproj').directory);
   assert.equal(back.find((e) => e.name === 'pkg/bin/run').mode, 0o755);
   archive.extractZip(file, path.join(dir, 'out'));
-  assert.equal(fs.readlinkSync(path.join(dir, 'out', 'pkg', 'Current')), 'Versions/A');
+  // Windows reads a link back with its own separators.
+  assert.equal(fs.readlinkSync(path.join(dir, 'out', 'pkg', 'Current')).split(path.sep).join('/'), 'Versions/A');
   assert(fs.statSync(path.join(dir, 'out', 'pkg', 'empty.lproj')).isDirectory());
   // The system's unzip agrees, where there is one.
   const system = require('node:child_process').spawnSync('unzip', ['-q', file, '-d', path.join(dir, 'system')]);

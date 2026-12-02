@@ -8,6 +8,10 @@ const zlib = require('node:zlib');
 
 // One entry: { name: 'a/b', mode: 0o755, data: Buffer } for a file, { name, mode, link } for a
 // symbolic link, { name, mode, directory: true } for a directory.
+// Where a link points, as the archive writes it: with forward slashes (Windows reads a link back
+// with its own).
+const linkTarget = (file) => { const target = fs.readlinkSync(file); return path.sep === '\\' ? target.split('\\').join('/') : target; };
+
 function readTree(root, prefix = '') {
   const out = [];
   const walk = (dir, rel) => {
@@ -15,7 +19,7 @@ function readTree(root, prefix = '') {
       const full = path.join(dir, name);
       const entry = (rel ? rel + '/' : '') + name;
       const stat = fs.lstatSync(full);
-      if (stat.isSymbolicLink()) out.push({ name: prefix + entry, mode: 0o777, link: fs.readlinkSync(full) });
+      if (stat.isSymbolicLink()) out.push({ name: prefix + entry, mode: 0o777, link: linkTarget(full) });
       else if (stat.isDirectory()) { out.push({ name: prefix + entry, mode: 0o755, directory: true }); walk(full, entry); }
       else out.push({ name: prefix + entry, mode: stat.mode & 0o111 ? 0o755 : 0o644, file: full, size: stat.size });
     }

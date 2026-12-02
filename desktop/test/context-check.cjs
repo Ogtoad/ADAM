@@ -4,7 +4,8 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 
 async function verifyContextLinks({ js, call, workspace, wait }) {
-  const root = path.resolve(process.argv.find((arg) => arg.startsWith('--workspace='))?.slice(12) ?? '.');
+  // The project folder the app was started on: --workspace, or ADAM_WORKSPACE as desktop/README.md starts the check.
+  const root = path.resolve(process.argv.find((arg) => arg.startsWith('--workspace='))?.slice(12) ?? process.env.ADAM_WORKSPACE ?? '.');
   fs.mkdirSync(path.join(root, 'context-check'), { recursive: true });
   const file = path.join(root, 'context-check', 'brief.md');
   fs.writeFileSync(file, '# Brief\n');

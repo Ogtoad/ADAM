@@ -155,13 +155,16 @@ async function verifyUndo({ window, call }) {
 
   // ---------- after a reload: what was saved, and nothing to undo ----------
   const saved = await lines();
-  window.reload();
+  // The page asked for is the new one: until the reload has loaded, the old page still answers,
+  // and a Ctrl+Z sent to it would undo a step there instead.
+  await new Promise((resolve) => { contents.once('did-finish-load', resolve); window.reload(); });
   await wait(() => js(`document.getElementById('chapter')?.textContent === 'Undo check' && !!document.querySelector('#canvas .block')`).catch(() => false));
   assert.deepEqual(await lines(), saved);
   contents.focus();
   const revision = (await doc()).revision;
   undo();
-  await wait(() => js(`document.getElementById('message').textContent === 'Nothing to undo'`));
+  await wait(() => js(`document.getElementById('message').textContent === 'Nothing to undo'`))
+    .catch(async (error) => { throw Error(error.message + ' — the status line said ' + JSON.stringify(await js(`document.getElementById('message').textContent`).catch(() => null))); });
   click(await at(blockWith('Agent line between')), { button: 'right' });
   await wait(() => menuEntry('Undo'));
   assert.deepEqual(await menuEntry('Undo'), { label: 'Undo', disabled: true });

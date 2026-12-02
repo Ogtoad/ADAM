@@ -176,6 +176,8 @@ test('a socket path that fits is the book folder\'s own; one too long for the sy
   assert.equal(linux.ipcEndpoint(long), long + '/local.sock');
   assert.match(linux.ipcEndpoint(long + '/deeper'), /^\/tmp\/adam-/);
   // Preparing it makes the folder, the user's alone, and clears a stale socket; a folder others can enter is refused.
+  // (Checked where folders have owners and modes: a Windows host has neither, and uses a pipe.)
+  if (process.platform === 'win32') return;
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-socket-'));
   const made = [];
   const fakeFs = { ...fs, mkdirSync: (dir, options) => { made.push([dir, options.mode]); fs.mkdirSync(path.join(base, 'private'), { mode: options.mode }); },

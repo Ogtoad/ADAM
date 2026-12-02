@@ -168,6 +168,10 @@ async function verifyVoiceWrap({ window, js }) {
   console.log('PASS voice wrap: no line meets the keyhole, none shortened that does not, none held away', JSON.stringify(results));
 }
 
+// A block of the wrap check's page: its own, or the rest of one that continued on a later page (a
+// new id, the same logicalId).
+const isWrapBlock = (block) => String(block.id).startsWith('wrapcheck.') || String(block.logicalId ?? '').startsWith('wrapcheck.');
+
 // Both checks, leaving the book and the window as they found them: the check's page gathered
 // up, the page that was showing shown again, the widget back in its place, the window maximized.
 async function verifyVoiceWidget({ window, js, call }) {
@@ -178,7 +182,7 @@ async function verifyVoiceWidget({ window, js, call }) {
   for (let attempt = 0; ; attempt++) {
     const doc = await call('canvas.read', {});
     const { book, chapters, bookId, chapterId, locked, ...canvas } = doc;
-    canvas.pages = canvas.pages.map((page) => ({ ...page, blocks: page.blocks.filter((block) => !String(block.id).startsWith('wrapcheck.')) }))
+    canvas.pages = canvas.pages.map((page) => ({ ...page, blocks: page.blocks.filter((block) => !isWrapBlock(block)) }))
       .filter((page) => page.blocks.length);
     canvas.pageId = canvas.pages.some((page) => page.id === before.pageId) ? before.pageId : canvas.pages[0].id;
     canvas.panels = canvas.panels.map((panel) => (panel.kind === 'voice' && voice ? { ...panel, placement: voice.placement, config: voice.config } : panel));
