@@ -2024,7 +2024,10 @@ async function consumeEvent(event) {
   // What it points at may have been written a moment ago (an agent writes, then shows what it
   // wrote), and this window may not have that revision yet: it catches up first, instead of
   // letting the effect go because its target is not here.
-  const known = () => (!panelId || Boolean(panelById(panelId))) && (!blockId || Boolean(findBlock(model, blockId).page));
+  // (Its revision says how far: the document as it was when the effect was asked for.)
+  const known = () => (!panelId || Boolean(panelById(panelId))) && (!blockId || Boolean(findBlock(model, blockId).page)) &&
+    (!Number.isSafeInteger(payload.revision) || revision >= payload.revision);
+  if (Number.isSafeInteger(payload.revision)) newestRevision = Math.max(newestRevision, payload.revision);
   for (const until = Date.now() + 2500; !known() && Date.now() < until;) {
     await syncCanvas().catch(() => {});
     if (!known()) await new Promise(resolve => setTimeout(resolve, 120));
