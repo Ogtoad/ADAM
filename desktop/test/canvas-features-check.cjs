@@ -230,8 +230,8 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   assert(await js(`document.activeElement === ${bar}`));
   key('Home');
   await wait(async () => (await lit()).top === 0);
-  // And the columns have it too.
-  assert.equal(await js(`document.querySelector('#canvas > .column').dataset.scrollbar`), 'segmented');
+  // A column itself never scrolls and has no scrollbar.
+  assert.equal(await js(`[...document.querySelectorAll('#canvas > .column')].some(column => column.dataset.scrollbar || getComputedStyle(column).overflowY !== 'clip')`), false);
   await shot('tall-1930s');
   await theme('dark');
   console.log('PASS a widget taller than its column is capped there and scrolls inside (' + Math.round(sizes.content) + 'px in ' + Math.round(sizes.body) + 'px); in 1930s its segmented scrollbar follows the wheel, jumps on a click and takes Home');

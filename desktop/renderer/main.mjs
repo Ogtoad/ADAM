@@ -1744,9 +1744,7 @@ function render(bookmark = rememberSelection()) {
   // In two passes over the canvas and its columns: first everything moves to where it now
   // belongs, then what is left over goes. Dropping a column before its panels have moved out
   // (fewer columns, or a panel turning wide) would take them out of the page after all.
-  // Each column has the scrollbar component (scrollbar.mjs); its track is a sibling on the canvas.
-  const tracks = columnNodes.map(column => attachScrollbar(column, { label: column.getAttribute('aria-label') }));
-  const top = [...columnNodes, ...wide.map(entry => entry.node), ...(voiceNode ? [voiceNode] : []), ...tracks.map(bar => bar.track)];
+  const top = [...columnNodes, ...wide.map(entry => entry.node), ...(voiceNode ? [voiceNode] : [])];
   for (const column of columnNodes) if (!column.isConnected) canvas.append(column);
   arrange(canvas, top, { prune: false });
   // Each column keeps its two wrap nodes first: the float that makes room for the voice widget.
@@ -1755,7 +1753,6 @@ function render(bookmark = rememberSelection()) {
   columnNodes.forEach((column, index) => prune(column, inColumn[index]));
   prune(canvas, top);
   layWide(wide, columnNodes);
-  for (const bar of tracks) bar.update();
   setModal(modal);
   renderPages();
   restoreSelection(bookmark);

@@ -113,7 +113,9 @@ button:disabled { cursor: default; opacity: .55; }
 #canvas[data-editing="false"] { caret-color: transparent; }
 #canvas[data-editing="false"]:focus-visible { box-shadow: inset 0 0 0 1px var(--dim); }
 #canvas[data-editing="false"] .block:empty { cursor: text; }
-.column { position: relative; min-width: 0; min-height: min(var(--column-height, 200px), 100%); max-height: var(--column-height, calc(100dvh - 148px)); overflow-y: auto; scrollbar-gutter: stable; }
+/* A column never scrolls: what does not fit a page goes to the next one (main.mjs handleOverflow)
+   and a panel is fitted to the room it has (capPanel). Anything still past the end is cut off. */
+.column { position: relative; min-width: 0; min-height: min(var(--column-height, 200px), 100%); max-height: var(--column-height, calc(100dvh - 148px)); overflow-x: visible; overflow-y: clip; }
 .column[data-overflow="true"], .scrolling[data-overflow="true"] { mask-image: linear-gradient(#000 0%, #000 calc(100% - 20px), transparent); }
 
 /* Text wraps around the voice widget: each column it reaches into has one invisible float at its

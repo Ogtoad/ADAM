@@ -95,8 +95,9 @@ export function capPanel(node, capacity) {
   return true;
 }
 
-// The least room below other content that a tall panel is fitted into rather than left to overflow.
-const USABLE_ROOM = 200;
+// A panel is fitted into the room below where it starts, since its column never scrolls. This is
+// the least it is given however little room is left: enough for its header and a few lines.
+const LEAST_ROOM = 120;
 
 // The height left for a panel in its column: all of it, or, when the panel starts lower than the
 // end of what comes before it (it was moved below a float), what is left from where it starts.
@@ -114,11 +115,9 @@ export function roomBelowFloat(panel, capacity) {
   const start = columnBox.top + column.clientTop + (Number.parseFloat(getComputedStyle(column).paddingTop) || 0) - column.scrollTop;
   const expected = before ? before.getBoundingClientRect().bottom + (Number.parseFloat(getComputedStyle(before).marginBottom) || 0) : start;
   const top = node.getBoundingClientRect().top;
-  if (top - expected > 2) return Math.max(0, capacity - (top - start));
-  // Text above it in the column: a panel as tall as the whole column would push the column into
-  // scrolling by that much, so it has what is left below the text, while that is a usable height.
-  const below = capacity - (top - start);
-  return top - start > 2 && below >= USABLE_ROOM ? below : capacity;
+  if (top - expected > 2) return Math.max(LEAST_ROOM, capacity - (top - start));
+  // Text above it in the column: it has what is left below the text.
+  return top - start > 2 ? Math.max(LEAST_ROOM, capacity - (top - start)) : capacity;
 }
 
 // The workspace's container settings, applied to the canvas.
