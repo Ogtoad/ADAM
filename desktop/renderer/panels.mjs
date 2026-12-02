@@ -953,7 +953,7 @@ function widgetView(config, hooks) {
       } else if (message.type === 'resize') {
         // The frame is as tall as what it holds, so nothing in it needs scrolling. A height the
         // spec asks for is the least it gets, not a limit: content taller than that still shows
-        // whole. (A panel the user gave a height sizes the frame itself: layout.css.)
+        // whole. (In a panel the user made shorter, the panel's body scrolls: layout.css.)
         if (Number.isFinite(message.height)) frame.style.height = frameHeight(message.height, el.height) + 'px';
       } else if (message.type === 'error') notice('Widget “' + config.title + '”: ' + message.message, 10000);
       else if (message.type === 'ready') { post({ type: 'event', topic: 'state', payload: liveState }); retheme(); }

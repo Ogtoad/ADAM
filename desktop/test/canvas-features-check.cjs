@@ -321,20 +321,22 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   // The spec asks for 100px and the content is 320px: the frame takes the content's height.
   await wait(async () => (await frameBox()) >= 320);
   assert.deepEqual(await inner().then((box) => box.content <= box.shown + 1), true, 'nothing in the frame needs scrolling');
-  // The panel given more height: the frame takes it.
+  // The panel given more height: the frame stays as tall as its content, and nothing scrolls.
   await call('panel.arrange', { panelId: fit.panelId, height: 520 });
-  await wait(async () => (await frameBox()) >= 500);
+  await pause(300);
+  assert((await frameBox()) >= 320 && (await frameBox()) < 500, 'the frame keeps its content\'s height');
   assert.equal(await bodyScrolls(), false);
-  // Given less than the content: the frame is as tall as the panel's body and scrolls inside; the panel around it does not.
+  // Given less than the content: the panel's body scrolls around the frame (with the theme's
+  // scrollbar); the frame itself never scrolls.
   await call('panel.arrange', { panelId: fit.panelId, height: 180 });
-  await wait(async () => { const now = await frameBox(); return now <= 180 && now >= 150; });
-  assert.equal(await bodyScrolls(), false, 'the panel does not scroll around the frame');
-  assert.equal(await inner().then((box) => box.content > box.shown), true, 'the frame scrolls its own content');
+  await wait(bodyScrolls);
+  assert((await frameBox()) >= 320, 'the frame is still as tall as its content');
+  assert.deepEqual(await inner().then((box) => box.content <= box.shown + 1), true, 'the frame does not scroll its own content');
   // Its own height again: all of the content shows.
   await call('panel.arrange', { panelId: fit.panelId, automatic: ['height'] });
   await wait(async () => (await frameBox()) >= 320);
   assert.deepEqual(await inner().then((box) => box.content <= box.shown + 1), true);
-  console.log('PASS a scripted widget is as tall as its content whatever height its spec asks for, fills a panel given more height, and scrolls inside one given less');
+  console.log('PASS a scripted widget is as tall as its content whatever height its spec asks for, keeps that height in a taller panel, and in a shorter one the panel scrolls around it');
   await call('widget.close', { panelId: fit.panelId });
 
   // ---------- dragging a panel shows its ghost outside the column ----------

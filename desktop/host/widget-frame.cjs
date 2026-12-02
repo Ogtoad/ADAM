@@ -14,6 +14,15 @@ function bridge(panelId) {
   const listeners = new Map();
   let sequence = 0;
   const post = (message) => parent.postMessage({ adamWidget: true, ...message }, '*');
+  // How tall the content is: where it runs past the frame, its whole height; where it fits, the
+  // end of the body, so a frame whose content got shorter gets shorter too (the document's own
+  // height never reads less than the frame it is in).
+  const contentHeight = () => {
+    const whole = document.documentElement.scrollHeight;
+    if (whole > innerHeight + 1 || !document.body) return whole;
+    const end = document.body.getBoundingClientRect().bottom + scrollY + (Number.parseFloat(getComputedStyle(document.body).marginBottom) || 0);
+    return Math.min(whole, Math.max(1, end));
+  };
   const adam = {
     panelId,
     state: {},
@@ -34,7 +43,7 @@ function bridge(panelId) {
       return () => listeners.get(topic)?.delete(listener);
     },
     // Fit the frame to the content, or to a given height.
-    resize(height) { post({ type: 'resize', height: Math.ceil(height ?? document.documentElement.scrollHeight) }); },
+    resize(height) { post({ type: 'resize', height: Math.ceil(height ?? contentHeight()) }); },
     // Show a problem to the user in the app's status line.
     fail(error) { post({ type: 'error', message: String(error?.message ?? error).slice(0, 500) }); },
   };
@@ -60,7 +69,9 @@ function bridge(panelId) {
   // notification to the next frame; it says so as an error event, but nothing failed.
   addEventListener('error', (event) => { if (!/^ResizeObserver loop/.test(String(event.message))) adam.fail(event.error ?? event.message); });
   addEventListener('unhandledrejection', (event) => adam.fail(event.reason));
-  new ResizeObserver(() => adam.resize()).observe(document.documentElement);
+  const sizes = new ResizeObserver(() => adam.resize());
+  sizes.observe(document.documentElement);
+  if (document.body) sizes.observe(document.body); else addEventListener('DOMContentLoaded', () => sizes.observe(document.body), { once: true });
   Object.defineProperty(window, 'adam', { value: adam });
   post({ type: 'ready' });
 }

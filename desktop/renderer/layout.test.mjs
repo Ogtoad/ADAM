@@ -64,5 +64,5 @@ test('a scripted frame is as tall as its content, at least what its spec asks fo
   assert.equal(frameHeight(600, 460), 600, 'content taller than the asked height shows whole');
   assert.equal(frameHeight(200, 460), 460, 'the asked height is the least');
   assert.equal(frameHeight(5), 24);
-  assert.equal(frameHeight(4000, 460), 900);
+  assert.equal(frameHeight(9000, 460), 4000);
 });
