@@ -17,6 +17,8 @@ Deleting a chapter is the user's alone (the chapter list in the footer, *Delete 
 
 - `page.list {}`: the pages of the chapter showing: number, id, whether it is showing, its first heading or line, and how many blocks and panels it holds.
 - `page.read { number | pageId }`: one page in full (see `reading`). With neither, the page showing.
+
+**The page showing** (marked `current` in `page.list`, and `pageId` in `canvas.overview`) is the page the user's window is on right now. It follows the user when they turn a page, and it follows the window when something brings it to another page: when you write somewhere and show it, the window goes there and that page becomes the current one. So when the user says "here" or "this page", read the current page at that moment rather than relying on what it was earlier in the conversation.
 - `page.show { number | pageId }`: turn to a page.
 - `page.new {}`: turn to a fresh page at the end.
 - `page.move { pageId | page, chapterId | chapter, position?, show?, baseRevision? }`: move a page, with the panels on it, to another chapter or to another place in its own. A chapter left with no page gets an empty one.

@@ -161,10 +161,7 @@ function undo(redo = false) {
   }
   history.applied(step, redo);
   const pageId = pageOf(step.change, side);
-  if (pageId && pageById(pageId) && pageId !== renderedPage()) {
-    viewPageId = pageId === model.pageId ? null : pageId;
-    render(null);
-  }
+  if (pageId && pageById(pageId) && pageId !== renderedPage()) jump(pageId, null, true);
   putSelection(redo ? step.after : step.before);
 }
 const undoKey = event => (event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key?.toLowerCase());
@@ -1120,24 +1117,26 @@ function newPage({ focus = true, overflow = false, moveFrom, splitAt, follow = t
   }
 }
 
-function jump(pageId, bookmark = null, ephemeral = false) {
+// Show a page. The page the window shows is the document's current page: it is saved as such, so
+// the host, and every assistant asking where the user is, has the page the user is looking at.
+// brought: the window was taken there (an agent pointed at something on it, an undo showed where
+// its change was), not turned there by the user: the page is current all the same, but it is not
+// a step of the user's to undo.
+function jump(pageId, bookmark = null, brought = false) {
   const priorView = renderedPage();
-  if (ephemeral) {
-    viewPageId = pageId;
-    if (priorView !== pageId) render(bookmark);
-    return;
-  }
   viewPageId = null;
   if (model.pageId === pageId) {
     if (priorView !== pageId) render(bookmark);
     return;
   }
   const previous = model.pageId;
-  queueOperation(state => {
+  const turned = queueOperation(state => {
     if (state.pageId !== previous || !state.pages.some(page => page.id === pageId)) return false;
     state.pageId = pageId;
     return true;
-  });
+  }, false, !brought);
+  // A book that cannot be written to (locked): the page is shown in this window only.
+  if (!turned && pageById(pageId)) viewPageId = pageId;
   render(bookmark);
 }
 
@@ -2022,6 +2021,15 @@ async function consumeEvent(event) {
   const effect = payload.action ?? payload.effect ?? type.slice(3);
   const blockId = address.blockId ?? (address.element?.kind === 'block' ? address.element.id : undefined);
   const panelId = address.panelId ?? (address.element?.kind === 'panel' ? address.element.id : undefined);
+  // What it points at may have been written a moment ago (an agent writes, then shows what it
+  // wrote), and this window may not have that revision yet: it catches up first, instead of
+  // letting the effect go because its target is not here.
+  const known = () => (!panelId || Boolean(panelById(panelId))) && (!blockId || Boolean(findBlock(model, blockId).page));
+  for (const until = Date.now() + 2500; !known() && Date.now() < until;) {
+    await syncCanvas().catch(() => {});
+    if (!known()) await new Promise(resolve => setTimeout(resolve, 120));
+  }
+  if (seenEffects.has(id)) return;
   const targetPanel = panelId && panelById(panelId);
   if (panelId && !targetPanel) return;
   if (targetPanel && !definitions[targetPanel.kind]?.effects.includes(effect)) return;

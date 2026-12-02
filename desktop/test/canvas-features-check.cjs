@@ -282,6 +282,21 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = ''; return true; })()`);
   console.log('PASS the wheel over a part of the page that does not scroll turns the page; over a scrolling panel it scrolls the panel');
 
+  // ---------- the page the window shows is the page the host has as current ----------
+  // An agent writes on another page and points at what it wrote: the window goes there, and so
+  // does the host's current page, so a tool asked "where is the user" answers with what they see.
+  const hostPage = () => call('canvas.read', {}).then((read) => read.pageId);
+  assert.equal(await hostPage(), tallPage, 'the host and the window start on the same page');
+  const written = await call('canvas.write', { markdown: 'Written by an agent on the other page', pageId: blankPage });
+  await call('ui.effect', { action: 'highlight', target: { canvasId: 'workspace', element: { kind: 'block', id: written.blockIds[0] } } });
+  await wait(async () => (await shownPage()) === blankPage);
+  await wait(async () => (await hostPage()) === blankPage);
+  assert.equal((await call('page.list', {})).find((item) => item.current).pageId, blankPage, 'the page list marks the page the user sees');
+  // Back by the footer, as the user turns pages: the host follows that too.
+  await js(`document.querySelector('#pages ol button[data-page-id="${tallPage}"]').click()`);
+  await wait(async () => (await shownPage()) === tallPage && (await hostPage()) === tallPage);
+  console.log('PASS the page an agent brings the window to becomes the current page for the host, as a page the user turns to does');
+
   // ---------- a scripted widget shows whole, and follows a height the panel is given ----------
   await freshPage('Frame fit check');
   const fit = await call('widget.create', { title: 'Frame fit', panelId: 'panel.widget.fit', column: 1, top: 0.2, spec: { elements: [{ kind: 'html', height: 100,
