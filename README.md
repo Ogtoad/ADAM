@@ -12,7 +12,7 @@ It runs locally on Linux and Windows (x64). The models it uses are the ones you 
 
 ## The essential concepts
 
-Six ideas carry the whole application. The words in bold are the ones Adam uses everywhere, in its menus, its guide and when the assistant speaks.
+Five ideas carry the whole application.
 
 ```mermaid
 flowchart LR
@@ -21,7 +21,7 @@ flowchart LR
   voice -- writes, builds, runs --> page
   helper -- writes, builds, runs --> page
   subgraph book [The book: one file]
-    page[Pages: text, panels, widgets]
+    page[Text, panels, widgets]
     source[Sources and signals]
     source -- keep current --> page
   end
@@ -30,25 +30,21 @@ flowchart LR
   you -- writes, approves --> page
 ```
 
-### 1. The book is the workspace
+### 1. The workspace is one file
 
-A **book** is your whole workspace as one file (`.librorum`). It is divided into **chapters**, and a chapter into **pages**. A page is one screen: text laid out in columns like a printed page, continuing on the next page when it fills. The text is made of **blocks**: paragraphs, headings, list items, tables, code, formulas, images. You write in it by clicking a paragraph; the assistant writes in it too.
-
-Everything else lives in the book as well: the widgets, the transcript of every call, every helper's log, the record of commands, connections, saved logins, settings and **themes** (the look of the pages: `1930s`, `dark`, `plain`, or one the book keeps). Nothing of yours is in the program folder. A book works in a **project folder**, which is where commands run and whose files and Git repository it shows. Give a book a password and the whole file is encrypted. More in [Your data is the book](#your-data-is-the-book).
+A **book** (`.librorum`) holds everything, not only what you wrote: the widgets, the transcript of every call, every helper's log, the record of commands, connections, saved logins and settings. Nothing of yours is in the program folder, so copying the file moves the whole workspace, and giving it a password encrypts all of it. More in [Your data is the book](#your-data-is-the-book).
 
 ### 2. You talk to one assistant; it hands long work to helpers
 
-The **voice assistant** is the model you talk to. The card in the middle of the page is the call: its line is an eye that opens when the assistant listens, turns towards whatever is being written for you, and becomes the waveform of the voice when it answers. Click it to start or end a call.
+The card in the middle of the page is the call: its line is an eye that opens when the **voice assistant** listens, turns towards whatever is being written for you, and becomes the waveform of the voice when it answers.
 
-Small talk is answered at once. Anything that needs the page, your files or an action goes through the assistant's tools. Work that takes time is *dispatched* to a **helper**: a model run in the background for that one piece of work, which reports back when it is done, so the conversation is never held up. Say "never mind" or "actually, instead …" and the work you just asked for is cancelled or replaced. Both can read the **guide** in `desktop/guide/`, so you can ask how to do something.
+Small talk is answered at once. Work that takes time is *dispatched* to a **helper**: a model run in the background for that one piece of work, which reports back when it is done, so the conversation is never held up. Say "never mind" or "actually, instead …" and the work you just asked for is cancelled or replaced.
 
-### 3. Panels and widgets are live things placed among the text
+### 3. Widgets are described, not programmed
 
 ![A release checklist is built and ticked, two commands appear in the Processes list, a table fills with the changed files from Git, and a connected feed arrives](docs/media/widgets.gif)
 
-A **panel** is a live box on a page: a terminal, a browser, the list of running processes, a view of a source. It takes real room, and the text flows around it.
-
-A **widget** is a panel the assistant builds on request. Nothing is picked from a catalogue: you say what you want ("show me the open issues in a table and let me tick the ones to close") and the assistant *describes* it as parts: text, fields, choices, checklists, tables, progress bars, buttons. Adam builds it from that description, the assistant updates it in place, and what you tick, choose or press goes back to the assistant. More in [Widgets made on the fly](#widgets-made-on-the-fly).
+A **widget** is not picked from a catalogue. You say what you want ("show me the open issues in a table and let me tick the ones to close") and the assistant *describes* it as parts: text, fields, choices, checklists, tables, progress bars, buttons. Adam builds it from that description, the assistant updates it in place, and what you tick, choose or press goes back to the assistant. Like every **panel** (a terminal, a browser, the Processes list), it takes real room on the page and the text flows around it. More in [Widgets made on the fly](#widgets-made-on-the-fly).
 
 ### 4. Sources keep the page current; connections add new ones
 
@@ -56,15 +52,11 @@ A **source** is something Adam watches: the project's files, its Git state, runn
 
 A **connection** wires something outside into the book as one more source: an RSS or Atom feed, a mail folder, the repository's CI runs. For a service that has only a web app, you do the task once in the embedded browser and the assistant turns the recording into a connection of your own: see [Connections built from web apps](#connections-built-from-web-apps).
 
-### 5. Commands run in the open and end with their owner
+### 5. Commands run in the open, and some things only you can do
 
-A **command** is a shell command the assistant or a helper runs on your machine, in the project folder. It appears in a panel on the page. By default one the voice assistant wants to run waits there until you click *Run* or *Decline*; you can watch it, type into it or stop it. The Processes panel lists every command and helper that is running and what it is doing.
+A **command** the assistant wants to run appears in a panel on the page and, by default, waits there until you click *Run* or *Decline*. Every process belongs to the command, helper run, call or book that started it and is ended with it, with everything it started, even if Adam crashes.
 
-Every process belongs to the command, helper run, call or book that started it and is ended with it, with everything it started, even if Adam crashes. Logins and keys are kept in the book's **Secrets Wallet**: agents use a secret by name and never see its value.
-
-### 6. Some things only you can do
-
-No agent has a tool to open, lock or delete a book, set a password, read a secret, approve its own command, change permissions or models, or share the workspace. Those are in the menus and in Settings, and they are yours. Adam acts with your user account and adds no sandbox of its own, so read the [Security model](#security-model) before pointing it at anything you care about.
+Logins and keys are kept in the book's **Secrets Wallet**: agents use a secret by name and never see its value. And no agent has a tool to open, lock or delete a book, set a password, approve its own command, change permissions or models, or share the workspace. Those are yours alone. Adam acts with your user account and adds no sandbox of its own, so read the [Security model](#security-model) before pointing it at anything you care about.
 
 ### And when text is not enough: figures you can handle
 
