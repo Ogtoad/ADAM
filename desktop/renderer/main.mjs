@@ -1676,7 +1676,8 @@ function render(bookmark = rememberSelection()) {
     occupied += wanted + extra;
   };
   const blank = page.blocks.every(isBlank);
-  const hint = editing ? 'Write here' : blank ? 'Click to write' : '';
+  // A blank page says how to begin; once the user is writing, the caret says where.
+  const hint = !editing && blank ? 'Click to write' : '';
   // A table wider than a column spans the adjacent columns it needs: it is laid over them like
   // a wide panel (settle, layWide), at the place in the text it has reached.
   const gutterWidth = Number.parseFloat(getComputedStyle(canvas).columnGap) || 20;

@@ -101,8 +101,123 @@ test('native modules are found by their binding.gyp, also when nested or scoped'
 
 test('the pinned Electron is the major version the app is developed against, with a checksum per target', () => {
   assert.match(release.electron.version, /^43\.\d+\.\d+$/);
-  for (const target of ['linux', 'win32'])
-    assert.match(release.electron.sha256[`electron-v${release.electron.version}-${target}-x64.zip`], /^[0-9a-f]{64}$/);
+  for (const target of ['linux-x64', 'win32-x64', 'darwin-arm64', 'darwin-x64'])
+    assert.match(release.electron.sha256[`electron-v${release.electron.version}-${target}.zip`], /^[0-9a-f]{64}$/);
+});
+
+test('zip: with Unix modes, symbolic links and empty directories are kept; without them a link is refused', () => {
+  const dir = tmp();
+  const entries = [...sample(), { name: 'pkg/Versions', mode: 0o755, directory: true }, { name: 'pkg/empty.lproj', mode: 0o755, directory: true },
+    { name: 'pkg/Current', link: 'Versions/A', mode: 0o777 }];
+  const file = path.join(dir, 'mac.zip');
+  archive.writeZip(file, entries, { epoch: 1700000000, unix: true });
+  const back = archive.readZip(fs.readFileSync(file));
+  assert.equal(back.find((e) => e.name === 'pkg/Current').link, 'Versions/A');
+  assert(back.find((e) => e.name === 'pkg/empty.lproj').directory);
+  assert.equal(back.find((e) => e.name === 'pkg/bin/run').mode, 0o755);
+  archive.extractZip(file, path.join(dir, 'out'));
+  assert.equal(fs.readlinkSync(path.join(dir, 'out', 'pkg', 'Current')), 'Versions/A');
+  assert(fs.statSync(path.join(dir, 'out', 'pkg', 'empty.lproj')).isDirectory());
+  // The system's unzip agrees, where there is one.
+  const system = require('node:child_process').spawnSync('unzip', ['-q', file, '-d', path.join(dir, 'system')]);
+  if (system.status === 0) {
+    assert.equal(fs.readlinkSync(path.join(dir, 'system', 'pkg', 'Current')), 'Versions/A');
+    assert(fs.statSync(path.join(dir, 'system', 'pkg', 'empty.lproj')).isDirectory());
+    assert(fs.statSync(path.join(dir, 'system', 'pkg', 'bin', 'run')).mode & 0o100);
+  }
+  assert.throws(() => archive.writeZip(path.join(dir, 'win.zip'), entries, { epoch: 1 }), /symbolic link needs Unix modes/);
+});
+
+test('plist: Electron-style property lists read and write back, with escapes, and other kinds are refused by name', () => {
+  const plist = require('./plist.cjs');
+  const value = { CFBundleName: 'A & <B>', Flag: true, Off: false, Count: 3, Ratio: 1.5, List: ['x', { deep: '' }], Empty: {}, None: [] };
+  const xml = plist.serialize(value);
+  assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>\n<!DOCTYPE plist /);
+  assert.match(xml, /<string>A &amp; &lt;B&gt;<\/string>/);
+  assert.deepEqual(plist.parse(xml), value);
+  assert.deepEqual(Object.keys(plist.parse(xml)), Object.keys(value), 'keys keep their order');
+  assert.deepEqual(plist.parse('<plist version="1.0"><dict><key>a</key><string/><key>b</key><array/><key>c</key><string>&#65;&quot;</string></dict></plist>'), { a: '', b: [], c: 'A"' });
+  assert.throws(() => plist.parse('bplist00'), /binary/);
+  assert.throws(() => plist.parse('<plist><dict><key>d</key><date>2026-01-01T00:00:00Z</date></dict></plist>'), /<date> is not supported/);
+  assert.throws(() => plist.serialize({ a: null }), /cannot be written/);
+});
+
+test('macOS: the bundle is renamed throughout, its Info.plist names Adam and the book type, and the icon is an icns of the committed sizes', () => {
+  const mac = require('./mac.cjs');
+  const plist = require('./plist.cjs');
+  const dir = tmp();
+  const contents = path.join(dir, 'Electron.app', 'Contents');
+  const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  write(path.join(contents, 'MacOS', 'Electron'), 'main');
+  write(path.join(contents, 'Resources', 'electron.icns'), 'icon');
+  write(path.join(contents, 'Resources', 'default_app.asar'), 'asar');
+  write(path.join(contents, 'Info.plist'), plist.serialize({ CFBundleName: 'Electron', CFBundleExecutable: 'Electron', CFBundleIdentifier: 'com.github.Electron',
+    CFBundleIconFile: 'electron.icns', CFBundleVersion: '43.8.9', ElectronAsarIntegrity: { 'Resources/default_app.asar': { hash: 'x' } },
+    NSPrincipalClass: 'AtomApplication', NSMainNibFile: 'MainMenu', NSCameraUsageDescription: 'camera' }));
+  for (const suffix of mac.HELPERS) {
+    const helper = path.join(contents, 'Frameworks', 'Electron Helper' + suffix + '.app', 'Contents');
+    write(path.join(helper, 'MacOS', 'Electron Helper' + suffix), 'helper');
+    write(path.join(helper, 'Info.plist'), plist.serialize({ CFBundleIdentifier: 'com.github.Electron.helper', CFBundleName: 'Electron Helper' + suffix, LSUIElement: true }));
+  }
+  const app = mac.brand(dir, { version: '1.2.3-beta.1', icons: path.join(__dirname, 'icons') });
+  assert.equal(app, path.join(dir, 'Adam.app'));
+  assert(!fs.existsSync(path.join(dir, 'Electron.app')));
+  assert.equal(fs.readFileSync(path.join(dir, release.executable.darwin), 'utf8'), 'main');
+  const info = plist.parse(fs.readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8'));
+  assert.equal(info.CFBundleName, 'Adam');
+  assert.equal(info.CFBundleExecutable, 'Adam');
+  assert.equal(info.CFBundleIdentifier, release.bundleId);
+  assert.equal(info.CFBundleShortVersionString, '1.2.3');
+  assert.equal(info.CFBundleVersion, '1.2.3');
+  assert.match(info.NSMicrophoneUsageDescription, /microphone/);
+  assert(!('ElectronAsarIntegrity' in info));
+  // What Electron needs to start, and what it declared, stays.
+  assert.equal(info.NSPrincipalClass, 'AtomApplication');
+  assert.equal(info.NSMainNibFile, 'MainMenu');
+  assert.equal(info.NSCameraUsageDescription, 'camera');
+  // The book type is declared once and claimed by the same name.
+  const type = info.UTExportedTypeDeclarations[0];
+  assert.deepEqual(info.CFBundleDocumentTypes[0].LSItemContentTypes, [type.UTTypeIdentifier]);
+  assert.deepEqual(type.UTTypeTagSpecification['public.filename-extension'], ['librorum']);
+  assert.match(type.UTTypeIdentifier, /^[a-z0-9.-]+$/);
+  for (const suffix of mac.HELPERS) {
+    const helper = path.join(app, 'Contents', 'Frameworks', 'Adam Helper' + suffix + '.app', 'Contents');
+    assert.equal(fs.readFileSync(path.join(helper, 'MacOS', 'Adam Helper' + suffix), 'utf8'), 'helper');
+    const helperInfo = plist.parse(fs.readFileSync(path.join(helper, 'Info.plist'), 'utf8'));
+    assert.equal(helperInfo.CFBundleName, 'Adam Helper' + suffix);
+    assert.equal(helperInfo.CFBundleIdentifier, release.bundleId + '.helper');
+    assert.equal(helperInfo.LSUIElement, true);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(app, 'Contents', 'Resources')), ['adam.icns']);
+  // The icns: its length in the header, then one entry per name, each a PNG of the size the name means.
+  const icns = fs.readFileSync(path.join(app, 'Contents', 'Resources', 'adam.icns'));
+  assert.equal(icns.toString('latin1', 0, 4), 'icns');
+  assert.equal(icns.readUInt32BE(4), icns.length);
+  const found = {};
+  for (let at = 8; at < icns.length; at += icns.readUInt32BE(at + 4)) found[icns.toString('latin1', at, at + 4)] = icns.readUInt32BE(at + 8 + 16);
+  assert.deepEqual(found, { ic07: 128, ic08: 256, ic09: 512, ic10: 1024, ic11: 32, ic12: 64, ic13: 256, ic14: 512, icp4: 16, icp5: 32 });
+  assert.throws(() => mac.icns([Buffer.from('not an image')]), /not a PNG/);
+});
+
+test('macOS: the owner\'s command signs when given, a Mac signs ad hoc, and any other system says it did not sign', () => {
+  const mac = require('./mac.cjs');
+  const calls = [];
+  const run = (file, args) => calls.push([file, ...args]);
+  const owner = mac.signing({ platform: 'linux', env: { ADAM_MAC_SIGN_COMMAND: '["rcodesign","sign","--code-signature-flags","runtime"]' }, run });
+  owner.sign('/out/Adam.app');
+  assert.match(owner.signature, /^signed with rcodesign$/);
+  const adHoc = mac.signing({ platform: 'darwin', env: {}, run });
+  adHoc.sign('/out/Adam.app');
+  assert.match(adHoc.signature, /^ad hoc/);
+  const none = mac.signing({ platform: 'linux', env: {}, run });
+  none.sign('/out/Adam.app');
+  assert.match(none.signature, /^not signed/);
+  assert.deepEqual(calls, [['rcodesign', 'sign', '--code-signature-flags', 'runtime', '/out/Adam.app'], ['codesign', '--force', '--deep', '--sign', '-', '/out/Adam.app']]);
+});
+
+test('macOS takes the book type from the bundle: registering it by command changes nothing and says so', () => {
+  const exec = () => { throw Error('nothing is run'); };
+  assert.match(fileType.register({ platform: 'darwin', appDir: '/Applications/Adam.app/Contents/Resources/app', packaged: true, exec })[0], /Adam\.app itself/);
 });
 
 test('tar.gz: paths of any depth split at a slash that fits; long directories keep their names; short paths are unchanged', () => {
