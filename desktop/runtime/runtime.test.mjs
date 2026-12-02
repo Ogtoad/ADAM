@@ -25,7 +25,8 @@ test('PTY handles measured resize, command echo, bounded replay, and explicit st
     const { sessionId } = await sessions.start();
     sessions.resize(sessionId, 33, 101);
     sessions.input(sessionId, 'stty size\n');
-    await eventually(() => Buffer.from(sessions.read(sessionId).data, 'base64').includes('33 101'));
+    await eventually(() => Buffer.from(sessions.read(sessionId).data, 'base64').includes('33 101'))
+      .catch((error) => { throw Error(error.message + ': the terminal showed ' + JSON.stringify(Buffer.from(sessions.read(sessionId).data, 'base64').toString())); });
     sessions.input(sessionId, 'printf "%1024s\\n" end\n');
     await eventually(() => sessions.read(sessionId).gap);
     const attached = sessions.read(sessionId);

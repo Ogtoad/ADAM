@@ -93,7 +93,8 @@ export function wrapReport({ gap = 6, slack = 4 } = {}) {
           const broken = /\S/.test(list.at(-1).ch) && word.length && /[\p{L}\p{N}]/u.test(list.at(-1).ch) && !list.some((c) => c.ch === '­');
           if (word.length && !broken) wanted = space + Math.max(...word.map((c) => c.right)) - Math.min(...word.map((c) => c.left));
         }
-        lines.push({ text: list.map((c) => c.ch).join('').trim().slice(0, 48), glyphs, band, contentLeft, contentRight, wanted, align, column: column.dataset.column });
+        lines.push({ text: list.map((c) => c.ch).join('').trim().slice(0, 48), glyphs, band, contentLeft, contentRight, wanted, align, column: column.dataset.column,
+          next: next ? next.map((c) => c.ch).join('').trim().slice(0, 24) : null, font: style.fontFamily.slice(0, 60) });
       });
     }
   }
@@ -122,7 +123,10 @@ export function wrapReport({ gap = 6, slack = 4 } = {}) {
     head: { cx: Math.round(head.cx), cy: Math.round(head.cy), r: Math.round(head.r) },
     stem: stem && { left: Math.round(stem.left), right: Math.round(stem.right), bottom: Math.round(stem.bottom) },
     clearance: Number.isFinite(clearance) ? Math.round(clearance * 10) / 10 : null,
-    intersecting: brief(intersecting), unmet: brief(unmet), heldAway: brief(heldAway),
+    // An unmet line with what decided it: where its block's text may reach, what the next line's
+    // first word needed, how that line begins, and the face (line breaks differ between systems).
+    intersecting: brief(intersecting), heldAway: brief(heldAway),
+    unmet: brief(unmet).map((item, index) => ({ ...item, contentLeft: Math.round(unmet[index].contentLeft), contentRight: Math.round(unmet[index].contentRight), wanted: Math.round(unmet[index].wanted * 10) / 10, next: unmet[index].next, font: unmet[index].font })),
     ok: !intersecting.length && !unmet.length && !heldAway.length,
   };
 }

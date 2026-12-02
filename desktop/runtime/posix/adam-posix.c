@@ -348,10 +348,17 @@ static int terminal(int rows, int columns, const char *shell, const char *comman
   char *slave_name = strdup(name);
   fcntl(master, F_SETFD, FD_CLOEXEC);
   resize(master, rows, columns);
+  /* Closed by the shell's exec: "ready" is said only then. Said earlier, a resize Adam sends at
+   * once could arrive before the child sets the terminal's first size, and be undone by it. */
+  int started[2];
+  if (pipe(started) != 0) { fprintf(stderr, "pipe: %s\n", strerror(errno)); return 1; }
+  fcntl(started[0], F_SETFD, FD_CLOEXEC);
+  fcntl(started[1], F_SETFD, FD_CLOEXEC);
   pid_t pid = fork();
   if (pid < 0) { fprintf(stderr, "fork: %s\n", strerror(errno)); return 1; }
   if (pid == 0) {
     release_signals();
+    close(started[0]);
     setsid();
     int slave = open(slave_name, O_RDWR);
     if (slave < 0) _exit(125);
@@ -370,6 +377,12 @@ static int terminal(int rows, int columns, const char *shell, const char *comman
     _exit(127);
   }
   free(slave_name);
+  close(started[1]);
+  for (char byte;;) {   /* until the child has the terminal and runs the shell, or is gone */
+    ssize_t got = read(started[0], &byte, 1);
+    if (got == 0 || (got < 0 && errno != EINTR)) break;
+  }
+  close(started[0]);
   if (write_all(2, (const unsigned char *)"ready\n", 6) != 0) { /* Adam is gone: the loop notices */ }
   fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);
 
