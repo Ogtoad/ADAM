@@ -6,6 +6,7 @@ One command per target builds a package from a clean checkout:
 npm ci --prefix desktop
 npm run build:linux     # work/dist/adam-<version>-linux-x64.tar.gz
 npm run build:win       # work/dist/adam-<version>-win32-x64.zip
+npm run build:mac       # work/dist/adam-<version>-darwin-arm64.zip (a preview: see macOS below)
 ```
 
 Each build writes three things into `work/dist/`. The first is the archive. The second is `<archive>.files.sha256`, with the SHA-256 of every file in the package. The third is `SHA256SUMS`, which holds one line per archive and is updated in place. The unpacked folder stays in `work/dist/<name>/` so it can be run or inspected. Inside the package, `resources/app/build-info.json` records:
@@ -14,6 +15,7 @@ Each build writes three things into `work/dist/`. The first is the archive. The 
 - the Electron version and the SHA-256 of its zip
 - the native modules
 - for Windows, whether the executable was stamped and signed
+- for macOS, the bundle's identifier and how it was signed
 
 The script is [packaging/build.cjs](packaging/build.cjs). It needs Node 22.12 or later, which it uses for `zlib.crc32` and `fetch`, plus npm and Git. The other options are:
 
@@ -24,9 +26,9 @@ The script is [packaging/build.cjs](packaging/build.cjs). It needs Node 22.12 or
 
 ## What is pinned
 
-- **Electron 43.8.9**, the version the app is developed against. [packaging/release.json](packaging/release.json) pins the version and the SHA-256 of `electron-v43.8.9-{linux,win32}-x64.zip`. The build downloads each zip once from the Electron project's GitHub release and refuses any zip whose checksum differs. When the checksums were pinned on 2026-11-30, two independent sources agreed on them: the release's `SHASUMS256.txt` and `checksums.json` in the npm package `electron@43.8.9`. To move to another Electron, repeat that comparison and update `release.json`. The unit test requires major version 43 until the app moves.
+- **Electron 43.8.9**, the version the app is developed against. [packaging/release.json](packaging/release.json) pins the version and the SHA-256 of `electron-v43.8.9-{linux,win32}-x64.zip` and `electron-v43.8.9-darwin-{arm64,x64}.zip` (the darwin files were checked the same way on 2026-12-02). The build downloads each zip once from the Electron project's GitHub release and refuses any zip whose checksum differs. When the checksums were pinned on 2026-11-30, two independent sources agreed on them: the release's `SHASUMS256.txt` and `checksums.json` in the npm package `electron@43.8.9`. To move to another Electron, repeat that comparison and update `release.json`. The unit test requires major version 43 until the app moves.
 - **The app version** comes from `desktop/package.json`.
-- **Dependencies** come from `desktop/package-lock.json`. The build installs the production dependencies again inside the package with `npm ci --omit=dev --os=<target> --cpu=x64`, so a cross build gets the target's optional packages.
+- **Dependencies** come from `desktop/package-lock.json`. The build installs the production dependencies again inside the package with `npm ci --omit=dev --os=<target> --cpu=<arch>`, so a cross build gets the target's optional packages.
 
 ## Reproducibility
 
@@ -67,8 +69,8 @@ What we give up: auto-update. A Windows installer is made separately, with NSIS 
 
 ## Metadata
 
-- **Name:** Adam. **Executables:** `adam` (Linux) and `Adam.exe` (Windows). **Windows AppUserModelID:** `Adam.Workspace`. **Version:** from `desktop/package.json`. **Company:** not set; fill `company` in `release.json`.
-- **Icon:** [packaging/icons/](packaging/icons/). The source is `adam.svg`. The PNG files (256, 512) and the multi-size `adam.ico` (16 to 256) were rendered from it with ImageMagick (`magick -background none -density 384 adam.svg -resize NxN`, then combined into the ICO). They are committed, so the build needs no image tools. The window uses the icon on both platforms. The Windows exe and the registered file type use the ICO.
+- **Name:** Adam. **Executables:** `adam` (Linux), `Adam.exe` (Windows) and `Adam.app` (macOS, bundle identifier `Adam.Workspace`). **Windows AppUserModelID:** `Adam.Workspace`. **Version:** from `desktop/package.json`. **Company:** not set; fill `company` in `release.json`.
+- **Icon:** [packaging/icons/](packaging/icons/). The source is `adam.svg`. The PNG files (16 to 1024) and the multi-size `adam.ico` (16 to 256) were rendered from it with ImageMagick (`magick -background none -density 384 adam.svg -resize NxN`, then combined into the ICO). They are committed, so the build needs no image tools. The window uses the icon on both platforms. The Windows exe and the registered file type use the ICO. The macOS bundle's `adam.icns` is made from the PNG files by the build.
 
 ## `.librorum` files
 
@@ -101,6 +103,28 @@ Running the same command with `--unregister-file-type` removes the registration.
 - Silent use: `adam-…-setup.exe /S` (add `/D=C:\folder` last to choose the folder); `"<folder>\Uninstall Adam.exe" /S`.
 
 The CI workflow installs with it silently on a Windows runner, checks the files, the shortcut, the Apps entry and the file type, uninstalls, and checks that they are gone. The installer is signed with the same `ADAM_SIGN_COMMAND` as the program when one is set.
+
+## macOS
+
+**A preview.** The package is built and its contents are checked, but Adam has not been run on a Mac. The process guard and the terminal are Linux code on macOS today (`runtime/PLATFORMS.md`), and they need Python 3, which a Mac does not have until Xcode's Command Line Tools are installed. CI builds the package on a Mac, checks its signature, and runs the self-check without failing the run on its result. No release carries the package yet.
+
+`npm run build:mac` makes `adam-<version>-darwin-arm64.zip` for Apple Silicon. `node desktop/packaging/build.cjs darwin --arch=x64` makes the Intel one. It builds on Linux, Windows or macOS. What the build does, in [packaging/mac.cjs](packaging/mac.cjs):
+
+- **The bundle.** `Electron.app` becomes `Adam.app`, with the program at `Adam.app/Contents/MacOS/Adam` and the app in `Adam.app/Contents/Resources/app`. The four helper apps are renamed to `Adam Helper….app`, so Activity Monitor shows Adam's processes under Adam's name. Electron finds them by the bundle's name.
+- **`Info.plist`.** Name, executable, version and icon are Adam's. The identifier is `bundleId` in `release.json`, **`Adam.Workspace` for now: decide it before the first real release**, because the Keychain, the privacy permissions and the preferences are all kept under it, and changing it later loses them. The microphone's permission prompt says what Adam uses it for. Electron's entry for `default_app.asar` is removed with that file. The file is read and written by [packaging/plist.cjs](packaging/plist.cjs), which handles the XML property lists Electron ships and nothing else.
+- **`.librorum` files.** The bundle declares the type (`adam.workspace.book`) and claims it, so macOS registers it when it first sees `Adam.app`; `--register-file-type` has nothing to do there and says so. A double-clicked book arrives as an `open-file` event, which `main.cjs` handles.
+- **Icon.** `adam.icns` is written at build time from the committed PNG files (16 to 1024), with no image tool. The icon is the same full-square drawing as on the other systems; Apple's icon shape has not been applied.
+- **Archive.** A zip with Unix modes, so the programs stay executable and the frameworks' symbolic links and the empty `.lproj` folders are kept. Finder unpacks it.
+
+**Signing.** Apple Silicon runs only signed programs. Electron's programs each carry an ad hoc signature from the linker, and Electron's bundle has no seal over its other files, so changing the bundle breaks nothing that was there. What the build then does depends on where it runs:
+
+- **On a Mac** it signs the bundle ad hoc (`codesign --force --deep --sign -`). That gives a valid seal and no identity.
+- **Elsewhere** there is no `codesign`, and the bundle is left as it is. `build-info.json` says so. Whether such a bundle starts on Apple Silicon is unverified; if it does not, `codesign --force --deep --sign - Adam.app` on the Mac signs it. Build the Mac package on a Mac for anything beyond inspection.
+- **`ADAM_MAC_SIGN_COMMAND`**, a JSON array, is run with the bundle's path appended instead, on any system. This is where a Developer ID goes: `codesign` with `--options runtime` and an entitlements file on a Mac, or `rcodesign` (the apple-codesign project) on Linux.
+
+**What a user sees without a Developer ID.** Gatekeeper blocks a downloaded app that is not notarized. The user must open System Settings → Privacy & Security and choose *Open Anyway*, or run `xattr -dr com.apple.quarantine Adam.app`. The Keychain, which holds the wallet's key through `safeStorage`, asks again after each update, because an ad hoc signature is a different one each build. A proper release needs the Apple Developer Program, a Developer ID Application certificate, the hardened runtime with entitlements for JIT and audio input, and notarization (`notarytool`, or `rcodesign notary-submit`). None of that is set up.
+
+**Still to do before a Mac release:** a macOS process guard and terminal that need no Python; finding `codex`, `claude` and `git` when Adam is started from Finder, which gives it a minimal `PATH`; the window's frame (`frame: false` removes the traffic lights); the local API's socket path, which must fit in 104 bytes; and a run on a real Mac.
 
 ## Code signing (Windows)
 
@@ -138,3 +162,4 @@ On Windows, `check-adam.ps1` in the package root does the same. For a tester, se
 
 - **Linux package:** the workflow builds it from the pinned official Electron and runs the self-check with the package's own executable on every push. At run time it needs Python 3 for the terminal bridge and process guard (see `runtime/PLATFORMS.md`), Git for the Git source, and the `codex` and `claude` command-line tools for model features.
 - **Windows package:** the workflow builds it on Windows and runs the same self-check there. A package can also be cross-built on Linux; the process guard and terminal helper `resources/app/runtime/win/adam-win.exe` is compiled during the build (clang, lld and llvm-dlltool; on Linux also Windows headers from Wine or mingw-w64) and needs no Python on Windows. Beyond the automated check the Windows package has had little use on real machines; [WINDOWS-CHECK.md](WINDOWS-CHECK.md) is the check for a tester to run, and the two PLATFORMS files list what is still unverified on Windows item by item.
+- **macOS package:** built on Linux and unpacked with the system's `unzip`: the result is the build folder file for file, links, modes and empty folders included, and Python's `plistlib` reads the `Info.plist`. It has not been started on a Mac. The workflow's macOS run is its first real check.

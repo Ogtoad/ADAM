@@ -1,6 +1,8 @@
 # Tests, packages and self-checks Adam on Linux and Windows (desktop/RELEASE.md).
 # Every run uploads the packages and checksums as artifacts. A manual run with "release" ticked
 # also makes a draft GitHub release from them.
+# macOS is a preview (RELEASE.md, macOS): its package is built and uploaded under a name of its
+# own, its self-check is run and reported without failing the run, and no release carries it.
 name: Build
 
 on:
@@ -26,6 +28,8 @@ jobs:
             target: linux
           - os: windows-latest
             target: win32
+          - os: macos-latest
+            target: darwin
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -40,6 +44,11 @@ jobs:
         if: runner.os == 'Windows'
         run: node desktop/runtime/win/build.cjs
       - run: npm test
+        if: runner.os != 'macOS'
+      # macOS: the packaging tests only. The process and terminal layer has no macOS implementation
+      # yet (desktop/runtime/PLATFORMS.md), so its tests would say nothing about this build.
+      - run: node --test desktop/packaging/*.test.cjs
+        if: runner.os == 'macOS'
       - uses: actions/cache@v6
         with:
           path: work/electron-cache
@@ -89,6 +98,19 @@ jobs:
           $package = Get-ChildItem work/dist -Directory -Filter '*-win32-x64' | Select-Object -First 1
           & (Join-Path $package.FullName 'check-adam.ps1')
 
+      # macOS: hosted runners have a desktop session. The build signed the bundle ad hoc, so check the
+      # seal first. The self-check is expected to stop at the terminal and process checks until the
+      # macOS process layer exists; how far it gets is the information, so it does not fail the run.
+      - name: Check the bundle's signature (macOS)
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict --verbose=2 work/dist/*-darwin-arm64/Adam.app
+      - name: Self-check (macOS, preview)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: node desktop/packaging/self-check.cjs --exe="$(ls -d work/dist/*-darwin-arm64)/Adam.app/Contents/MacOS/Adam"
+
       # The installer, as a user would run it but silently: installed for this user into a folder
       # of its own, its entries checked, uninstalled again, and nothing of it left.
       - name: Install and uninstall with the installer (Windows)
@@ -116,7 +138,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: packages-${{ matrix.target }}
+          name: ${{ matrix.target == 'darwin' && 'preview' || 'packages' }}-${{ matrix.target }}
           if-no-files-found: error
           path: |
             work/dist/*.tar.gz
@@ -125,7 +147,7 @@ jobs:
             work/dist/*.files.sha256
             work/dist/SHA256SUMS
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || runner.os == 'macOS'
         with:
           name: self-check-report-${{ matrix.target }}
           # The self-check's report, and on Windows what check-adam.ps1 captured of its output.
