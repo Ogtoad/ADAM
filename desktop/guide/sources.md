@@ -49,9 +49,25 @@ Every change is recorded in order: entries added, updated and removed, status ch
   - `kind: "feed"` with `url`: an RSS or Atom feed. `id` is a short lowercase name (default `news`); another id adds another feed.
   - `kind: "maildir"` with `path`: a local Maildir (absolute, or from the project folder). Mail belongs to the book: every message found there is taken into the book, and the inbox and message bodies are read from the book, so the mail stays (and is sealed with a protected book) when the folder is moved or gone. The connection then reads `degraded` with the folder it misses; connect again with the new path. `consume: true` also removes each message from the folder once the book has it: only for a folder a connector writes for Adam alone, never a mailbox another mail program uses.
   - `kind: "ci"`: GitHub Actions runs of this repository, added to the Git source. It uses the `gh` command-line tool with the user's sign-in.
+  - `kind: "command"` with `id` and `command`: a connector (see below).
 - `connections.disconnect { id }` switches one off and keeps it; `connections.reconnect { id }` switches it back on.
 
 A connection takes effect at once and again each time Adam starts. Removing one is the user's (Settings › Connections).
+
+### Connectors: a command the book runs
+
+Anything that has to be polled or held open (mail over IMAP, an API without a feed) is a connector: `connections.connect { kind: "command", id, command, credentials?, every?, source? }`. The book runs the command itself, in the workspace folder, so it does not end with your run or with the voice call, which a command started with `shell.run` does.
+
+- It does nothing until the user approves it in Settings › Connections, where they see the command and the credentials it is given; tell them it is waiting there. Changing the command or its credentials asks again.
+- Approved, it starts at once and again each time Adam starts. A command meant to keep running is started again when it ends, after a pause that grows while it keeps ending. With `every` (seconds, 60 to 86400) it is instead run to its end that often.
+- `credentials` are wallet credential names allowed for shell, supplied as `ADAM_SECRET_<NAME>` as for `shell.run`.
+- The command keeps what it fetches in the book with `source.put` (next section) and its cursor in that source's `state`; `source` names that source so the connection reports its `sourceId`.
+- `connections.list` says whether it is `running`, when it last ended (`lastRun`), when it runs next (`nextRun`) and, when it failed, why with the end of its output. Its process is `shell.connection.<id>`: `shell.read` reads its output.
+
+```
+connections.connect { "kind": "command", "id": "loopia-mail", "command": "python3 -u loopia_signal.py",
+                      "credentials": ["Personal Email"], "source": "loopia-inbox" }
+```
 
 ## Keep data in the book: `source.put`
 
@@ -90,7 +106,7 @@ state = adam("source.info", source="loopia-mail")["state"] or {}   # fails on th
 adam("source.put", source="loopia-mail", entries=[{"id": "uid-7", "subject": "Hello", "content": "The body."}], state={"lastUid": 7})
 ```
 
-Write a connector this way: fetch, `source.put` what is new with the new `state`, exit. Run it on a schedule or keep it running; either way nothing is written beside the book.
+Write a connector this way: fetch, `source.put` what is new with the new `state`, then exit (and connect it with `every`) or wait and fetch again. Hand it to the book as a `command` connection, above: a command you start with `shell.run` ends when your run does. Either way nothing is written beside the book.
 
 ## When a source is stale
 

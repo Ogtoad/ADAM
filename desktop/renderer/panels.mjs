@@ -428,7 +428,7 @@ function shellView(config) {
   const { processId, interactive } = config;
   const root = element('div', 'shell');
   const command = element('pre', 'shell-command', config.command);
-  const origin = element('p', 'panel-status h-notice', { voice: 'Started by the voice assistant', worker: 'Started by a dispatched helper' }[config.startedBy] ?? '');
+  const origin = element('p', 'panel-status h-notice', { voice: 'Started by the voice assistant', worker: 'Started by a dispatched helper', connection: 'Run by a connection of this book' }[config.startedBy] ?? '');
   const approve = button('Run', () => decide(true), 'primary');
   const decline = button('Decline', () => decide(false));
   const approval = commandList('shell-approval', approve, decline);
@@ -472,7 +472,7 @@ function shellView(config) {
     output.hidden = ['awaiting-approval', 'declined', 'gone'].includes(state);
     stop.hidden = !(interactive && state === 'running');
     keep.hidden = !(interactive && ['running', 'awaiting-approval'].includes(state) && ENDS[view.endsWith]);
-    origin.textContent = ({ voice: 'Started by the voice assistant', worker: 'Started by a dispatched helper' }[config.startedBy] ?? '')
+    origin.textContent = ({ voice: 'Started by the voice assistant', worker: 'Started by a dispatched helper', connection: 'Run by a connection of this book' }[config.startedBy] ?? '')
       + (view.kept ? ' · kept by you until the book closes' : ['running', 'awaiting-approval'].includes(state) && ENDS[view.endsWith] ? ' · ' + ENDS[view.endsWith] : '');
     const code = view.exitCode != null && state !== 'running' && state !== 'stopped' ? ' · exit code ' + view.exitCode : '';
     status.classList.toggle('is-busy', state === 'running');

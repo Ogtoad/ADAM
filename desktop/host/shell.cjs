@@ -7,7 +7,8 @@
 // Each process has an owner (the process law, processes.cjs), shown in its widget: the helper run
 // that started it (endsWith "run"), the voice call (endsWith "call"), or the book session
 // (endsWith "book": started by the user, a client or a widget, or by a run or call that had
-// already ended). When the owner ends, release() stops what it owned, with its whole tree. The user
+// already ended, or by the book itself for a connection's connector: startedBy "connection").
+// When the owner ends, release() stops what it owned, with its whole tree. The user
 // may take a process over in its widget (shell.keep, "Keep running"): it is then kept: true, owned
 // by the book session, and ends when the book closes. No agent has shell.keep.
 //
@@ -376,7 +377,22 @@ function registerShell({ add, terminal, permissions, root, placePanel, removePan
     const owned = processIds.map((id) => processes.get(id)).filter((process) => process?.kind === 'pty' && !ended(process));
     return Promise.all(owned.map((process) => stop(process, reason))).then(() => owned.map((process) => process.id));
   }
-  return { observe, release, end, status, ofRun, settled, shown, list: () => [...processes.values()].map(summary) };
+  // A command the book itself runs (a connection's connector, connections.cjs). It is owned by the
+  // book session and keeps one id from run to run, so one widget and one line in Processes follow
+  // it. The user approved it once, in Settings; nothing asks again here.
+  async function start({ id, command, title, credentials = [] }) {
+    const previous = processes.get(id);
+    if (previous && !ended(previous)) return summary(previous);
+    secrets.env(credentials);   // refuses, by name, a credential that is unknown or not allowed for shell
+    terminal.sessions?.delete(id);
+    const process = { id, kind: 'pty', command, title: (title || command).slice(0, LIMITS.title), cwd: root, agent: 'connection', endsWith: 'book',
+      state: 'running', started: false, credentials, ...(previous?.panelId ? { panelId: previous.panelId } : {}) };
+    processes.set(id, process);
+    try { await launch(process); }
+    catch (error) { if (previous) processes.set(id, previous); else processes.delete(id); throw error; }
+    return summary(process);
+  }
+  return { observe, release, end, start, status, ofRun, settled, shown, list: () => [...processes.values()].map(summary) };
 }
 
 module.exports = { MODES, DEFAULTS, LIMITS, MIRROR_ID, createPermissions, registerShell };

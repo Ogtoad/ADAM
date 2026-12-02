@@ -409,19 +409,31 @@ async function connectionsPane() {
     const linked = await call('connections.list');
     const feeds = element('section', 'settings-group');
     feeds.append(element('h3', '', 'Sources'),
-      element('p', 'quiet settings-note', 'Feeds, mailboxes and CI the workspace is connected to. Live ones reconnect when Adam starts; one you disconnect stays off until you reconnect it.'));
+      element('p', 'quiet settings-note', 'Feeds, mailboxes, CI and connectors the workspace is connected to. Live ones reconnect when Adam starts; one you disconnect stays off until you reconnect it. A connector is a command the book runs itself to fetch something: it runs only once you have approved it here.'));
     for (const connection of linked) {
       const card = element('article', 'entry');
       const head = element('header');
-      const state = element('span', 'entry-state', { connected: 'Connected', degraded: 'Folder missing', disconnected: 'Disconnected', failed: 'Needs attention' }[connection.status] ?? connection.status);
+      const connector = connection.kind === 'command';
+      const state = element('span', 'entry-state', { connected: connector ? (connection.running ? 'Running' : 'Waiting for its next run') : 'Connected', degraded: 'Folder missing',
+        disconnected: 'Disconnected', failed: 'Needs attention', unapproved: 'Needs your approval' }[connection.status] ?? connection.status);
       if (connection.status !== 'disconnected') state.dataset.ready = String(connection.status === 'connected');
       head.append(element('h4', '', connection.id), state);
-      card.append(head, element('p', 'quiet', [connection.kind, connection.url ?? connection.path, connection.sourceId].filter(Boolean).join(' · ')),
-        ...(connection.error ? [element('p', 'result', connection.error)] : []),
+      const when = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      card.append(head, element('p', 'quiet', [connector ? 'connector' : connection.kind, connection.url ?? connection.path,
+        connector && connection.every ? 'every ' + (connection.every % 60 ? connection.every + ' s' : connection.every / 60 + ' min') : '', connection.sourceId].filter(Boolean).join(' · ')));
+      if (connector) {
+        // What it runs and what it is given, in full: this is what the approval is for.
+        card.append(element('pre', 'shell-command', connection.command),
+          element('p', 'quiet', [connection.credentials?.length ? 'Given from the wallet: ' + connection.credentials.join(', ') : 'Given nothing from the wallet',
+            connection.lastRun ? 'last ended ' + when(connection.lastRun.at) : '', connection.nextRun ? 'next run ' + when(connection.nextRun) : ''].filter(Boolean).join(' · ')));
+      }
+      card.append(...(connection.error ? [element('p', 'result', connection.error)] : []),
         commandList('settings-actions',
+          ...(connection.status === 'unapproved' ? [button('Approve and run', guard(() => call('connections.approve', { id: connection.id })), 'primary')] : []),
+          ...(connector && connection.processId && (connection.running || connection.lastRun) ? [button('Show output', guard(() => call('shell.show', { processId: connection.processId })))] : []),
           connection.status === 'connected'
             ? button('Disconnect', guard(() => call('connections.disconnect', { id: connection.id })))
-            : button(connection.status === 'disconnected' ? 'Reconnect' : 'Try again', guard(() => call('connections.reconnect', { id: connection.id }))),
+            : connection.status === 'unapproved' ? '' : button(connection.status === 'disconnected' ? 'Reconnect' : 'Try again', guard(() => call('connections.reconnect', { id: connection.id }))),
           button('Remove', guard(() => call('connections.remove', { id: connection.id })))));
       const failure = card.querySelector('.result');
       if (failure) failure.dataset.ok = 'false';

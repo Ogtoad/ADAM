@@ -503,7 +503,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   };
   // Outside feeds are backend connections, made by agents; they start from what was stored.
   const { createConnections, registerConnections } = require('./connections.cjs');
-  const connections = createConnections({ doc: docOf('connections'), adapters, notify: send, root: settings.root, mail: within(kept, 'mail/') });
+  const connections = createConnections({ doc: docOf('connections'), adapters, notify: send, root: settings.root, mail: within(kept, 'mail/'), workspaceId: scope.workspaceId });
   registerConnections({ add, connections });
   // Sources kept in the book: what agents and their scripts deliver with source.put.
   const { createBookSources, registerBookSources } = require('./book-sources.cjs');
@@ -770,7 +770,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     complete: (run, { system, prompt, signal, resume, onSession }) => {
       const names = [...helperTools().filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
       const text = system +
-        '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
+        '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
         (models.routeFor(run.role) === 'openai' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       let attachment;
       return models.complete({ role: run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession,
@@ -1104,7 +1104,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       return { revoke: door.revoke, env: { ADAM_API: door.descriptor, ADAM_CALL: path.join(__dirname, '..', 'adam-call.cjs'), ADAM_NODE: globalThis.process.execPath } };
     },
     // Each new state of a command the voice started reaches the call as a note.
-    onStatus: (change) => commandNotes.observe(change),
+    onStatus: (change) => { commandNotes.observe(change); connections.processChanged(change); },
     secrets: {
       redact: (text) => wallet.redact(text),
       env: (names = []) => Object.fromEntries(names.flatMap((name) => {
@@ -1222,6 +1222,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         : cmds.call(name, args, { id, grants: new Set(ownerTools()) }),
   });
   await api.start();
+  // Connectors (command connections) are the book's own processes: those the user approved start
+  // now, and are started again when they end (connections.cjs).
+  connections.begin({ start: (spec) => shell.start(spec), stop: (processId, reason) => shell.end([processId], reason), output: (processId) => shell.status(processId, 400)?.output });
   // What the shared resources show changes with the sources, the canvas and the sessions.
   const unshare = sources.subscribe(user, { selector: { scope }, start: { mode: 'live' } }, (frame) => {
     if (frame.kind !== 'event') return;
@@ -1353,6 +1356,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       triggers.close();
       apis.close();
       scheduler.close();
+      connections.close();
       watching.close();
       releaseView();
       unsubscribe();

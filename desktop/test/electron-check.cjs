@@ -51,6 +51,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     return;
   }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
+  if (process.env.ADAM_CHECK_ONLY === 'connector') { await require('./connector-check.cjs').verifyConnector({ call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'terminal') { await require('./terminal-check.cjs').verifyTerminal({ window, call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'browser') { await require('./browser-workflow-check.cjs').verifyBrowserWorkflow({ window, workspace, browser, wait }); return; }
   await js(`(async()=>{

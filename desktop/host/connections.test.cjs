@@ -125,3 +125,98 @@ test('a mailbox whose folder is gone still shows the mail the book holds, and sa
   fs.renameSync(folder + '-moved', folder);
   assert.equal(connections.reconnect('inbox').status, 'connected');
 });
+
+// A connector's process, as the shell would run it: start resolves once it runs; the test ends it.
+function connectorRig(t) {
+  const { adapters, file } = setup(t);
+  const started = [], stopped = [], timers = [];
+  let clock = 1_000_000;
+  const runner = { start: async (spec) => { started.push(spec); }, stop: async (id) => { stopped.push(id); }, output: () => 'line one\nlogin failed\n' };
+  const make = () => createConnections({ file, adapters, now: () => clock,
+    later: (fn, ms) => { const timer = { fn, ms, live: true }; timers.push(timer); return () => { timer.live = false; }; } });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const due = () => timers.filter((timer) => timer.live);
+  const fire = async () => { const [timer] = due(); timer.live = false; timer.fn(); await tick(); };
+  return { make, runner, started, stopped, due, fire, tick, pass: (ms) => { clock += ms; } };
+}
+
+test('a connector runs only once the user approved it, and again when the book opens', async (t) => {
+  const { make, runner, started, tick } = connectorRig(t);
+  let connections = make();
+  connections.begin(runner);
+  const asked = connections.connect({ kind: 'command', id: 'loopia-mail', command: 'python3 poll.py', credentials: ['Personal Email'], source: 'loopia-inbox', approved: true });
+  assert.equal(asked.status, 'unapproved');
+  assert.equal(asked.sourceId, undefined);
+  assert.match(asked.note, /approves a connector in Settings/);
+  await tick();
+  assert.equal(started.length, 0);
+  assert.throws(() => connections.reconnect('loopia-mail'), /waits for the user to approve/);
+  connections.approve('loopia-mail');
+  await tick();
+  assert.deepEqual(started, [{ id: 'shell.connection.loopia-mail', command: 'python3 poll.py', title: 'Connection loopia-mail', credentials: ['Personal Email'] }]);
+  assert.deepEqual([connections.list()[0].status, connections.list()[0].running, connections.list()[0].sourceId], ['connected', true, 'workspace.loopia-inbox']);
+  // The same command again stays approved; another command, or other credentials, is asked again.
+  assert.equal(connections.connect({ kind: 'command', id: 'loopia-mail', command: 'python3 poll.py', credentials: ['Personal Email'], source: 'loopia-inbox' }).status, 'connected');
+  await tick(); await tick();
+  connections.close();
+  connections = make();
+  assert.equal(started.length, 2);
+  connections.begin(runner);
+  await tick();
+  assert.equal(started.length, 3);
+  assert.equal(connections.connect({ kind: 'command', id: 'loopia-mail', command: 'python3 other.py' }).status, 'unapproved');
+  assert.throws(() => connections.connect({ kind: 'feed', id: 'loopia-mail', url: 'https://example.com/feed' }), /already a command connection/);
+  assert.throws(() => connections.connect({ kind: 'command', id: 'x', command: 'true', every: 5 }), /every is a number of seconds from 60/);
+});
+
+test('a connector that ends is started again after a pause that grows while it keeps ending; switched off, it stays off', async (t) => {
+  const { make, runner, started, stopped, due, fire, tick, pass } = connectorRig(t);
+  const connections = make();
+  connections.begin(runner);
+  connections.connect({ kind: 'command', id: 'poll', command: 'poll' });
+  connections.approve('poll');
+  await tick();
+  const end = (state, exitCode) => connections.processChanged({ processId: 'shell.connection.poll', state, exitCode });
+  end('failed', 2);
+  let [view] = connections.list();
+  assert.equal(view.status, 'failed');
+  assert.match(view.error, /exit code 2: line one \/ login failed/);
+  assert.deepEqual([view.running, view.lastRun.exitCode, due().map((timer) => timer.ms)], [false, 2, [5000]]);
+  await fire();
+  assert.equal(started.length, 2);
+  assert.equal(connections.list()[0].status, 'connected');
+  end('failed', 2);
+  assert.deepEqual(due().map((timer) => timer.ms), [10000]);
+  await fire();
+  // One that ran for a while before it ended starts again after the shortest pause.
+  pass(120000);
+  end('exited', 0);
+  assert.match(connections.list()[0].error, /meant to keep running/);
+  assert.deepEqual(due().map((timer) => timer.ms), [5000]);
+  await fire();
+  assert.equal(started.length, 4);
+  assert.equal(connections.disconnect('poll').status, 'disconnected');
+  await tick();
+  assert.deepEqual(stopped, ['shell.connection.poll']);
+  end('stopped');
+  assert.deepEqual([due().length, started.length], [0, 4]);
+});
+
+test('a connector with every is run to its end that often', async (t) => {
+  const { make, runner, started, due, fire, tick } = connectorRig(t);
+  const connections = make();
+  connections.begin(runner);
+  connections.connect({ kind: 'command', id: 'orders', command: 'fetch-orders', every: 300 });
+  connections.approve('orders');
+  await tick();
+  connections.processChanged({ processId: 'shell.connection.orders', state: 'exited', exitCode: 0 });
+  const [view] = connections.list();
+  assert.deepEqual([view.status, view.running, view.error, due().map((timer) => timer.ms)], ['connected', false, undefined, [300000]]);
+  assert.ok(view.nextRun);
+  await fire();
+  assert.equal(started.length, 2);
+  connections.processChanged({ processId: 'shell.connection.orders', state: 'failed', exitCode: 1 });
+  assert.deepEqual([connections.list()[0].status, due().map((timer) => timer.ms)], ['failed', [300000]]);
+  connections.approve('orders', false);
+  assert.deepEqual([connections.list()[0].status, due().length], ['unapproved', 0]);
+});
