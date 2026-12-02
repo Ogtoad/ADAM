@@ -3,6 +3,7 @@
 import { DEFAULT_THEME } from './theme.mjs';
 import { button, call, commandList, element, get, notice } from './ui.mjs';
 import { attachScrollbar } from './scrollbar.mjs';
+import { languageName } from './spelling.mjs';
 import { modelsPane } from './models.mjs';
 import { librariesPane } from './libraries-pane.mjs';
 import { mcpPane, sharingPane } from './mcp-settings.mjs';
@@ -149,6 +150,34 @@ async function workspacePane({ current, preview }) {
   format.append(element('h3', '', 'Formatting'),
     slider('Line height', 'lineHeight', 1.1, 2.2, 0.02, value => value.toFixed(2)),
     slider('Paragraph spacing', 'paragraphSpacing', 0, 2.5, 0.05, value => value.toFixed(2) + ' em'), flags);
+  // Spelling: on or off, and the languages checked together while writing (kept with the book).
+  const spelling = element('section', 'settings-group');
+  const available = (await call('workspace.config').catch(() => ({}))).spellLanguagesAvailable ?? [];
+  const chosen = element('ul', 'settings-list spelling-languages');
+  const adder = element('select', 'h-select');
+  const paintLanguages = () => {
+    const languages = config.spellLanguages ?? [];
+    chosen.replaceChildren(...languages.map(code => {
+      const row = element('li', 'h-row h-between');
+      row.append(element('span', '', languageName(code)), button('Remove', () => { push({ spellLanguages: (config.spellLanguages ?? []).filter(other => other !== code) }); paintLanguages(); }, 'h-button-quiet'));
+      return row;
+    }));
+    if (!languages.length) chosen.append(element('li', 'quiet', 'The system language'));
+    adder.replaceChildren(new Option('Add a language…', ''), ...available.filter(code => !languages.includes(code))
+      .map(code => [languageName(code), code]).sort(([a], [b]) => a.localeCompare(b)).map(([name, code]) => new Option(name, code)));
+    adder.disabled = languages.length >= 5;
+    adder.setAttribute('aria-label', 'Add a spelling language');
+  };
+  adder.onchange = () => {
+    if (!adder.value) return;
+    push({ spellLanguages: [...(config.spellLanguages ?? []), adder.value] });
+    paintLanguages();
+  };
+  setters.push(paintLanguages);
+  paintLanguages();
+  spelling.append(element('h3', '', 'Spelling'), toggle('Check spelling while writing', 'spellcheck'),
+    element('div', 'setting h-field', 'Languages'), chosen, adder,
+    element('p', 'quiet settings-note', 'Misspelled words are underlined while you write; right-click one for suggestions. A language’s dictionary is fetched from Google’s dictionary server the first time it is used.'));
   const folder = element('section', 'settings-group');
   folder.append(element('h3', '', 'Folder'), commandList('settings-actions',
     button('Open another workspace…', () => call('workspace.open').catch(notice)),
@@ -161,7 +190,7 @@ async function workspacePane({ current, preview }) {
         for (const set of setters) set();
       } catch (err) { status.textContent = err.message; }
     })));
-  node.append(look, layout, type, format, folder, status,
+  node.append(look, layout, type, format, spelling, folder, status,
     element('p', 'quiet settings-note', 'Changes here apply at once. The agent can change them too when you ask.'));
   return { node, live: true, close: flush };
 }

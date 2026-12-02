@@ -28,6 +28,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     console.log('PASS screenshots in ' + process.env.ADAM_SHOTS);
     if (process.env.ADAM_SHOTS_ONLY === '1') return;
   }
+  // ADAM_CHECK_ONLY=readme-media records the README's animations into ADAM_README_MEDIA (dev/readme-media.cjs).
+  if (process.env.ADAM_CHECK_ONLY === 'readme-media') { await require('../dev/readme-media.cjs').record({ window, call, out: path.resolve(process.env.ADAM_README_MEDIA) }); return; }
   // ADAM_CHECK_SIZE=1024x720 runs the check in a window of that size (a small screen, a build runner's).
   if (/^\d+x\d+$/.test(process.env.ADAM_CHECK_SIZE ?? '')) { window.setContentSize(...process.env.ADAM_CHECK_SIZE.split('x').map(Number)); await delay(400); }
   // A new book starts in the default theme (unit-tested). The steps below were written against

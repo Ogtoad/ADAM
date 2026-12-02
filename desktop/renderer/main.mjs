@@ -9,6 +9,7 @@ import { attachHeightResize, attachResize, placeHandle } from './resize.mjs';
 import { installOutlines } from './outlines.mjs';
 import { settle } from './settle.mjs';
 import { webAddress } from './address.mjs';
+import { wordAt } from './spelling.mjs';
 import { wheelTurner, wheelPixels, wheelIsTaken } from './page-wheel.mjs';
 import { addToContext, contextSection } from './context-links.mjs';
 import { applyVoiceShape, voiceShape, voiceSize } from './voice-log.mjs';
@@ -968,6 +969,37 @@ async function openVoiceMenu(event) {
   })) }], [...linked, addToContext()]]);
 }
 
+// The spell checker's suggestions for the word under a right-click, while writing: choosing one
+// replaces the word (one undo step, like typing it). Shown only for a word it marks as wrong.
+function spellingEntries(node, point) {
+  if (!editing || config.spellcheck === false || !window.spelling) return [];
+  const at = document.caretPositionFromPoint?.(point.x, point.y);
+  // The word is read in the run of text under the pointer; its place in the block is counted the
+  // way the document counts (a formula is one position, whatever it shows).
+  const leaf = at?.offsetNode;
+  if (leaf?.nodeType !== Node.TEXT_NODE || !node.contains(leaf) || leaf.parentElement.closest('.math')) return [];
+  const local = wordAt(leaf.data, at.offset);
+  if (!local) return [];
+  const found = { word: local.word, start: cursorOffset(leaf, local.start, node), end: cursorOffset(leaf, local.end, node) };
+  const { misspelled, suggestions } = window.spelling.check(found.word);
+  if (!misspelled) return [];
+  const replace = text => {
+    history.seal();
+    intend({ label: 'spelling' });
+    placeCursor(node, found.start, found.end);
+    document.execCommand('insertText', false, text);
+  };
+  return [
+    { title: 'Spelling' },
+    ...(suggestions.length ? suggestions.map(text => ({ label: text, run: () => replace(text) })) : [{ label: 'No suggestions', disabled: true }]),
+    { label: 'Add “' + found.word + '” to the dictionary', run: () => window.spelling.learn(found.word).then(() => {
+      // The mark goes when the checker looks at the page again.
+      canvas.spellcheck = false;
+      requestAnimationFrame(() => { canvas.spellcheck = config.spellcheck !== false; });
+    }).catch(notice) },
+  ];
+}
+
 function openPageMenu(event, node) {
   const place = placeAt(event, node);
   const s = getSelection();
@@ -1012,6 +1044,8 @@ function openPageMenu(event, node) {
       { label: 'Insert table below', run: () => insertBelow(node, newTable()) },
       ...(link ? [{ label: 'Open link', run: () => addPanel('browser', { url: link }, undefined, place) }] : []),
     ]);
+    const spelling = spellingEntries(node, point);
+    if (spelling.length) sections.push(spelling);
     sections.push([
       // At a caret the marks apply to what is typed next.
       ...(editing && currentBlock() === node ? [{ row: MARKS.map(([label, command]) => ({ label, run: () => document.execCommand(command, false), current: document.queryCommandState(command) })) }] : []),
@@ -1971,6 +2005,7 @@ function paintConfig() {
   style.setProperty('--heading-scale', String(config.headingScale));
   canvas.dataset.justify = String(config.justify);
   canvas.dataset.hyphenate = String(config.hyphenate);
+  canvas.spellcheck = config.spellcheck !== false;
   paintLayout(canvas, config);
   applyTheme(config).catch(notice);
 }
@@ -2105,7 +2140,6 @@ async function boot() {
   canvas.contentEditable = 'false';
   canvas.dataset.editing = 'false';
   canvas.tabIndex = 0;
-  canvas.spellcheck = true;
   paintConfig();
   canvas.addEventListener('beforeinput', onBeforeInput);
   canvas.addEventListener('input', onInput);

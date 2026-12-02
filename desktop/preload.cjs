@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 function listen(channel, fn) {
   const listener = (_event, payload) => fn(payload);
   ipcRenderer.on(channel, listener);
@@ -30,4 +30,14 @@ contextBridge.exposeInMainWorld('voice', {
   start: (offer, key) => ipcRenderer.invoke('start', offer, key),
   stop: (ended) => ipcRenderer.invoke('stop', ended === 'user' ? 'user' : 'lost'),
   onEvent: (fn) => listen('voice:event', fn),
+});
+// The spell checker's word for a word (the page's own menu shows it; menus open in the page, so
+// Chromium's menu and its suggestions never do).
+contextBridge.exposeInMainWorld('spelling', {
+  check: (word) => {
+    const text = String(word ?? '').slice(0, 100);
+    const misspelled = Boolean(text) && webFrame.isWordMisspelled(text);
+    return { misspelled, suggestions: misspelled ? webFrame.getWordSuggestions(text).slice(0, 6) : [] };
+  },
+  learn: (word) => ipcRenderer.invoke('spelling:learn', word),
 });

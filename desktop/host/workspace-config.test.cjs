@@ -49,3 +49,23 @@ test('the configure command changes only what it is given and can reset', async 
   await assert.rejects(commands.call('workspace.configure', { fontSize: 'big' }, principal), /Invalid/);
   assert.deepEqual(await commands.call('workspace.config', {}, principal), DEFAULTS);
 });
+
+test('spelling: the checker gets the book\'s choice at once and at every change; an unknown language is refused', (t) => {
+  const dir = stateDir(t);
+  const applied = [];
+  const spelling = { available: () => ['en-GB', 'en-US', 'sv'], apply: (choice) => applied.push(choice) };
+  const config = createWorkspaceConfig({ stateDir: dir, spelling });
+  assert.deepEqual(applied, [{ spellcheck: true, spellLanguages: [] }], 'given when the book opens');
+  assert.deepEqual(config.set({ spellLanguages: ['sv', 'en-GB'] }).spellLanguages, ['sv', 'en-GB']);
+  assert.deepEqual(applied.at(-1), { spellcheck: true, spellLanguages: ['sv', 'en-GB'] });
+  config.set({ spellcheck: false });
+  assert.deepEqual(applied.at(-1), { spellcheck: false, spellLanguages: ['sv', 'en-GB'] });
+  assert.throws(() => config.set({ spellLanguages: ['tlh'] }), /No spelling dictionary for tlh\. Languages: en-GB, en-US, sv/);
+  assert.throws(() => config.set({ spellLanguages: 'sv' }), /spellLanguages must be a list/);
+  assert.throws(() => config.set({ spellLanguages: ['sv', 'sv'] }), /different language codes/);
+  assert.equal(applied.length, 3, 'a refused change reaches no checker');
+  assert.deepEqual(config.spellLanguagesAvailable(), ['en-GB', 'en-US', 'sv']);
+  const reopened = [];
+  createWorkspaceConfig({ stateDir: dir, spelling: { ...spelling, apply: (choice) => reopened.push(choice) } });
+  assert.deepEqual(reopened, [{ spellcheck: false, spellLanguages: ['sv', 'en-GB'] }], 'kept with the book');
+});

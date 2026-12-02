@@ -176,6 +176,24 @@ async function launch() {
   // first (books-host.cjs, workspace.close) and has the window load its state again.
   let loaded = false;
   const checking = process.argv.some((arg) => arg.startsWith('--verify-'));
+  // The window's spell checker, set from each book's own settings (workspace-config.cjs). With no
+  // language chosen it checks in the languages it started with: the system's. Chromium fetches a
+  // language's dictionary the first time that language is used.
+  const spelling = (() => {
+    const own = () => window.webContents.session;
+    let system = null;
+    return {
+      available: () => own().availableSpellCheckerLanguages,
+      apply({ spellcheck, spellLanguages }) {
+        const session = own();
+        system ??= session.getSpellCheckerLanguages();
+        const known = session.availableSpellCheckerLanguages;
+        const wanted = spellLanguages.filter((code) => known.includes(code));
+        session.setSpellCheckerEnabled(spellcheck !== false);
+        session.setSpellCheckerLanguages(wanted.length ? wanted : system);
+      },
+    };
+  })();
   books = new BooksHost({
     library, appVersion: app.getVersion(), vault: vault ?? require('./host/wallet.cjs').PLAIN, defaultTitle: path.basename(settings.root) || 'Book 1',
     // Deletes a book's provider sessions where Codex (this profile) and Claude Code keep them, when
@@ -205,6 +223,7 @@ async function launch() {
         terminal: new TerminalSessions({ shell: platform.shell({ checking }) }),
         vault,
         codexClient: () => new Codex(profile),
+        spelling,
         // Exports go where the user picks in a save dialog, offered in Documents, never the project.
         // Checks write theirs into the isolated state folder instead of asking.
         exporter: require('./host/export-window.cjs').createExporter({
@@ -239,6 +258,10 @@ async function launch() {
       voiceTools.splice(0, voiceTools.length, ...workspace.voiceTools(voiceCommands));
       return workspace;
     },
+  });
+  bind('spelling:learn', (word) => {
+    if (typeof word !== 'string' || !word.trim() || word.length > 100 || /\s/.test(word.trim())) throw Error('Not a word');
+    return window.webContents.session.addWordToSpellCheckerDictionary(word.trim());
   });
   // Renderer subscriptions: one MessageChannel each; the host's frames go straight to the port.
   const subscriptions = new Map();

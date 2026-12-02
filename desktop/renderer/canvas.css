@@ -482,3 +482,7 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
   *, *::before, *::after { animation: none !important; }
   .panel.highlight, .block.highlight { outline: 1px solid var(--ink-soft); }
 }
+
+/* Spelling languages in Settings: the chosen ones, one to a row, each with its Remove. */
+.spelling-languages { list-style: none; margin: 0; padding: 0; font: inherit; }
+.spelling-languages li { padding-block: 2px; }

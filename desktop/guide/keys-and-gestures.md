@@ -28,6 +28,8 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | Edit a table cell | Double-clicks the cell. |
 | Insert a table | Right-clicks a text block and chooses *Insert table below*. |
 | Paste several lines | Pastes as usual: each line becomes a paragraph of its own. |
+| Fix a misspelled word | While writing, misspelled words are underlined. Right-clicks one: the menu's *Spelling* section lists suggestions (choosing one replaces the word) and *Add to the dictionary*. |
+| Choose the spelling languages, or turn spelling off | Opens Settings, *Workspace*, *Spelling*: up to five languages are checked together; with none chosen the system language is used. An agent does the same with `workspace.configure { spellcheck, spellLanguages }`. |
 | Undo, redo | Presses Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y. Undo covers the user's own changes, never an agent's. |
 
 ## Moving and sizing things
