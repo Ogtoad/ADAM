@@ -2030,13 +2030,21 @@ async function consumeEvent(event) {
     if (!known()) await new Promise(resolve => setTimeout(resolve, 120));
   }
   if (seenEffects.has(id)) return;
+  // The page was changed after the effect was asked for (the user turned it, or something showed
+  // another page): the window stays where it now is, and the effect only marks its target if that
+  // is on this page.
+  const movedOn = typeof payload.page === 'string' && payload.page !== model.pageId;
   const targetPanel = panelId && panelById(panelId);
   if (panelId && !targetPanel) return;
   if (targetPanel && !definitions[targetPanel.kind]?.effects.includes(effect)) return;
-  if (targetPanel?.placement.kind === 'page') jump(targetPanel.placement.pageId, null, true);
+  if (targetPanel?.placement.kind === 'page') {
+    if (movedOn && targetPanel.placement.pageId !== renderedPage()) return;
+    jump(targetPanel.placement.pageId, null, true);
+  }
   if (blockId) {
     const target = findBlock(model, blockId);
     if (!target.page) return;
+    if (movedOn && target.page.id !== renderedPage()) return;
     jump(target.page.id, null, true);
   }
   const node = targetPanel ? mounted.get(targetPanel.id)?.node : blockId ? blocks.get(blockId) : canvas;

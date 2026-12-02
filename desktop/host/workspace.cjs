@@ -1045,6 +1045,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         ...args,
         scope,
         target: { ...args.target, viewId: args.target.viewId || viewId },
+        // The page current as the effect is asked for (a locked book has none to read).
+        page: (() => { try { return canvas.read().pageId; } catch { return undefined; } })(),
       }),
   );
   add('ui.ack', { effectId: str }, ['effectId'], ({ effectId }) =>

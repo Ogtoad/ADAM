@@ -544,17 +544,19 @@ class LiveSources {
     return () => this.effectViews.delete(view);
   }
 
-  effect(actor, { scope: effectScope, target, action, ttlMs = 2000, ack = false }) {
+  // page: the page that was current when the effect was asked for, so a view that has moved on
+  // since (the user turned a page, an agent showed another) is not taken back by it.
+  effect(actor, { scope: effectScope, target, action, ttlMs = 2000, ack = false, page }) {
     requireThat(id(actor?.id) && id(actor?.kind) && scope(effectScope) && record(target) && id(target.canvasId) &&
       id(target.viewId) && (!target.element || (['block', 'panel'].includes(target.element.kind) && id(target.element.id))) &&
       ['show', 'highlight', 'focus', 'select'].includes(action) && Number.isSafeInteger(ttlMs) &&
-      ttlMs > 0 && ttlMs <= 30_000 && this.validateTarget(actor, effectScope, target, action), 'Invalid effect target');
+      ttlMs > 0 && ttlMs <= 30_000 && (page === undefined || id(page)) && this.validateTarget(actor, effectScope, target, action), 'Invalid effect target');
     const view = [...this.effectViews].find((entry) => entry.viewId === target.viewId &&
       this.authorize(entry.actor, 'effect.read', { scope: effectScope, target }));
     requireThat(view, 'Effect view unavailable');
     const event = { version: 1, eventId: randomUUID(), utcTime: new Date().toISOString(),
       producer: { kind: actor.kind, id: actor.id }, scope: effectScope, subject: target.element ?? { kind: 'canvas', id: target.canvasId },
-      type: 'ui.effect', payload: { action }, target: structuredClone(target), delivery: 'live',
+      type: 'ui.effect', payload: { action, ...(page ? { page } : {}) }, target: structuredClone(target), delivery: 'live',
       expiresAt: new Date(Date.now() + ttlMs).toISOString(), ...(ack ? { ack: 'applied' } : {}) };
     return new Promise((resolve, reject) => {
       const finish = (outcome) => {

@@ -117,6 +117,8 @@ test('voice: a change while no call is active reaches the next call once, marked
   call.active = false;
   await user('shell.decide', { processId: started.processId, approved: true });
   await until(() => notes.pending() === 1 && call.notes.length === 0);
+  // The command has run to its end while no call is there to hear of it.
+  await until(async () => (await user('shell.list', {})).find((item) => item.processId === started.processId)?.state === 'exited');
   await new Promise((r) => setTimeout(r, 100));
   call.active = true;
   // Delivered by this flush, or by the one the command's own exit started a moment before it.
