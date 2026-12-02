@@ -1,7 +1,7 @@
 import { button, call, commandList, element, form, markUpdated, notice, tokenValue } from './ui.mjs';
 import { voiceView } from './voice.mjs';
 import { currentTheme, onTheme, styleText, themeClasses } from './theme.mjs';
-import { pageZoom } from './layout.mjs';
+import { frameHeight, pageZoom } from './layout.mjs';
 import { createProjection, projectionRequest } from './projection.mjs';
 import { openSubscription, supported as subscriptionsSupported } from './subscriptions.mjs';
 import { branches, paintBranches } from './lists.mjs';
@@ -917,7 +917,10 @@ function widgetView(config, hooks) {
         try { post({ type: 'result', id: message.id, result: await hooks.script(String(message.name), message.args ?? {}) }); }
         catch (err) { post({ type: 'result', id: message.id, error: err.message }); }
       } else if (message.type === 'resize') {
-        if (el.height === undefined && Number.isFinite(message.height)) frame.style.height = Math.max(24, Math.min(900, message.height)) + 'px';
+        // The frame is as tall as what it holds, so nothing in it needs scrolling. A height the
+        // spec asks for is the least it gets, not a limit: content taller than that still shows
+        // whole. (A panel the user gave a height sizes the frame itself: layout.css.)
+        if (Number.isFinite(message.height)) frame.style.height = frameHeight(message.height, el.height) + 'px';
       } else if (message.type === 'error') notice('Widget “' + config.title + '”: ' + message.message, 10000);
       else if (message.type === 'ready') { post({ type: 'event', topic: 'state', payload: liveState }); retheme(); }
       else if (message.type === 'listen' && typeof message.topic === 'string') {

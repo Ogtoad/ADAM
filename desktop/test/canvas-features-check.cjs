@@ -282,6 +282,34 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = ''; return true; })()`);
   console.log('PASS the wheel over a part of the page that does not scroll turns the page; over a scrolling panel it scrolls the panel');
 
+  // ---------- a scripted widget shows whole, and follows a height the panel is given ----------
+  await freshPage('Frame fit check');
+  const fit = await call('widget.create', { title: 'Frame fit', panelId: 'panel.widget.fit', column: 1, top: 0.2, spec: { elements: [{ kind: 'html', height: 100,
+    html: '<div id="tall" style="height:320px">content taller than the height asked for</div>', script: 'adam.resize();' }] } });
+  const fitPanel = `document.querySelector('.panel[data-panel-id="${fit.panelId}"]')`;
+  const fitFrame = await wait(() => contents.mainFrame.framesInSubtree.find((item) => item.url.startsWith('adam-widget://frame/' + fit.panelId + '/')));
+  const frameBox = () => js(`Math.round(${fitPanel}.querySelector('iframe.widget-html').getBoundingClientRect().height)`);
+  const inner = () => fitFrame.executeJavaScript('({ content: document.documentElement.scrollHeight, shown: document.documentElement.clientHeight })', true);
+  const bodyScrolls = () => js(`(() => { const body = ${fitPanel}.querySelector(':scope > .panel-body'); return body.scrollHeight > body.clientHeight + 2; })()`);
+  // The spec asks for 100px and the content is 320px: the frame takes the content's height.
+  await wait(async () => (await frameBox()) >= 320);
+  assert.deepEqual(await inner().then((box) => box.content <= box.shown + 1), true, 'nothing in the frame needs scrolling');
+  // The panel given more height: the frame takes it.
+  await call('panel.arrange', { panelId: fit.panelId, height: 520 });
+  await wait(async () => (await frameBox()) >= 500);
+  assert.equal(await bodyScrolls(), false);
+  // Given less than the content: the frame is as tall as the panel's body and scrolls inside; the panel around it does not.
+  await call('panel.arrange', { panelId: fit.panelId, height: 180 });
+  await wait(async () => { const now = await frameBox(); return now <= 180 && now >= 150; });
+  assert.equal(await bodyScrolls(), false, 'the panel does not scroll around the frame');
+  assert.equal(await inner().then((box) => box.content > box.shown), true, 'the frame scrolls its own content');
+  // Its own height again: all of the content shows.
+  await call('panel.arrange', { panelId: fit.panelId, automatic: ['height'] });
+  await wait(async () => (await frameBox()) >= 320);
+  assert.deepEqual(await inner().then((box) => box.content <= box.shown + 1), true);
+  console.log('PASS a scripted widget is as tall as its content whatever height its spec asks for, fills a panel given more height, and scrolls inside one given less');
+  await call('widget.close', { panelId: fit.panelId });
+
   // ---------- dragging a panel shows its ghost outside the column ----------
   const created = await call('widget.create', { title: 'Ghost check', panelId: 'panel.widget.ghost', column: 1, top: 0.4, spec: { elements: [{ kind: 'html',
     html: '<p id="out" class="h-text">running</p>', script: 'root.querySelector("#out").textContent = "started " + Math.random();' }] } });

@@ -53,6 +53,14 @@ export function draggedHeight(start, delta, { min = 60, max = 1600 } = {}) {
   return Math.round(Math.min(max, Math.max(min, start + delta)));
 }
 
+// How tall a scripted frame is: its content's height, at least the height its spec asks for,
+// within what a frame may be.
+export const FRAME_HEIGHT = { min: 24, max: 900 };
+export function frameHeight(content, asked) {
+  const least = Number.isFinite(asked) ? asked : 0;
+  return Math.max(FRAME_HEIGHT.min, Math.min(FRAME_HEIGHT.max, Math.max(least, Math.ceil(content))));
+}
+
 // A panel's own size and padding, from its placement; height is the panel body's height.
 export function paintPanelSize(node, placement, minimumHeight = 60) {
   const height = Number(placement?.height);

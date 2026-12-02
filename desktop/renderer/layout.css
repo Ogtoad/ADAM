@@ -8,6 +8,9 @@
 .panel { padding: var(--panel-padding, 0); }
 .panel[data-sized="true"] > .panel-body { height: var(--panel-body-height); overflow: auto; display: flex; flex-direction: column; }
 .panel[data-sized="true"] > .panel-body > :is(.output, .browser-surface) { flex: 1 1 auto; height: auto; min-height: 40px; }
+/* a widget's frame takes what is left of a panel the user gave a height: it grows with the panel,
+   and in a panel shorter than its content it is the frame that scrolls, not the panel around it */
+.panel[data-sized="true"] > .panel-body > .widget-html { flex: 1 1 0; min-height: 40px; }
 
 /* a panel wider than one column sits over the columns it spans; each keeps an empty slot of
    its height (.panel-space) at the same place, so text in all of them flows around it */

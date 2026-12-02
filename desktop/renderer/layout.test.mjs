@@ -67,3 +67,12 @@ test('a dragged bottom edge gives the body its start height plus the movement, w
   assert.equal(draggedHeight(200, -500, { min: 110 }), 110, 'nor below the kind\'s own least');
   assert.equal(draggedHeight(1500, 900), 1600, 'never above the most');
 });
+
+test('a scripted frame is as tall as its content, at least what its spec asks for, within a frame\'s limits', async () => {
+  const { frameHeight } = await import('./layout.mjs');
+  assert.equal(frameHeight(312.2), 313, 'its content');
+  assert.equal(frameHeight(600, 460), 600, 'content taller than the asked height shows whole');
+  assert.equal(frameHeight(200, 460), 460, 'the asked height is the least');
+  assert.equal(frameHeight(5), 24);
+  assert.equal(frameHeight(4000, 460), 900);
+});

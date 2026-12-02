@@ -23,7 +23,7 @@ A widget is a panel you compose from elements: text, fields, choices, tables, pr
 | `progress` | `value` from 0 to 1, optional `label`; a `key` to update it |
 | `actions` | `buttons: [{ id, label, primary? }]` |
 | `list` | `items: [{ id, label, indent?, data? }]`: a navigation list whose entries can be clicked |
-| `html` | `html` (static markup or SVG), optional `height` (40 to 600), optional `script` (see `widget-scripts`) |
+| `html` | `html` (static markup or SVG), optional `height` (40 to 600; with a `script`, the least height: the frame grows to its content), optional `script` (see `widget-scripts`) |
 
 Any element or list item may carry `class` with shared CSS classes; `widget.classes {}` lists them with their purposes (for example `h-card`, `h-stat`, `h-badge h-ok`, `h-compact`).
 
