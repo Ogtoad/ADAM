@@ -9,6 +9,8 @@ Browser sessions are isolated from the app and from each other, and are kept in 
 
 ## Read
 
+The reading tools below are held by the voice assistant and by dispatched helpers alike. Opening, navigating, signing in and recording are not a helper's: `access.report` says what you hold.
+
 - `browser.page { sessionId }`: address, title, headings and visible text.
 - `browser.console { sessionId, after?, limit?, level? }`: logs, warnings, errors and uncaught exceptions. `after` takes the index of the last message you saw.
 - `browser.network { sessionId, filter?, type?, limit? }`: the requests recorded (method, address, status, type, size, time). `filter` matches part of the address; `type` is a resource type such as `Fetch`, `XHR` or `Document`.

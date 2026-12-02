@@ -166,6 +166,17 @@ const workerTools = [
   'mcp.tools',
   'mcp.call',
   'cache.metrics',
+  // Reading the embedded browser, so a helper can see what a page it was asked about shows and
+  // does (credentials, cookies and tokens are redacted before any agent reads them). Nothing here
+  // opens, navigates, signs in or records: those stay with the user and the voice assistant.
+  'browser.sessions',
+  'browser.page',
+  'browser.console',
+  'browser.network',
+  'browser.request',
+  'browser.har',
+  'browser.recordings',
+  'browser.recording',
 ];
 // The workspace of one book. book: the open book file ({ db, entry() } from the app: the database
 // that holds everything the book owns, and the library's entry for it, { id, title, protected }).
@@ -500,6 +511,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   registerMcpServers({ add, mcp, call: (name, args, caller) => cmds.call(name, args, caller) });
   // The owner's own attachment: the public tools and every connected external tool.
   const ownerTools = () => [...publicTools, ...mcp.operations()];
+  // A helper's tools, as far as this workspace has them (one without an embedded browser has no
+  // browser tools to give).
+  const helperTools = () => workerTools.filter((name) => cmds.handlers.has(name));
   const sharingLib = require('./sharing.cjs');
   const sharing = sharingLib.createSharing({ doc: docOf('sharing') });
   // A session shown waiting on a command's approval counts as the reader's look at that command.
@@ -558,7 +572,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // that client's scope as it is now, and nothing once the client is revoked.
   const widgetGrants = (by, { clientId } = {}) => new Set(clientId ? exposure?.tools(clientId, { orNone: true }).map((tool) => tool.name) ?? []
     : by === 'voice' ? [...Object.values(voiceProfile.tools), ...Object.keys(voiceProfile.tools), ...mcp.permittedFor('voice')]
-    : by === 'worker' ? [...workerTools, ...mcp.permittedFor('worker')] : ownerTools());
+    : by === 'worker' ? [...helperTools(), ...mcp.permittedFor('worker')] : ownerTools());
   let exposure = null;
   // Widget types (named sets of methods) are kept with the book.
   const widgetTypes = new Map();
@@ -692,7 +706,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
           // Adam adds no sandbox of its own: the run lives in Adam's own process and its
           // provider's own rules decide what that provider's tools may do.
           description: 'A dispatched helper: one run in Adam\'s own process, completed by the provider routed for helpers (' + provider + ') with the workspace tools' + (agent ? ', working in the workspace folder.' : '.'),
-          tools: Object.fromEntries(['workspace.recent', ...workerTools, ...mcp.permittedFor('worker')].map((name) => [name, name])),
+          tools: Object.fromEntries(['workspace.recent', ...helperTools(), ...mcp.permittedFor('worker')].map((name) => [name, name])),
           files: { read: inFolder, create: inFolder, edit: inFolder },
           commands: agent ? { permitted: true, scope: settings.root, via: 'its provider\'s own shell (' + provider + '), inside that provider\'s sandbox and permission rules' }
             : nothing('The model on the OpenAI-compatible endpoint has no shell of its own. See shell for commands run through Adam.'),
@@ -728,13 +742,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // mcp.call, its one grant for all of them.
   const throughBroker = (name, args) => mcp.isExternal(name) ? { operation: 'mcp.call', args: { tool: name, arguments: args } } : { operation: name, args };
   agents.workerTools = {
-    grants: () => workerTools,
+    grants: () => helperTools(),
     // The shell commands a run started and their end, so a run does not end on a stale answer.
     commands: (run) => shell.ofRun(run.runId),
     settled: (processId, signal) => shell.settled(processId, signal),
     route: (run) => models.routeFor(run.role),
     invoke: (run, name, args) => cmds.call(name, args, {
-      id: run.runId, kind: 'worker', runId: run.runId, parentRunId: run.parentRunId, grants: new Set([...workerTools, ...mcp.permittedFor('worker')]),
+      id: run.runId, kind: 'worker', runId: run.runId, parentRunId: run.parentRunId, grants: new Set([...helperTools(), ...mcp.permittedFor('worker')]),
     }),
     // A helper's assignment is completed by the provider routed for its role, which calls the
     // run's tools itself: over MCP, on an attachment that exists for this completion and holds
@@ -745,7 +759,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // for a book without a password: a protected book's conversations must not be left readable
     // in Codex's or Claude Code's session store once it is locked, so its runs keep nothing there.
     complete: (run, { system, prompt, signal, resume, onSession }) => {
-      const names = [...workerTools.filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
+      const names = [...helperTools().filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
       const text = system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics).' +
         (models.routeFor(run.role) === 'openai' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
