@@ -43,7 +43,7 @@ The book was closed, locked or switched while a call was under way. Calls in fli
 
 "The Codex CLI was not found: no codex on PATH" (or the same for Claude, Git, `gh`) means the program is not installed or not on the `PATH` Adam was started with. Install it, or start Adam from a terminal where the command runs.
 
-On Linux, terminals need Python 3. Without it a terminal does not start.
+Terminals on Linux use a helper that is in the package. Run from source without that helper built (`node desktop/runtime/posix/build.cjs`), they need Python 3, and without either a terminal does not start.
 
 ## The voice does not start
 

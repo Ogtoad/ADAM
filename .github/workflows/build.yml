@@ -50,8 +50,8 @@ jobs:
       - run: npm test
         if: runner.os != 'macOS'
       # macOS: the packaging and platform tests must pass. The process helper's checks that are
-      # written for a system without a subreaper, and a terminal session, run on a Mac here for the
-      # first time: they report without failing the run while macOS is a preview. The other process
+      # written for a system without a subreaper, and a terminal session, run on a Mac here (the
+      # terminal's does not pass every time yet): they report without failing the run while macOS is a preview. The other process
       # tests check what only Linux's kernel gives (a setsid double fork that cannot escape, a
       # systemd scope).
       - name: Tests (macOS)
@@ -115,8 +115,8 @@ jobs:
           & (Join-Path $package.FullName 'check-adam.ps1')
 
       # macOS: hosted runners have a desktop session. The build signed the bundle ad hoc, so check the
-      # seal first. Adam has not yet been run on a Mac, so how far the self-check gets is the
-      # information: it does not fail the run.
+      # seal first. Adam starts on a Mac but its self-check does not pass there yet (RELEASE.md, macOS), so
+      # how far it gets is the information: it does not fail the run.
       - name: Check the bundle's signature (macOS)
         if: runner.os == 'macOS'
         run: codesign --verify --deep --strict --verbose=2 work/dist/*-darwin-arm64/Adam.app

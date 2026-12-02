@@ -238,7 +238,7 @@ Adam is a local application that acts with your user account. Read this before p
 
 - The Windows package has passed automated checks but has had little use on real Windows machines. [desktop/WINDOWS-CHECK.md](desktop/WINDOWS-CHECK.md) is the check to run if you want to help.
 - No automatic updates. To update, run a newer installer (or unpack a newer release) over the old one; your books are not in the program folder. On Linux there is no installer or menu entry: Adam is a folder you unpack.
-- Linux and Windows are x64 only. **macOS is a preview**: a package for Apple Silicon is built from source (`npm run build:mac`) and its contents are checked, but Adam has not yet been run on a Mac, the app is not notarized, and no release carries it. [desktop/RELEASE.md](desktop/RELEASE.md#macos) says what is done and what is left.
+- Linux and Windows are x64 only. **macOS is a preview**: a package for Apple Silicon is built from source (`npm run build:mac`) and its contents are checked, and CI starts it on a Mac, where the process guard's tests pass. Its self-check does not pass there yet (it stops at the third step, the page text around the voice card), nobody has used it on a Mac, the app is not notarized, and no release carries it. [desktop/RELEASE.md](desktop/RELEASE.md#macos) says what is done and what is left.
 - Voice needs the `codex` tool, a ChatGPT sign-in and a network connection. Without them the pages, panels and terminal still work.
 - The spoken shortcuts for cancelling or correcting dispatched work ("never mind", "actually, instead …") are recognised in English only.
 - Remote access is not provided. Sharing is local; reaching it from another machine needs a tunnel of your own.

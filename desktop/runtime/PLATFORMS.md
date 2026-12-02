@@ -30,7 +30,7 @@ which system it runs on for processes or terminals. Two interfaces (described in
 
 ## macOS
 
-macOS uses the Linux column's programs (`posix.cjs`, `guard.py`, `terminal.py`) with what its kernel lacks left out. Written on 2026-12-02 without a Mac: checked on Linux by making the guard behave as it does there (`ADAM_GUARD_PORTABLE=1`), and otherwise unverified.
+macOS uses the Linux column's programs (`posix.cjs`, `guard.py`, `terminal.py`) with what its kernel lacks left out. Written on 2026-12-02 without a Mac and checked on Linux by making the guard behave as it does there (`ADAM_GUARD_PORTABLE=1`). The workflow has since run the native helper's tests on a Mac (a hosted Apple Silicon runner, two runs): the guard's four pass in both; the terminal's passed once and failed once. Nothing else here has been confirmed on a Mac.
 
 | | macOS |
 |---|---|
