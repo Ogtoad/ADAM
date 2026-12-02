@@ -59,7 +59,9 @@ function createPermissions({ file, doc, notify = () => {} }) {
 // secrets: { env(names) -> environment variables for wallet credentials allowed for shell, redact(text) }
 // runLive(runId): whether that helper run is still going. voiceActive(): whether a voice call is on.
 function registerShell({ add, terminal, permissions, root, placePanel, removePanel = () => {}, trackProcess = () => {}, notify = () => {},
-  secrets = { env: () => ({}), redact: (text) => text }, runLive = () => false, voiceActive = () => false, onStatus = () => {} }) {
+  secrets = { env: () => ({}), redact: (text) => text }, runLive = () => false, voiceActive = () => false, onStatus = () => {},
+  // reach(process): what lets the command's own scripts hand data to the book: { env, revoke }, or null.
+  reach = () => null }) {
   const str = { type: 'string' }, int = { type: 'integer' }, bool = { type: 'boolean' };
   const processes = new Map();
   const waiters = new Map();   // processId -> Set of resolve
@@ -111,7 +113,10 @@ function registerShell({ add, terminal, permissions, root, placePanel, removePan
   };
   async function launch(process) {
     // Credentials are read from the wallet now, at launch, and exist only in the process's environment.
-    await terminal.start({ sessionId: process.id, cwd: process.cwd, command: process.command, env: secrets.env(process.credentials) });
+    const door = reach(process);
+    process.unreach = door?.revoke;
+    try { await terminal.start({ sessionId: process.id, cwd: process.cwd, command: process.command, env: { ...(door?.env ?? {}), ...secrets.env(process.credentials) } }); }
+    catch (error) { process.unreach?.(); throw error; }
     process.started = true;
     // A command that ended before its start was acknowledged keeps the state its exit gave it.
     if (ended(process)) return;
@@ -129,6 +134,7 @@ function registerShell({ add, terminal, permissions, root, placePanel, removePan
     process.signal = event.signal ?? undefined;
     process.state = process.stopRequested ? 'stopped' : event.code === 0 ? 'exited' : 'failed';
     process.endedAt = new Date().toISOString();
+    process.unreach?.();
     trackProcess({ id: process.id, runState: process.stopRequested ? 'cancelled' : event.code === 0 ? 'exited' : 'failed', cleanup: 'succeeded' });
     changed(process);
   });

@@ -60,4 +60,6 @@ When a command waits for approval, say so and say what it does; the user decides
 
 ## Terminals
 
+A command can keep what it fetches in the book itself: Adam sets `ADAM_NODE`, `ADAM_CALL` and `ADAM_API` for it, which reach `source.put` and `source.info` (see the sources topic, *From a script*).
+
 A terminal panel (right-click the page, *Terminal*) is the user's own interactive shell. It is not a tool for agents; use `shell.run`. The panel stays in the book, but its shell ends with Adam (or when the user types `exit`): the panel then says so and offers *Start again*, which gives it a new shell.

@@ -92,6 +92,19 @@ class LocalAPI {
       for(const [socket,held] of this.attached)if(held===grant)socket.destroy()
     }}
   }
+  // An attachment for a command Adam started (shell.cjs): a script reaches exactly these tools
+  // with it, for as long as its process lives. Calls run as the owner's, as the command itself does.
+  grantTools({id,tools}) {
+    // workspaceAccess: these are tools on the workspace; the grant still names exactly which.
+    const token=this.grant({id,tools,workspaceAccess:true})
+    const descriptor=path.join(this.dir,'tools-'+randomUUID()+'.json')
+    fs.writeFileSync(descriptor,JSON.stringify({socket:this.socket,token}),{mode:0o600})
+    const grant=this.grants.get(token)
+    return {descriptor,revoke:()=>{
+      this.grants.delete(token);fs.rmSync(descriptor,{force:true})
+      for(const [socket,held] of this.attached)if(held===grant)socket.destroy()
+    }}
+  }
   async start() {
     fs.mkdirSync(this.dir,{recursive:true,mode:0o700})
     this.socket=this.platform.ipcEndpoint(this.dir)

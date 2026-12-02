@@ -22,6 +22,8 @@ const str = { type: 'string' },
   obj = { type: 'object' },
   bool = { type: 'boolean' };
 const publicTools = [
+  'source.put',
+  'source.info',
   'canvas.read',
   'canvas.geometry',
   'canvas.edit',
@@ -121,6 +123,8 @@ const publicTools = [
 // Tools a dispatched helper may call through its run-bound broker. Ownership and caps are
 // enforced per command.
 const workerTools = [
+  'source.put',
+  'source.info',
   'canvas.overview',
   'canvas.selection',
   'widget.create',
@@ -501,6 +505,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const { createConnections, registerConnections } = require('./connections.cjs');
   const connections = createConnections({ doc: docOf('connections'), adapters, notify: send, root: settings.root, mail: within(kept, 'mail/') });
   registerConnections({ add, connections });
+  // Sources kept in the book: what agents and their scripts deliver with source.put.
+  const { createBookSources, registerBookSources } = require('./book-sources.cjs');
+  const bookSources = createBookSources({ sources, workspaceId: scope.workspaceId, scope, doc: docOf('book-sources'), files: within(kept, 'sources/'),
+    taken: (sourceId) => sources.sources.has(sourceId) });
+  registerBookSources({ add, bookSources, authorOf: (principal) => (principal?.kind === 'worker' ? 'worker' : principal?.kind === 'voice' ? 'voice' : principal?.kind === 'client' ? 'client' : 'user') });
   // External MCP servers the user connected (mcp-servers.cjs), what the workspace shares with
   // outside clients (sharing.cjs), and the live view of agent sessions (session-view.cjs).
   const { createMcpServers, registerMcpServers } = require('./mcp-servers.cjs');
@@ -761,7 +770,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     complete: (run, { system, prompt, signal, resume, onSession }) => {
       const names = [...helperTools().filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
       const text = system +
-        '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
+        '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
         (models.routeFor(run.role) === 'openai' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       let attachment;
       return models.complete({ role: run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession,
@@ -911,7 +920,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     ['operationId', 'args'],
     ({ operationId, args }) => {
       if (operationId === 'openDiff' || operationId === 'openContent')
-        return adapters.resolveContent(user, args.ref);
+        return bookSources.content(args.ref) ?? adapters.resolveContent(user, args.ref);
       if (operationId === 'openRun') return agents.get(args.runId);
       throw Error('Unknown source action');
     },
@@ -961,7 +970,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // the kinds that can be read, not an empty answer.
     let found;
     let reason = 'nothing is stored under it';
-    try { found = await adapters.resolveContent(user, ref); } catch (error) { reason = error.message; }
+    try { found = bookSources.content(ref) ?? await adapters.resolveContent(user, ref); } catch (error) { reason = error.message; }
     if (found === undefined || found === null)
       throw Error('content.read: cannot read a reference of kind ' + JSON.stringify(ref.kind ?? null) + ' (' + reason + '). Kinds: page { pageId or number }, block { id }, worker.result { id }, and the references a source entry carries (git.diff, mail.body).');
     return found;
@@ -1087,6 +1096,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // Owners of shell processes (the process law, processes.cjs): a live run, a voice call.
     runLive: (runId) => { const run = agents.get(runId); return Boolean(run) && !['complete', 'error', 'cancelled'].includes(run.state); },
     voiceActive: () => voice.active(),
+    // A command's scripts keep what they fetch in the book (book-sources.cjs): they get the two
+    // tools for that and nothing else, through adam-call.cjs, while the command runs.
+    reach: (process) => {
+      if (!api?.socket) return null;
+      const door = api.grantTools({ id: 'shell:' + process.id, tools: ['source.put', 'source.info'] });
+      return { revoke: door.revoke, env: { ADAM_API: door.descriptor, ADAM_CALL: path.join(__dirname, '..', 'adam-call.cjs'), ADAM_NODE: globalThis.process.execPath } };
+    },
     // Each new state of a command the voice started reaches the call as a note.
     onStatus: (change) => commandNotes.observe(change),
     secrets: {
