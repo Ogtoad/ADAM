@@ -119,8 +119,8 @@ test('zip: with Unix modes, symbolic links and empty directories are kept; witho
   // Windows reads a link back with its own separators.
   assert.equal(fs.readlinkSync(path.join(dir, 'out', 'pkg', 'Current')).split(path.sep).join('/'), 'Versions/A');
   assert(fs.statSync(path.join(dir, 'out', 'pkg', 'empty.lproj')).isDirectory());
-  // The system's unzip agrees, where there is one.
-  const system = require('node:child_process').spawnSync('unzip', ['-q', file, '-d', path.join(dir, 'system')]);
+  // The system's unzip agrees, where there is one (not Windows's, which makes no links).
+  const system = process.platform === 'win32' ? { status: null } : require('node:child_process').spawnSync('unzip', ['-q', file, '-d', path.join(dir, 'system')]);
   if (system.status === 0) {
     assert.equal(fs.readlinkSync(path.join(dir, 'system', 'pkg', 'Current')), 'Versions/A');
     assert(fs.statSync(path.join(dir, 'system', 'pkg', 'empty.lproj')).isDirectory());
