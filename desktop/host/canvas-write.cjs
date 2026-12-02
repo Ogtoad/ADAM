@@ -285,8 +285,8 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       let kind;
       let config;
       if (a.url) {
-        const url = new URL(a.url);
-        if (!['http:', 'https:'].includes(url.protocol)) throw Error('Unsupported browser URL');
+        const url = URL.parse(String(a.url));
+        if (!url || !['http:', 'https:'].includes(url.protocol)) throw Error('Unsupported browser URL: panel.open needs a full http or https address, not ' + JSON.stringify(a.url));
         kind = 'browser';
         config = { url: url.href };
       } else {
