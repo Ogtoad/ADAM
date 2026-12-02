@@ -14,13 +14,20 @@ function bridge(panelId) {
   const listeners = new Map();
   let sequence = 0;
   const post = (message) => parent.postMessage({ adamWidget: true, ...message }, '*');
-  // How tall the content is: where it runs past the frame, its whole height; where it fits, the
-  // end of the body, so a frame whose content got shorter gets shorter too (the document's own
-  // height never reads less than the frame it is in).
+  // How tall the content is. Where it runs past the frame, the document says: its whole height.
+  // Where it fits, the document's height reads as the frame's own, so the end of the body is
+  // what tells that the content got shorter. The two can differ by a few pixels (a margin that
+  // collapses through the body), and following both would make the frame jump between them for
+  // ever: so the height the document asked for is kept for as long as the body ends where it
+  // did then, and the frame gets shorter only when the body itself has.
+  let asked = null;   // { end, height }: what the document needed when the body ended at `end`
   const contentHeight = () => {
     const whole = document.documentElement.scrollHeight;
-    if (whole > innerHeight + 1 || !document.body) return whole;
-    const end = document.body.getBoundingClientRect().bottom + scrollY + (Number.parseFloat(getComputedStyle(document.body).marginBottom) || 0);
+    if (!document.body) return whole;
+    const end = Math.round(document.body.getBoundingClientRect().bottom + scrollY + (Number.parseFloat(getComputedStyle(document.body).marginBottom) || 0));
+    if (whole > innerHeight + 1) { asked = { end, height: whole }; return whole; }
+    if (asked && Math.abs(asked.end - end) <= 1) return Math.min(whole, asked.height);
+    asked = null;
     return Math.min(whole, Math.max(1, end));
   };
   const adam = {
