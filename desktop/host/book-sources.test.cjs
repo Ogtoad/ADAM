@@ -27,6 +27,10 @@ test('the first put makes a source in the book; later puts add, update and remov
   const entries = live.entries('workspace.loopia-mail');
   assert.deepEqual(entries.map((entry) => [entry.id, entry.kind, entry.subject, Boolean(entry.body)]), [['uid-1', 'record', 'Hello', true], ['uid-2', 'record', 'Offer', false]]);
   assert.equal(kept.content(entries[0].body), 'First body.');
+  // The source declares the fields its records were given, for panels and widgets to name.
+  assert.deepEqual(live.list({ id: 'u', kind: 'user' }, { workspaceId: 'workspace' }).find((item) => item.id === 'workspace.loopia-mail').fields.record.optional.sort(),
+    ['body', 'receivedAt', 'sender', 'size', 'subject', 'unread']);
+  assert.deepEqual(first.fields, ['receivedAt', 'sender', 'size', 'subject', 'unread']);
   // The same again changes nothing; a changed field updates; fields not sent again are gone, content kept.
   assert.deepEqual(kept.put({ source: 'loopia-mail', entries: [{ id: 'uid-2', subject: 'Offer', sender: 'Bo', unread: true, size: 12 }] }).updated, 0);
   const second = kept.put({ source: 'loopia-mail', entries: [{ id: 'uid-1', subject: 'Hello', sender: 'Ada', unread: false, receivedAt: '2026-12-01T08:00:00Z' }, { id: 'uid-3', subject: 'New' }], remove: ['uid-2'], state: { lastUid: 3 } });
@@ -45,6 +49,7 @@ test('what was put is there at the next start, with its state and contents', (t)
   kept.close();
   const again = open();
   assert.deepEqual(again.list().map((item) => [item.source, item.entries, item.state, item.by]), [['orders', 1, { page: 4 }, 'user']]);
+  assert.deepEqual(again.info('orders').fields, ['total'], 'and the fields it declares');
   assert.equal(again.content(live.entries('workspace.orders')[0].body), 'Order text');
   assert.equal(again.put({ source: 'orders', entries: [{ id: 'A2', total: 3 }] }).entries, 2);
 });

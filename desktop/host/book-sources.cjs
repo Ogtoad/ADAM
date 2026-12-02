@@ -50,14 +50,32 @@ function createBookSources({ sources, workspaceId, scope, doc, files, taken = ()
   const idOf = (name) => workspaceId + '.' + name;
   const fileOf = (name, entryId) => name + '/' + sha(entryId);
   const save = () => doc.write(known);
+  // The fields a source declares are the ones its records have been given, so a panel or a
+  // widget can name them (and is told when it names one that was never there).
+  const declared = (name) => ({ record: { required: [], optional: [...new Set([...(known[name]?.fields ?? []), 'body'])] } });
   const activate = (name) => {
     if (live.has(name)) return;
-    live.set(name, sources.registerSource({ id: idOf(name), scope, schemaId: 'book-source/v1',
-      fields: { record: { required: [], optional: ['body'] } },
+    live.set(name, sources.registerSource({ id: idOf(name), scope, schemaId: 'book-source/v1', fields: declared(name),
       validateEntry: (item) => Boolean(item) && typeof item.id === 'string' && item.kind === 'record' }));
+  };
+  // Field names first seen in this put join the declaration, for good.
+  const learn = (name, given) => {
+    const before = new Set(known[name].fields ?? []);
+    const next = new Set(before);
+    for (const entry of given) for (const key of Object.keys(entry.fields)) next.add(key);
+    if (next.size === before.size) return false;
+    known[name].fields = [...next].sort();
+    const source = sources.sources.get(idOf(name));
+    if (source) source.fields = declared(name);
+    return true;
   };
   for (const name of Object.keys(known)) {
     if (!NAME.test(name)) { delete known[name]; continue; }
+    if (!known[name].fields) {
+      const seen = new Set();
+      for (const entry of sources.entries(idOf(name))) for (const key of Object.keys(entry)) if (!RESERVED_FIELDS.has(key)) seen.add(key);
+      known[name].fields = [...seen].sort();
+    }
     try { activate(name); } catch {}
   }
   const named = (name, what) => {
@@ -70,7 +88,7 @@ function createBookSources({ sources, workspaceId, scope, doc, files, taken = ()
     return known[name];
   };
   const describe = (name) => ({ source: name, sourceId: idOf(name), ...(known[name].title ? { title: known[name].title } : {}),
-    entries: sources.entries(idOf(name)).length, state: known[name].state ?? null, by: known[name].by, created: known[name].created });
+    fields: known[name].fields ?? [], entries: sources.entries(idOf(name)).length, state: known[name].state ?? null, by: known[name].by, created: known[name].created });
 
   return {
     list: () => Object.keys(known).map(describe),
@@ -122,11 +140,12 @@ function createBookSources({ sources, workspaceId, scope, doc, files, taken = ()
         if (fresh) { live.get(name)?.(); live.delete(name); delete known[name]; }
         throw Error('source.put: a source holds at most ' + LIMITS.entries + ' entries and this would make ' + total + '. Remove old ones in the same call (remove: [ids]) or send replace: true with the set to keep');
       }
+      const learned = learn(name, given);
       if (changes.length) sources.apply(sourceId, { batchId: randomUUID(), changes });
       for (const change of changes) if (change.op === 'remove') files.remove(fileOf(name, change.entryId));
       if (title !== undefined) known[name].title = title;
       if (state !== undefined) known[name].state = state;
-      if (fresh || title !== undefined || state !== undefined) save();
+      if (fresh || learned || title !== undefined || state !== undefined) save();
       return { ...describe(name), ...counted };
     },
     // Forget a source and everything kept for it.

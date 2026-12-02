@@ -50,7 +50,8 @@ function validatePanel(panel, pages, catalog) {
     ...(config.order || []).map((x) => x.field),
     ...Object.values(config.onClick?.argsFromFields || {}),
   ];
-  if (references.some((f) => !fields.has(f))) throw Error('Unknown source field');
+  const unknown = references.filter((f) => !fields.has(f));
+  if (unknown.length) throw Error('Unknown source field ' + unknown.join(', ') + ' for ' + config.sourceId + '. Its fields: ' + [...fields].join(', '));
   if (
     config.onClick &&
     !['openRun', 'openDiff', 'openContent', 'content.read', 'agent.status'].includes(
