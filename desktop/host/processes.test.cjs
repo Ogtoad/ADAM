@@ -115,8 +115,10 @@ test('a process that kills its own guard is still ended through its systemd scop
 });
 
 // The guard as it runs on macOS: no subreaper, no parent-death signal, the process table from ps
-// (runtime/guard.py). ADAM_GUARD_PORTABLE=1 makes it so on Linux, so the same checks run on both.
-const portableGuard = (script, { parent = process.pid } = {}) => childProcess.spawn('python3', ['-I', processes.GUARD, 'sh', '-c', script],
+// (runtime/posix/adam-posix.c, runtime/guard.py). ADAM_GUARD_PORTABLE=1 makes it so on Linux, so
+// the same checks run on both. The guard is the native helper where it is built, else guard.py.
+const GUARD_ARGV = processes.HELPER ? [processes.HELPER, 'guard'] : ['python3', '-I', processes.GUARD];
+const portableGuard = (script, { parent = process.pid } = {}) => childProcess.spawn(GUARD_ARGV[0], [...GUARD_ARGV.slice(1), 'sh', '-c', script],
   { stdio: ['ignore', 'pipe', 'inherit'], detached: true, env: { ...process.env, ADAM_GUARD_PORTABLE: '1', ADAM_GUARD_PARENT: String(parent) } });
 
 test('without a subreaper: a stopped guard ends its group, a nohup and a background job included', posixOnly, async (t) => {
@@ -142,7 +144,7 @@ test('without a subreaper: a command that exits takes its orphans, one in a grou
 
 test('without a parent-death signal: the guard notices that its parent is gone and ends its tree', posixOnly, async (t) => {
   const script = `
-    const child = require('node:child_process').spawn('python3', ['-I', ${JSON.stringify(processes.GUARD)}, 'sh', '-c', 'sleep 325 & echo BG=$!; echo SH=$$; wait'],
+    const child = require('node:child_process').spawn(${JSON.stringify(GUARD_ARGV[0])}, [...${JSON.stringify(GUARD_ARGV.slice(1))}, 'sh', '-c', 'sleep 325 & echo BG=$!; echo SH=$$; wait'],
       { stdio: ['ignore', 'inherit', 'inherit'], detached: true, env: { ...process.env, ADAM_GUARD_PORTABLE: '1', ADAM_GUARD_PARENT: String(process.pid) } });
     console.log('GUARD=' + child.pid);
     setInterval(() => {}, 1000);`;
@@ -158,7 +160,7 @@ test('a guard that does not lead its process group leaves that group alone', pos
   // Not detached: the guard is in this test's own group, which must never be taken for its tree.
   const bystander = childProcess.spawn('sleep', ['326'], { stdio: 'ignore' });
   t.after(() => bystander.kill('SIGKILL'));
-  const guard = childProcess.spawn('python3', ['-I', processes.GUARD, 'sh', '-c', 'sleep 327 & echo BG=$!; wait'],
+  const guard = childProcess.spawn(GUARD_ARGV[0], [...GUARD_ARGV.slice(1), 'sh', '-c', 'sleep 327 & echo BG=$!; wait'],
     { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, ADAM_GUARD_PORTABLE: '1', ADAM_GUARD_PARENT: String(process.pid) } });
   const { BG } = await pidsFrom(guard.stdout, ['BG']);
   await sleep(400); // a look at the table has happened
@@ -167,3 +169,19 @@ test('a guard that does not lead its process group leaves that group alone', pos
   await gone([BG]);
   assert.ok(processes.alive(bystander.pid), 'a process beside the guard in its parent\'s group is untouched');
 });
+
+// Everything above ran with the native helper. The Python guard and terminal are the fallback
+// where the helper is not built, so the same checks are run once more with them.
+test('the same law holds with the Python guard and terminal, the fallback where the helper is not built',
+  { skip: (processes.platform !== 'posix' && 'POSIX only') || (!processes.HELPER && 'the helper is not built: the checks above already ran with Python') || (process.env.ADAM_POSIX_HELPER === '0' && 'this is that run') }, async () => {
+    const run = childProcess.spawn(process.execPath, ['--test', __filename, path.join(__dirname, '..', 'runtime', 'runtime.test.mjs')],
+      { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ADAM_POSIX_HELPER: '0', NODE_TEST_CONTEXT: undefined } });
+    let output = '';
+    run.stdout.on('data', (chunk) => { output += chunk; });
+    run.stderr.on('data', (chunk) => { output += chunk; });
+    const [code] = await once(run, 'close');
+    assert.equal(code, 0, output);
+    // It ran them, and with Python: none failed, and this test was the one skipped there.
+    assert.match(output, /^ℹ pass 1[0-9]$/m, output);
+    assert.match(output, /^ℹ fail 0$/m, output);
+  });

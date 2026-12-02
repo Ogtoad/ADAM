@@ -4,3 +4,4 @@ __pycache__/
 /work/
 /desktop/runtime/win/adam-win.exe
 /.claude/
+/desktop/runtime/posix/adam-posix

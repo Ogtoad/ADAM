@@ -111,6 +111,6 @@ class Owner {
 // guard was killed in a crash): stopped at the next start.
 const sweep = () => trees.sweep();
 
-module.exports = { GUARD, launch, execFile, killTree, Owner, configure, sweep, platform: platform.name, mergeEnv: platform.mergeEnv,
+module.exports = { GUARD, HELPER: trees.helper ?? null, launch, execFile, killTree, Owner, configure, sweep, platform: platform.name, mergeEnv: platform.mergeEnv,
   descendants: (pid) => trees.descendants(pid), alive: (pid) => trees.alive(pid),
   guardAvailable: () => trees.guardAvailable(), scopeAvailable: () => trees.scopeAvailable() };

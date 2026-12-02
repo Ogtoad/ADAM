@@ -73,7 +73,7 @@ The Windows installer registers `.librorum` book files for you. Without it, to o
 
 | | |
 |---|---|
-| **Linux** | Python 3 (standard library only) for terminals and for the guard that ends every process Adam starts when its owner ends. Chromium's sandbox needs either unprivileged user namespaces or `chrome-sandbox` made setuid root. |
+| **Linux** | Nothing more for terminals and for the guard that ends every process Adam starts when its owner ends: the package carries a helper for them. Chromium's sandbox needs either unprivileged user namespaces or `chrome-sandbox` made setuid root. |
 | **Windows** | Windows 10 version 1809 or later, or Windows 11. Nothing else: the process helper is in the package. |
 | **Both** | Git, for the Git panel. A microphone and speakers for voice. |
 | **Models** | The `codex` command-line tool on `PATH`, signed in to a ChatGPT account: it carries the voice call and is the default provider for helpers. Optionally the `claude` command-line tool (Claude Code), signed in, or an OpenAI-compatible endpoint with an API key, as the provider for helpers. |
@@ -231,7 +231,7 @@ Adam is a local application that acts with your user account. Read this before p
 
 ## Build and test
 
-You need Node 24 (the version the checks run on), npm, Git, Python 3 on Linux, and for running from source an Electron 43 executable. The scripts call it `electron43`, the name some Linux distributions install it under; with another Electron 43, run `<electron> desktop` instead of `npm start`.
+You need Node 24 (the version the checks run on), npm, Git, on Linux and macOS a C compiler for the process helper (`node desktop/runtime/posix/build.cjs`) or else Python 3, and for running from source an Electron 43 executable. The scripts call it `electron43`, the name some Linux distributions install it under; with another Electron 43, run `<electron> desktop` instead of `npm start`.
 
 ```sh
 npm ci --prefix desktop

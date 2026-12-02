@@ -4,6 +4,8 @@
 //          parent check), a process group per tree, /proc for descendants, and a systemd user scope
 //          around long-lived trees where a user manager runs.
 //   pty    runtime/terminal.py (pty.fork, termios), which is its own guard.
+// Both are one native program where it has been built, runtime/posix/adam-posix (guard and pty
+// modes, the same behaviour, no Python); the Python ones are the fallback where it has not.
 // macOS has no subreaper, parent-death signal, /proc or systemd: the guard keeps its tree by
 // process group and its own parent check, and descendants are read from ps.
 const childProcess = require('node:child_process');
@@ -14,6 +16,10 @@ const { randomUUID } = require('node:crypto');
 const RUNTIME = path.join(__dirname, '..');
 const GUARD = path.join(RUNTIME, 'guard.py');
 const TERMINAL = path.join(RUNTIME, 'terminal.py');
+// The native helper: ADAM_POSIX_HELPER names another one, or is 0 to use Python.
+const canRun = (file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } };
+const HELPER = process.env.ADAM_POSIX_HELPER === '0' ? null
+  : [process.env.ADAM_POSIX_HELPER, path.join(RUNTIME, 'posix', 'adam-posix')].filter(Boolean).find(canRun) ?? null;
 // The command's arguments are passed as they are (systemd-run would expand $VARIABLES otherwise;
 // a systemd too old for the flag has no scopes here).
 const SCOPE_ARGS = ['--user', '--scope', '--quiet', '--collect', '--expand-environment=no'];
@@ -36,6 +42,7 @@ function pythonIsStandIn({ platform = process.platform, env = process.env, exist
 function guardAvailable() {
   if (python !== undefined) return python;
   if (process.env.ADAM_PROCESS_GUARD === '0') return (python = false);
+  if (HELPER) return (python = true);
   if (pythonIsStandIn()) {
     console.warn('Adam: Python 3 is not installed, so there are no terminals and processes run without the process guard. Install Xcode\'s Command Line Tools (xcode-select --install) or Python 3.');
     return (python = false);
@@ -115,7 +122,7 @@ function prepare(command, args, { guard = true, scope = false, env = process.env
   if (!runnable(command, { env, cwd })) return { file: command, args, options: { env, stdio, detached: true }, guarded: false, unit: null };
   let argv = [command, ...args];
   const guarded = guard === true ? guardAvailable() : guard === 'self' && guardAvailable();
-  if (guard === true && guarded) argv = ['python3', '-I', GUARD, ...argv];
+  if (guard === true && guarded) argv = HELPER ? [HELPER, 'guard', ...argv] : ['python3', '-I', GUARD, ...argv];
   const unit = scope && scopeAvailable() ? unitPrefix + '-' + randomUUID().slice(0, 8) : null;
   if (unit) argv = ['systemd-run', ...SCOPE_ARGS, '--unit=' + unit, '--', ...argv];
   return { file: argv[0], args: argv.slice(1), options: { env: treeEnv(env, unit), stdio, detached: true }, guarded, unit,
@@ -166,10 +173,26 @@ function sweep() {
   childProcess.spawnSync('systemctl', ['--user', 'kill', '--signal=SIGKILL', unitPrefix + '-*.scope'], { stdio: 'ignore', timeout: 5000 });
 }
 
-const trees = { name: 'posix', guardPath: GUARD, configure, sweep, guardAvailable, scopeAvailable, prepare, prepareExec, endTree, alive, descendants,
+const trees = { name: 'posix', guardPath: GUARD, helper: HELPER, configure, sweep, guardAvailable, scopeAvailable, prepare, prepareExec, endTree, alive, descendants,
   childTable, pythonIsStandIn };
 
-// The pseudoterminal: terminal.py speaks JSON lines on stdin and relays the terminal on stdout.
+// The pseudoterminal: the helper's pty mode reads the frames adam-win.exe reads on Windows;
+// terminal.py speaks JSON lines on stdin. Both relay the terminal on stdout.
+function frame(message) {
+  if (message.stop) return Buffer.from('s');
+  if ('text' in message) {
+    const data = Buffer.from(message.text);
+    const head = Buffer.alloc(5);
+    head.write('i');
+    head.writeUInt32LE(data.length, 1);
+    return Buffer.concat([head, data]);
+  }
+  const resize = Buffer.alloc(5);
+  resize.write('r');
+  resize.writeUInt16LE(message.rows, 1);
+  resize.writeUInt16LE(message.columns, 3);
+  return resize;
+}
 const shellVariables = new Set(['HOME', 'USER', 'LOGNAME', 'PATH', 'LANG', 'LANGUAGE', 'XDG_CONFIG_HOME',
   'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'TMPDIR']);
 const pty = {
@@ -179,8 +202,8 @@ const pty = {
     return { ...Object.fromEntries(inherited), SHELL: shell, TERM: 'xterm' };
   },
   // Without a command, the shell runs interactively; with one, /bin/sh runs it.
-  launch: ({ rows, columns, shell, command, env }) => ({ file: 'python3', args: ['-I', TERMINAL, String(rows), String(columns), shell, ...(command ? [command] : [])], env }),
-  encode: (message) => JSON.stringify(message) + '\n',
+  launch: ({ rows, columns, shell, command, env }) => ({ file: HELPER ?? 'python3', args: [...(HELPER ? ['pty'] : ['-I', TERMINAL]), String(rows), String(columns), shell, ...(command ? [command] : [])], env }),
+  encode: (message) => (HELPER ? frame(message) : JSON.stringify(message) + '\n'),
 };
 
 const mergeEnv = (...layers) => Object.assign({}, ...layers);

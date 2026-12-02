@@ -25,6 +25,9 @@
 // also Windows headers from Wine or mingw-w64, see runtime/win/build.cjs). The executable gets Adam's icon and version information (stampWindows). Signing is
 // the owner's: ADAM_SIGN_COMMAND='["signtool","sign",...]' is run with each executable
 // appended (RELEASE.md, Code signing); without it the package is unsigned.
+// Linux and macOS: runtime/posix/adam-posix, the process guard and terminal helper, is compiled here
+// (cc; for macOS on Linux, zig cc). Where it cannot be, the package runs them with Python instead
+// and says so; ADAM_REQUIRE_HELPER=1 makes that an error (a release build).
 // macOS: Electron.app becomes Adam.app (mac.cjs): names, Info.plist, icon. A Mac signs it ad hoc;
 // ADAM_MAC_SIGN_COMMAND is the owner's own signing (RELEASE.md, macOS).
 // SOURCE_DATE_EPOCH sets the archive timestamp (default: the last commit's time).
@@ -299,6 +302,21 @@ async function build(argv) {
     const helper = path.join(appDir, 'runtime', 'win', 'adam-win.exe');
     fs.rmSync(helper, { force: true });
     if (target === 'win32') require(path.join(APP, 'runtime', 'win', 'build.cjs')).build(helper);
+    // The same for Linux and macOS: one native program in the place of guard.py and terminal.py,
+    // which stay in the package as the fallback. Never the one built for this machine's own use.
+    const posixHelper = path.join(appDir, 'runtime', 'posix', 'adam-posix');
+    fs.rmSync(posixHelper, { force: true });
+    let processHelper;
+    if (target !== 'win32') {
+      try {
+        require(path.join(APP, 'runtime', 'posix', 'build.cjs')).build(posixHelper, { target, arch });
+        processHelper = { file: path.relative(dir, posixHelper).split(path.sep).join('/'), sha256: fileHash(posixHelper) };
+      } catch (error) {
+        if (error.code !== 'NO_COMPILER' || process.env.ADAM_REQUIRE_HELPER === '1') throw error;
+        console.error('No process helper: ' + error.message + '. The package uses Python 3 for the process guard and terminals.');
+        processHelper = { skipped: error.message, fallback: 'python3 (runtime/guard.py, runtime/terminal.py)' };
+      }
+    }
     // 3. Windows metadata and signature.
     const windows = target === 'win32' ? { metadata: await stampWindows(dir, exe), signature: signWindows([exe, helper]),
       processHelper: { file: 'resources/app/runtime/win/adam-win.exe', sha256: fileHash(helper) } } : undefined;
@@ -309,7 +327,7 @@ async function build(argv) {
     // dirty: the app folder had changes not in that commit (a release is built from a clean checkout).
     const dirty = commit ? spawnSync('git', ['status', '--porcelain', '--', APP], { cwd: ROOT, encoding: 'utf8' }).stdout.trim() !== '' : null;
     const info = { product: release.productName, version: pkg.version, target: target + '-' + arch, commit, dirty, sourceDateEpoch: epoch,
-      electron, nativeModules: native, ...(windows ? { windows } : {}), ...(macos ? { macos } : {}) };
+      electron, nativeModules: native, ...(processHelper ? { processHelper } : {}), ...(windows ? { windows } : {}), ...(macos ? { macos } : {}) };
     fs.writeFileSync(path.join(appDir, 'build-info.json'), JSON.stringify(info, null, 2) + '\n');
     // The bundle's signature seals every file in it, this one included: it comes last.
     if (bundle) signing.sign(bundle);

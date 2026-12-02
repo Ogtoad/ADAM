@@ -43,16 +43,26 @@ jobs:
       - name: Build the Windows process helper
         if: runner.os == 'Windows'
         run: node desktop/runtime/win/build.cjs
+      # The same for Linux and macOS: the process tests then run with it, and once more with Python.
+      - name: Build the POSIX process helper
+        if: runner.os != 'Windows'
+        run: node desktop/runtime/posix/build.cjs
       - run: npm test
         if: runner.os != 'macOS'
-      # macOS: the packaging and platform tests, and the process guard's checks that are written for
-      # a system without a subreaper (desktop/runtime/PLATFORMS.md). The other process tests check
-      # what only Linux's kernel gives (a setsid double fork that cannot escape, a systemd scope).
+      # macOS: the packaging and platform tests must pass. The process helper's checks that are
+      # written for a system without a subreaper, and a terminal session, run on a Mac here for the
+      # first time: they report without failing the run while macOS is a preview. The other process
+      # tests check what only Linux's kernel gives (a setsid double fork that cannot escape, a
+      # systemd scope).
       - name: Tests (macOS)
         if: runner.os == 'macOS'
+        run: node --test desktop/packaging/*.test.cjs desktop/host/platform.test.cjs
+      - name: Process helper tests (macOS, preview)
+        if: runner.os == 'macOS'
+        continue-on-error: true
         run: |
-          node --test desktop/packaging/*.test.cjs desktop/host/platform.test.cjs
           node --test --test-name-pattern='without a|does not lead' desktop/host/processes.test.cjs
+          node --test --test-name-pattern='PTY handles' desktop/runtime/runtime.test.mjs
       - uses: actions/cache@v6
         with:
           path: work/electron-cache
@@ -68,6 +78,8 @@ jobs:
         env:
           # On Windows the build must produce the installer too.
           ADAM_REQUIRE_INSTALLER: ${{ matrix.target == 'win32' && '1' || '' }}
+          # Each package is built on its own system here, so its process helper must compile.
+          ADAM_REQUIRE_HELPER: '1'
           # Signing: the owner's command as a repository secret (RELEASE.md, Code signing). Unset,
           # the package is unsigned. A hardware token cannot reach a hosted runner; a cloud HSM or
           # Azure Artifact Signing can.

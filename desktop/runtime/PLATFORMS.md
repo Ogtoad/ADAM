@@ -18,7 +18,7 @@ which system it runs on for processes or terminals. Two interfaces (described in
 
 | | Linux (`posix.cjs`) | Windows (`windows.cjs`, `windows-command.cjs`) |
 |---|---|---|
-| guard | `runtime/guard.py` (Python 3, ctypes) | `runtime/win/adam-win.exe`, guard mode |
+| guard | `runtime/posix/adam-posix`, guard mode; `runtime/guard.py` (Python 3) where it is not built | `runtime/win/adam-win.exe`, guard mode |
 | pseudoterminal | `runtime/terminal.py` (`pty`, `termios`) | `adam-win.exe`, pty mode (ConPTY) |
 | what holds the tree | subreaper: orphans stay below the guard | Job Object, kill-on-close, no breakaway |
 | Adam killed | `PR_SET_PDEATHSIG` + a parent check every 0.25 s | the helper waits on a handle to Adam's process |
@@ -34,18 +34,18 @@ macOS uses the Linux column's programs (`posix.cjs`, `guard.py`, `terminal.py`) 
 
 | | macOS |
 |---|---|
-| guard and pseudoterminal | the same `guard.py` and `terminal.py`; Python 3 from Xcode's Command Line Tools or Homebrew |
-| what holds the tree | nothing in the kernel. The guard takes as its tree: its descendants, its own process group (Adam starts it as a group leader), and every group it has seen a descendant in. It looks once a second, with `ps` |
+| guard and pseudoterminal | the same `adam-posix`, built on a Mac (or on Linux with `zig cc`); else `guard.py` and `terminal.py` with Python 3 from Xcode's Command Line Tools or Homebrew |
+| what holds the tree | nothing in the kernel. The guard takes as its tree: its descendants, its own process group (Adam starts it as a group leader), and every group it has seen a descendant in. The helper looks ten times a second (`sysctl`); the Python guard once a second (`ps`) |
 | Adam killed | the guard's parent check every 0.25 s; there is no parent-death signal |
 | guard killed | nothing ends the tree: there is no scope. Adam still kills the group when it ends the tree itself |
 | descendants, for Adam's own kill | `ps -A -o pid= -o ppid=` |
 | waiting for a signal | a wake-up pipe and `select` (there is no `sigtimedwait`); the same code now runs on Linux |
 
 - **What is found.** An orphan is reparented to launchd, but it keeps its process group. So a background job, `nohup`, a double fork, and an interactive shell's jobs (each a group of its own, seen while the shell lived) are all ended.
-- **What escapes, beyond the Linux list.** A process that starts a new session or group and loses its parent within a second, before the guard has looked: `(setsid sleep 300 &)` from a script. On Linux the subreaper catches it; on macOS nothing does.
+- **What escapes, beyond the Linux list.** A process that starts a new session or group and loses its parent between two looks (a tenth of a second with the helper, a second with Python): `(setsid sleep 300 &)` from a script. On Linux the subreaper catches it; on macOS nothing does.
 - **Python.** `/usr/bin/python3` is a stand-in until the Command Line Tools are installed, and running it opens a dialog offering to install them. Adam does not run it where `xcode-select -p` fails; it says once that there are no terminals and no guard, and what to install.
 - **The shell** in a terminal is a login shell (`-i -l`), as in Terminal, and the bridge waits on the pseudoterminal with `select`, not kqueue.
-- **A native helper** like `adam-win.exe` (kqueue on Adam's process, `forkpty`, `libproc`) would remove the Python requirement. It would not close the escape above: macOS has no subreaper for it to use either.
+- **The native helper** removes the Python requirement. It does not close the escape above: macOS has no subreaper for it to use either. Its macOS half differs from what the Linux tests run in one function, the reading of the process table (`sysctl` with `KERN_PROC_ALL`), which has not been compiled or run.
 
 ## Decisions
 
@@ -71,11 +71,20 @@ Candidates considered:
    halves (guard and pty), so a terminal's tree is in a job exactly like any other tree. ConPTY
    (`CreatePseudoConsole`, Windows 10 version 1809 or later) is looked up at run time, so an older
    Windows gets a named error instead of a failure to load.
-3. **Keep Python on Linux** (chosen). `terminal.py` and `guard.py` are verified by the tests here, use
-   only the standard library, and Python 3 is present on every desktop Linux Adam targets. Moving
-   Linux to node-pty would add a compiler to the Linux build and still need `guard.py`'s subreaper (node-pty
-   does not keep orphans in the tree either); moving it to a C helper of our own would replace working,
-   tested code for no gain in behaviour. Python is not an option on Windows: it is not installed there.
+3. **Keep Python on Linux** (chosen on 2026-11-30, replaced on 2026-12-02 by 4). `terminal.py` and
+   `guard.py` are verified by the tests here and use only the standard library. Moving Linux to
+   node-pty would add a compiler to the Linux build and still need `guard.py`'s subreaper (node-pty
+   does not keep orphans in the tree either). Python is not an option on Windows: it is not installed there.
+4. **One helper of our own for Linux and macOS** (chosen): `runtime/posix/adam-posix.c`, about 380
+   lines of C against the C library alone, with a guard mode and a pty mode like `adam-win.exe`, and
+   the same input frames on stdin as that helper, so the three systems share one terminal protocol.
+   What changed the earlier choice is macOS, where Python is not installed: a helper was needed
+   there, and written for both it brings Linux three things. No Python on the user's machine. A
+   guarded command starts faster (no interpreter in front of it: the test of a command that exits took
+   22 ms here where it took 74 to 99 ms with Python). And the macOS program is the Linux program but for how it
+   reads the process table, so the Linux tests check most of it. `guard.py` and `terminal.py`
+   stay as the fallback for a checkout or a package where the helper was not built, and the tests
+   run with both.
 
 ### Ending a tree with its owner on Windows
 
@@ -151,7 +160,10 @@ Candidates considered:
 
 ### What it costs the packaged build
 
-- Linux: nothing in the package; Python 3 on the user's machine. If `python3` cannot run, terminals do
+- Linux and macOS: `adam-posix`, about 28 KB on Linux, built from `runtime/posix/adam-posix.c` by
+  `runtime/posix/build.cjs` with the system's C compiler, into `resources/app/runtime/posix/`
+  (or point `ADAM_POSIX_HELPER` at one; `ADAM_POSIX_HELPER=0` uses Python). It is not committed.
+  Without it, Python 3 on the user's machine; if `python3` cannot run either, terminals do
   not start and trees are started without the guard (Adam still ends them by process group and descendants,
   and a systemd scope, where there is one, is swept at the next start; but nothing ends such a tree at
   the moment Adam is killed).

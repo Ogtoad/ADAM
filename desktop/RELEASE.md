@@ -106,7 +106,7 @@ The CI workflow installs with it silently on a Windows runner, checks the files,
 
 ## macOS
 
-**A preview.** The package is built and its contents are checked, but Adam has not been run on a Mac. The process guard and the terminal run on macOS in a reduced form (`runtime/PLATFORMS.md`, macOS), and they need Python 3, which a Mac has once Xcode's Command Line Tools are installed (the tools that also bring Git). CI builds the package on a Mac, checks its signature, and runs the self-check without failing the run on its result. No release carries the package yet.
+**A preview.** The package is built and its contents are checked, but Adam has not been run on a Mac. The process guard and the terminal run on macOS in a reduced form (`runtime/PLATFORMS.md`, macOS), and they need Python 3, through the same native helper as on Linux when the package is built on a Mac. A package built on Linux has that helper only if `zig` is installed there; without it the package uses Python 3, which a Mac has once Xcode's Command Line Tools are installed. CI builds the package on a Mac, checks its signature, and runs the self-check without failing the run on its result. No release carries the package yet.
 
 `npm run build:mac` makes `adam-<version>-darwin-arm64.zip` for Apple Silicon. `node desktop/packaging/build.cjs darwin --arch=x64` makes the Intel one. It builds on Linux, Windows or macOS. What the build does, in [packaging/mac.cjs](packaging/mac.cjs):
 
@@ -126,7 +126,7 @@ The CI workflow installs with it silently on a Windows runner, checks the files,
 
 **Done for macOS in the app, all unverified on a Mac:** the process guard and terminal without a subreaper or `/proc`; the login shell's `PATH` when Adam is started from Finder, so `codex`, `claude`, `git` and a Homebrew `python3` are found (`platform.loginPath`); and a short socket path where the book's runtime folder is too long for a socket address (`platform.ipcEndpoint`). The window keeps Adam's own bar and has no traffic lights, as on the other systems.
 
-**Still to do before a Mac release:** a run on a real Mac, starting with the workflow's self-check; and, if Python is not to be required, a small native helper in the place of `guard.py` and `terminal.py`, as Windows has.
+**Still to do before a Mac release:** a run on a real Mac, starting with the workflow's tests of the process helper and its self-check.
 
 ## Code signing (Windows)
 
@@ -162,6 +162,6 @@ On Windows, `check-adam.ps1` in the package root does the same. For a tester, se
 
 ## What has been verified
 
-- **Linux package:** the workflow builds it from the pinned official Electron and runs the self-check with the package's own executable on every push. At run time it needs Python 3 for the terminal bridge and process guard (see `runtime/PLATFORMS.md`), Git for the Git source, and the `codex` and `claude` command-line tools for model features.
+- **Linux package:** the workflow builds it from the pinned official Electron and runs the self-check with the package's own executable on every push. Its process guard and terminal helper, `resources/app/runtime/posix/adam-posix`, is compiled during the build with the system's C compiler (`cc`) and needs no Python (see `runtime/PLATFORMS.md`). Where the build machine has no compiler the package uses Python 3 instead and `build-info.json` says so; `ADAM_REQUIRE_HELPER=1`, which CI sets, makes that an error. At run time it needs Git for the Git source, and the `codex` and `claude` command-line tools for model features.
 - **Windows package:** the workflow builds it on Windows and runs the same self-check there. A package can also be cross-built on Linux; the process guard and terminal helper `resources/app/runtime/win/adam-win.exe` is compiled during the build (clang, lld and llvm-dlltool; on Linux also Windows headers from Wine or mingw-w64) and needs no Python on Windows. Beyond the automated check the Windows package has had little use on real machines; [WINDOWS-CHECK.md](WINDOWS-CHECK.md) is the check for a tester to run, and the two PLATFORMS files list what is still unverified on Windows item by item.
 - **macOS package:** built on Linux and unpacked with the system's `unzip`: the result is the build folder file for file, links, modes and empty folders included, and Python's `plistlib` reads the `Info.plist`. It has not been started on a Mac. The workflow's macOS run is its first real check.
