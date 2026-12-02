@@ -33,7 +33,7 @@ A pinned panel stays visible across page turns. A panel belonging to running wor
 
 ## Close and move
 
-- `panel.close { panelId }` closes a panel. Closing ends the view only: it does not stop a helper run or a source behind it.
+- `panel.close { panelId }` closes a panel. Closing ends the view only: it does not stop a helper run or a source behind it. A dispatched helper can close the panels its own assignment opened, and should when it is done with them; any other panel is the user's to close (a widget is closed with `widget.close`).
 - `canvas.move { panelId, toPage | pageId, show? }` moves a panel to another page.
 
 ## Point at something

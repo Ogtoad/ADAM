@@ -35,7 +35,7 @@ function fixture() {
     catalog: () => [{ id: 'workspace.processes', fields: { process: { required: ['label', 'runState', 'cleanup'], optional: [] } } }],
   });
   const texts = () => doc.pages.find((p) => p.id === doc.pageId).blocks.map((b) => b.runs.map((r) => r.text).join(''));
-  return { call: (name, args) => commands.get(name)(args), doc: () => doc, texts, effects, conflict: (n) => { conflicts = n; } };
+  return { call: (name, args, principal) => commands.get(name)(args, principal), doc: () => doc, texts, effects, conflict: (n) => { conflicts = n; } };
 }
 
 test('canvas.write appends before the trailing empty line, inserts, replaces, and retries', async () => {
@@ -314,4 +314,21 @@ test('the canvas store accepts tables and list levels, and refuses malformed one
   broken((blocks) => { blocks.find((b) => b.kind === 'table').aligns = ['up', 'left']; }, /Invalid table block/);
   broken((blocks) => { blocks.find((b) => b.kind === 'table').rows[0][0] = [{ text: 1 }]; }, /Invalid table block/);
   canvas.close();
+});
+
+test('a helper closes the panels its own assignment opened, and no others', async () => {
+  const f = fixture();
+  const run = { id: 'run-1', kind: 'worker', runId: 'run-1' };
+  const other = { id: 'run-2', kind: 'worker', runId: 'run-2' };
+  const child = { id: 'run-3', kind: 'worker', runId: 'run-3', parentRunId: 'run-1' };
+  const mine = await f.call('panel.open', { url: 'https://example.com' }, run);
+  assert.deepEqual(f.doc().panels.find((p) => p.id === mine.panelId).openedBy, { runId: 'run-1' });
+  const users = await f.call('panel.open', { url: 'https://example.org' });
+  assert.equal(f.doc().panels.find((p) => p.id === users.panelId).openedBy, undefined, 'a panel the user or the voice opened carries no run');
+  await assert.rejects(f.call('panel.close', { panelId: mine.panelId }, other), { code: 'NOT_YOUR_PANEL' });
+  await assert.rejects(f.call('panel.close', { panelId: users.panelId }, run), { code: 'NOT_YOUR_PANEL' });
+  assert.equal(f.doc().panels.length, 2, 'nothing was closed');
+  assert.equal((await f.call('panel.close', { panelId: mine.panelId }, child)).closed, mine.panelId, 'a run started by the run closes it too');
+  assert.equal((await f.call('panel.close', { panelId: users.panelId })).closed, users.panelId, 'the user closes any panel');
+  assert.equal(f.doc().panels.length, 0);
 });

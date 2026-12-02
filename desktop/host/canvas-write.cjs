@@ -279,7 +279,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     { sourceId: str, url: str, title: str, fields: { type: 'array' }, entryKinds: { type: 'array' }, where: { type: 'array' }, order: { type: 'array' },
       presentation: { type: 'string', enum: ['list', 'count'] }, column: int, top: num, pinned: { type: 'boolean' } },
     [],
-    async (a) => {
+    async (a, principal) => {
       if (Boolean(a.sourceId) === Boolean(a.url)) throw Error('Give either a sourceId or a url');
       if (a.title !== undefined && (typeof a.title !== 'string' || a.title.length > LIMITS.title)) throw Error('Title is too long');
       let kind;
@@ -304,7 +304,9 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
         const fit = a.column === undefined ? roomiest(doc) : { column: a.column, top: a.top ?? 0 };
         const column = Math.min(8, Math.max(1, fit.column));
         const top = Math.min(1, Math.max(0, a.top ?? fit.top));
-        doc.panels.push({ id, kind, config, placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', pageId: doc.pageId, column, top } });
+        // A helper's panel is marked as its run's, so that run can close it again (panel.close).
+        doc.panels.push({ id, kind, config, placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', pageId: doc.pageId, column, top },
+          ...(principal?.kind === 'worker' && principal.runId ? { openedBy: { runId: principal.runId } } : {}) });
         return { panelId: id, pageId: doc.pageId };
       });
       effect({ kind: 'panel', id: result.panelId }, 'show');
@@ -312,14 +314,19 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     },
     'Pull something up on the canvas: a live panel for a registered source (sourceId from sources.list, with optional fields, entryKinds, where, order, presentation list or count) or a browser panel (url). Placed where there is room unless column and top are given. Returns the panelId.',
   );
-  add('panel.close', { panelId: str }, ['panelId'], async (a) => {
+  add('panel.close', { panelId: str }, ['panelId'], async (a, principal) => {
     if (a.panelId === 'panel.voice') throw Error('The voice card cannot be closed');
     return change((doc) => {
-      if (!doc.panels.some((p) => p.id === a.panelId)) throw Error('Unknown panel');
+      const panel = doc.panels.find((p) => p.id === a.panelId);
+      if (!panel) throw Error('Unknown panel');
+      // A helper closes what its own assignment opened (a panel it put up to work with), nothing else.
+      const opener = panel.openedBy?.runId;
+      if (principal?.kind === 'worker' && !(opener && [principal.runId, principal.parentRunId].includes(opener)))
+        throw Object.assign(Error('This panel was not opened by this assignment, so it is not this assignment\'s to close; the user closes it from its header.'), { code: 'NOT_YOUR_PANEL' });
       doc.panels = doc.panels.filter((p) => p.id !== a.panelId);
       return { closed: a.panelId };
     });
-  }, 'Close a panel by id.');
+  }, 'Close a panel by id. A helper can close the panels its own assignment opened with panel.open (close them when you are done with them); a widget is closed with widget.close.');
   // A locked book has nothing to read: say so rather than answer with its placeholder page.
   const readOpen = () => {
     const doc = canvas.read();

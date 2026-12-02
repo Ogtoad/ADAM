@@ -134,6 +134,7 @@ const workerTools = [
   'canvas.write',
   'canvas.erase',
   'panel.open',
+  'panel.close',
   'panel.arrange',
   'workspace.config',
   'workspace.configure',
