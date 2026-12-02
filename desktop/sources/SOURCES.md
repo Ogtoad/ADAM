@@ -97,6 +97,7 @@ The store assigns the event id, the time and the position; commit order is repla
 
 - `source.entry.changed` and `source.status.changed` are written by the store itself.
 - Any other type must be registered first with `registerSignal(type, validate)`, and is written with `publish(actor, { type, scope, subject, payload, causeEventId? })`, which runs the type's validator and the `publish` authorization. The host registers `canvas.updated`, `worker.result.ready`, `voice.state`, `agent.changed`, `widget.responded` (a button pressed in a widget, with its values), and the scheduler registers `schedule.due`, `schedule.started` and `schedule.finished`.
+- `canvas.updated` says what a save changed and whose change it is (`host/canvas-diff.cjs`): `payload` is `{ revision, by, added?, changed?, removed?, truncated? }`. `by` is `{ kind }`, one of `user` (the window's own save: the user editing), `voice`, `worker` (with `runId`), `client`, `widget` or `host`; a save made by a tool is by whoever called that tool first. `added`, `changed` and `removed` are each `{ blocks: [ids], panels: [ids] }`, present only when something is in them, with at most 50 ids a list (`truncated: true` when one was cut). A block or panel that only moved is in none of them; a change to the book itself (a chapter opened, a page moved) carries `revision` and `by` alone. The window marks what `added` names as new, unless it is the user's own (`renderer/main.mjs` `announce`).
 - A reader sees an event only if it may read the event and, for a source's events, the source. A `causeEventId` pointing at an event the reader may not see is removed.
 
 `recent(actor, { selector, since?, until?, text?, limit? })` searches the journal, newest first (at most 1000 results). The tools `changes.search`, `signals.search` and `signals.poll` are built on it and on subscriptions.
@@ -126,7 +127,11 @@ The renderer opens subscriptions through the preload bridge (`window.adam.subscr
 
 ## Directed effects
 
-A request to show, highlight, focus or select something in the window is not a journal entry. `effect(actor, { scope, target: { canvasId, viewId, element? }, action, ttlMs?, ack? })` checks the target, sends one `{ kind: 'effect', event }` frame to the view registered under that `viewId`, and resolves with the outcome: `sent`, or with `ack: true` one of `applied` (the view acknowledged), `expired` (it did not within `ttlMs`, 2 s by default, 30 s at most) or `unavailable` (the store closed). Effects are never replayed. The tool is `ui.effect`.
+A request to show, highlight, focus, select or point at something in the window is not a journal entry. (`point` is for what is being talked about: the view keeps it marked while the voice speaks of it, `renderer/pointing.mjs`; the others are over at once. What the voice assistant reads to talk about, a widget or a process's output, is pointed at for it.) `effect(actor, { scope, target: { canvasId, viewId, element? }, action, ttlMs?, ack? })` checks the target, sends one `{ kind: 'effect', event }` frame (with `stay: true`, the view does not turn to another page for it) to the view registered under that `viewId`, and resolves with the outcome: `sent`, or with `ack: true` one of `applied` (the view acknowledged), `expired` (it did not within `ttlMs`, 2 s by default, 30 s at most) or `unavailable` (the store closed). Effects are never replayed. The tool is `ui.effect`.
+
+### Attention in the window
+
+What the page shows as happening (something arrived, a block is being rewritten, a panel's value changed, a process wrote, something was pointed out, the user clicked) is said on one bus in the window, `renderer/attention.mjs`: `attention.attend({ node | point, kind, by })`, heard with `attention.on(listener)`. The voice card's eye is its listener. This is presentation: nothing on it is recorded or leaves the window, and it is fed from what is already a signal (`canvas.updated`, a source's changes, `ui.effect`, `terminal.output`).
 
 ## Schedules
 

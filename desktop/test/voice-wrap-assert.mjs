@@ -53,7 +53,11 @@ export function wrapReport({ gap = 6, slack = 4 } = {}) {
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         for (let i = 0; i < node.data.length; i++) {
           range.setStart(node, i); range.setEnd(node, i + 1);
-          const rect = range.getClientRects()[0];
+          // Where the browser hyphenates a word itself (macOS has the dictionaries), the letter after
+          // the break has two boxes: the hyphen drawn at the end of the line above, then its own.
+          // Its own is the last one with any width.
+          const rects = [...range.getClientRects()];
+          const rect = rects.filter((item) => item.height && item.width).at(-1) ?? rects[0];
           if (!rect || !rect.height) continue;
           // An inline box's own padding (a code span's) belongs to the line, not to a float.
           const parent = node.parentElement !== block ? getComputedStyle(node.parentElement) : null;

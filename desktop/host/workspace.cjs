@@ -5,7 +5,15 @@ const { LiveSources, installWorkspaceSources } = require('../sources/index.js');
 const { Scheduler } = require('../sources/schedules.js');
 const { Canvas } = require('./canvas.cjs');
 const { ManagedAgents } = require('./agents.cjs');
-const { Commands } = require('./commands.cjs');
+const { Commands, originator } = require('./commands.cjs');
+const { canvasDiff, authorOf } = require('./canvas-diff.cjs');
+// The voice assistant's reads that are about one thing on the page, and the panel that thing is:
+// reading it is taken as being about to speak of it, so it is pointed out (callAsVoice), where it
+// is: the page is not turned for a read.
+const voicePoints = {
+  'widget.read': (args) => args?.panelId,
+  'shell.read': (_args, result) => result?.panelId,
+};
 const { LocalAPI } = require('./local-api.cjs');
 const cancel = require('./cancel.cjs');
 const { coordinate: coordinateAssignment } = require('./coordinate.cjs');
@@ -531,11 +539,15 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const sourceListeners = new Set();
   sharingLib.registerSignals({ add, sources, user, scope, onChange: (fn) => { sourceListeners.add(fn); return () => sourceListeners.delete(fn); } });
   add('canvas.read', {}, [], () => canvas.read());
-  add('canvas.save', { canvas: obj, baseRevision: int }, ['canvas', 'baseRevision'], (args) =>
+  // A save says what it changed and whose change it is (canvas-diff.cjs). A save the window sends
+  // itself is the user's own editing; one a tool makes is by whoever called that tool first, so
+  // text the voice writes through canvas.write is the voice's; anything else is the host's.
+  add('canvas.save', { canvas: obj, baseRevision: int }, ['canvas', 'baseRevision'], (args, caller) =>
     sources.transaction(() => {
       const pages = new Set(args.canvas.pages.map((p) => p.id)),
         catalog = sources.list(user, scope);
-      const existing = new Map(canvas.read().panels.map((panel) => [panel.id, panel]));
+      const before = canvas.read();
+      const existing = new Map(before.panels.map((panel) => [panel.id, panel]));
       for (const panel of args.canvas.panels) {
         const previous = existing.get(panel.id);
         if (
@@ -552,7 +564,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
           type: 'canvas.updated',
           subject: { kind: 'canvas', id: 'workspace' },
           scope,
-          payload: { revision: result.revision },
+          payload: { revision: result.revision, by: authorOf(caller?.window ? caller : originator()), ...canvasDiff(before, args.canvas) },
         },
         host,
       );
@@ -627,7 +639,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   afterSave.push(() => widgets.reconcile());
   // A change made to the book itself (a chapter or book opened, a page moved) is announced like a save.
   canvas.onChange = (revision) => {
-    sources.transaction(() => sources.append({ type: 'canvas.updated', subject: { kind: 'canvas', id: 'workspace' }, scope, payload: { revision } }, host));
+    sources.transaction(() => sources.append({ type: 'canvas.updated', subject: { kind: 'canvas', id: 'workspace' }, scope, payload: { revision, by: authorOf(originator()) } }, host));
     for (const hook of afterSave) hook();
   };
   const widgetRows = require('./widget-rows.cjs').keepWidgetRows({ canvas, sources, user, scope, sourceId: widgets.SOURCE_ID });
@@ -1045,8 +1057,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         },
         required: ['canvasId'],
       },
-      action: { type: 'string', enum: ['show', 'select', 'highlight', 'focus'] },
+      action: { type: 'string', enum: ['show', 'select', 'highlight', 'focus', 'point'] },
       ack: bool,
+      stay: bool,
     },
     ['target', 'action'],
     (args) =>
@@ -1265,8 +1278,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // Every MCP server that was live when Adam last ran is connected again, in the background.
   mcp.restore().catch(() => {});
   const voiceHandoff = require('./voice-actions.cjs').voiceHandoff;
+  // The window's own calls (from: { window: true }) are marked, so its saves are known as the
+  // user's editing; any other call here is the host's.
+  const fromWindow = { id: principal.id, window: true, get grants() { return principal.grants; } };
   return {
-    call,
+    call: (name, args, from) => cmds.call(name, args, from?.window ? fromWindow : principal),
     agents,
     api,
     coordinate,
@@ -1307,8 +1323,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // A call made by the voice assistant, so commands can tell who is asking.
     // A result too long to hand over whole is never cut mid-way: the assistant gets the first
     // part with an id to read on from, and is told how to ask for less.
+    // What the assistant reads to talk about (one widget, one process's output) is pointed out on
+    // the page as it reads it, whether or not it thinks to point itself (voicePoints, above).
     callAsVoice: async (name, args) => {
       const value = await cmds.call(name, args, { id: 'voice', kind: 'voice', grants: principal.grants });
+      const panelId = voicePoints[name]?.(args, value);
+      if (typeof panelId === 'string' && panelId)
+        call('ui.effect', { action: 'point', stay: true, target: { canvasId: 'workspace', element: { kind: 'panel', id: panelId } } }).catch(() => {});
       return held(name, value, 10000);
     },
     observeVoiceCommand: (event) => shell.observe(event).catch(() => {}),

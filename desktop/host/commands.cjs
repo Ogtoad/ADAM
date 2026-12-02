@@ -1,5 +1,12 @@
 const { randomUUID } = require('node:crypto');
 const cancel = require('./cancel.cjs');
+const { AsyncLocalStorage } = require('node:async_hooks');
+// Who a piece of work is for. A command often does its work by calling other commands as the
+// workspace's owner (canvas.write saves through canvas.save); the caller that asked first, the
+// one that came in as somebody (the voice, a helper run, a client, a widget), is kept
+// through those inner calls, so a change can say whose it is. None: the host's own doing.
+const asked = new AsyncLocalStorage();
+const originator = () => asked.getStore();
 // Each entry is both the IPC/MCP validation contract and the executable handler.
 function validate(schema, value, key) {
   const matches = {
@@ -88,10 +95,11 @@ class Commands {
     const inherit = () => controller.abort(outer.reason);
     if (outer?.aborted) inherit();
     else outer?.addEventListener('abort', inherit, { once: true });
-    const work = cancel.within(controller.signal, name, () => Promise.resolve().then(() => {
+    const origin = principal.kind ? principal : asked.getStore();
+    const work = asked.run(origin, () => cancel.within(controller.signal, name, () => Promise.resolve().then(() => {
       cancel.checkpoint();
       return command.fn(args, principal, { signal: controller.signal });
-    }));
+    })));
     let timer;
     const late = new Promise((_resolve, reject) => {
       timer = setTimeout(() => {
@@ -132,4 +140,4 @@ class Commands {
       failed: 'It failed without completing.', cancelled: 'It stopped when it was cancelled and did not complete; retrying is safe.' }[entry.state] };
   }
 }
-module.exports = { Commands };
+module.exports = { Commands, originator };

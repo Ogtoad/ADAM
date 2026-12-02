@@ -314,7 +314,7 @@ async function launch() {
       if (choice.canceled) return { cancelled: true };
       return books.call('book.saveCopy', { file: choice.filePath });
     }
-    if (name !== 'workspace.open') return books.call(name, args);
+    if (name !== 'workspace.open') return books.call(name, args, { window: true });
     const choice = await dialog.showOpenDialog(window, {
       properties: ['openDirectory'],
       defaultPath: settings.root,
