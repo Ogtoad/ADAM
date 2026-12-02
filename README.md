@@ -40,11 +40,20 @@ The card in the middle of the page is the call: its line is an eye that opens wh
 
 Small talk is answered at once. Work that takes time is *dispatched* to a **helper**: a model run in the background for that one piece of work, which reports back when it is done, so the conversation is never held up. Say "never mind" or "actually, instead …" and the work you just asked for is cancelled or replaced.
 
-### 3. Widgets are described, not programmed
+### 3. Widgets are built on the spot and wired to the host
 
 ![A release checklist is built and ticked, two commands appear in the Processes list, a table fills with the changed files from Git, and a connected feed arrives](docs/media/widgets.gif)
 
-A **widget** is not picked from a catalogue. You say what you want ("show me the open issues in a table and let me tick the ones to close") and the assistant *describes* it as parts: text, fields, choices, checklists, tables, progress bars, buttons. Adam builds it from that description, the assistant updates it in place, and what you tick, choose or press goes back to the assistant. Like every **panel** (a terminal, a browser, the Processes list), it takes real room on the page and the text flows around it. More in [Widgets made on the fly](#widgets-made-on-the-fly).
+A **widget** is not picked from a catalogue. You say what you want ("show me the open issues in a table and let me tick the ones to close") and the assistant *describes* it as parts: text, fields, choices, checklists, tables, progress bars, buttons. Adam builds it from that description, and like every **panel** (a terminal, a browser, the Processes list) it takes real room on the page, with the text flowing around it.
+
+A widget is not a picture of your machine's state; it is connected to it:
+
+- **Live data.** A table or checklist is bound to a source (the project's directory tree, the Git status, the running processes, a feed, a mailbox) and fills and refreshes itself as the host changes, with no model in the loop.
+- **Live signals.** A widget can follow a source or a kind of change ("a file changed", "a run finished", "a command exited") and redraw the moment the signal arrives.
+- **Host access.** A button or a script in a widget calls the workspace's own tools: read a directory or a file's content, list and stop processes, run a command (which still waits for your *Run* where that is the rule), open a page, run a utility. It acts with the tools of whoever made the widget and never with yours, so a widget cannot approve its own command or read a secret.
+- **Both ways.** What you tick, choose or press goes back to the assistant, in the call or the next time it looks.
+
+More in [Widgets made on the fly](#widgets-made-on-the-fly).
 
 ### 4. Sources keep the page current; connections add new ones
 
