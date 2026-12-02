@@ -4,7 +4,7 @@
 
 ![The voice card during a call: it listens, the assistant writes three steps onto the page, then speaks its answer](docs/media/voice.gif)
 
-Adam keeps one piece of work in one place. The notes, the running commands, the Git status, the feeds and mail you follow and the models working on it are all on the same pages, and all of it is saved in one file you can copy, back up or protect with a password.
+Adam keeps one piece of work in one place. The notes, the running commands, the Git status, the feeds and mail you follow and the models working on it are all on the same pages, and all of it is saved in one SQLite database you can copy, back up, query or protect with a password.
 
 It runs locally on Linux and Windows (x64). The models it uses are the ones you are already signed in to through the Codex and Claude Code command-line tools, or any OpenAI-compatible endpoint.
 
@@ -20,7 +20,7 @@ flowchart LR
   voice -- dispatches --> helper[Helpers]
   voice -- writes, builds, runs --> page
   helper -- writes, builds, runs --> page
-  subgraph book [The book: one file]
+  subgraph book [The book: one SQLite database]
     page[Text, panels, widgets]
     source[Sources and signals]
     source -- keep current --> page
@@ -30,9 +30,9 @@ flowchart LR
   you -- writes, approves --> page
 ```
 
-### 1. The workspace is one file
+### 1. The workspace is a SQLite database
 
-A **book** (`.librorum`) holds everything, not only what you wrote: the widgets, the transcript of every call, every helper's log, the record of commands, connections, saved logins and settings. Nothing of yours is in the program folder, so copying the file moves the whole workspace, and giving it a password encrypts all of it. More in [Your data is the book](#your-data-is-the-book).
+A **book** (`.librorum`) is an ordinary SQLite database, and it holds everything, not only what you wrote: the widgets, the transcript of every call, every helper's log, the record of commands, connections, saved logins and settings. Nothing of yours is in the program folder, so copying the database moves the whole workspace, any SQLite tool can open it, and giving it a password encrypts all of it (it is then sealed until Adam unlocks it). More in [Your data is the book](#your-data-is-the-book); the schema is in [LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md).
 
 ### 2. You talk to one assistant; it hands long work to helpers
 
