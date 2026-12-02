@@ -116,10 +116,6 @@ async function verifyVoiceEye({ window, js, call }) {
     seen.effect = await until((s) => s.look === 'work' && s.x < 0, 4000);
     await until((s) => !s.look, 5000);
   }
-  await verifyArrivals({ js, call, until, shoot, after: target.id });
-  seen.arrived = true;
-  await verifyPointing({ js, call, shoot, blockId: target.id });
-  seen.pointed = true;
   // A helper working: the eye stays open and no longer wanders.
   await js(`document.querySelector('.voice-control').voiceProbe.work(true)`);
   seen.thinking = await until((s) => s.call === 'thinking' && s.eye === 'open');
@@ -131,79 +127,6 @@ async function verifyVoiceEye({ window, js, call }) {
   await js('__eyeDrive.end()');
   seen.ended = await until((s) => s.eye === 'flat' && s.call === 'none', 3000);
   console.log('PASS voice eye: speaking → settling → open → click look → work look (canvas write, ui effect) → thinking → closing → speaking → ended', JSON.stringify(seen));
-}
-
-// What somebody else puts on the canvas is shown as new, and the eye looks at it; the user's own
-// editing is not; and a page that got something while another was showing is marked in the strip
-// until it is turned to (main.mjs announce, from canvas.updated's `by` and `added`).
-async function verifyArrivals({ js, call, until, shoot, after }) {
-  const marked = (id) => js(`!!document.querySelector('[data-block-id="${id}"].arrived')`);
-  const shown = (id) => js(`!!document.querySelector('[data-block-id="${id}"]')`);
-  const paragraph = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
-  const strip = ({ book, chapters, bookId, chapterId, locked, ...canvas }) => ({ ...canvas, ...(chapterId ? { chapterId } : {}) });
-  const added = [];
-  await new Promise((resolve) => setTimeout(resolve, 2700));   // the look at the effect above has passed
-  // A tool writes a paragraph: it is marked, and the eye looks at it.
-  const written = await call('canvas.write', { markdown: 'This paragraph arrived from Adam.', after });
-  added.push(...written.blockIds);
-  await wait(() => marked(written.blockIds[0]), 4000);
-  await until((s) => s.look === 'work', 4000);
-  await shoot('eye-6-arrived', true);
-  // The window's own save (the user typing) adds one: it is shown, and not marked.
-  const own = 'check-own-' + Date.now();
-  added.push(own);
-  await js(`(async()=>{const doc=await window.adam.call('canvas.read',{});const {book,chapters,bookId,chapterId,locked,...canvas}=doc;
-    canvas.pages.find(p=>p.id===canvas.pageId).blocks.push(${JSON.stringify(paragraph(own, 'Typed by the user.'))});
-    await window.adam.call('canvas.save',{baseRevision:doc.revision,canvas:{...canvas,...(chapterId?{chapterId}:{})}})})()`);
-  await wait(() => shown(own), 4000);
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  assert.equal(await marked(own), false, 'the user\'s own new paragraph is not marked as arrived');
-  // Something is put on another page: that page is marked in the strip until it is turned to.
-  const pageId = 'check-page-' + Date.now(), far = 'check-far-' + Date.now();
-  let doc = await call('canvas.read', {});
-  const home = doc.pageId;
-  await call('canvas.save', { baseRevision: doc.revision, canvas: strip({ ...doc, pages: [...doc.pages, { id: pageId, blocks: [paragraph(far, 'Put on another page.')] }] }) });
-  const dot = () => js(`document.querySelector('#pages [data-page-id="${pageId}"]')?.dataset.arrived==='true'`);
-  await wait(dot, 4000);
-  await shoot('eye-7-arrived-elsewhere', true);
-  await js(`document.querySelector('#pages [data-page-id="${pageId}"]').click()`);
-  await wait(async () => !(await dot()) && (await shown(far)), 4000);
-  // The user turns back, and the window has said so, before the page is taken away again.
-  await js(`document.querySelector('#pages [data-page-id="${home}"]').click()`);
-  await wait(() => call('canvas.read', {}).then((now) => now.pageId === home), 4000);
-  await delay(300);
-  // Back as it was: the page showing, without the added page and paragraphs.
-  for (let attempt = 0; ; attempt++) {
-    doc = await call('canvas.read', {});
-    const canvas = strip(doc);
-    canvas.pages = canvas.pages.filter((page) => page.id !== pageId).map((page) => ({ ...page, blocks: page.blocks.filter((block) => !added.includes(block.id)) }));
-    canvas.pageId = home;
-    try { await call('canvas.save', { baseRevision: doc.revision, canvas }); break; }
-    catch (error) { if (attempt >= 4 || !/conflict|revision/i.test(error.message)) throw error; await delay(150); }
-  }
-  await wait(async () => !(await shown(own)) && !(await shown(far)), 4000);
-  console.log('PASS arrivals: a tool\'s paragraph is marked and looked at, the user\'s own is not, another page is marked in the strip until turned to');
-}
-
-// Something pointed out to be talked about stays marked while the voice speaks, with a tick on
-// the card towards it, and is let go a moment after the voice stops (pointing.mjs).
-async function verifyPointing({ js, call, shoot, blockId }) {
-  const pointed = () => js(`!!document.querySelector('[data-block-id="${blockId}"].pointed')`);
-  const tick = () => js(`document.querySelector('.voice-control').dataset.pointing==='true'`);
-  const result = await call('ui.effect', { action: 'point', ack: true, target: { canvasId: 'workspace', element: { kind: 'block', id: blockId } } });
-  assert.equal(result.outcome, 'applied');
-  assert.equal(await pointed(), true, 'the block is marked as pointed at');
-  assert.equal(await tick(), true, 'the card has its tick towards it');
-  await js('__eyeDrive.speak(2600)');
-  await delay(2300);
-  assert.equal(await pointed(), true, 'still marked while the voice speaks, past a highlight\'s time');
-  await shoot('eye-8-pointed', true);
-  await wait(async () => !(await pointed()) && !(await tick()), 4000);
-  // With nothing said, it is let go on its own.
-  await call('ui.effect', { action: 'point', target: { canvasId: 'workspace', element: { kind: 'block', id: blockId } } });
-  await wait(pointed, 2000);
-  await wait(async () => !(await pointed()), 8000);
-  console.log('PASS pointing: marked with a tick on the card, held while the voice speaks, let go after it stops, and on its own when nothing is said');
 }
 
 // The page text around the widget, at several places and Show levels.

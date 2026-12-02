@@ -274,12 +274,6 @@ too. The app's elements carry them:
 (`ui.mjs` `markUpdated`). It is removed after `--motion-updated`. Reduced motion keeps a still
 cue while it lasts.
 
-A block or panel that someone other than the user put on the page is marked `arrived` (`ui.mjs`
-`markArrived`, drawn in `canvas.css`): a rule down its leading edge and the same tint, held and
-then let go over `--motion-arrived`, counted from when it is first on screen. A page that got
-something while another was showing carries a mark under its number in the page strip
-(`data-arrived`) until it is turned to. Reduced motion keeps the mark still for that time.
-
 ### Menus by keyboard
 
 Down or Up enters an open menu (opened by the pointer, it leaves focus and the text selection

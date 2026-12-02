@@ -1,4 +1,3 @@
-import { attention } from './attention.mjs';
 export const get = id => document.getElementById(id);
 export const call = (name, args = {}) => window.adam.call(name, args);
 export const element = (tag, className, text) => {
@@ -113,38 +112,19 @@ export const tokenValue = name => getComputedStyle(document.documentElement).get
 // A value that actually changed (DESIGN.md: is-recently-updated): marked once, when it is first
 // on screen, for as long as the theme's highlight lasts (--motion-updated); then it is as before.
 // Rendering the same value again marks nothing; only callers that saw a change call this.
-// It is also said to the page (attention.mjs), once per panel for a run of changes, so whatever
-// follows what is happening (the voice card's eye) can look at the panel whose value changed.
-const duration = (token, fallback) => Number.parseFloat(tokenValue(token)) * (/ms$/.test(tokenValue(token)) ? 1 : 1000) || fallback;
-const mark = (node, name, token, fallback) => {
-  node.classList.remove(name);
-  void node.offsetWidth;   // restart the mark if it is still running
-  node.classList.add(name);
-  node.markTimers ??= {};
-  clearTimeout(node.markTimers[name]);
-  node.markTimers[name] = setTimeout(() => node.classList.remove(name), duration(token, fallback));
-};
 const flash = node => {
-  mark(node, 'is-recently-updated', '--motion-updated', 1600);
-  attention.attend({ node: node.closest('.panel') ?? node, kind: 'updated' });
+  node.classList.remove('is-recently-updated');
+  void node.offsetWidth;   // restart the highlight if it is still running
+  node.classList.add('is-recently-updated');
+  const ms = Number.parseFloat(tokenValue('--motion-updated')) * (/ms$/.test(tokenValue('--motion-updated')) ? 1 : 1000) || 1600;
+  clearTimeout(node.updatedTimer);
+  node.updatedTimer = setTimeout(() => node.classList.remove('is-recently-updated'), ms);
 };
-const onFirstSight = run => (typeof IntersectionObserver === 'function'
-  ? new IntersectionObserver((entries, observer) => { for (const entry of entries) if (entry.isIntersecting) { observer.unobserve(entry.target); run(entry.target); } })
-  : null);
-const firstSeen = onFirstSight(flash);
+const firstSeen = typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver(entries => { for (const entry of entries) if (entry.isIntersecting) { firstSeen.unobserve(entry.target); flash(entry.target); } })
+  : null;
 export function markUpdated(node) {
   if (!node) return;
   if (firstSeen) firstSeen.observe(node);
   else flash(node);
-}
-// A block or panel that is new on the page, put there by someone other than the user (main.mjs
-// announces it from canvas.updated): marked `arrived` from when it is first on screen, for
-// --motion-arrived, so what was written while the reader looked elsewhere on the page is still
-// marked when they scroll to it. canvas.css draws the mark.
-const arrive = node => mark(node, 'arrived', '--motion-arrived', 4000);
-const firstArrived = onFirstSight(arrive);
-export function markArrived(node) {
-  if (!node) return;
-  if (firstArrived) firstArrived.observe(node);
-  else arrive(node);
 }

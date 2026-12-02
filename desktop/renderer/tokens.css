@@ -140,7 +140,6 @@
   --motion-slow: 300ms;     /* the settings cog, the voice state */
   --motion-line: 360ms;     /* a new voice log line */
   --motion-highlight: 950ms; /* a panel or block flashing when shown */
-  --motion-arrived: 4s;     /* how long a block or panel new on the page stays marked */
   --motion-pulse: 1.4s;     /* a running shell's dot */
   --motion-breathe: 2.4s;   /* a live call's dot */
   --motion-spin: 800ms;     /* a busy button's ring */

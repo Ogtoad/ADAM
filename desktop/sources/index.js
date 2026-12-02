@@ -547,19 +547,17 @@ class LiveSources {
   // page: the page that was current when the effect was asked for, so a view that has moved on
   // since (the user turned a page, an agent showed another) is not taken back by it.
   // revision: the document's revision then, so a view can first catch up to it.
-  // stay: the view is not to turn to another page for it; it marks its target only if that is on
-  // the page showing.
-  effect(actor, { scope: effectScope, target, action, ttlMs = 2000, ack = false, page, revision, stay = false }) {
+  effect(actor, { scope: effectScope, target, action, ttlMs = 2000, ack = false, page, revision }) {
     requireThat(id(actor?.id) && id(actor?.kind) && scope(effectScope) && record(target) && id(target.canvasId) &&
       id(target.viewId) && (!target.element || (['block', 'panel'].includes(target.element.kind) && id(target.element.id))) &&
-      ['show', 'highlight', 'focus', 'select', 'point'].includes(action) && Number.isSafeInteger(ttlMs) &&
+      ['show', 'highlight', 'focus', 'select'].includes(action) && Number.isSafeInteger(ttlMs) &&
       ttlMs > 0 && ttlMs <= 30_000 && (page === undefined || id(page)) && (revision === undefined || Number.isSafeInteger(revision)) && this.validateTarget(actor, effectScope, target, action), 'Invalid effect target');
     const view = [...this.effectViews].find((entry) => entry.viewId === target.viewId &&
       this.authorize(entry.actor, 'effect.read', { scope: effectScope, target }));
     requireThat(view, 'Effect view unavailable');
     const event = { version: 1, eventId: randomUUID(), utcTime: new Date().toISOString(),
       producer: { kind: actor.kind, id: actor.id }, scope: effectScope, subject: target.element ?? { kind: 'canvas', id: target.canvasId },
-      type: 'ui.effect', payload: { action, ...(page ? { page } : {}), ...(revision !== undefined ? { revision } : {}), ...(stay === true ? { stay: true } : {}) }, target: structuredClone(target), delivery: 'live',
+      type: 'ui.effect', payload: { action, ...(page ? { page } : {}), ...(revision !== undefined ? { revision } : {}) }, target: structuredClone(target), delivery: 'live',
       expiresAt: new Date(Date.now() + ttlMs).toISOString(), ...(ack ? { ack: 'applied' } : {}) };
     return new Promise((resolve, reject) => {
       const finish = (outcome) => {
