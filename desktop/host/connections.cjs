@@ -10,7 +10,9 @@ const KINDS = ['feed', 'maildir', 'ci'];
 const RESERVED = new Set(['files', 'git', 'processes', 'widgets', 'inbox', 'ci']);
 const NAME = /^[a-z][a-z0-9-]{0,30}$/;
 
-function normalize(input) {
+// root: the project folder. A Maildir inside it is kept as a path from that folder, so the
+// connection holds when the folder is moved or renamed; one elsewhere is kept as given.
+function normalize(input, root = null) {
   if (!KINDS.includes(input?.kind)) throw Error('kind must be one of: ' + KINDS.join(', '));
   if (input.kind === 'feed') {
     const id = input.id ?? 'news';
@@ -22,16 +24,19 @@ function normalize(input) {
     return { id, kind: 'feed', url: url.href };
   }
   if (input.kind === 'maildir') {
-    const dir = input.path;
-    if (typeof dir !== 'string' || !path.isAbsolute(dir) ||
-      !['cur', 'new'].every((d) => fs.statSync(path.join(dir, d), { throwIfNoEntry: false })?.isDirectory()))
-      throw Error('Give an absolute Maildir path with cur and new folders');
-    return { id: 'inbox', kind: 'maildir', path: dir };
+    if (typeof input.path !== 'string' || !input.path || (!path.isAbsolute(input.path) && !root))
+      throw Error('Give the Maildir\'s path: absolute, or from the project folder');
+    const dir = path.resolve(root ?? '', input.path);
+    if (!['cur', 'new'].every((d) => fs.statSync(path.join(dir, d), { throwIfNoEntry: false })?.isDirectory()))
+      throw Error('No Maildir at ' + dir + ' (a Maildir is a folder with cur and new folders in it). If it was moved, connect it again with its new path');
+    const within = root ? path.relative(root, dir) : '';
+    const inside = within && !within.startsWith('..') && !path.isAbsolute(within);
+    return { id: 'inbox', kind: 'maildir', path: inside ? within : dir, folder: dir };
   }
   return { id: 'ci', kind: 'ci' };
 }
 
-function createConnections({ file, doc, adapters, notify = () => {} }) {
+function createConnections({ file, doc, adapters, notify = () => {}, root = null }) {
   const store = documentOf({ doc, file });
   // Every connection the workspace knows, connected or not: id -> { ...config, live, sourceId?, error? }.
   // live is what the user wants: true reconnects at startup, false stays off until asked.
@@ -40,7 +45,7 @@ function createConnections({ file, doc, adapters, notify = () => {} }) {
     let sourceId;
     if (connection.kind === 'feed') sourceId = adapters.connectFeed(connection.id, connection.url);
     else if (connection.kind === 'maildir') {
-      const { readMail, readMailBody } = providers({ maildir: connection.path });
+      const { readMail, readMailBody } = providers({ maildir: connection.folder });
       sourceId = adapters.connectMail(readMail, readMailBody);
     } else sourceId = adapters.setWorkflow(providers({ workflow: true }).readWorkflow);
     return sourceId;
@@ -50,8 +55,9 @@ function createConnections({ file, doc, adapters, notify = () => {} }) {
     if (connection.kind === 'ci') adapters.setWorkflow(null);
     else adapters.disconnect(connection.id);
   };
-  const config = ({ sourceId, error, live, ...rest }) => rest;
-  const view = (connection) => ({ ...config(connection), live: connection.live,
+  // folder (where a Maildir is right now) is worked out each time, never kept.
+  const config = ({ sourceId, error, live, folder, ...rest }) => rest;
+  const view = (connection) => ({ ...config(connection), ...(connection.kind === 'maildir' ? { path: path.resolve(root ?? '', connection.path) } : {}), live: connection.live,
     status: connection.sourceId ? 'connected' : connection.live ? 'failed' : 'disconnected',
     ...(connection.sourceId ? { sourceId: connection.sourceId } : {}), ...(connection.error ? { error: connection.error } : {}) });
   const list = () => [...known.values()].map(view);
@@ -62,7 +68,7 @@ function createConnections({ file, doc, adapters, notify = () => {} }) {
   // Bring one up. A failure leaves it known, still wanted live, with the reason to show.
   const bring = (connection) => {
     try {
-      const checked = normalize(connection);
+      const checked = normalize(connection, root);
       connection.sourceId = attach(checked);
       delete connection.error;
       return true;
@@ -89,13 +95,13 @@ function createConnections({ file, doc, adapters, notify = () => {} }) {
   return {
     list,
     connect(input) {
-      const checked = normalize(input);
+      const checked = normalize(input, root);
       const previous = known.get(checked.id);
       if (previous) detach(previous);
       const connection = { ...checked, live: true };
       try { connection.sourceId = attach(checked); }
       catch (error) {
-        if (previous?.sourceId) previous.sourceId = attach(normalize(previous));
+        if (previous?.sourceId) previous.sourceId = attach(normalize(previous, root));
         throw error;
       }
       known.set(checked.id, connection);

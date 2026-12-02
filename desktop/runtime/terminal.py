@@ -1,9 +1,13 @@
-"""Linux PTY bridge. All policy and retention are owned by the Node host.
+"""PTY bridge for Linux and macOS. All policy and retention are owned by the Node host.
 
 The process law (desktop/host/processes.cjs) holds here as in guard.py, whose functions this uses:
 the bridge is a child subreaper and gets SIGTERM when Adam dies, so the shell and everything it
 starts (background jobs, nohup, double forks, setsid) die when the session is stopped, when the
 shell exits, when the host closes its end, and when Adam crashes or is killed.
+
+macOS (see guard.py for its process tree): the shell is a login shell, as in Terminal there, since
+an app started from Finder has no PATH to hand down; and the terminal is waited on with select,
+which macOS supports for a pseudoterminal where kqueue has not always.
 """
 
 import errno
@@ -51,7 +55,7 @@ if pid == 0:
     shell = sys.argv[3]
     if len(sys.argv) > 4:
         os.execv("/bin/sh", ["/bin/sh", "-c", sys.argv[4]])
-    os.execv(shell, [shell, "-i"])
+    os.execv(shell, [shell, "-i"] + (["-l"] if sys.platform == "darwin" else []))
 
 os.close(gate_in)
 resize(master, rows, columns)
@@ -60,7 +64,7 @@ os.close(gate_out)
 print("ready", file=sys.stderr, flush=True)
 os.set_blocking(master, False)
 
-with selectors.DefaultSelector() as selector:
+with (selectors.SelectSelector if sys.platform == "darwin" else selectors.DefaultSelector)() as selector:
     selector.register(master, selectors.EVENT_READ, "terminal")
     selector.register(0, selectors.EVENT_READ, "host")
     commands = bytearray()
@@ -74,6 +78,7 @@ with selectors.DefaultSelector() as selector:
         shell_status = guard.first(guard.reap(pid), shell_status)
         if stop_requested or guard.parent_gone(expected_parent):
             break
+        guard.watch()
         # The shell itself has ended: the session is over, whatever it left running. Its
         # hang-up usually closes the terminal too, but a background job that still holds the
         # terminal open must not keep the session alive: read what is left for a moment, then end.

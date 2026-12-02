@@ -113,3 +113,57 @@ test('a process that kills its own guard is still ended through its systemd scop
   await exited(child);
   await gone([ESC, SH]);
 });
+
+// The guard as it runs on macOS: no subreaper, no parent-death signal, the process table from ps
+// (runtime/guard.py). ADAM_GUARD_PORTABLE=1 makes it so on Linux, so the same checks run on both.
+const portableGuard = (script, { parent = process.pid } = {}) => childProcess.spawn('python3', ['-I', processes.GUARD, 'sh', '-c', script],
+  { stdio: ['ignore', 'pipe', 'inherit'], detached: true, env: { ...process.env, ADAM_GUARD_PORTABLE: '1', ADAM_GUARD_PARENT: String(parent) } });
+
+test('without a subreaper: a stopped guard ends its group, a nohup and a background job included', posixOnly, async (t) => {
+  const guard = portableGuard('sleep 320 & echo BG=$!; nohup sleep 321 >/dev/null 2>&1 & echo NOHUP=$!; (sleep 322 & echo ORPHAN=$!); echo SH=$$; wait');
+  t.after(() => { try { process.kill(-guard.pid, 'SIGKILL'); } catch {} });
+  const pids = Object.values(await pidsFrom(guard.stdout, ['BG', 'NOHUP', 'ORPHAN', 'SH']));
+  assert.ok(pids.every(processes.alive));
+  guard.kill('SIGTERM');
+  await exited(guard);
+  await gone(pids);
+});
+
+test('without a subreaper: a command that exits takes its orphans, one in a group of its own that the guard saw included', posixOnly, async (t) => {
+  // set -m gives the job a process group of its own, as an interactive shell does; when the shell
+  // exits the job is nobody's child, and is found by the group the guard saw it in.
+  const guard = portableGuard('set -m; sleep 323 & echo JOB=$!; set +m; (sleep 324 & echo ORPHAN=$!); sleep 1.5; exit 7');
+  const pids = await pidsFrom(guard.stdout, ['JOB', 'ORPHAN']);
+  t.after(() => { for (const pid of Object.values(pids)) try { process.kill(pid, 'SIGKILL'); } catch {} });
+  const [code] = await exited(guard);
+  assert.equal(code, 7, 'the command\'s own exit code comes through');
+  await gone(Object.values(pids));
+});
+
+test('without a parent-death signal: the guard notices that its parent is gone and ends its tree', posixOnly, async (t) => {
+  const script = `
+    const child = require('node:child_process').spawn('python3', ['-I', ${JSON.stringify(processes.GUARD)}, 'sh', '-c', 'sleep 325 & echo BG=$!; echo SH=$$; wait'],
+      { stdio: ['ignore', 'inherit', 'inherit'], detached: true, env: { ...process.env, ADAM_GUARD_PORTABLE: '1', ADAM_GUARD_PARENT: String(process.pid) } });
+    console.log('GUARD=' + child.pid);
+    setInterval(() => {}, 1000);`;
+  const host = childProcess.spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => host.kill('SIGKILL'));
+  const pids = await pidsFrom(host.stdout, ['GUARD', 'BG', 'SH']);
+  host.kill('SIGKILL');
+  await exited(host);
+  await gone(Object.values(pids), 2500);
+});
+
+test('a guard that does not lead its process group leaves that group alone', posixOnly, async (t) => {
+  // Not detached: the guard is in this test's own group, which must never be taken for its tree.
+  const bystander = childProcess.spawn('sleep', ['326'], { stdio: 'ignore' });
+  t.after(() => bystander.kill('SIGKILL'));
+  const guard = childProcess.spawn('python3', ['-I', processes.GUARD, 'sh', '-c', 'sleep 327 & echo BG=$!; wait'],
+    { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, ADAM_GUARD_PORTABLE: '1', ADAM_GUARD_PARENT: String(process.pid) } });
+  const { BG } = await pidsFrom(guard.stdout, ['BG']);
+  await sleep(400); // a look at the table has happened
+  guard.kill('SIGTERM');
+  await exited(guard);
+  await gone([BG]);
+  assert.ok(processes.alive(bystander.pid), 'a process beside the guard in its parent\'s group is untouched');
+});

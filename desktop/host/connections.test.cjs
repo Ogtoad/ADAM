@@ -85,3 +85,22 @@ test('invalid connections are refused, and a book without connections starts wit
   assert.throws(() => connections.connect({ kind: 'feed', url: 'nope' }), /HTTP or HTTPS/);
   assert.equal(connections.list().filter((c) => c.status === 'connected').length, 1, 'a refused connection changes nothing');
 });
+
+test('a Maildir inside the project folder is kept as a path from it, so it holds when the folder moves', (t) => {
+  const { dir, adapters, file } = setup(t);
+  const root = path.join(dir, 'project');
+  const mail = maildir(root);
+  const connections = createConnections({ file, adapters, root });
+  assert.equal(connections.connect({ kind: 'maildir', path: mail }).path, mail, 'shown as the folder it is');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).map((entry) => entry.path), ['mail'], 'kept from the project folder');
+  adapters.disconnect('inbox');
+  const moved = path.join(dir, 'renamed');
+  fs.renameSync(root, moved);
+  const [inbox] = createConnections({ file, adapters, root: moved }).list();
+  assert.deepEqual([inbox.status, inbox.path], ['connected', path.join(moved, 'mail')]);
+  // One outside the project folder is kept as given, and a missing one is named.
+  const outside = maildir(path.join(dir, 'elsewhere'));
+  assert.equal(normalize({ kind: 'maildir', path: outside }, moved).path, outside);
+  assert.throws(() => normalize({ kind: 'maildir', path: path.join(dir, 'gone') }, moved), new RegExp('No Maildir at .*gone'));
+  assert.throws(() => normalize({ kind: 'maildir', path: 'mail' }), /absolute, or from the project folder/);
+});

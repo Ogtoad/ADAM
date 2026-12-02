@@ -17,17 +17,86 @@ What can still escape: a process that kills the guard itself with SIGKILL (its t
 reparented to the next subreaper or init; Adam's systemd scope, where there is one, still holds
 it), and work handed to a service outside the tree (systemd-run, at, a terminal multiplexer server
 that was already running, D-Bus activation).
+
+macOS has neither a subreaper nor a parent-death signal, and no /proc. There the guard reads the
+process table from ps, and its tree is: its descendants, its own process group when it leads one
+(Adam starts it that way), and every process group a descendant has been seen in. An orphan is
+reparented to launchd, but it keeps its group, so a double fork, nohup and a shell's background
+jobs are still found. What escapes on macOS beyond the list above: a process that leaves for a new
+session or group and loses its parent before the guard's next look (once a second).
 """
 
 import ctypes
 import os
+import select
 import signal
+import subprocess
 import sys
 import time
 
 PR_SET_PDEATHSIG = 1
 PR_SET_CHILD_SUBREAPER = 36
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+
+# Whether this is a system without /proc (macOS): no subreaper, no parent-death signal, and the
+# process table from ps. ADAM_GUARD_PORTABLE=1 makes the guard behave so on Linux too, which is how
+# the tests check the macOS half where there is no Mac.
+USE_PS = os.environ.pop("ADAM_GUARD_PORTABLE", "") == "1" or not os.path.isdir("/proc/self")
+_groups = set()  # ps: the process groups the tree has been seen in
+_looked = 0.0
+
+
+def table():
+    """pid -> (parent, process group) of every process, from ps."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found = {}
+    for line in out.splitlines():
+        try:
+            pid, ppid, pgid = map(int, line.split())
+        except ValueError:
+            continue
+        found[pid] = (ppid, pgid)
+    return found
+
+
+def ps_tree():
+    """The tree without a subreaper: descendants, and whoever is in a group the tree was seen in."""
+    global _groups
+    processes = table()
+    me = os.getpid()
+    processes.pop(me, None)
+    children = {}
+    for pid, (ppid, _) in processes.items():
+        children.setdefault(ppid, []).append(pid)
+    found, stack = set(), [me]
+    while stack:
+        for pid in children.get(stack.pop(), ()):
+            if pid not in found:
+                found.add(pid)
+                stack.append(pid)
+    # A group this guard is in without leading it is its parent's: never part of the tree.
+    mine = os.getpgrp()
+    seen = {processes[pid][1] for pid in found} | ({mine} if mine == me else set())
+    if mine != me:
+        seen.discard(mine)
+    members = {pid for pid, (_, pgid) in processes.items() if pgid in _groups or pgid in seen}
+    # A group with nobody left is forgotten: its number may be given to someone else.
+    _groups = {processes[pid][1] for pid in members} | ({mine} if mine == me else set())
+    return sorted(found | members)
+
+
+def watch(every=1.0):
+    """Note the groups the tree is in now, so an orphan is still found later. Nothing where the
+    kernel keeps orphans below the guard."""
+    global _looked
+    if USE_PS and time.monotonic() - _looked >= every:
+        ps_tree()
+        _looked = time.monotonic()
 
 
 def protect():
@@ -38,12 +107,14 @@ def protect():
     # What systemd-run needed and the command was not given.
     for name in filter(None, os.environ.pop("ADAM_GUARD_UNSET", "").split(",")):
         os.environ.pop(name, None)
+    if USE_PS:
+        return expected  # not Linux: the parent check and the process groups do the work
     try:
         libc = ctypes.CDLL(None, use_errno=True)
         libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
         libc.prctl(PR_SET_PDEATHSIG, int(signal.SIGTERM), 0, 0, 0)
     except (OSError, AttributeError):
-        pass  # not Linux: the parent check below still applies
+        pass
     return expected
 
 
@@ -52,7 +123,9 @@ def parent_gone(expected):
 
 
 def tree():
-    """Every descendant of this process, read from /proc."""
+    """Every process of this guard's tree: its descendants, read from /proc (or see ps_tree)."""
+    if USE_PS:
+        return ps_tree()
     children = {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
@@ -131,10 +204,20 @@ def main(argv):
         print("guard: give a command to run", file=sys.stderr)
         return 2
     expected = protect()
-    signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGCHLD,) + STOP_SIGNALS)
+    # Signals arrive as bytes on a pipe, which the loop below waits on with a timeout (macOS has no
+    # sigtimedwait). The pipe is not inherited by the command.
+    stopped = []
+    wake_in, wake_out = os.pipe()
+    os.set_blocking(wake_in, False)
+    os.set_blocking(wake_out, False)
+    for number in (signal.SIGCHLD,) + STOP_SIGNALS:
+        signal.signal(number, lambda signum, frame: stopped.append(signum) if signum in STOP_SIGNALS else None)
+    signal.set_wakeup_fd(wake_out, warn_on_full_buffer=False)
     pid = os.fork()
     if pid == 0:
-        signal.pthread_sigmask(signal.SIG_SETMASK, ())
+        signal.set_wakeup_fd(-1)
+        for number in (signal.SIGCHLD,) + STOP_SIGNALS:
+            signal.signal(number, signal.SIG_DFL)
         try:
             os.execvp(argv[0], argv)
         except OSError as error:
@@ -147,12 +230,18 @@ def main(argv):
     os.close(null)
     status = None
     while True:
-        received = signal.sigtimedwait((signal.SIGCHLD,) + STOP_SIGNALS, 0.25)
+        if not stopped:
+            select.select([wake_in], [], [], 0.25)
+        try:
+            os.read(wake_in, 4096)
+        except BlockingIOError:
+            pass
         status = first(reap(pid), status)
         if status is not None:
             return exit_code(first(kill_all(keep=pid), status))
-        if (received and received.si_signo in STOP_SIGNALS) or parent_gone(expected):
+        if stopped or parent_gone(expected):
             return exit_code(first(kill_all(keep=pid), status))
+        watch()
 
 
 if __name__ == "__main__":
