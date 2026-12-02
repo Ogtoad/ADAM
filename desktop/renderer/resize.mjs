@@ -27,11 +27,12 @@ export function placeHandle(node, start, span, columns) {
 export function attachResize(node, { canvas, onResize }) {
   const handle = document.createElement('div');
   handle.className = 'span-handle';
-  handle.title = 'Drag to make this panel wider or narrower, by whole columns';
+  handle.title = 'Hold Ctrl and drag to make this panel wider or narrower, by whole columns';
   handle.setAttribute('aria-hidden', 'true');
   node.append(handle);
   handle.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
+    // Sizing is a layout gesture: like moving, it needs Ctrl held (the handle shows then).
+    if (event.button !== 0 || !event.ctrlKey) return;
     const columns = columnsOf(canvas);
     if (columns.length < 2) return;
     event.preventDefault();
@@ -106,12 +107,12 @@ export function attachResize(node, { canvas, onResize }) {
 export function attachHeightResize(node, { minimum = ADJUSTERS.panel.size.min, preview, onResize, onFit }) {
   const handle = document.createElement('div');
   handle.className = 'height-handle';
-  handle.title = 'Drag to change this panel\'s height; double-click to fit its content';
+  handle.title = 'Hold Ctrl and drag to change this panel\'s height; Ctrl and double-click to fit its content';
   handle.setAttribute('aria-hidden', 'true');
   node.append(handle);
-  handle.addEventListener('dblclick', event => { event.preventDefault(); event.stopPropagation(); onFit(); });
+  handle.addEventListener('dblclick', event => { if (!event.ctrlKey) return; event.preventDefault(); event.stopPropagation(); onFit(); });
   handle.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !event.ctrlKey) return;
     const body = node.querySelector(':scope > .panel-body');
     if (!body) return;
     event.preventDefault();

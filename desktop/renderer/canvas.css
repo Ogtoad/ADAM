@@ -222,7 +222,6 @@ button:disabled { cursor: default; opacity: .55; }
 .panel-tools { flex-shrink: 0; opacity: 0; transition: opacity var(--motion-fast); }
 .panel:is(:hover, :focus-within) .panel-tools, .panel[data-preview="true"] .panel-tools { opacity: 1; }
 .panel-tools button { font-size: var(--size-label); line-height: var(--leading-tight); }
-.panel-tools .grip { cursor: grab; font-size: var(--size-ui); line-height: 1; }
 .panel-body { min-width: 0; }
 .panel-status { margin: 0; font-size: var(--size-small); color: var(--quiet); }
 .panel-status:empty { display: none; }
@@ -474,7 +473,6 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
 @media (max-width: 680px) {
   #canvas { grid-template-columns: minmax(0, 1fr); gap: var(--space-7); }
   .column { min-height: 0; max-height: none; overflow: visible; }
-  .panel-tools .grip { display: none; }
   .settings-head { flex-direction: column; align-items: flex-start; }
   .settings-pair, .model-route { grid-template-columns: minmax(0, 1fr); }
 }

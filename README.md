@@ -1,14 +1,45 @@
 # Adam
 
-Adam is a desktop workspace you talk to. It is a book of pages, laid out in columns like a printed page, with a voice assistant that can read and write those pages, put live panels and small interactive widgets on them, run commands on your machine with your approval, and hand longer work to helper models that run in the background while you keep talking.
+**A desktop workspace you talk to.** You speak; the assistant answers aloud and writes, builds and runs things on the page in front of you.
+
+![The voice card during a call: it listens, the assistant writes three steps onto the page, then speaks its answer](docs/media/voice.gif)
+
+Adam is a book of pages, laid out in columns like a printed page, with a voice assistant that can read and write those pages, put live panels and small interactive widgets on them, run commands on your machine with your approval, and hand longer work to helper models that run in the background while you keep talking.
 
 It exists to keep one piece of work in one place: the notes, the running processes, the Git status, the browser session you recorded and the helpers working on it are all on the same pages, and all of it is saved in one file you can copy, back up or protect with a password.
 
 Adam runs locally on Linux and Windows (x64). It is an Electron application; the models it uses are the ones you are already signed in to through the Codex and Claude Code command-line tools, or any OpenAI-compatible endpoint.
 
-## Screenshots
+**[Download](https://github.com/Ogtoad/ADAM/releases)** · [Install](#install) · [First run](#first-run) · [Guide](desktop/guide/index.md) · [Security model](#security-model)
 
-*Screenshots will be added here.*
+## A short tour
+
+### The voice card
+
+The card in the middle of the page is the call. Its line is an eye: it opens when the assistant listens, attends while you speak, turns towards whatever is being written for you, and becomes the waveform of the voice when the assistant answers. The page's text wraps around it, and a short log under it says what the assistant heard and did. Click it to start or end a call, or to mute the microphone.
+
+Small talk is answered at once. Anything that needs the page, your files or a command goes to the assistant's tools, and long work is dispatched to a helper that reports back when it is done, so the conversation is never held up. Say "never mind" or "actually, instead …" and the work you just asked for is cancelled or replaced.
+
+### Widgets, processes and connections, made while you talk
+
+![A release checklist is built and ticked, two commands appear in the Processes list, a table fills with the changed files from Git, and a connected feed arrives](docs/media/widgets.gif)
+
+Nothing here was picked from a catalogue. You say what you want and it is built on the page:
+
+- **Widgets** are described, not programmed: text, fields, choices, checklists, tables, progress bars and buttons. The assistant updates them in place, and what you tick, choose or press goes back to it.
+- **Processes** shows every command and helper that is running, and what it is doing. A command the assistant wants to run waits in its own panel until you click *Run* or *Decline*, and nothing it starts outlives it.
+- **Sources** keep a table or list current by themselves: the project's files, its Git state, running work.
+- **Connections** bring the outside in as more sources: an RSS or Atom feed, a mail folder, the repository's CI runs, or a web app with no API that you [recorded once by hand](#connections-built-from-web-apps).
+
+Each of them takes real room among the text, follows the theme, and is saved in the book. More in [Widgets made on the fly](#widgets-made-on-the-fly).
+
+### Graphs and figures for mathematics
+
+![Formulas typeset on the page beside two figures: a slider adds terms to a Fourier series, and a point is dragged round the unit circle](docs/media/maths.gif)
+
+Formulas are part of the text: write `$…$` or `$$…$$` and they are typeset with KaTeX, on the page and in exports. When a formula is not enough, ask for the figure. The assistant gives a widget a script that draws it, and it responds to you: drag the slider and the partial sum gains terms, drag the point and the sine follows. A scripted widget runs in a sealed frame with no network and no storage, and can use a charting library (D3, uPlot) once you have approved it in Settings › Libraries.
+
+<sub>The animations are recorded from the running app by [desktop/dev/readme-media.cjs](desktop/dev/readme-media.cjs), with the same calls the assistant makes. Two things stand in: the call's audio is the card's own test signal, and the pointer is drawn in.</sub>
 
 ## Install
 
@@ -134,13 +165,13 @@ Which of the two it changes is one workspace setting (`ctrlScrollAdjusts`: `size
 | Drag | To |
 |---|---|
 | A paragraph or any other block | Another place on the page, or onto a page number in the footer to send it to that page |
-| A panel, by its header | Another column or height on the page. (The grip in the header does the same without Ctrl.) |
+| A panel, by its header | Another column or height on the page |
 | A page number in the footer | Another position, to reorder the pages |
 | A chapter in the chapter list | Another position, to reorder the chapters |
 
 While you drag, a line or outline shows where the thing will land, and a panel is followed by a copy of itself so what it is running is not disturbed until you drop. Press Esc or release Ctrl to cancel. Every one of these is a single step for Ctrl+Z.
 
-A panel's own size is changed without Ctrl. Drag its **side edge** for the width, which snaps to whole columns, from one up to all of them. Drag its **bottom edge** for the height; the height shows as you drag, and a panel made shorter than its content scrolls inside. Double-click the bottom edge to let the panel be as tall as its content again.
+A panel's own size is changed the same way: with Ctrl held, a strip shows on its side edge and along its bottom. Drag the **side edge** for the width, which snaps to whole columns, from one up to all of them. Drag the **bottom edge** for the height; the height shows as you drag, and a panel made shorter than its content scrolls inside. Double-click the bottom edge (still holding Ctrl) to let the panel be as tall as its content again. Without Ctrl nothing can be moved or resized by accident, and no handle shows.
 
 ## Widgets made on the fly
 

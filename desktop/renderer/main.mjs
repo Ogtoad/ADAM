@@ -1380,10 +1380,6 @@ function updatePanelTools(panel, mount, definition) {
   if (!controls) return;
   controls.replaceChildren();
   // Dragged through the one drag mechanism (moves.mjs), as is the header with Ctrl held.
-  const grip = button('⠿', null, 'grip h-button-quiet');
-  grip.title = 'Drag to move this panel, to another place or onto a page number';
-  grip.setAttribute('aria-label', 'Move panel');
-  controls.append(grip);
   const pinned = panel.placement.kind === 'workspace';
   controls.append(button(pinned ? 'Unpin' : 'Pin', () => changePanel(panel.id, item => ({
     ...item, placement: { ...item.placement, kind: pinned ? 'page' : 'workspace',

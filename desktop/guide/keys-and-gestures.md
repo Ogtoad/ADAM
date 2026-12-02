@@ -37,13 +37,13 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | To do this | The user does |
 |---|---|
 | Move a paragraph or other block | Holds Ctrl and drags it to its new place, on this page or onto a page number in the footer. |
-| Move a panel | Drags the grip in its header, or holds Ctrl and drags the header. A copy follows the pointer until the drop. |
+| Move a panel | Holds Ctrl and drags its header. A copy follows the pointer until the drop. |
 | Reorder pages | Holds Ctrl and drags a page number in the footer. |
 | Reorder chapters | Opens the chapter list, holds Ctrl and drags a chapter. |
-| Make a panel wider or narrower | Drags its side edge; the width snaps to whole columns, from one up to all of them. |
-| Make a panel taller or shorter | Drags its bottom edge; the height shows while dragging. A panel shorter than its content scrolls inside. |
-| Let a panel be as tall as its content again | Double-clicks its bottom edge. |
-| See the layout's containers | Holds Ctrl: outlines and dividers appear, and go when Ctrl is released. |
+| Make a panel wider or narrower | Holds Ctrl and drags its side edge (a strip shows there while Ctrl is held); the width snaps to whole columns, from one up to all of them. |
+| Make a panel taller or shorter | Holds Ctrl and drags its bottom edge; the height shows while dragging. A panel shorter than its content scrolls inside. |
+| Let a panel be as tall as its content again | Holds Ctrl and double-clicks its bottom edge. |
+| See the layout's containers | Holds Ctrl: outlines, dividers and the panels' resize strips appear, and go when Ctrl is released. Without Ctrl nothing on the page can be moved or resized, and no handle shows. |
 | Adjust a container | Holds Ctrl and turns the wheel over it; a readout shows the value. Over the page background it changes the page's width, over a column the gap between columns, over a panel the panel's height. With the workspace setting `ctrlScrollAdjusts` on `padding` it changes the page's margin, the columns' padding or the panel's padding instead. Ctrl+wheel never zooms. |
 | Cancel a drag | Presses Esc, or releases Ctrl. |
 

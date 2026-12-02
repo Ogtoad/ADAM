@@ -30,6 +30,9 @@ async function verifyLayout({ window, call }) {
   // Drag the handle into the next column: the outline shows two columns, release keeps it.
   // The page may still be settling after the panel arrived, so the press is retried until it
   // lands on the handle.
+  // Sizing needs Ctrl held: the handles show and take the pointer only then.
+  send({ type: 'keyDown', keyCode: 'Control' });
+  await wait(() => js(`document.body.classList.contains('layout-outlines')`));
   let at;
   for (let attempt = 0; ; attempt++) {
     at = await js(`(()=>{
@@ -37,24 +40,24 @@ async function verifyLayout({ window, call }) {
       const second=document.querySelector('#canvas > .column[data-column="2"]').getBoundingClientRect()
       return { x: Math.round(handle.x + handle.width / 2), y: Math.round(handle.y + handle.height / 2), to: Math.round(second.right - 20) }
     })()`);
-    send({ type: 'mouseMove', x: at.x, y: at.y });
-    send({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    send({ type: 'mouseMove', x: at.x, y: at.y, modifiers: ['control'] });
+    send({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers: ['control'] });
     await pause(120);
     if (await js(`document.body.classList.contains('resizing')`)) break;
-    send({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    send({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers: ['control'] });
     assert(attempt < 10, 'the resize handle could not be pressed');
     await pause(300);
   }
   // The window may have been maximised since the press was aimed: the target column is measured now.
   at.to = await js(`Math.round(document.querySelector('#canvas > .column[data-column="2"]').getBoundingClientRect().right - 20)`);
-  for (let x = at.x; x <= at.to; x += 40) send({ type: 'mouseMove', x, y: at.y, button: 'left', modifiers: ['leftButtonDown'] });
-  send({ type: 'mouseMove', x: at.to, y: at.y, button: 'left', modifiers: ['leftButtonDown'] });
+  for (let x = at.x; x <= at.to; x += 40) send({ type: 'mouseMove', x, y: at.y, button: 'left', modifiers: ['leftButtonDown', 'control'] });
+  send({ type: 'mouseMove', x: at.to, y: at.y, button: 'left', modifiers: ['leftButtonDown', 'control'] });
   await wait(() => js(`document.querySelector('.span-ghost')?.textContent === '2 columns'`)).catch(async (error) => {
     console.error('The outline did not show two columns; aimed at', JSON.stringify(at), await js(`JSON.stringify({ ghost: document.querySelector('.span-ghost')?.textContent ?? null, resizing: document.body.classList.contains('resizing'),
       columns: [...document.querySelectorAll('#canvas > .column')].map((node) => Math.round(node.getBoundingClientRect().right)), scrollY, inner: [innerWidth, innerHeight] })`));
     throw error;
   });
-  send({ type: 'mouseUp', x: at.to, y: at.y, button: 'left', clickCount: 1 });
+  send({ type: 'mouseUp', x: at.to, y: at.y, button: 'left', clickCount: 1, modifiers: ['control'] });
   await wait(() => call('canvas.read', {}).then((doc) => doc.panels.find((p) => p.id === panelId)?.placement.columnSpan === 2));
   const wide = () => js(`(()=>{
     const node=document.querySelector(${selector}); const one=document.querySelector('#canvas > .column[data-column="1"]').getBoundingClientRect()
@@ -120,16 +123,19 @@ async function verifyLayout({ window, call }) {
   const heightOf = () => call('canvas.read', {}).then((doc) => doc.panels.find((p) => p.id === panelId)?.placement.height);
   const bodyHeight = () => js(`Math.round(document.querySelector(${selector}).querySelector(':scope > .panel-body').getBoundingClientRect().height)`);
   const edge = () => js(`(()=>{ const r=document.querySelector(${selector}).querySelector(':scope > .height-handle').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`);
+  // Ctrl held again: the handles take the pointer only then.
+  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
+  await wait(() => js(`document.body.classList.contains('layout-outlines')`));
   const from = await edge();
   const before = await bodyHeight();
-  send({ type: 'mouseMove', x: from.x, y: from.y });
-  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1 });
-  for (const step of [20, 45, 70]) { send({ type: 'mouseMove', x: from.x, y: from.y + step, button: 'left' }); await pause(40); }
+  send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: ['control'] });
+  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: ['control'] });
+  for (const step of [20, 45, 70]) { send({ type: 'mouseMove', x: from.x, y: from.y + step, button: 'left', modifiers: ['control'] }); await pause(40); }
   // While dragging, the body already has the height and the handle says it.
   await wait(async () => (await bodyHeight()) === before + 70);
   assert.equal(await js(`document.querySelector(${selector}).querySelector(':scope > .height-handle').dataset.height`), before + 70 + ' px');
   if (process.env.ADAM_SHOTS) require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, 'panel-height-drag.png'), (await contents.capturePage()).toPNG());
-  send({ type: 'mouseUp', x: from.x, y: from.y + 70, button: 'left', clickCount: 1 });
+  send({ type: 'mouseUp', x: from.x, y: from.y + 70, button: 'left', clickCount: 1, modifiers: ['control'] });
   await wait(async () => (await heightOf()) === before + 70);
   await wait(async () => (await bodyHeight()) === before + 70);
   // Ctrl+Z takes the height back, as any change of the user's.
@@ -138,11 +144,16 @@ async function verifyLayout({ window, call }) {
   send({ type: 'keyDown', keyCode: 'Z', modifiers: ['control', 'shift'] }); send({ type: 'keyUp', keyCode: 'Z', modifiers: ['control', 'shift'] });
   await wait(async () => (await heightOf()) === before + 70);
   // A double click on the edge lets the panel take its content's height again.
+  // (The shortcut above put the outlines away.)
+  send({ type: 'keyUp', keyCode: 'Control' });
+  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
+  await wait(() => js(`document.body.classList.contains('layout-outlines')`));
   const again = await edge();
-  for (const clickCount of [1, 2]) { send({ type: 'mouseDown', x: again.x, y: again.y, button: 'left', clickCount }); send({ type: 'mouseUp', x: again.x, y: again.y, button: 'left', clickCount }); }
+  for (const clickCount of [1, 2]) { send({ type: 'mouseDown', x: again.x, y: again.y, button: 'left', clickCount, modifiers: ['control'] }); send({ type: 'mouseUp', x: again.x, y: again.y, button: 'left', clickCount, modifiers: ['control'] }); }
   await wait(async () => (await heightOf()) === undefined);
   assert.equal(await js(`document.querySelector(${selector}).dataset.sized`), undefined, 'the panel is as tall as its content');
-  console.log('PASS a panel\'s bottom edge is dragged for its height (shown while dragging, kept, undone and redone), and a double click fits the content again');
+  send({ type: 'keyUp', keyCode: 'Control' });
+  console.log('PASS a panel\'s bottom edge is dragged for its height (with Ctrl held: shown while dragging, kept, undone and redone), and a Ctrl double click fits the content again');
   await call('panel.close', { panelId });
 }
 

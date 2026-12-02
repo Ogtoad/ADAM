@@ -3,7 +3,7 @@
 //   block     Ctrl-drag a block of text: to another place in the text, in any column (it goes
 //             between the blocks it is dropped between; below the end of the text, at the end), or
 //             onto a page number in the strip (to the end of that page's writing)
-//   panel     drag its grip, or Ctrl-drag its header: to a column, at a height (snapped as before;
+//   panel     Ctrl-drag its header: to a column, at a height (snapped as before;
 //             a panel two columns wide keeps its span), or onto a page number (to that page)
 //   page      Ctrl-drag a page number: between other page numbers (reorders the chapter's pages),
 //             or onto the chapter selector, which opens the chapter list, and onto a chapter there
@@ -131,10 +131,9 @@ export function installMoves(app) {
     name: 'panel',
     grab: event => {
       if (app.isNarrow()) return null;
-      const grip = event.target.closest?.('.panel-tools .grip');
       const head = event.ctrlKey && event.target.closest?.('.panel-head');
-      if (!grip && (!head || event.target.closest('input, textarea, select'))) return null;
-      const node = (grip ?? head).closest('.panel');
+      if (!head || event.target.closest('input, textarea, select')) return null;
+      const node = head.closest('.panel');
       if (!node || node.classList.contains('voice') || !app.panelById(node.dataset.panelId)) return null;
       return { node, panelId: node.dataset.panelId };
     },

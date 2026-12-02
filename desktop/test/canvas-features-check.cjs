@@ -3,7 +3,7 @@
 // (sendInputEvent): a wide table spans two columns with the text flowing above and below it and a
 // cell is written in by a double click; list items are nested and lifted with Tab and Shift+Tab
 // and drawn with branches in 1930s; a tall widget stays within its column and scrolls inside, its
-// segmented scrollbar following the wheel and jumping on a click; a panel dragged by its grip shows
+// segmented scrollbar following the wheel and jumping on a click; a panel Ctrl-dragged by its header shows
 // a ghost outside its column while it stays where it is. Each step works on a page of its own and
 // closes its widgets, so the check passes again on the same state. With ADAM_SHOTS set, each
 // thing is photographed in dark and 1930s there.
@@ -347,15 +347,15 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   const ghostPanel = `document.querySelector('.panel[data-panel-id="${created.panelId}"]')`;
   const before = await at(`() => ${ghostPanel}`);
   const columnBox = await at(`() => ${ghostPanel}.closest('.column')`);
-  const grip = await at(`() => ${ghostPanel}.querySelector('.grip')`);
+  const grip = await at(`() => ${ghostPanel}.querySelector('.panel-head .panel-title, .panel-head')`);
   const third = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
   send({ type: 'mouseMove', x: before.x, y: before.y });
   send({ type: 'mouseMove', x: grip.x, y: grip.y });
-  send({ type: 'mouseDown', x: grip.x, y: grip.y, button: 'left', clickCount: 1 });
+  send({ type: 'mouseDown', x: grip.x, y: grip.y, button: 'left', clickCount: 1, modifiers: ['control'] });
   await pause(60);
   const goal = { x: third.x, y: third.top + 80 };
   for (let i = 1; i <= 12; i++) {
-    send({ type: 'mouseMove', x: Math.round(grip.x + (goal.x - grip.x) * i / 12), y: Math.round(grip.y + (goal.y - grip.y) * i / 12), button: 'left', modifiers: ['leftButtonDown'] });
+    send({ type: 'mouseMove', x: Math.round(grip.x + (goal.x - grip.x) * i / 12), y: Math.round(grip.y + (goal.y - grip.y) * i / 12), button: 'left', modifiers: ['leftButtonDown', 'control'] });
     await pause(30);
   }
   const mid = await js(`(() => { const ghost = document.querySelector('.drag-ghost'); const panel = ${ghostPanel}; const r = ghost?.getBoundingClientRect(); const p = panel.getBoundingClientRect();
@@ -378,10 +378,10 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   // The ghost in 1930s, and Escape: nothing moves.
   await theme('1930s');
   await settled();
-  const grip3 = await at(`() => ${ghostPanel}.querySelector('.grip')`);
+  const grip3 = await at(`() => ${ghostPanel}.querySelector('.panel-head .panel-title, .panel-head')`);
   send({ type: 'mouseMove', x: grip3.x, y: grip3.y });
-  send({ type: 'mouseDown', x: grip3.x, y: grip3.y, button: 'left', clickCount: 1 });
-  for (let i = 1; i <= 8; i++) { send({ type: 'mouseMove', x: grip3.x - i * 40, y: grip3.y + i * 10, button: 'left', modifiers: ['leftButtonDown'] }); await pause(30); }
+  send({ type: 'mouseDown', x: grip3.x, y: grip3.y, button: 'left', clickCount: 1, modifiers: ['control'] });
+  for (let i = 1; i <= 8; i++) { send({ type: 'mouseMove', x: grip3.x - i * 40, y: grip3.y + i * 10, button: 'left', modifiers: ['leftButtonDown', 'control'] }); await pause(30); }
   await wait(() => js(`!!document.querySelector('.drag-ghost')`));
   await shot('ghost-1930s');
   key('Escape');
