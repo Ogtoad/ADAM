@@ -140,7 +140,7 @@ Which of the two it changes is one workspace setting (`ctrlScrollAdjusts`: `size
 
 While you drag, a line or outline shows where the thing will land, and a panel is followed by a copy of itself so what it is running is not disturbed until you drop. Press Esc or release Ctrl to cancel. Every one of these is a single step for Ctrl+Z.
 
-A panel's own size is changed without Ctrl. Drag its **side edge** for the width, which snaps to one or two columns. Drag its **bottom edge** for the height; the height shows as you drag, and a panel made shorter than its content scrolls inside. Double-click the bottom edge to let the panel be as tall as its content again.
+A panel's own size is changed without Ctrl. Drag its **side edge** for the width, which snaps to whole columns, from one up to all of them. Drag its **bottom edge** for the height; the height shows as you drag, and a panel made shorter than its content scrolls inside. Double-click the bottom edge to let the panel be as tall as its content again.
 
 ## Widgets made on the fly
 
@@ -159,7 +159,7 @@ What happens:
 5. **For anything the built-in parts cannot do**, the assistant can give a widget a script. It runs in a sealed frame with no network and no storage, draws freely, and reaches the workspace only through the tools of whoever wrote it. It can use charting or diagram libraries, but only ones you approved once in Settings › Libraries, loaded from the book and checked against their hash.
 6. **It is kept in the book.** A widget, its settings and its current state are saved with the page and are there when you open the book again, on any machine.
 
-You can move a widget, resize it to one or two columns, or close it like any panel. To change what it shows or how it works, say so: the assistant rewrites its description in place. Helpers can make widgets too, for example to show the progress of the work you dispatched.
+You can move a widget, resize it, or close it like any panel. To change what it shows or how it works, say so: the assistant rewrites its description in place. Helpers can make widgets too, for example to show the progress of the work you dispatched.
 
 ## Connections built from web apps
 

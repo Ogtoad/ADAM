@@ -48,6 +48,9 @@ function testSite() {
       const id = url.pathname.split('/')[3];
       return json(200, id ? items.find((item) => String(item.id) === id) ?? {} : { items });
     }
+    // A page that sends the browser on from its own script, as many sites do for an address
+    // without www: the first load is given up for the second.
+    if (url.pathname === '/hop') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><script>location.replace("/login")</script>'); }
     res.writeHead(404).end();
   });
   return { server, tokens };
@@ -96,6 +99,27 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
       console.error('DEBUG', await js(`JSON.stringify({ dialog: document.getElementById('dialog').open, context: document.getElementById('context').hidden, rect: ${panel}.getBoundingClientRect(), body: document.body.className, message: document.getElementById('message').textContent })`), JSON.stringify(browser.sessions()));
       throw error;
     });
+    // The page is drawn exactly on the panel's surface: the native view's place, in the window's
+    // own units, is the surface's place on the page times the page's zoom.
+    const placed = async () => {
+      const surface = await js(`(() => { const r = ${panel}.querySelector('.browser-surface').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height, outer: outerWidth, inner: innerWidth }; })()`);
+      const zoom = window.webContents.getZoomFactor();
+      const view = browser.views.get(shown.sessionId).view.getBounds();
+      return { surface, zoom, view, ok: ['x', 'y', 'width', 'height'].every((key) => Math.abs(view[key] - surface[key] * zoom) <= 2) && view.width > 100 && view.height > 60 };
+    };
+    await wait(async () => (await placed()).ok, 8000).catch(async () => assert.fail('the browser view is not on its surface: ' + JSON.stringify(await placed())));
+    console.log('PASS the browser page is drawn on its panel\'s surface', JSON.stringify(await placed()));
+    // An address whose page sends the browser on still opens: the session is the caller's and shows
+    // the page it ended on. One that cannot be reached keeps its session too, and says what failed.
+    const nowhere = { x: 0, y: 0, width: 0, height: 0 };
+    const hop = await call('browser.open', { url: base + '/hop', bounds: nowhere });
+    assert.equal(hop.failed, undefined, 'a load given up for another is no failure: ' + hop.failed);
+    await wait(() => pageOf(hop.sessionId).getURL() === base + '/login');
+    const dead = await call('browser.open', { url: 'http://127.0.0.1:1/', bounds: nowhere });
+    assert(dead.sessionId && /ERR_CONNECTION_REFUSED|ERR_/.test(dead.failed), 'an unreachable address answers with its session and the failure: ' + JSON.stringify(dead));
+    assert(browser.views.has(dead.sessionId), 'its browser is there to be sent somewhere else');
+    for (const opened of [hop, dead]) await call('browser.close', { sessionId: opened.sessionId });
+    console.log('PASS a browser opens on a page that sends it on, and keeps its session when the address cannot be reached');
     // A right click on the panel opens its menu, with recording in it.
     await js(`${panel}.querySelector('.panel-head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }))`);
     await wait(() => js(`!document.getElementById('context').hidden && [...document.querySelectorAll('#context button')].some((b) => b.textContent === 'Record a workflow…')`));

@@ -1,7 +1,7 @@
 import { button, call, commandList, element, form, markUpdated, notice, tokenValue } from './ui.mjs';
 import { voiceView } from './voice.mjs';
 import { currentTheme, onTheme, styleText, themeClasses } from './theme.mjs';
-import { frameHeight, pageZoom } from './layout.mjs';
+import { frameHeight } from './layout.mjs';
 import { createProjection, projectionRequest } from './projection.mjs';
 import { openSubscription, supported as subscriptionsSupported } from './subscriptions.mjs';
 import { branches, paintBranches } from './lists.mjs';
@@ -640,6 +640,7 @@ function browserView(config, hooks) {
       }
       address.value = result.url ?? url;
       hooks.browserSession({ sessionId, url: address.value });
+      if (result.failed) notice('The page did not load: ' + result.failed);
     } catch (err) {
       notice(err);
     } finally {
@@ -658,9 +659,8 @@ function browserView(config, hooks) {
       bottom = Math.max(y, card.top - 8);
     }
     const shown = visible && surface.isConnected && right > x && bottom > y;
-    // The native view is placed in the window's own units, which a zoomed page's pixels are not.
-    const zoom = pageZoom(window.outerWidth, window.innerWidth);
-    preferredBounds = shown ? { x: x * zoom, y: y * zoom, width: (right - x) * zoom, height: (bottom - y) * zoom } : hiddenBounds;
+    // In the page's own pixels; the host places the native view in the window's (browser.cjs bounds).
+    preferredBounds = shown ? { x, y, width: right - x, height: bottom - y } : hiddenBounds;
     if (!sessionId || opening) return;
     const previous = windowBounds;
     const next = JSON.stringify(preferredBounds);
@@ -700,7 +700,7 @@ function browserView(config, hooks) {
       else if (event.type === 'browser.contextmenu') {
         const rect = surface.getBoundingClientRect();
         // The point comes in the view's units; the menu opens in the page's.
-        const zoom = pageZoom(window.outerWidth, window.innerWidth);
+        const zoom = payload.zoom || 1;
         hooks.menu?.(rect.left + payload.x / zoom, rect.top + payload.y / zoom);
       }
     },

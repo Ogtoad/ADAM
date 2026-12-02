@@ -1,5 +1,5 @@
 // Column-snapped resizing: every panel in a column has a handle on one side edge. Dragging it
-// shows an outline of where the panel will land, snapped to one or two columns, and releasing
+// shows an outline of where the panel will land, snapped to whole columns, and releasing
 // keeps that width in the panel's placement (columnSpan, and column when the left edge moved).
 // Height: a handle along the bottom edge. Dragging it changes the height of the panel's body as
 // the pointer moves (the page re-flows on release), and releasing keeps it in the placement
@@ -27,7 +27,7 @@ export function placeHandle(node, start, span, columns) {
 export function attachResize(node, { canvas, onResize }) {
   const handle = document.createElement('div');
   handle.className = 'span-handle';
-  handle.title = 'Drag to make this panel one or two columns wide';
+  handle.title = 'Drag to make this panel wider or narrower, by whole columns';
   handle.setAttribute('aria-hidden', 'true');
   node.append(handle);
   handle.addEventListener('pointerdown', event => {

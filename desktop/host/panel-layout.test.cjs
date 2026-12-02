@@ -10,7 +10,7 @@ const { createWorkspaceConfig, DEFAULTS } = require('./workspace-config.cjs');
 test('placement size fields are checked with named errors', () => {
   assert.doesNotThrow(() => validateSize({ kind: 'page' }));
   assert.doesNotThrow(() => validateSize({ columnSpan: 2, height: 300, padding: 12 }));
-  assert.throws(() => validateSize({ columnSpan: 3 }), /columnSpan must be/);
+  assert.throws(() => validateSize({ columnSpan: 9 }), /columnSpan must be/);
   assert.throws(() => validateSize({ columnSpan: 1.5 }), /columnSpan must be/);
   assert.throws(() => validateSize({ height: 10 }), /height must be/);
   assert.throws(() => validateSize({ padding: -1 }), /padding must be/);
@@ -55,7 +55,7 @@ test('panel.arrange saves the new placement, retries a conflict and names its er
   assert.equal(doc.panels[0].placement.height, undefined);
   await assert.rejects(arrange({ panelId: 'panel.x', columnSpan: 2 }), /Unknown panel/);
   await assert.rejects(arrange({ panelId: 'panel.voice', columnSpan: 2 }), /voice widget/);
-  await assert.rejects(arrange({ panelId: 'panel.a', columnSpan: 5 }), /columnSpan must be/);
+  await assert.rejects(arrange({ panelId: 'panel.a', columnSpan: 9 }), /columnSpan must be/);
   await assert.rejects(arrange({ panelId: 'panel.a', automatic: ['column'] }), /automatic takes/);
 });
 

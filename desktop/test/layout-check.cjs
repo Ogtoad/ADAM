@@ -69,6 +69,15 @@ async function verifyLayout({ window, call }) {
   await wait(() => js(`!!document.querySelector(${selector})`).catch(() => false));
   await wait(wide);
   console.log('PASS a panel resized to two columns shows the snapped outline, lies across both columns and survives a reload');
+  // Wider still: as many columns as the layout has may be asked for.
+  if (config.columns >= 4 || (await js(`document.querySelectorAll('#canvas > .column').length`)) >= 3) {
+    const columnWidth = await js(`document.querySelector('#canvas > .column[data-column="1"]').getBoundingClientRect().width`);
+    await call('panel.arrange', { panelId, column: 1, columnSpan: 3 });
+    await wait(() => js(`document.querySelector(${selector}).getBoundingClientRect().width > ${columnWidth} * 2.8`));
+    await call('panel.arrange', { panelId, columnSpan: 2 });
+    await wait(wide);
+    console.log('PASS a panel spans three columns when asked to, and two again');
+  }
 
   // Ctrl held shows the outlines; Ctrl+wheel adjusts the container under the pointer and never zooms.
   const head = await js(`(()=>{ const r=document.querySelector(${selector}).querySelector('.panel-head').getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + r.height / 2) } })()`);

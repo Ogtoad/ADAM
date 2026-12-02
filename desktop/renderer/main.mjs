@@ -7,6 +7,7 @@ import { SHOW_LEVELS } from './voice.mjs';
 import { capPanel, paintLayout, paintPanelSize, spanFor, spanOf, startOf } from './layout.mjs';
 import { attachHeightResize, attachResize, placeHandle } from './resize.mjs';
 import { installOutlines } from './outlines.mjs';
+import { settle } from './settle.mjs';
 import { wheelTurner, wheelPixels, wheelIsTaken } from './page-wheel.mjs';
 import { addToContext, contextSection } from './context-links.mjs';
 import { applyVoiceShape, voiceShape, voiceSize } from './voice-log.mjs';
@@ -191,9 +192,15 @@ async function flush() {
     scheduleMeasure();
   } catch (err) {
     if (!/conflict|revision/i.test(err.message)) {
-      queue.unshift(...operations);
-      notice(err);
+      // The host refused the document for a reason other than its revision. Left queued, the
+      // change would be sent again with every later one and refused each time, and the window
+      // would show a document the host (and every agent) does not have. So the window goes back
+      // to the host's document, and each waiting change is tried on its own: the ones the host
+      // takes are kept, the one it refuses is given up, by name.
+      await settleRefused([...operations, ...queue.splice(0)], snapshot, err);
       saving = false;
+      if (queue.length) flush();
+      else syncCanvas().catch(notice);
       return;
     }
     try {
@@ -217,6 +224,36 @@ async function flush() {
   if (queue.length) flush();
   else syncCanvas().catch(notice);
 }
+// After a save the host refused (settle.mjs): the window takes the host's document, with each
+// waiting change saved on its own, and says what could not be.
+async function settleRefused(pending, snapshot, firstError) {
+  const bookmark = rememberSelection();
+  let result;
+  try {
+    result = await settle({
+      read: () => call('canvas.read'),
+      save: async next => { const committed = await call('canvas.save', { baseRevision: next.revision, canvas: next }); return (committed?.canvas ?? committed).revision; },
+      pending,
+    });
+  } catch (readError) {
+    // The host cannot be read either: nothing is known to be saved, and the changes wait.
+    queue.unshift(...pending);
+    notice('Changes are not being saved: ' + readError.message, 0);
+    return;
+  }
+  model = result.document;
+  revision = model.revision;
+  newestRevision = Math.max(newestRevision, revision);
+  if (viewPageId && !pageById(viewPageId)) viewPageId = null;
+  render(bookmark);
+  scheduleMeasure();
+  if (result.refused) {
+    clipboardBlock = JSON.stringify(snapshot, null, 2);
+    const why = (result.reason ?? firstError).message;
+    notice((result.refused === 1 ? 'A change could not be saved and was undone: ' : result.refused + ' changes could not be saved and were undone: ') + why + ' Right-click the page to copy your version.', 0);
+  }
+}
+
 async function syncCanvas() {
   if (reading || saving || queue.length || newestRevision <= revision) return;
   reading = true;
@@ -1795,6 +1832,10 @@ function handleOverflow(columns) {
   const blockId = shifted.dataset.blockId ?? shifted.dataset.spaceFor;
   const target = findBlock(model, blockId);
   if (!target.block) return;
+  // Only empty lines run over (the line kept at the end of a page for writing on, pushed down by
+  // a panel or by the text above it): there is nothing to continue, and a new page for it would
+  // be a blank page nobody asked for.
+  if (target.page.blocks.slice(target.index).every(isBlank)) return;
   const candidates = target.block.runs.reduce((text, run) => text + run.text, '');
   let splitAt;
   if (!isIsland(target.block) && shifted.getBoundingClientRect().top + first.scrollTop < lowerEdge && candidates.length > 1) {
@@ -2153,7 +2194,7 @@ async function boot() {
   };
   window.addEventListener('wheel', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY || !writable() || get('dialog').open || !get('context').hidden) return;
-    if (!canvas.contains(event.target) || wheelIsTaken(event.target, canvas, { scrolls: scrollsNow, owns: '.terminal-surface, .xterm, iframe' })) return;
+    if (!canvas.contains(event.target) || wheelIsTaken(event.target, canvas, { scrolls: scrollsNow, owns: '.terminal-surface, .xterm, iframe, .browser-surface' })) return;
     const turn = turnOf(wheelPixels(event), performance.now());
     if (!turn) return;
     const at = model.pages.findIndex(page => page.id === renderedPage());

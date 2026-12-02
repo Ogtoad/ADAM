@@ -256,11 +256,14 @@ class Browsers {
     if (!bounds || !['x', 'y', 'width', 'height'].every((k) => Number.isFinite(bounds[k])))
       throw Error('Invalid browser placement');
     const view = this.resolve(owner, sessionId);
+    // The bounds come in the page's own pixels; the view is placed in the window's, which differ
+    // by the page's zoom. The window knows its zoom; the page can only guess it.
+    const zoom = this.window.webContents.getZoomFactor() || 1;
     view.setBounds(
       Object.fromEntries(
         Object.entries(bounds)
           .filter(([k]) => ['x', 'y', 'width', 'height'].includes(k))
-          .map(([k, v]) => [k, Math.max(0, Math.round(v))]),
+          .map(([k, v]) => [k, Math.max(0, Math.round(v * zoom))]),
       ),
     );
     view.setVisible(bounds.width > 0 && bounds.height > 0);
@@ -305,7 +308,7 @@ class Browsers {
         this.onSignIn(id, event, data);
       });
       // A right click in the page opens Adam's own menu for the panel.
-      view.webContents.on('context-menu', (_event, params) => this.notify({ type: 'browser.contextmenu', payload: { sessionId: id, x: params.x, y: params.y } }));
+      view.webContents.on('context-menu', (_event, params) => this.notify({ type: 'browser.contextmenu', payload: { sessionId: id, x: params.x, y: params.y, zoom: this.window.webContents.getZoomFactor() || 1 } }));
       // The browser a recording opened for itself: recording starts with its first request.
       const waiting = panelId && this.waiting.get(panelId);
       if (waiting && waiting.status === 'waiting') {
@@ -320,14 +323,15 @@ class Browsers {
     if (bounds) this.bounds(owner, { sessionId, bounds });
     const stop = () => { try { view.webContents.stop(); } catch {} };
     signal?.addEventListener('abort', stop, { once: true });
+    // The session is the caller's from here on, whatever becomes of the load: its panel shows the
+    // page, or Chromium's own page for the failure, and can be sent somewhere else. A load that was
+    // given up for another (a site that sends www-less addresses on, as many do) is no failure.
+    let failed;
     try { await view.webContents.loadURL(u.href); }
-    catch (error) {
-      // A browser whose first page never loaded was never handed to the caller: it is closed, not left.
-      if (created) try { this.close(owner, sessionId); } catch {}
-      throw error;
-    }
+    catch (error) { if (error.code !== 'ERR_ABORTED' && error.errno !== -3) failed = error.message; }
     finally { signal?.removeEventListener('abort', stop); }
-    return { sessionId, url: view.webContents.getURL() };
+    if (signal?.aborted) { if (created) try { this.close(owner, sessionId); } catch {} throw signal.reason ?? Error('The browser was not opened: the call was cancelled'); }
+    return { sessionId, url: view.webContents.getURL() || u.href, ...(failed ? { failed } : {}) };
   }
   list(owner) {
     return [...this.views]

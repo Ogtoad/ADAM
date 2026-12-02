@@ -23,7 +23,7 @@ Widgets are opened with `widget.create` (`widgets`), commands with `shell.run` (
 `panel.arrange { panelId, column?, top?, columnSpan?, height?, padding?, automatic? }`
 
 - `column` (1 to 8) and `top` (0 to 1 of the column's height) place it.
-- `columnSpan` 1 or 2 makes it one or two columns wide.
+- `columnSpan` makes it that many columns wide, up to the columns the layout has.
 - `height` (60 to 1600) and `padding` (0 to 120) are in pixels.
 - `automatic` lists fields to clear back to their automatic value.
 
@@ -50,4 +50,4 @@ ui.effect { "target": { "canvasId": "workspace",
 
 ## In the window
 
-A panel's controls appear when the pointer is over it or it has focus. Drag a panel to move it. Drag its side edge for the width, snapping to one or two columns, and its bottom edge for the height; a double click on the bottom edge lets it take its content's height again (an agent does the same with `panel.arrange { panelId, height }` and `panel.arrange { panelId, automatic: ["height"] }`). Hold Ctrl to see the layout's containers and scroll over one to adjust it. Ctrl+Shift+P opens the Processes panel from any page.
+A panel's controls appear when the pointer is over it or it has focus. Drag a panel to move it. Drag its side edge for the width, snapping to whole columns, and its bottom edge for the height; a double click on the bottom edge lets it take its content's height again (an agent does the same with `panel.arrange { panelId, height }` and `panel.arrange { panelId, automatic: ["height"] }`). Hold Ctrl to see the layout's containers and scroll over one to adjust it. Ctrl+Shift+P opens the Processes panel from any page.

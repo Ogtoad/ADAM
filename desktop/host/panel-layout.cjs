@@ -1,7 +1,7 @@
 // Where a panel sits and how big it is, kept in its placement: the column it starts in, how many
 // columns it spans (1 or 2, snapped by the user's resize handle), its vertical offset, and the
 // height and inner padding the user set with Ctrl+scroll. The renderer reads the same fields.
-const LIMITS = Object.freeze({ span: 2, height: [60, 1600], padding: [0, 120] });
+const LIMITS = Object.freeze({ span: 8, height: [60, 1600], padding: [0, 120] });
 
 const inRange = (value, [min, max]) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 
@@ -63,7 +63,7 @@ function registerPanelLayout({ add, canvas, save }) {
         }
       }
     },
-    'Move or size a panel on the canvas. column (1 to 8) and top (0 to 1 of the column height) place it; columnSpan 1 or 2 makes it one or two columns wide (a two-column panel in the last column grows to the left); height and padding are in pixels (height 60 to 1600, padding 0 to 120). automatic lists fields to clear back to their automatic value. Returns the placement now in effect.');
+    'Move or size a panel on the canvas. column (1 to 8) and top (0 to 1 of the column height) place it; columnSpan makes it that many columns wide, up to the columns the layout has (a wide panel that would run off the right edge starts further left); height and padding are in pixels (height 60 to 1600, padding 0 to 120). automatic lists fields to clear back to their automatic value. Returns the placement now in effect.');
 }
 
 module.exports = { LIMITS, validateSize, sizeSummary, arrangePlacement, registerPanelLayout };

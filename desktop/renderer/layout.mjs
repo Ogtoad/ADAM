@@ -2,17 +2,8 @@
 // how the workspace's container settings (page width and margin, column gap and padding) are
 // applied to the canvas. Pure helpers here; the interactions are in resize.mjs and outlines.mjs.
 
-export const MAX_SPAN = 2;
-
-// The page's zoom factor (Ctrl+Plus and Ctrl+Minus change it), from the window's width in screen
-// units and the page's in its own: a page pixel is that many screen units. Zoom moves in half
-// levels of 1.2, and the answer is the nearest of those, so the rounding of the two widths (or a
-// few units of window border) never shows.
-export function pageZoom(outer, inner) {
-  if (!(outer > 0) || !(inner > 0)) return 1;
-  const level = Math.round(Math.log(outer / inner) / Math.log(1.2) * 2) / 2;
-  return Number(Math.pow(1.2, level).toFixed(4));
-}
+// The most columns a panel may cover: as many as a layout can have (host/panel-layout.cjs LIMITS.span).
+export const MAX_SPAN = 8;
 
 // How many columns a panel covers in a layout of `columns`: never more than there are.
 export function spanOf(placement, columns) {
@@ -104,6 +95,9 @@ export function capPanel(node, capacity) {
   return true;
 }
 
+// The least room below other content that a tall panel is fitted into rather than left to overflow.
+const USABLE_ROOM = 200;
+
 // The height left for a panel in its column: all of it, or, when the panel starts lower than the
 // end of what comes before it (it was moved below a float), what is left from where it starts.
 export function roomBelowFloat(node, capacity) {
@@ -116,7 +110,11 @@ export function roomBelowFloat(node, capacity) {
   const start = columnBox.top + column.clientTop + (Number.parseFloat(getComputedStyle(column).paddingTop) || 0) - column.scrollTop;
   const expected = before ? before.getBoundingClientRect().bottom + (Number.parseFloat(getComputedStyle(before).marginBottom) || 0) : start;
   const top = node.getBoundingClientRect().top;
-  return top - expected > 2 ? Math.max(0, capacity - (top - start)) : capacity;
+  if (top - expected > 2) return Math.max(0, capacity - (top - start));
+  // Text above it in the column: a panel as tall as the whole column would push the column into
+  // scrolling by that much, so it has what is left below the text, while that is a usable height.
+  const below = capacity - (top - start);
+  return top - start > 2 && below >= USABLE_ROOM ? below : capacity;
 }
 
 // The workspace's container settings, applied to the canvas.
