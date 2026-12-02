@@ -48,19 +48,22 @@ _looked = 0.0
 
 
 def table():
-    """pid -> (parent, process group) of every process, from ps."""
+    """pid -> (parent, process group) of every process, from ps. Without ps itself, which is this
+    guard's child while it runs, and without zombies: they are gone but for their parent's wait."""
     try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout
+        ps = subprocess.Popen(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "stat="], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        out = ps.communicate(timeout=5)[0]
     except (OSError, subprocess.SubprocessError):
         return {}
     found = {}
     for line in out.splitlines():
         try:
-            pid, ppid, pgid = map(int, line.split())
+            pid, ppid, pgid, state = line.split()[:4]
+            if not state.startswith(b"Z") and int(pid) != ps.pid:
+                found[int(pid)] = (int(ppid), int(pgid))
         except ValueError:
             continue
-        found[pid] = (ppid, pgid)
     return found
 
 

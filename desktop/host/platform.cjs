@@ -13,6 +13,7 @@ const nodeFs = require('node:fs');
 const nodeOs = require('node:os');
 const nodePath = require('node:path');
 const crypto = require('node:crypto');
+const nodeChildProcess = require('node:child_process');
 
 // Names Windows reserves for devices, with or without an extension, in any case.
 const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(\..*)?$/i;
@@ -137,6 +138,29 @@ function platformFor({ platform = process.platform, env = process.env, fs = node
     return out;
   }
 
+  // macOS: an app started from Finder or the Dock gets launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin),
+  // not the one the user's shell sets up, so codex, claude and a Homebrew git or python3 would not
+  // be found. The PATH of the user's login shell is asked for once at start (main.cjs): as an
+  // interactive login shell first, which reads everything Terminal would, then as a plain login
+  // shell should that not answer in time (a profile that waits for a key or starts a multiplexer).
+  // Answers the shell's folders followed by the ones already there, or null where this does not
+  // apply. Failing both, Homebrew's folders are added, where most of these programs are.
+  function loginPath({ env: from = env, run = nodeChildProcess.spawnSync } = {}) {
+    if (platform !== 'darwin') return null;
+    const mark = '__ADAM_PATH__';
+    const merged = (first) => [...new Set([...first, ...pathDirs(from)])].join(path.delimiter);
+    for (const flags of ['-ilc', '-lc']) {
+      let result;
+      try {
+        result = run(getEnv(from, 'SHELL') || '/bin/zsh', [flags, `printf '%s%s%s' ${mark} "$PATH" ${mark}`],
+          { env: from, encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch { continue; }
+      const found = String(result?.stdout ?? '').match(new RegExp(mark + '([^\\n]*?)' + mark))?.[1];
+      if (found) return merged(found.split(path.delimiter).filter((dir) => path.isAbsolute(dir)));
+    }
+    return merged(['/opt/homebrew/bin', '/usr/local/bin']);
+  }
+
   // Where books' runtime folders can go, best first. posix: $XDG_RUNTIME_DIR (a per-user tmpfs on
   // Linux), /dev/shm on Linux (memory), else the temporary folder, which may be on disk. win32:
   // Windows has no memory-backed folder an application can count on (no tmpfs; a RAM disk is a
@@ -158,12 +182,33 @@ function platformFor({ platform = process.platform, env = process.env, fs = node
   // across restarts, as outside clients are given it) by a hash. Who can connect is not decided
   // by a path's permissions on Windows (Node cannot set a pipe's security descriptor): the
   // attachment handshake (local-api.cjs) proves the token without sending it.
+  // posix: a socket's path must fit the kernel's address (104 bytes on macOS, 108 on Linux, with
+  // the ending zero). macOS's temporary folder alone is some fifty, so a path that does not fit is
+  // replaced by a short one, derived from the folder the same way a pipe's name is, in a folder
+  // under /tmp that is this user's alone (made and checked in ipcPrepare).
+  const SOCKET_PATH_MAX = platform === 'darwin' ? 103 : 107;
+  const socketDir = () => '/tmp/adam-' + os.userInfo().uid;
   function ipcEndpoint(dir) {
-    if (!windows) return path.join(dir, 'local.sock');
+    if (!windows) {
+      const natural = path.join(dir, 'local.sock');
+      return Buffer.byteLength(natural) <= SOCKET_PATH_MAX ? natural
+        : path.join(socketDir(), crypto.createHash('sha256').update(path.resolve(dir)).digest('hex').slice(0, 24) + '.sock');
+    }
     return '\\\\.\\pipe\\adam-' + crypto.createHash('sha256').update(path.resolve(dir).toLowerCase()).digest('hex').slice(0, 32);
   }
   // Before listening: a stale socket file from a crash is removed (posix). A pipe has no file.
-  const ipcPrepare = (endpoint) => { if (!windows) fs.rmSync(endpoint, { force: true }); };
+  function ipcPrepare(endpoint) {
+    if (windows) return;
+    const dir = path.dirname(endpoint);
+    if (dir === socketDir()) {
+      try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+      // /tmp is everyone's: a folder someone else made under this name, or a link, is not used.
+      const stat = fs.lstatSync(dir);
+      if (!stat.isDirectory() || stat.uid !== os.userInfo().uid || (stat.mode & 0o077) !== 0)
+        throw Error(dir + ' is not a private folder of this user, so the local API has nowhere to listen. Remove it and start again.');
+    }
+    fs.rmSync(endpoint, { force: true });
+  }
   // After listening: the socket file is made the user's only (posix). On Windows, the descriptor
   // and the pipe are protected as described above.
   const ipcProtect = (endpoint) => { if (!windows) fs.chmodSync(endpoint, 0o600); };
@@ -213,7 +258,7 @@ function platformFor({ platform = process.platform, env = process.env, fs = node
     }
   }
 
-  return { name: windows ? 'win32' : platform, windows, path, getEnv, resolveCommand, lookedFor, missingProgram, shell, baseEnv,
+  return { name: windows ? 'win32' : platform, windows, path, getEnv, resolveCommand, lookedFor, missingProgram, shell, baseEnv, loginPath,
     runtimeBases, ipcEndpoint, ipcPrepare, ipcProtect, ...privacy, pathKey, samePath, realFolder, keptFileTarget, expandHome, replaceRename, claudeHome,
     portableFileName };
 }

@@ -104,3 +104,24 @@ test('a Maildir inside the project folder is kept as a path from it, so it holds
   assert.throws(() => normalize({ kind: 'maildir', path: path.join(dir, 'gone') }, moved), new RegExp('No Maildir at .*gone'));
   assert.throws(() => normalize({ kind: 'maildir', path: 'mail' }), /absolute, or from the project folder/);
 });
+
+test('a mailbox whose folder is gone still shows the mail the book holds, and says what is missing', async (t) => {
+  const { dir, adapters, listed, file } = setup(t);
+  const { folderFiles } = require('./librorum-file.cjs');
+  const { createMailbox } = require('./mailbox.cjs');
+  const mail = folderFiles(path.join(dir, 'book-mail'));
+  const folder = maildir(dir);
+  fs.writeFileSync(path.join(folder, 'new', '1700000000.a.host'), 'From: Ada\r\nSubject: Kept\r\n\r\nBody.\r\n');
+  createConnections({ file, adapters, mail }).connect({ kind: 'maildir', path: folder });
+  assert.equal((await createMailbox({ folder, store: mail }).readMail()).length, 1);   // what the source's first read does
+  adapters.disconnect('inbox');
+  fs.renameSync(folder, folder + '-moved');
+  const connections = createConnections({ file, adapters, mail });
+  const [inbox] = connections.list();
+  assert.deepEqual([inbox.status, inbox.sourceId], ['degraded', 'workspace.inbox']);
+  assert.match(inbox.error, /No Maildir at/);
+  assert(listed().includes('workspace.inbox'), 'the inbox is there, from the book');
+  assert.throws(() => connections.reconnect('inbox'), /could not reconnect/);
+  fs.renameSync(folder + '-moved', folder);
+  assert.equal(connections.reconnect('inbox').status, 'connected');
+});

@@ -499,7 +499,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   };
   // Outside feeds are backend connections, made by agents; they start from what was stored.
   const { createConnections, registerConnections } = require('./connections.cjs');
-  const connections = createConnections({ doc: docOf('connections'), adapters, notify: send, root: settings.root });
+  const connections = createConnections({ doc: docOf('connections'), adapters, notify: send, root: settings.root, mail: within(kept, 'mail/') });
   registerConnections({ add, connections });
   // External MCP servers the user connected (mcp-servers.cjs), what the workspace shares with
   // outside clients (sharing.cjs), and the live view of agent sessions (session-view.cjs).

@@ -28,6 +28,25 @@ which system it runs on for processes or terminals. Two interfaces (described in
 | a raw spawn nobody guarded | SIGTERM/SIGKILL to group and `/proc` descendants | `taskkill /PID n /T /F` |
 | left from a crash | scopes swept at the next start | nothing can be left: no sweep needed |
 
+## macOS
+
+macOS uses the Linux column's programs (`posix.cjs`, `guard.py`, `terminal.py`) with what its kernel lacks left out. Written on 2026-12-02 without a Mac: checked on Linux by making the guard behave as it does there (`ADAM_GUARD_PORTABLE=1`), and otherwise unverified.
+
+| | macOS |
+|---|---|
+| guard and pseudoterminal | the same `guard.py` and `terminal.py`; Python 3 from Xcode's Command Line Tools or Homebrew |
+| what holds the tree | nothing in the kernel. The guard takes as its tree: its descendants, its own process group (Adam starts it as a group leader), and every group it has seen a descendant in. It looks once a second, with `ps` |
+| Adam killed | the guard's parent check every 0.25 s; there is no parent-death signal |
+| guard killed | nothing ends the tree: there is no scope. Adam still kills the group when it ends the tree itself |
+| descendants, for Adam's own kill | `ps -A -o pid= -o ppid=` |
+| waiting for a signal | a wake-up pipe and `select` (there is no `sigtimedwait`); the same code now runs on Linux |
+
+- **What is found.** An orphan is reparented to launchd, but it keeps its process group. So a background job, `nohup`, a double fork, and an interactive shell's jobs (each a group of its own, seen while the shell lived) are all ended.
+- **What escapes, beyond the Linux list.** A process that starts a new session or group and loses its parent within a second, before the guard has looked: `(setsid sleep 300 &)` from a script. On Linux the subreaper catches it; on macOS nothing does.
+- **Python.** `/usr/bin/python3` is a stand-in until the Command Line Tools are installed, and running it opens a dialog offering to install them. Adam does not run it where `xcode-select -p` fails; it says once that there are no terminals and no guard, and what to install.
+- **The shell** in a terminal is a login shell (`-i -l`), as in Terminal, and the bridge waits on the pseudoterminal with `select`, not kqueue.
+- **A native helper** like `adam-win.exe` (kqueue on Adam's process, `forkpty`, `libproc`) would remove the Python requirement. It would not close the escape above: macOS has no subreaper for it to use either.
+
 ## Decisions
 
 ### Pseudoterminal

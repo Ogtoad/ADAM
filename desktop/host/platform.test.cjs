@@ -139,3 +139,49 @@ test('Claude Code\'s config folder: CLAUDE_CONFIG_DIR, else .claude in the home 
   assert.equal(platformFor({ platform: 'win32', env: { ...windowsEnv, claude_config_dir: 'D:\\claude' } }).claudeHome(), 'D:\\claude');
   assert.equal(platformFor({ platform: 'linux', env: {} }).claudeHome(), path.posix.join(os.homedir(), '.claude'));
 });
+
+test('macOS: the login shell\'s PATH comes first, asked interactively, then plainly, then Homebrew\'s folders; nowhere else is anything asked', () => {
+  const env = { PATH: '/usr/bin:/bin', SHELL: '/bin/zsh' };
+  const calls = [];
+  const answering = (answers) => (file, args, options) => {
+    calls.push([file, args[0]]);
+    assert.match(args[1], /printf .*"\$PATH"/);
+    assert.equal(options.timeout, 4000);
+    return { stdout: answers[args[0]] ?? '' };
+  };
+  const mac = platformFor({ platform: 'darwin', env });
+  // A profile that prints as it starts does not get in the way; a relative entry is dropped.
+  assert.equal(mac.loginPath({ run: answering({ '-ilc': 'Welcome back\n__ADAM_PATH__/opt/homebrew/bin:.:/Users/ada/.local/bin:/usr/bin__ADAM_PATH__' }) }),
+    '/opt/homebrew/bin:/Users/ada/.local/bin:/usr/bin:/bin');
+  assert.deepEqual(calls, [['/bin/zsh', '-ilc']]);
+  calls.length = 0;
+  assert.equal(mac.loginPath({ run: answering({ '-lc': '__ADAM_PATH__/usr/local/bin:/usr/bin__ADAM_PATH__' }) }), '/usr/local/bin:/usr/bin:/bin');
+  assert.deepEqual(calls.map((call) => call[1]), ['-ilc', '-lc']);
+  assert.equal(mac.loginPath({ run: () => { throw Error('no shell'); } }), '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin');
+  assert.equal(platformFor({ platform: 'linux', env }).loginPath({ run: () => assert.fail('not asked on Linux') }), null);
+});
+
+test('a socket path that fits is the book folder\'s own; one too long for the system is a short one in a private folder under /tmp', () => {
+  const uid = os.userInfo().uid;
+  const mac = platformFor({ platform: 'darwin' });
+  const linux = platformFor({ platform: 'linux' });
+  assert.equal(mac.ipcEndpoint('/run/user/1000/adam/b1'), '/run/user/1000/adam/b1/local.sock');
+  // macOS's own temporary folder with a book's runtime folder in it: over 104 bytes there, under 108 on Linux.
+  const long = '/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/adam-runtime-501/0123456789abcdef0123456789abc';
+  assert.equal(Buffer.byteLength(long + '/local.sock'), 106);
+  const short = mac.ipcEndpoint(long);
+  assert.match(short, new RegExp('^/tmp/adam-' + uid + '/[0-9a-f]{24}\\.sock$'));
+  assert.equal(mac.ipcEndpoint(long), short, 'the same folder gives the same endpoint');
+  assert.notEqual(mac.ipcEndpoint(long + '2'), short);
+  assert.equal(linux.ipcEndpoint(long), long + '/local.sock');
+  assert.match(linux.ipcEndpoint(long + '/deeper'), /^\/tmp\/adam-/);
+  // Preparing it makes the folder, the user's alone, and clears a stale socket; a folder others can enter is refused.
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-socket-'));
+  const made = [];
+  const fakeFs = { ...fs, mkdirSync: (dir, options) => { made.push([dir, options.mode]); fs.mkdirSync(path.join(base, 'private'), { mode: options.mode }); },
+    lstatSync: () => fs.lstatSync(path.join(base, 'private')), rmSync: (file) => made.push(['rm', file]) };
+  platformFor({ platform: 'darwin', fs: fakeFs }).ipcPrepare(short);
+  assert.deepEqual(made, [['/tmp/adam-' + uid, 0o700], ['rm', short]]);
+  fs.chmodSync(path.join(base, 'private'), 0o755);
+  assert.throws(() => platformFor({ platform: 'darwin', fs: { ...fakeFs, mkdirSync: () => { throw Object.assign(Error('exists'), { code: 'EEXIST' }); } } }).ipcPrepare(short), /not a private folder/);
+});

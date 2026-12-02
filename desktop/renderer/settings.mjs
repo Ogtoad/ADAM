@@ -413,7 +413,7 @@ async function connectionsPane() {
     for (const connection of linked) {
       const card = element('article', 'entry');
       const head = element('header');
-      const state = element('span', 'entry-state', { connected: 'Connected', disconnected: 'Disconnected', failed: 'Needs attention' }[connection.status] ?? connection.status);
+      const state = element('span', 'entry-state', { connected: 'Connected', degraded: 'Folder missing', disconnected: 'Disconnected', failed: 'Needs attention' }[connection.status] ?? connection.status);
       if (connection.status !== 'disconnected') state.dataset.ready = String(connection.status === 'connected');
       head.append(element('h4', '', connection.id), state);
       card.append(head, element('p', 'quiet', [connection.kind, connection.url ?? connection.path, connection.sourceId].filter(Boolean).join(' · ')),
@@ -421,7 +421,7 @@ async function connectionsPane() {
         commandList('settings-actions',
           connection.status === 'connected'
             ? button('Disconnect', guard(() => call('connections.disconnect', { id: connection.id })))
-            : button(connection.status === 'failed' ? 'Try again' : 'Reconnect', guard(() => call('connections.reconnect', { id: connection.id }))),
+            : button(connection.status === 'disconnected' ? 'Reconnect' : 'Try again', guard(() => call('connections.reconnect', { id: connection.id }))),
           button('Remove', guard(() => call('connections.remove', { id: connection.id })))));
       const failure = card.querySelector('.result');
       if (failure) failure.dataset.ok = 'false';

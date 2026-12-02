@@ -47,7 +47,7 @@ Every change is recorded in order: entries added, updated and removed, status ch
 - `connections.list {}`: the outside feeds this workspace knows, each with its status and, when connected, the source id to use.
 - `connections.connect { kind, id?, url?, path? }`:
   - `kind: "feed"` with `url`: an RSS or Atom feed. `id` is a short lowercase name (default `news`); another id adds another feed.
-  - `kind: "maildir"` with `path`: the absolute path of a local Maildir.
+  - `kind: "maildir"` with `path`: a local Maildir (absolute, or from the project folder). Mail belongs to the book: every message found there is taken into the book, and the inbox and message bodies are read from the book, so the mail stays (and is sealed with a protected book) when the folder is moved or gone. The connection then reads `degraded` with the folder it misses; connect again with the new path. `consume: true` also removes each message from the folder once the book has it: only for a folder a connector writes for Adam alone, never a mailbox another mail program uses.
   - `kind: "ci"`: GitHub Actions runs of this repository, added to the Git source. It uses the `gh` command-line tool with the user's sign-in.
 - `connections.disconnect { id }` switches one off and keeps it; `connections.reconnect { id }` switches it back on.
 

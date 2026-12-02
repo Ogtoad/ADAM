@@ -13,6 +13,8 @@ const bookFile = require('./host/librorum-file.cjs');
 const { current: platform } = require('./host/platform.cjs');
 const { createCodexBackend } = require('./voice/codex-backend.cjs');
 app.setName('Adam');
+// macOS, started from Finder or the Dock: the user's shell has the PATH their programs are on.
+if (process.platform === 'darwin' && !process.env.TERM) process.env.PATH = platform.loginPath() ?? process.env.PATH;
 // Scripted widget elements run in frames of their own origin, served by the host.
 // corsEnabled: widget libraries that are ES modules are fetched with CORS from those frames.
 protocol.registerSchemesAsPrivileged([{ scheme: widgetFrame.SCHEME, privileges: { standard: true, secure: true, corsEnabled: true } }]);

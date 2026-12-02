@@ -45,10 +45,14 @@ jobs:
         run: node desktop/runtime/win/build.cjs
       - run: npm test
         if: runner.os != 'macOS'
-      # macOS: the packaging tests only. The process and terminal layer has no macOS implementation
-      # yet (desktop/runtime/PLATFORMS.md), so its tests would say nothing about this build.
-      - run: node --test desktop/packaging/*.test.cjs
+      # macOS: the packaging and platform tests, and the process guard's checks that are written for
+      # a system without a subreaper (desktop/runtime/PLATFORMS.md). The other process tests check
+      # what only Linux's kernel gives (a setsid double fork that cannot escape, a systemd scope).
+      - name: Tests (macOS)
         if: runner.os == 'macOS'
+        run: |
+          node --test desktop/packaging/*.test.cjs desktop/host/platform.test.cjs
+          node --test --test-name-pattern='without a|does not lead' desktop/host/processes.test.cjs
       - uses: actions/cache@v6
         with:
           path: work/electron-cache
@@ -99,8 +103,8 @@ jobs:
           & (Join-Path $package.FullName 'check-adam.ps1')
 
       # macOS: hosted runners have a desktop session. The build signed the bundle ad hoc, so check the
-      # seal first. The self-check is expected to stop at the terminal and process checks until the
-      # macOS process layer exists; how far it gets is the information, so it does not fail the run.
+      # seal first. Adam has not yet been run on a Mac, so how far the self-check gets is the
+      # information: it does not fail the run.
       - name: Check the bundle's signature (macOS)
         if: runner.os == 'macOS'
         run: codesign --verify --deep --strict --verbose=2 work/dist/*-darwin-arm64/Adam.app

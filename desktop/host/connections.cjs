@@ -5,6 +5,13 @@ const fs = require('node:fs');
 const { documentOf } = require('./librorum-file.cjs');
 const path = require('node:path');
 const { providers } = require('./providers.cjs');
+const { createMailbox } = require('./mailbox.cjs');
+// Kept files held in memory, where there is no book to keep mail in (a test of something else).
+const memoryStore = () => {
+  const held = new Map();
+  return { write: (name, value) => { held.set(name, Buffer.from(value)); },
+    read: (name) => { if (!held.has(name)) throw Object.assign(Error('No kept file ' + name), { code: 'ENOENT' }); return held.get(name); } };
+};
 
 const KINDS = ['feed', 'maildir', 'ci'];
 const RESERVED = new Set(['files', 'git', 'processes', 'widgets', 'inbox', 'ci']);
@@ -31,12 +38,15 @@ function normalize(input, root = null) {
       throw Error('No Maildir at ' + dir + ' (a Maildir is a folder with cur and new folders in it). If it was moved, connect it again with its new path');
     const within = root ? path.relative(root, dir) : '';
     const inside = within && !within.startsWith('..') && !path.isAbsolute(within);
-    return { id: 'inbox', kind: 'maildir', path: inside ? within : dir, folder: dir };
+    if (input.consume !== undefined && typeof input.consume !== 'boolean') throw Error('consume must be true or false');
+    return { id: 'inbox', kind: 'maildir', path: inside ? within : dir, ...(input.consume ? { consume: true } : {}), folder: dir };
   }
   return { id: 'ci', kind: 'ci' };
 }
 
-function createConnections({ file, doc, adapters, notify = () => {}, root = null }) {
+// mail: the book's kept files for mail (mailbox.cjs): what a connected Maildir delivers is kept
+// there, and the inbox is read from there.
+function createConnections({ file, doc, adapters, notify = () => {}, root = null, mail = null }) {
   const store = documentOf({ doc, file });
   // Every connection the workspace knows, connected or not: id -> { ...config, live, sourceId?, error? }.
   // live is what the user wants: true reconnects at startup, false stays off until asked.
@@ -45,7 +55,7 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
     let sourceId;
     if (connection.kind === 'feed') sourceId = adapters.connectFeed(connection.id, connection.url);
     else if (connection.kind === 'maildir') {
-      const { readMail, readMailBody } = providers({ maildir: connection.folder });
+      const { readMail, readMailBody } = createMailbox({ folder: connection.folder ?? null, store: mail ?? memoryStore(), consume: connection.consume === true });
       sourceId = adapters.connectMail(readMail, readMailBody);
     } else sourceId = adapters.setWorkflow(providers({ workflow: true }).readWorkflow);
     return sourceId;
@@ -58,7 +68,7 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
   // folder (where a Maildir is right now) is worked out each time, never kept.
   const config = ({ sourceId, error, live, folder, ...rest }) => rest;
   const view = (connection) => ({ ...config(connection), ...(connection.kind === 'maildir' ? { path: path.resolve(root ?? '', connection.path) } : {}), live: connection.live,
-    status: connection.sourceId ? 'connected' : connection.live ? 'failed' : 'disconnected',
+    status: connection.sourceId ? (connection.error ? 'degraded' : 'connected') : connection.live ? 'failed' : 'disconnected',
     ...(connection.sourceId ? { sourceId: connection.sourceId } : {}), ...(connection.error ? { error: connection.error } : {}) });
   const list = () => [...known.values()].map(view);
   const persist = () => {
@@ -75,6 +85,11 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
     } catch (error) {
       delete connection.sourceId;
       connection.error = String(error.message).slice(0, 300);
+      // The folder is gone but the mail is in the book: the inbox still shows it, and the
+      // connection says what is missing.
+      if (connection.kind === 'maildir' && mail && createMailbox({ store: mail }).count()) {
+        try { connection.sourceId = attach({ ...connection, folder: null }); return true; } catch {}
+      }
       return false;
     }
   };
@@ -122,11 +137,13 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
     reconnect(id) {
       const connection = known.get(id);
       if (!connection) throw Error('No connection named ' + id);
-      if (connection.sourceId) return view(connection);
+      if (connection.sourceId && !connection.error) return view(connection);
+      // Showing the book's mail without its folder: look for the folder again.
+      if (connection.sourceId) { detach(connection); delete connection.sourceId; }
       connection.live = true;
       const up = bring(connection);
       persist();
-      if (!up) throw Error('connections.reconnect: ' + id + ' could not reconnect: ' + connection.error);
+      if (!up || connection.error) throw Error('connections.reconnect: ' + id + ' could not reconnect: ' + connection.error);
       return view(connection);
     },
     remove(id) {
@@ -146,10 +163,10 @@ function registerConnections({ add, connections }) {
     'List the outside feeds this workspace knows: each with its status (connected, disconnected by the user, or failed with the reason), and for a connected one the sourceId that panels and widgets subscribe to.');
   add(
     'connections.connect',
-    { kind: { type: 'string', enum: KINDS }, id: str, url: { type: 'string', maxLength: 2000 }, path: { type: 'string', maxLength: 4000 } },
+    { kind: { type: 'string', enum: KINDS }, id: str, url: { type: 'string', maxLength: 2000 }, path: { type: 'string', maxLength: 4000 }, consume: { type: 'boolean' } },
     ['kind'],
     (args) => connections.connect(args),
-    'Connect an outside feed as a live source, effective at once and again every time Adam starts. kind feed: an RSS or Atom url, with an optional short lowercase id (default news; another id adds another feed). kind maildir: the absolute path of a local Maildir. kind ci: GitHub Actions runs of this repository, added to the git source. Connecting an id again replaces it. Returns the sourceId to use in open_panel or a widget bind.',
+    'Connect an outside feed as a live source, effective at once and again every time Adam starts. kind feed: an RSS or Atom url, with an optional short lowercase id (default news; another id adds another feed). kind maildir: the path of a local Maildir (absolute, or from the project folder); its mail is taken into the book and the inbox is read from the book, so it stays when the folder is gone. consume: true also removes each message from the folder once the book has it (for a folder that a connector writes for Adam alone, never for a mailbox another program uses). kind ci: GitHub Actions runs of this repository, added to the git source. Connecting an id again replaces it. Returns the sourceId to use in open_panel or a widget bind.',
   );
   add('connections.disconnect', { id: str }, ['id'], (args) => connections.disconnect(args.id),
     'Switch a connection off by its id. It is kept, stays off across restarts, and can be switched on again with connections.reconnect. Panels bound to it stop updating.');

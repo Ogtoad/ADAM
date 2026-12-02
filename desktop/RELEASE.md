@@ -106,7 +106,7 @@ The CI workflow installs with it silently on a Windows runner, checks the files,
 
 ## macOS
 
-**A preview.** The package is built and its contents are checked, but Adam has not been run on a Mac. The process guard and the terminal are Linux code on macOS today (`runtime/PLATFORMS.md`), and they need Python 3, which a Mac does not have until Xcode's Command Line Tools are installed. CI builds the package on a Mac, checks its signature, and runs the self-check without failing the run on its result. No release carries the package yet.
+**A preview.** The package is built and its contents are checked, but Adam has not been run on a Mac. The process guard and the terminal run on macOS in a reduced form (`runtime/PLATFORMS.md`, macOS), and they need Python 3, which a Mac has once Xcode's Command Line Tools are installed (the tools that also bring Git). CI builds the package on a Mac, checks its signature, and runs the self-check without failing the run on its result. No release carries the package yet.
 
 `npm run build:mac` makes `adam-<version>-darwin-arm64.zip` for Apple Silicon. `node desktop/packaging/build.cjs darwin --arch=x64` makes the Intel one. It builds on Linux, Windows or macOS. What the build does, in [packaging/mac.cjs](packaging/mac.cjs):
 
@@ -124,7 +124,9 @@ The CI workflow installs with it silently on a Windows runner, checks the files,
 
 **What a user sees without a Developer ID.** Gatekeeper blocks a downloaded app that is not notarized. The user must open System Settings → Privacy & Security and choose *Open Anyway*, or run `xattr -dr com.apple.quarantine Adam.app`. The Keychain, which holds the wallet's key through `safeStorage`, asks again after each update, because an ad hoc signature is a different one each build. A proper release needs the Apple Developer Program, a Developer ID Application certificate, the hardened runtime with entitlements for JIT and audio input, and notarization (`notarytool`, or `rcodesign notary-submit`). None of that is set up.
 
-**Still to do before a Mac release:** a macOS process guard and terminal that need no Python; finding `codex`, `claude` and `git` when Adam is started from Finder, which gives it a minimal `PATH`; the window's frame (`frame: false` removes the traffic lights); the local API's socket path, which must fit in 104 bytes; and a run on a real Mac.
+**Done for macOS in the app, all unverified on a Mac:** the process guard and terminal without a subreaper or `/proc`; the login shell's `PATH` when Adam is started from Finder, so `codex`, `claude`, `git` and a Homebrew `python3` are found (`platform.loginPath`); and a short socket path where the book's runtime folder is too long for a socket address (`platform.ipcEndpoint`). The window keeps Adam's own bar and has no traffic lights, as on the other systems.
+
+**Still to do before a Mac release:** a run on a real Mac, starting with the workflow's self-check; and, if Python is not to be required, a small native helper in the place of `guard.py` and `terminal.py`, as Windows has.
 
 ## Code signing (Windows)
 

@@ -114,7 +114,7 @@ A fuller walk-through is in [desktop/guide/tutorial.md](desktop/guide/tutorial.m
 
 ## Your data is the book
 
-**Everything you make or connect in Adam lives in the book file.** That means your pages and widgets, the transcript of every voice call and the assistant's notes, every helper run with its full log, the record of commands and of what changed in your sources, saved logins and keys, connections (your mail folder or feeds, for example), recorded browser sessions, settings and themes. Nothing of it is in the program folder, and nothing of it is in this repository. The few things kept outside a book are listed below.
+**Everything you make or connect in Adam lives in the book file.** That means your pages and widgets, the transcript of every voice call and the assistant's notes, every helper run with its full log, the record of commands and of what changed in your sources, saved logins and keys, connections (your feeds, and your mail: every message a connected mail folder delivers is taken into the book and read from there), recorded browser sessions, settings and themes. Nothing of it is in the program folder, and nothing of it is in this repository. The few things kept outside a book are listed below.
 
 A book is an ordinary SQLite database in Adam's own layout, with the extension `.librorum`. You can copy it, move it or back it up as one file, and open it on another machine.
 
