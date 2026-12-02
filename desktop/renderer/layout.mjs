@@ -100,8 +100,12 @@ const USABLE_ROOM = 200;
 
 // The height left for a panel in its column: all of it, or, when the panel starts lower than the
 // end of what comes before it (it was moved below a float), what is left from where it starts.
-export function roomBelowFloat(node, capacity) {
-  const column = node.parentElement;
+export function roomBelowFloat(panel, capacity) {
+  // A panel over several columns is laid over them; its place in the text is the slot kept for it
+  // in its first column (.panel-space), and that slot is what has room or not.
+  const node = panel.parentElement?.classList?.contains('column') ? panel
+    : [...(panel.parentElement?.querySelectorAll?.(':scope > .column > .panel-space') ?? [])].find(slot => slot.dataset.spaceFor === panel.dataset?.panelId);
+  const column = node?.parentElement;
   if (!column?.classList?.contains('column')) return capacity;
   const flow = (item) => item && !item.hidden && !/\bvoice-wrap(-spacer)?\b/.test(item.className);
   let before = node.previousElementSibling;
