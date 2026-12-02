@@ -32,7 +32,7 @@ flowchart LR
 
 ### 1. The workspace is a SQLite database
 
-A **book** (`.librorum`) is an ordinary SQLite database, and it holds everything, not only what you wrote: the widgets, the transcript of every call, every helper's log, the record of commands, connections, saved logins and settings. Nothing of yours is in the program folder, so copying the database moves the whole workspace, any SQLite tool can open it, and giving it a password encrypts all of it (it is then sealed until Adam unlocks it). More in [Your data is the book](#your-data-is-the-book); the schema is in [LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md).
+A **book** (`.librorum`) is an ordinary SQLite database, and it holds everything, not only what you wrote: the widgets, the transcript of every call, every helper's log, the record of commands, connections, saved logins and settings. Nothing of yours is in the program folder, so copying the database moves the whole workspace, any SQLite tool can open it, and giving it a password encrypts all of it (it is then sealed until Adam unlocks it). The text leaves as Markdown, standalone HTML or PDF, by page, chapter or whole book. More in [Your data is the book](#your-data-is-the-book); the schema is in [LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md).
 
 ### 2. You talk to one assistant; it hands long work to helpers
 
@@ -50,7 +50,9 @@ A **widget** is not picked from a catalogue. You say what you want ("show me the
 
 A **source** is something Adam watches: the project's files, its Git state, running work. A panel or a widget table bound to a source fills and refreshes itself, with no model in the loop. A **signal** is a recorded change in a source ("this file changed", "this run finished"); the assistant can be told about signals, and a trigger can act on them while no call is on.
 
-A **connection** wires something outside into the book as one more source: an RSS or Atom feed, a mail folder, the repository's CI runs. For a service that has only a web app, you do the task once in the embedded browser and the assistant turns the recording into a connection of your own: see [Connections built from web apps](#connections-built-from-web-apps).
+A **connection** wires something outside into the book as one more source: an RSS or Atom feed, a mail folder, the repository's CI runs.
+
+**A web app with no API can become a connection too.** You do the task once by hand in the embedded browser while Adam records the requests the page makes. The assistant reverse-engineers the recording into a contract (which calls the service answers and what they mean), you approve it, and it builds small named utilities on top: "unread mail", "open orders". Their results are sources like any other. Passwords, cookies and tokens are stripped from the recording before any agent reads it. More in [Connections built from web apps](#connections-built-from-web-apps).
 
 ### 5. Commands run in the open, and some things only you can do
 
