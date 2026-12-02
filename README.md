@@ -6,7 +6,7 @@
 
 Adam keeps one piece of work in one place. The notes, the running commands, the Git status, the feeds and mail you follow and the models working on it are all on the same pages, and all of it is saved in one SQLite database you can copy, back up, query or protect with a password.
 
-It runs locally on Linux and Windows (x64). The models it uses are the ones you are already signed in to through the Codex and Claude Code command-line tools, or any OpenAI-compatible endpoint.
+It runs locally on Linux and Windows (x64); a macOS build is in preview. The models it uses are the ones you are already signed in to through the Codex and Claude Code command-line tools, or any OpenAI-compatible endpoint.
 
 **[Download](https://github.com/Ogtoad/ADAM/releases)** · [Install](#install) · [First run](#first-run) · [Guide](desktop/guide/index.md) · [Security model](#security-model)
 
@@ -229,7 +229,7 @@ Adam is a local application that acts with your user account. Read this before p
 
 - The Windows package has passed automated checks but has had little use on real Windows machines. [desktop/WINDOWS-CHECK.md](desktop/WINDOWS-CHECK.md) is the check to run if you want to help.
 - No automatic updates. To update, run a newer installer (or unpack a newer release) over the old one; your books are not in the program folder. On Linux there is no installer or menu entry: Adam is a folder you unpack.
-- x64 only. No macOS package.
+- Linux and Windows are x64 only. **macOS is a preview**: a package for Apple Silicon is built from source (`npm run build:mac`) and its contents are checked, but Adam has not yet been run on a Mac, the app is not notarized, and no release carries it. [desktop/RELEASE.md](desktop/RELEASE.md#macos) says what is done and what is left.
 - Voice needs the `codex` tool, a ChatGPT sign-in and a network connection. Without them the pages, panels and terminal still work.
 - The spoken shortcuts for cancelling or correcting dispatched work ("never mind", "actually, instead …") are recognised in English only.
 - Remote access is not provided. Sharing is local; reaching it from another machine needs a tunnel of your own.
@@ -245,9 +245,10 @@ npm start                # run from source
 npm test                 # unit tests
 npm run build:linux      # work/dist/adam-<version>-linux-x64.tar.gz
 npm run build:win        # work/dist/adam-<version>-win32-x64.zip
+npm run build:mac        # work/dist/adam-<version>-darwin-arm64.zip (a preview)
 ```
 
-Both build commands work on Linux and on Windows and need no installed Electron: they download the pinned Electron once and verify its checksum. Each build also writes checksum files, and the package can check itself (`desktop/packaging/self-check.cjs`).
+The build commands work on Linux and on Windows and need no installed Electron: they download the pinned Electron once and verify its checksum. Each build also writes checksum files, and the package can check itself (`desktop/packaging/self-check.cjs`).
 
 - [desktop/README.md](desktop/README.md): how the application is put together, its command-line options and how to verify a build.
 - [desktop/RELEASE.md](desktop/RELEASE.md): packaging, what is pinned, file association, code signing.
