@@ -153,15 +153,24 @@ async function verifyArrivals({ js, call, until, shoot, after }) {
   await until((s) => s.look === 'work', 4000);
   await shoot('eye-6-arrived', true);
   // The window's own save (the user typing) adds one: it is shown, and not marked.
+  // It goes right after the paragraph that just arrived, which is on the page showing: at the
+  // page's end it may not be, in a window too small for the whole page (a hosted runner's).
   const own = 'check-own-' + Date.now();
   added.push(own);
   // Tried again when the window saved in between (it may still be settling what just arrived,
   // as on a slow Mac): the save is then refused for its revision, and the document is read anew.
   await js(`(async()=>{for(let attempt=0;;attempt++){const doc=await window.adam.call('canvas.read',{});const {book,chapters,bookId,chapterId,locked,...canvas}=doc;
-    canvas.pages.find(p=>p.id===canvas.pageId).blocks.push(${JSON.stringify(paragraph(own, 'Typed by the user.'))});
+    const list=canvas.pages.find(p=>p.blocks.some(b=>b.id===${JSON.stringify(written.blockIds[0])})).blocks;
+    list.splice(list.findIndex(b=>b.id===${JSON.stringify(written.blockIds[0])})+1,0,${JSON.stringify(paragraph(own, 'Typed by the user.'))});
     try{await window.adam.call('canvas.save',{baseRevision:doc.revision,canvas:{...canvas,...(chapterId?{chapterId}:{})}});return}
     catch(error){if(attempt>=4||!/conflict|revision/i.test(error.message))throw error;await new Promise(r=>setTimeout(r,150))}}})()`);
-  await wait(() => shown(own), 4000);
+  await wait(() => shown(own), 4000).catch(async (error) => {
+    // Say where it is instead: in the document or not, on which page, and which page shows.
+    const doc = await call('canvas.read', {});
+    const at = doc.pages.findIndex((page) => page.blocks.some((block) => block.id === own));
+    const showing = await js(`({ blocks: document.querySelectorAll('#canvas [data-block-id]').length, page: document.querySelector('#pages [aria-current]')?.textContent ?? null, width: innerWidth, height: innerHeight })`);
+    throw Error(error.message + ': the paragraph is ' + (at < 0 ? 'not in the document' : 'on page ' + (at + 1) + ' of ' + doc.pages.length) + ' (the workspace is on page ' + (doc.pages.findIndex((page) => page.id === doc.pageId) + 1) + ', revision ' + doc.revision + '); the window shows ' + JSON.stringify(showing));
+  });
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal(await marked(own), false, 'the user\'s own new paragraph is not marked as arrived');
   // Something is put on another page: that page is marked in the strip until it is turned to.
