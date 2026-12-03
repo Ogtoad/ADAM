@@ -76,17 +76,17 @@ What we give up: auto-update. A Windows installer is made separately, with NSIS 
 
 A book file opens in Adam when it is passed on the command line (`adam "My book.librorum"`, `Adam.exe "C:\...\My book.librorum"`) or double-clicked once the type is registered. If Adam is already running, the new instance hands the path to it and exits. The running Adam then opens the book, which closes the current one, as **Open book file…** does. The code is in [packaging/file-type.cjs](packaging/file-type.cjs) and `main.cjs`.
 
-Registration is per user and needs no administrator. The Windows installer does it; from the zip or on Linux it happens only when the user runs it:
+Registration is per user and needs no administrator. The Windows installer does it. On Linux Adam does it itself the first time it starts, and again when what it would write has changed (the folder was moved, a new version has another icon); this is also what gives Adam its entry in the application menu and its icon, since a Wayland desktop takes a window's icon from the launcher entry named after the app. From the Windows zip it happens only when the user runs it:
 
 ```sh
 ./adam --register-file-type          # Linux
 Adam.exe --register-file-type        # Windows
 ```
 
-Running the same command with `--unregister-file-type` removes the registration. What each platform gets:
+Running the same command with `--unregister-file-type` removes the registration; on Linux Adam then leaves it removed (it notes that in its settings folder) until `--register-file-type` is run. A check (`--verify-…`) or a run with `ADAM_STATE_DIR` never registers. What each platform gets:
 
 - **Windows:** `HKCU\Software\Classes\.librorum`, which points to the ProgID `Adam.Book`. The ProgID has a description, the ICO as `DefaultIcon`, and `shell\open\command` = `"<Adam.exe>" "%1"`. These are written with `reg.exe`, as Microsoft's *How to register a file type for a new application* describes. Run the command again after moving the folder.
-- **Linux:** a shared-mime-info type `application/x-adam-librorum` for `*.librorum` and an `adam.desktop` entry, both under `$XDG_DATA_HOME` (default `~/.local/share`). Then `update-mime-database`, `update-desktop-database` and `xdg-mime default` run, each only where installed. Unregistering also removes the default line that `xdg-mime` wrote to `mimeapps.list`.
+- **Linux:** a shared-mime-info type `application/x-adam-librorum` for `*.librorum` and an `adam.desktop` entry (name, command, icon, the file type), both under `$XDG_DATA_HOME` (default `~/.local/share`). Then `update-mime-database`, `update-desktop-database` and `xdg-mime default` run, each only where installed. Unregistering also removes the default line that `xdg-mime` wrote to `mimeapps.list`.
 
 ## Installer (Windows)
 

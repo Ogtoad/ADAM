@@ -1,7 +1,8 @@
 // Registers (or removes) the .librorum file type for the current user, so a double-click on a book
 // file opens it in this Adam: `adam --register-file-type`, `Adam.exe --register-file-type`
-// (and --unregister-file-type). Nothing is registered unless the user runs it: the packages are
-// plain folders with no installer. Per user only, never system-wide, so it needs no administrator.
+// (and --unregister-file-type). On Linux Adam also does it itself at its first start (ensure,
+// below), with its launcher entry and icon; on Windows the installer does. The packages are
+// plain folders. Per user only, never system-wide, so it needs no administrator.
 //
 // Windows: HKCU\Software\Classes\.librorum -> ProgID -> shell\open\command "<exe>" "%1", written with
 // reg.exe (part of Windows). Explorer reads these keys on its next lookup; an icon already cached
@@ -27,6 +28,13 @@ const dataHome = (env) => env.XDG_DATA_HOME || path.join(env.HOME || os.homedir(
 // Electron's executable and, when it runs an unpackaged app (`electron43 desktop`), the app folder.
 function launcher({ execPath = process.execPath, appDir, packaged }) {
   return packaged ? [execPath] : [execPath, appDir];
+}
+// Whether the app folder is the executable's own (resources/app beside it), so the executable
+// alone starts Adam. Electron's own app.isPackaged does not say: a system Electron's wrapper
+// forces it true (ELECTRON_FORCE_IS_PACKAGED) while the app is a folder given on the command line.
+function isPackaged({ appDir, resourcesPath = process.resourcesPath }) {
+  const inside = path.relative(path.resolve(resourcesPath ?? ''), path.resolve(appDir));
+  return Boolean(resourcesPath) && inside !== '' && !inside.startsWith('..') && !path.isAbsolute(inside);
 }
 
 function windowsKeys({ command, icon }) {
@@ -67,7 +75,12 @@ StartupWMClass=${release.productName}
 }
 
 // register({ remove, execPath, appDir, packaged, platform, env, exec }) -> lines describing what happened.
-function register({ remove = false, execPath = process.execPath, appDir, packaged, platform = process.platform, env = process.env, exec = run, icons }) {
+// declined: a file that records that the user took the registration away (--unregister-file-type),
+// so that Adam does not put it back at its next start (ensure); registering removes it.
+function register({ remove = false, execPath = process.execPath, appDir, packaged, platform = process.platform, env = process.env, exec = run, icons, declined = null }) {
+  if (declined) {
+    try { if (remove) { fs.mkdirSync(path.dirname(declined), { recursive: true }); fs.writeFileSync(declined, 'The user removed Adam\'s launcher and file type; --register-file-type puts them back.\n'); } else fs.rmSync(declined, { force: true }); } catch {}
+  }
   const command = launcher({ execPath, appDir, packaged });
   const log = [];
   if (platform === 'win32') {
@@ -125,6 +138,22 @@ function register({ remove = false, execPath = process.execPath, appDir, package
   return log;
 }
 
+// Linux, at every start: a package is a folder the user unpacked, so nothing has told the desktop
+// about Adam: no entry in the application menu, no icon for its window (a Wayland desktop takes a
+// window's icon from the launcher entry named after the app), no opening of a book by double
+// click. Adam registers itself for the user the first time it starts, and again when what it
+// would write has changed (the folder was moved, a new version has another icon). It does nothing
+// when the entry is as it should be, or when the user removed it (declined). Returns what
+// register returned, or null when there was nothing to do.
+function ensure({ execPath = process.execPath, appDir, packaged, platform = process.platform, env = process.env, exec = run, icons, declined = null }) {
+  if (platform !== 'linux' || (declined && fs.existsSync(declined))) return null;
+  const share = dataHome(env);
+  const files = linuxFiles({ command: launcher({ execPath, appDir, packaged }), icon: icons?.png ?? path.join(appDir, 'packaging', 'icons', 'adam-256.png') });
+  const same = (file, text) => { try { return fs.readFileSync(file, 'utf8') === text; } catch { return false; } };
+  if (same(path.join(share, 'applications', DESKTOP_ID), files.desktop) && same(path.join(share, 'mime', 'packages', release.packageName + '.xml'), files.mime)) return null;
+  return register({ execPath, appDir, packaged, platform, env, exec, icons, declined });
+}
+
 // A book file named on the command line: the first argument that is not a switch and ends in the
 // extension. `cwd` resolves a relative path (a second instance passes its own working folder).
 function bookFileArgument(argv, cwd = process.cwd()) {
@@ -133,4 +162,4 @@ function bookFileArgument(argv, cwd = process.cwd()) {
   return file ? path.resolve(cwd, file) : null;
 }
 
-module.exports = { register, bookFileArgument, windowsKeys, linuxFiles, launcher };
+module.exports = { register, ensure, isPackaged, bookFileArgument, windowsKeys, linuxFiles, launcher };

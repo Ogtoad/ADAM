@@ -103,7 +103,7 @@ If you would rather not install, the same program is in `adam-<version>-win32-x6
 
 The Windows installer and program are **not code-signed**. On first run Windows SmartScreen shows "Windows protected your PC"; choose *More info*, then *Run anyway*, or run `Unblock-File` on the downloaded file first. Checking the checksum above is what tells you the file is the one that was published.
 
-The Windows installer registers `.librorum` book files for you. Without it, to open them by double-click, run `adam --register-file-type` (Linux) or `Adam.exe --register-file-type` (Windows) once; `--unregister-file-type` undoes it. Both are per user and need no administrator rights.
+The Windows installer registers `.librorum` book files for you. On Linux Adam registers itself for your user the first time it starts: that gives it its entry in the application menu, its icon, and book files that open by double-click. `adam --unregister-file-type` takes that away and Adam leaves it so; `adam --register-file-type` puts it back. From the Windows zip, run `Adam.exe --register-file-type` once. All of it is per user and needs no administrator rights.
 
 ## What you need
 

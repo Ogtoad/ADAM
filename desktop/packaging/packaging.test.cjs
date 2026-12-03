@@ -286,3 +286,32 @@ test('a package carries of desktop/test only the checks the packaged app runs, w
   for (const name of ['used.cjs', 'unused.cjs', 'late.mjs', 'notes.sh', 'data/a.txt', 'data/sub/b.txt']) fs.writeFileSync(path.join(fake, 'test', name), '');
   assert.deepEqual(packagedTestFiles(fake), ['test/data/a.txt', 'test/data/sub/b.txt', 'test/entry.cjs', 'test/late.mjs', 'test/used.cjs']);
 });
+
+test('Linux: Adam registers itself at its first start, again when its folder moved, and not once the user removed it', () => {
+  const share = tmp(), state = tmp();
+  const calls = [];
+  const exec = (file) => { calls.push(file); return { ran: true, status: 0 }; };
+  const declined = path.join(state, 'launcher-removed');
+  const at = (dir) => ({ platform: 'linux', execPath: dir + '/adam', appDir: dir + '/resources/app', packaged: true, env: { XDG_DATA_HOME: share, XDG_CONFIG_HOME: state }, exec, declined });
+  const desktop = () => fs.readFileSync(path.join(share, 'applications', release.packageName + '.desktop'), 'utf8');
+  assert(fileType.ensure(at('/opt/adam')).some((line) => /Wrote .*adam\.desktop/.test(line)));
+  assert.match(desktop(), /^Exec=\/opt\/adam\/adam %f$/m);
+  assert.match(desktop(), /^Icon=\/opt\/adam\/resources\/app\/packaging\/icons\/adam-256\.png$/m);
+  const ran = calls.length;
+  assert.equal(fileType.ensure(at('/opt/adam')), null, 'as it should be: nothing is written and no tool is run');
+  assert.equal(calls.length, ran);
+  assert(fileType.ensure(at('/home/u/adam-2')));
+  assert.match(desktop(), /^Exec=\/home\/u\/adam-2\/adam %f$/m);
+  // The user took it away: it stays away until they register it themselves.
+  fileType.register({ ...at('/home/u/adam-2'), remove: true });
+  assert.equal(fileType.ensure(at('/home/u/adam-2')), null);
+  assert(!fs.existsSync(path.join(share, 'applications', release.packageName + '.desktop')));
+  fileType.register(at('/home/u/adam-2'));
+  assert(!fs.existsSync(declined));
+  assert.equal(fileType.ensure(at('/home/u/adam-2')), null);
+  assert.equal(fileType.ensure({ ...at('/x'), platform: 'win32' }), null, 'only on Linux');
+  // The app is the executable's own when its folder is inside the executable's resources: a
+  // system Electron given a folder is not, whatever it says of itself.
+  assert.equal(fileType.isPackaged({ appDir: '/opt/adam/resources/app', resourcesPath: '/opt/adam/resources' }), true);
+  assert.equal(fileType.isPackaged({ appDir: '/src/desktop', resourcesPath: '/usr/lib/electron43/resources' }), false);
+});

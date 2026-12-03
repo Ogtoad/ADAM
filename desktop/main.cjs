@@ -53,10 +53,12 @@ app.on('open-file', (event, file) => {
   if (books) openBookArgument(file);
   else bookArgument = file;
 });
+// Where it is recorded that the user removed Adam's launcher and file type (file-type.cjs ensure).
+const launcherDeclined = () => path.join(app.getPath('userData'), 'launcher-removed');
 if (process.platform === 'win32') app.setAppUserModelId(require('./packaging/release.json').appUserModelId);
 if (process.argv.includes('--register-file-type') || process.argv.includes('--unregister-file-type')) {
   try {
-    for (const line of fileType.register({ remove: process.argv.includes('--unregister-file-type'), appDir: __dirname, packaged: app.isPackaged })) console.log(line);
+    for (const line of fileType.register({ remove: process.argv.includes('--unregister-file-type'), appDir: __dirname, packaged: fileType.isPackaged({ appDir: __dirname }), declined: launcherDeclined() })) console.log(line);
     app.exit(0);
   } catch (error) { console.error(error.message); app.exit(1); }
 } else if (!app.requestSingleInstanceLock({ bookFile: bookArgument })) app.exit(0);
@@ -182,6 +184,11 @@ async function launch() {
   // first (books-host.cjs, workspace.close) and has the window load its state again.
   let loaded = false;
   const checking = process.argv.some((arg) => arg.startsWith('--verify-'));
+  // Linux: Adam's launcher entry, icon and file type for this user, written at the first start
+  // and when they have changed (file-type.cjs ensure). Never by a check or a run on other state.
+  if (!checking && !process.env.ADAM_STATE_DIR) {
+    try { fileType.ensure({ appDir: __dirname, packaged: fileType.isPackaged({ appDir: __dirname }), declined: launcherDeclined() }); } catch (error) { console.error('Could not register Adam with the desktop: ' + error.message); }
+  }
   // A check has no one to press Ok on an error dialog: an uncaught error is printed and fails it.
   if (checking) process.on('uncaughtException', (error) => { console.error('UNCAUGHT ' + (error?.stack ?? error)); process.exit(1); });
   // The window's spell checker, set from each book's own settings (workspace-config.cjs). With no
