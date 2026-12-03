@@ -155,6 +155,10 @@ test('a call starts from the workspace memory and adds to it; switching memory o
   assert.deepEqual(recorded.map((turn) => [turn.call, turn.role, turn.text]), [
     ['call-1', 'user', 'Put the plan on the canvas.'], ['call-1', 'action', 'write_canvas {"markdown":"# Plan"}']], 'said and done are kept; lookups are not');
 
+  // The amounts are kept with memory off (switching it on again brings them back); a setting
+  // nothing reads is not stored.
+  await handlers['settings:save']({ memory: false, historyItems: 20, continuityEnabled: true });
+  assert.deepEqual((await handlers['settings:read']()).saved, { includeStartupContext: false, memory: false, historyItems: 20 });
   await handlers['settings:save']({ memory: false, developerInstructions: 'Be brief.' });
   await handlers.stop();
   await handlers.start('v=0\r\n', 'call-2');

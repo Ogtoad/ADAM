@@ -12,7 +12,7 @@ const signedOut = async ({ args }) => args[0] === 'auth' ? { stdout: JSON.string
 test('settings validate, persist privately, and never expose the key', () => {
   const stateDir = dir();
   const models = createModels({ stateDir });
-  assert.deepEqual(models.read().routes, { worker: { provider: 'codex', model: '' } });
+  assert.deepEqual(models.read().routes, { worker: { provider: 'codex', model: '' }, wake: { provider: 'codex', model: '' }, assistant: { provider: 'codex', model: '' } });
   assert.equal(models.enabled(), true);
   assert.throws(() => models.save({ routes: { worker: { provider: 'openai', model: 'm' } } }), /Set an API key/);
   // connection settings can be saved on their own, before any route uses them
@@ -23,7 +23,12 @@ test('settings validate, persist privately, and never expose the key', () => {
   if (require('./platform.cjs').current.posixModes) assert.equal((statSync(join(stateDir, 'models.json')).mode & 0o777), 0o600);
   assert.throws(() => models.save({ routes: { worker: { provider: 'openai', model: '' } } }), /Choose a model/);
   models.save({ routes: { worker: { provider: 'openai', model: 'claude-sonnet-5-5' }, planner: { provider: 'claude', model: 'opus' } } });
-  assert.deepEqual(models.read().routes, { worker: { provider: 'openai', model: 'claude-sonnet-5-5' } }, 'there is one role; a planner route from before is ignored');
+  assert.deepEqual(models.read().routes, { worker: { provider: 'openai', model: 'claude-sonnet-5-5' }, wake: { provider: 'codex', model: '' }, assistant: { provider: 'codex', model: '' } }, 'a route is changed alone; a planner route from before is ignored');
+  // Waking turns and the call's thinking have routes of their own.
+  models.save({ routes: { wake: { provider: 'claude', model: 'haiku' } } });
+  assert.deepEqual(models.route('wake'), { provider: 'claude', model: 'haiku' });
+  assert.equal(models.routeFor('worker'), 'openai');
+  models.save({ routes: { wake: { provider: 'codex', model: '' } } });
   // a blank key keeps the stored one; "-" clears it, but not while a route depends on it
   models.save({ providers: { openai: { apiKey: '' } } });
   assert.equal(JSON.parse(readFileSync(join(stateDir, 'models.json'), 'utf8')).providers.openai.apiKey, 'sk-secret');
@@ -42,7 +47,8 @@ test('a fresh book routes helpers to Codex; a saved route is read back as it was
   writeFileSync(join(stateDir, 'models.json'), JSON.stringify({ routes: { worker: { provider: 'openai', model: 'gpt-5' } },
     providers: { openai: { baseUrl: 'https://x.example/v1', apiKey: 'k' } } }));
   const models = createModels({ stateDir });
-  assert.deepEqual(models.read().routes, { worker: { provider: 'openai', model: 'gpt-5' } });
+  assert.deepEqual(models.read().routes, { worker: { provider: 'openai', model: 'gpt-5' }, wake: { provider: 'openai', model: 'gpt-5' }, assistant: { provider: 'codex', model: '' } },
+    'a book from before waking had its own route wakes where its helpers run');
   const fresh = createModels({ stateDir: dir() });
   assert.equal(fresh.routeFor('worker'), 'codex');
   assert.equal(fresh.enabled(), true);
@@ -129,7 +135,7 @@ test('Codex completes on an ephemeral thread, reports its account, lists models 
     async request(method, params) {
       this.requests.push({ method, params });
       if (method === 'account/read') return { account: this.account, requiresOpenaiAuth: true };
-      if (method === 'model/list') return { data: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex', description: 'd', hidden: false }, { id: 'secret', displayName: 'x', hidden: true }] };
+      if (method === 'model/list') return { data: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex', description: 'd', hidden: false, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'low', description: 'x' }, { reasoningEffort: 'medium' }, 'high'] }, { id: 'secret', displayName: 'x', hidden: true }] };
       if (method === 'account/login/start') return { type: 'chatgpt', authUrl: 'https://auth.openai.com/x' };
       if (method === 'thread/start') return { thread: { id: 't1' } };
       if (method === 'turn/start') {
@@ -157,6 +163,8 @@ test('Codex completes on an ephemeral thread, reports its account, lists models 
   assert.deepEqual(Object.keys(status).sort(), ["claude", "codex", "openai"]);
   assert.equal(status.openai.ready, false);
   assert.deepEqual((await models.list('codex')).map((m) => m.id), ['', 'gpt-5-codex']);
+  assert.deepEqual((await models.list('codex'))[1].efforts, ['low', 'medium', 'high'], 'the efforts a model takes, however the server spells them');
+  assert.equal((await models.list('codex'))[1].defaultEffort, 'medium');
   fake.account = null;
   assert.deepEqual((await models.status()).codex, { ready: false, detail: 'Not signed in', canSignIn: true });
   assert.deepEqual(await models.login('codex'), { browser: true });

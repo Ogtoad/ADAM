@@ -209,7 +209,10 @@ class ManagedAgents extends EventEmitter {
   // after it failed). It must have ended and be the task's latest run; the new run belongs to the
   // same task, and its provider continues that run's conversation where it can (providerSession).
   // Without it the run starts a task of its own, in a new provider session.
-  async dispatch({ prompt, commandId = randomUUID(), parentRunId = null, role = 'worker', deadline, requireEvidenceApproval = false, origin, continues = null }) {
+  async dispatch({ prompt, commandId = randomUUID(), parentRunId = null, role = 'worker', deadline, requireEvidenceApproval = false, origin, continues = null, route = null }) {
+    // route: the model route the run is completed on when it is not its role's own (models.cjs:
+    // 'wake' for a turn a trigger or a waking signal started). A follow-up keeps its task's.
+    if (route !== null && (typeof route !== 'string' || !/^[a-z]{1,24}$/.test(route))) throw Error('Invalid model route');
     if (origin !== undefined && (typeof origin !== 'string' || !origin || origin.length > 160)) throw Error('Invalid assignment origin');
     if (continues !== null && (typeof continues !== 'string' || !continues)) throw Error('Invalid run to continue');
     if (typeof prompt === 'string' && Buffer.byteLength(prompt) > MAX_ASSIGNMENT_BYTES)
@@ -247,7 +250,8 @@ class ManagedAgents extends EventEmitter {
     const run = { runId: id, sessionUri: `ahp-session:/${id}`, chatUri: `ahp-chat:/${id}`, turnId: randomUUID(),
       commandId, parentRunId, role, prompt, created: now(), deadline: effectiveDeadline, requestedDeadline: deadline,
       state: 'running', output: '', tools: [], requireEvidenceApproval, admission: 'pending',
-      ...(origin ? { origin } : {}), ...(previous ? { continues, taskId: previous.taskId ?? previous.runId } : {}) };
+      ...(origin ? { origin } : {}), ...(previous ? { continues, taskId: previous.taskId ?? previous.runId } : {}),
+      ...((route ?? previous?.route) ? { route: route ?? previous.route } : {}) };
     this.change(run, { type: 'chat/turnStarted', turnId: run.turnId, startedAt: run.created,
       message: { text: prompt, origin: { kind: 'user' } } });
     // The parent's followers learn of the child on the parent's own session channel.

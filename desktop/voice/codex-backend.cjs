@@ -1,6 +1,6 @@
 const { join } = require('node:path')
 const { readFileSync, writeFileSync, renameSync } = require('node:fs')
-const { DEFAULT_VOICE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS } = require('./settings.cjs')
+const { DEFAULT_VOICE, REALTIME, PIPELINE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS } = require('./settings.cjs')
 const { Codex, loginURL, safeFailure } = require('./codex.cjs')
 
 const { VoiceRouting } = require('./routing.cjs')
@@ -16,7 +16,7 @@ const QUIET_TOOLS = /^(workspace_layout|read_|list_|recall$|my_access$|wallet_na
 // process tree is ended anyway (host/processes.cjs: the call owns that tree).
 const STOP_GRACE_MS = 1000
 
-function createCodexBackend({ userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
+function createCodexBackend({ assistantRoute = () => null, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
   let call
   let recentTurns = []
   const signedIn = async server => (await server.request('account/read', { refreshToken: false })).account?.type === 'chatgpt'
@@ -107,10 +107,15 @@ function createCodexBackend({ userData, bind, notify, openExternal, bridged, man
   // the host can rule it out for a whole run (automated checks).
   bind('settings:read', async () => {
     const saved = readSettings()
-    return { saved, autoStart: autoStart && saved.autoStart !== false, memoryLimits: MEMORY_LIMITS, ...await voiceCatalog() }
+    // Without Codex (not installed, not reachable) the settings are still there to read and
+    // change: its voices are then unknown, and say why.
+    const catalog = await voiceCatalog().catch(error => ({ voices: [], catalogError: String(error?.message ?? error).slice(0, 300) }))
+    return { saved, autoStart: autoStart && saved.autoStart !== false, memoryLimits: MEMORY_LIMITS, realtime: REALTIME, pipeline: PIPELINE, ...catalog }
   })
   bind('settings:save', async settings => {
-    const options = preferences(settings, settings.voice ? (await voiceCatalog()).voices : [])
+    // A Codex voice is checked against Codex's list when that can be read.
+    const known = settings.voice ? await voiceCatalog().then(catalog => catalog.voices, () => [settings.voice]) : []
+    const options = preferences(settings, known)
     writeFileSync(settingsFile + '.tmp', JSON.stringify(options), { mode: 0o600 })
     renameSync(settingsFile + '.tmp', settingsFile)
     if (options.memory === false) {
@@ -309,7 +314,12 @@ function createCodexBackend({ userData, bind, notify, openExternal, bridged, man
       }
       // Which tools this call has, kept with the transcript so a later call can say what changed.
       try { memory?.recordCall?.({ call: key, tools: (toolOptions.dynamicTools ?? []).map(tool => tool.name) }) } catch {}
-      const prefix = helperPrefix({ thread: threadOptions(saved), tools: toolOptions.dynamicTools ?? [], guided, workspaceRoot,
+      // The model that thinks for the call is the Models route "Thinking in a call" when that
+      // names a Codex model; a model stored with the voice settings from before that route
+      // existed is used otherwise.
+      const routed = assistantRoute()
+      const thinking = routed?.provider === 'codex' && routed.model ? { ...saved, backendModel: routed.model } : saved
+      const prefix = helperPrefix({ thread: threadOptions(thinking), tools: toolOptions.dynamicTools ?? [], guided, workspaceRoot,
         role: guided ? options.realtimeStartInstructions : null, sandbox: helperSandbox })
       if (guided) delete options.realtimeStartInstructions
       // What the helper should already know, after the prefix: the recap of earlier calls, then

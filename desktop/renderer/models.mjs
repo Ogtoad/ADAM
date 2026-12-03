@@ -2,11 +2,16 @@
 // needs before it can answer (sign-in, CLI, key), with a live status, a model list and a test.
 import { button, call, commandList, element, notice } from './ui.mjs';
 
-const ROLES = [['worker', 'Helpers', 'Do the assignment and use the tools']];
+// The routes: which provider and model each job runs on.
+const ROLES = [
+  ['assistant', 'Thinking in a call', 'The model that decides and acts for a voice call. In a session Codex opens it is a Codex model; in one Adam opens it can be any provider (Settings, Voice)'],
+  ['worker', 'Dispatched helpers', 'Do an assignment in the background and use the tools'],
+  ['wake', 'Triggers and waking', 'The turns a trigger or a waking signal starts, with nobody talking; a cheaper model is often enough'],
+];
 const PROVIDERS = [
   ['codex', 'Codex', 'Your signed-in ChatGPT account through the Codex app-server.'],
   ['claude', 'Claude', 'Your signed-in Claude Code CLI in print mode.'],
-  ['openai', 'OpenAI-compatible endpoint', 'OpenAI, Anthropic’s compatible endpoint, or any server that speaks chat completions.'],
+  ['openai', 'OpenAI-compatible endpoint', 'OpenAI, Anthropic’s compatible endpoint, or any server that speaks chat completions. On this one Adam runs the tool loop itself, so every step of a run is Adam’s own and in its log.'],
 ];
 
 // Builds the pane for the settings dialog: { node, save }. `leave` closes the dialog when a
@@ -24,6 +29,7 @@ export async function modelsPane({ runInTerminal, leave }) {
   const routes = element('section', 'model-routes');
   routes.append(element('h3', '', 'Routes'));
   const routeControls = {};
+  const refreshers = [];   // read the routes' model lists again
   for (const [role, label, hint] of ROLES) {
     const row = element('div', 'model-route');
     const name = element('div', 'model-route-name');
@@ -36,28 +42,47 @@ export async function modelsPane({ runInTerminal, leave }) {
       provider.append(option);
     }
     provider.value = current.routes[role].provider;
-    const model = element('input', 'h-input');
-    model.type = 'text';
-    model.autocomplete = 'off';
-    model.setAttribute('aria-label', label + ' model');
-    model.value = current.routes[role].model;
-    const options = element('datalist');
-    options.id = 'models-' + role;
-    model.setAttribute('list', options.id);
+    // The model is picked from what the provider offers. Only when the provider gives no list
+    // (an endpoint without a key yet, or one that lists nothing) is it typed.
+    const picked = element('select', 'h-select');
+    picked.setAttribute('aria-label', label + ' model');
+    const typed = element('input', 'h-input');
+    typed.type = 'text';
+    typed.autocomplete = 'off';
+    typed.setAttribute('aria-label', label + ' model');
+    typed.hidden = true;
+    const model = { get value() { return (typed.hidden ? picked.value : typed.value).trim(); } };
+    const note = element('span', 'quiet');
+    let wanted = current.routes[role].model ?? '';
     const refresh = async () => {
       const kind = provider.value;
-      model.placeholder = kind === 'openai' ? 'Model id (required)' : 'Provider default';
+      picked.replaceChildren(new Option('Reading the models…', wanted));
       const found = await modelsOf(kind);
       if (provider.value !== kind) return;
-      options.replaceChildren(...found.filter(item => item.id).map(item => {
-        const option = element('option', '', item.label === item.id ? '' : item.label);
-        option.value = item.id;
-        return option;
-      }));
+      typed.hidden = found.length > 0;
+      picked.hidden = !typed.hidden;
+      if (!found.length) {
+        typed.value = wanted;
+        typed.placeholder = kind === 'openai' ? 'Model id (required)' : 'Provider default';
+        note.textContent = kind === 'openai' ? 'The endpoint gave no list of models: set the key below and press Test, or type the model id.' : 'The models could not be read; type one, or leave it empty for the default.';
+        return;
+      }
+      note.textContent = '';
+      const choices = found.map(item => [item.id, item.label === item.id ? item.id : item.label + (item.id ? ' (' + item.id + ')' : '')]);
+      // A provider with no default of its own needs a choice; a stored model it no longer lists stays.
+      if (!found.some(item => item.id === '') && !wanted) choices.unshift(['', 'Choose a model…']);
+      if (wanted && !found.some(item => item.id === wanted)) choices.push([wanted, wanted + ' (not offered now)']);
+      picked.replaceChildren(...choices.map(([id, text]) => new Option(text, id)));
+      picked.value = wanted;
     };
-    provider.onchange = () => { model.value = ''; refresh(); };
+    picked.onchange = () => { wanted = picked.value; };
+    typed.oninput = () => { wanted = typed.value.trim(); };
+    provider.onchange = () => { wanted = ''; refresh(); };
     refresh();
-    row.append(name, provider, model, options);
+    refreshers.push(refresh);
+    const choice = element('div', 'model-route-model');
+    choice.append(picked, typed, note);
+    row.append(name, provider, choice);
     routes.append(row);
     routeControls[role] = { provider, model };
   }
@@ -74,7 +99,7 @@ export async function modelsPane({ runInTerminal, leave }) {
   apiKey.autocomplete = 'off';
   apiKey.placeholder = current.providers.openai.hasKey ? 'Key is set — leave blank to keep it, "-" to clear' : 'API key';
   const connection = () => ({ providers: { openai: { baseUrl: baseUrl.value, apiKey: apiKey.value } } });
-  const modelFor = kind => Object.values(routeControls).find(route => route.provider.value === kind && route.model.value.trim())?.model.value.trim() ?? '';
+  const modelFor = kind => Object.values(routeControls).find(route => route.provider.value === kind && route.model.value)?.model.value ?? '';
 
   for (const [kind, label, hint] of PROVIDERS) {
     const card = element('article', 'model-provider');
@@ -107,7 +132,7 @@ export async function modelsPane({ runInTerminal, leave }) {
         result.textContent = outcome.ok
           ? 'Answered “' + outcome.detail + '”' + (outcome.model ? ' with ' + outcome.model : '') + (outcome.ms != null ? ' in ' + (outcome.ms / 1000).toFixed(1) + ' s' : '')
           : outcome.detail;
-        if (kind === 'openai' && outcome.ok) { lists.delete('openai'); check(); }
+        if (kind === 'openai' && outcome.ok) { lists.delete('openai'); check(); for (const refresh of refreshers) refresh(); }
       } catch (err) {
         result.dataset.ok = 'false';
         result.textContent = err.message;
@@ -140,7 +165,7 @@ export async function modelsPane({ runInTerminal, leave }) {
     } catch (err) { error.textContent = err.message; }
   }
   const title = element('header', 'model-title');
-  title.append(element('p', 'quiet', 'Which provider and model each role runs on.'), button('Check', check, 'h-button-quiet'));
+  title.append(element('p', 'quiet', 'Which provider and model each job runs on.'), button('Check', check, 'h-button-quiet'));
   const node = element('div', 'settings-pane');
   node.append(title, routes, providers, cacheSection(), error);
   check();

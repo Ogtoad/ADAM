@@ -1,21 +1,47 @@
 # Models
 Which model does what, and what the user needs for each to work.
 
-## Two kinds of model work
+## What a voice call is made of
 
-- **The voice call.** The voice the user hears, and the assistant behind it that holds the tools, run through the `codex` command-line tool with the user's ChatGPT sign-in. Voice needs that tool on `PATH`, a network connection, a microphone and speakers.
-- **Dispatched helpers.** Each helper run is completed by the provider chosen in Settings › Models:
-  - **Codex**: the signed-in ChatGPT account through the `codex` tool. The default.
-  - **Claude**: the signed-in Claude Code command-line tool (`claude`).
-  - **OpenAI-compatible endpoint**: a base address and an API key, for OpenAI, Anthropic's compatible endpoint, or a server of the user's own.
+A call has parts, and Settings › Voice is laid out by them:
 
-On Codex and Claude a helper works in the project folder with that tool's own file and command access, under that tool's own rules. On an endpoint a helper has the workspace tools only.
+| Part | What it is |
+|---|---|
+| **Session** | Who opens the call's audio connection and writes its configuration. |
+| **Hearing** | The microphone (open, or only while the talk key is held) and when a turn ends. |
+| **Thinking** | The model that decides and acts for the call. |
+| **Speaking** | The voice, and the model that hears and speaks. |
+| **Memory** | What a call starts from. |
+
+Who opens the session is the user's choice, and it decides what else can be chosen:
+
+- **Codex (the ChatGPT account).** The default. Codex opens the call on the user's ChatGPT sign-in through the `codex` command-line tool: no key, no charge per use. Codex writes the session, so it decides when a turn ends, and the thinking is a Codex model paired with the call. Needs `codex` on `PATH`.
+- **Adam, with an API key.** Adam opens the call itself against the endpoint of Settings › Models and writes the session: how a turn ends (a pause, a finished sentence, or only the talk key), the voice, and the tools. The speaking model can use the workspace tools itself, or hand each request to the route *Thinking in a call* on any provider. Charged per use by the endpoint.
+- **Adam, with separate hearing and speaking.** No realtime service. What the user says is transcribed (a turn ends when Adam hears a pause, or only when the talk key comes up), the route *Thinking in a call* thinks (any provider), and the answer is read aloud. Hearing and speaking use the endpoint under Models or a speech server the user names, a local one included. Slower to answer than a realtime session.
+
+All three need a network connection (or the local services), a microphone and speakers.
+
+## The routes
+
+Settings › Models has one route per job, each a provider and a model picked from that provider's list:
+
+- **Thinking in a call**: the model that decides and acts for a voice call (see above for when it applies).
+- **Dispatched helpers**: each helper run that does an assignment in the background.
+- **Triggers and waking**: the turns a trigger or a waking signal starts, with nobody talking.
+
+The providers:
+
+- **Codex**: the signed-in ChatGPT account through the `codex` tool. The default.
+- **Claude**: the signed-in Claude Code command-line tool (`claude`).
+- **OpenAI-compatible endpoint**: a base address and an API key, for OpenAI, Anthropic's compatible endpoint, or a server of the user's own.
+
+On Codex and Claude a run works in the project folder with that tool's own file and command access, under that tool's own rules, and that tool runs the steps between tool calls. On an endpoint a run has the workspace tools only, and Adam runs every step itself.
 
 ## Signed in
 
 Adam does not hold the ChatGPT or Claude sign-in: the two command-line tools do. Settings › Models shows for each provider whether it is ready (the tool was found, the account is signed in, a key is set) and can test it with one small request.
 
-- For the voice, click the voice card: it offers *Sign in* when needed. Adam keeps this sign-in in a profile of its own, so signing out of `codex` elsewhere does not affect it.
+- For the voice, click the voice card: it offers *Sign in* when needed. Adam keeps this sign-in in a profile of its own, so signing out of `codex` elsewhere does not affect it. In a session Adam opens there is no sign-in: the card needs the endpoint's key (or the speech server) to be set.
 - For Claude, the user signs in by running `claude` in a terminal.
 - An API key for an endpoint is kept in the Secrets Wallet.
 

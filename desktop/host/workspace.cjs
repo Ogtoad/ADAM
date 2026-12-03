@@ -363,9 +363,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const originated = (origin) => new Proxy(agents, { get: (target, key) => key === 'dispatch'
     ? (assignment) => target.dispatch({ ...assignment, ...(origin ? { origin: String(origin).slice(0, 160) } : {}) })
     : typeof target[key] === 'function' ? target[key].bind(target) : target[key] });
-  const coordinate = (prompt, id, signal, beforeAdmission, continues) =>
+  const coordinate = (prompt, id, signal, beforeAdmission, continues, route) =>
     // Dispatched work is told what the user linked to the conversation's context.
-    coordinateAssignment({ agents: originated(id), waitResult, send }, prompt + contextLinks.assignment(), id, signal, beforeAdmission, continues);
+    coordinateAssignment({ agents: originated(id), waitResult, send }, prompt + contextLinks.assignment(), id, signal, beforeAdmission, continues, route);
   const scheduler = new Scheduler(sources, {
     dispatch: async (command, ctx) => {
       // A scheduled program run; its result lands in the program's source.
@@ -465,7 +465,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       ...(run.error ? { error: run.error, errorType: run.errorType } : {}),
       started: run.created, ...(run.modifiedAt ? { lastActivity: run.modifiedAt } : {}),
       // Where it ran: in Adam's own process, on the provider routed for its role.
-      ranOn: models.routeFor(run.role) + ', in Adam\'s own process',
+      ranOn: models.routeFor(run.route ?? run.role) + ', in Adam\'s own process',
       tools, toolCalls: tools.filter((tool) => tool.tool !== 'workspace.recent').length, output: tail(run.output, 1500),
       // The run's last recorded events, in order; agent.logs has the whole log.
       events: agents.logTail(runId, 'events', 15).map((entry) => entry.at.slice(11, 19) + ' ' + entry.text.slice(0, 300)),
@@ -684,7 +684,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     doc: docOf('triggers'), sources, user, scope, voice, notify: send,
     approved: () => [...new Set([...connections.list().map((item) => item.sourceId).filter(Boolean),
       ...apis.list().programs.map((program) => program.sourceId).filter(Boolean)])],
-    startTurn: (prompt, id) => coordinate(prompt, id),
+    // A turn a trigger or a waking signal starts runs on the wake route (Settings, Models).
+    startTurn: (prompt, id) => coordinate(prompt, id, undefined, undefined, undefined, 'wake'),
   });
   registerTriggers({ add, triggers });
   // Signals flagged to wake reach whoever listens for them (wake-listener.cjs); the orchestrator
@@ -787,7 +788,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // The shell commands a run started and their end, so a run does not end on a stale answer.
     commands: (run) => shell.ofRun(run.runId),
     settled: (processId, signal) => shell.settled(processId, signal),
-    route: (run) => models.routeFor(run.role),
+    route: (run) => models.routeFor(run.route ?? run.role),
     invoke: (run, name, args) => cmds.call(name, args, {
       id: run.runId, kind: 'worker', runId: run.runId, parentRunId: run.parentRunId, grants: new Set([...helperTools(), ...mcp.permittedFor('worker')]),
     }),
@@ -803,9 +804,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const names = [...helperTools().filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
       const text = system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
-        (models.routeFor(run.role) === 'openai' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
+        (models.routeFor(run.route ?? run.role) === 'openai' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       let attachment;
-      return models.complete({ role: run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession,
+      return models.complete({ role: run.route ?? run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession,
         tools: names.map((name) => cmds.handlers.get(name).descriptor),
         callTool: async (name, args) => held(name, await agents.broker({ attemptId: run.runId, ...throughBroker(name, args) }), 60000),
         workspace: settings.root,
@@ -1381,6 +1382,10 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     },
     // Prompt-cache measurements, for the routes that record them.
     cacheMetrics,
+    // The route of the model that thinks for a voice call (models.cjs), for whoever opens the call.
+    assistantRoute: () => models.route('assistant'),
+    // The endpoint of Settings, Models with its key, for a voice session Adam opens itself.
+    endpointAccess: () => models.endpoint(),
     // What the user linked to the conversation's context, for the helper's instructions.
     contextBriefing: () => contextLinks.briefing(),
     // A call made by the voice assistant, so commands can tell who is asking.

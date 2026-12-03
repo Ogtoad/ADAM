@@ -12,6 +12,10 @@ const { Runtime, runtimeRoot } = require('./host/book-session.cjs');
 const bookFile = require('./host/librorum-file.cjs');
 const { current: platform } = require('./host/platform.cjs');
 const { createCodexBackend } = require('./voice/codex-backend.cjs');
+const { createRealtimeBackend } = require('./voice/realtime-backend.cjs');
+const { createPipelineBackend } = require('./voice/pipeline-backend.cjs');
+const { createVoiceBackend } = require('./voice/session.cjs');
+const { realtimeUsage } = require('./voice/codex-backend.cjs');
 app.setName('Adam');
 // macOS, started from Finder or the Dock: the user's shell has the PATH their programs are on.
 if (process.platform === 'darwin' && !process.env.TERM) process.env.PATH = platform.loginPath() ?? process.env.PATH;
@@ -368,8 +372,33 @@ async function launch() {
   // call (which ends when the book closes) takes the list as it is when it starts.
   const voiceTools = [];
   const open = () => { if (!books.workspace) throw Error('The book is locked; unlock it from the footer first.'); return books.workspace; };
-  voice = createCodexBackend({
+  // Who opens a call's session is the user's choice (voice/session.cjs): Codex on the ChatGPT
+  // account, or Adam itself with the endpoint key of Settings, Models. What a call is given is
+  // the same for both.
+  const voiceNotify = (event) => send('voice:event', event);
+  const voiceMemory = {
+    record: (turn) => books.workspace?.voiceMemory.record(turn),
+    recordCall: (entry) => books.workspace?.voiceMemory.recordCall?.(entry),
+    briefing: (options) => books.workspace ? books.workspace.voiceMemory.briefing(options) : null,
+  };
+  const readVoiceSession = () => {
+    try { return JSON.parse(require('node:fs').readFileSync(path.join(stateDir, 'voice-settings.json'), 'utf8')).session ?? 'codex'; }
+    catch { return 'codex'; }
+  };
+  const startsWithBook = (ownBind) => (name, fn) => ownBind(name, name === 'start' ? (...args) => { open(); return fn(...args); } : fn);
+  // Thinking on the Models route "Thinking in a call": a run there with the helpers' tools,
+  // continuing the run of the turn before so the route keeps the conversation.
+  const thinkOnRoute = async ({ request, id, signal, continues }) => {
+    const run = await open().coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant').catch((error) => {
+      // The turn before was cut off mid-run, so there is no finished run to continue: start afresh.
+      if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
+      return open().coordinate(request, id + '-fresh', signal, undefined, undefined, 'assistant');
+    });
+    return { text: run.output, runId: run.runId };
+  };
+  const codexVoice = (ownBind) => createCodexBackend({
     userData: stateDir,
+    assistantRoute: () => books.workspace?.assistantRoute() ?? null,
     profile,
     workspaceRoot: settings.root,
     workspaceTools: voiceTools,
@@ -391,15 +420,44 @@ async function launch() {
     // Checks drive the call themselves.
     autoStart: !process.argv.some((arg) => arg.startsWith('--verify-')),
     // A locked book has no workspace for a call to work in.
-    bind: (name, fn) => bind(name, name === 'start' ? (...args) => { open(); return fn(...args); } : fn),
+    bind: startsWithBook(ownBind),
     dispatchVoice: (...args) => open().voiceHandoff(...args),
     cancelDispatches: () => books.workspace?.cancelVoiceDispatches() ?? 0,
     attachVoice: (relay) => books.workspace?.attachVoice(relay),
     bridged: true,
     manualHandoffs: true,
     openExternal: (url) => shell.openExternal(url),
-    notify: (event) => send('voice:event', event),
+    notify: voiceNotify,
   });
+  const realtimeVoice = (ownBind) => createRealtimeBackend({
+    userData: stateDir,
+    bind: startsWithBook(ownBind),
+    notify: voiceNotify,
+    access: () => books.workspace?.endpointAccess() ?? null,
+    workspaceTools: voiceTools,
+    callWorkspaceTool: (name, args) => {
+      if (!Object.hasOwn(voiceCommands, name)) throw Error('Unknown operation ' + name);
+      return open().callAsVoice(voiceCommands[name], args);
+    },
+    // Thinking on the Models route "Thinking in a call": a run there, with the helpers' tools.
+    think: thinkOnRoute,
+    memory: voiceMemory,
+    metrics: { record: (sample) => books.workspace?.cacheMetrics.record(sample) },
+    contextBriefing: () => books.workspace?.contextBriefing() ?? '',
+    attachVoice: (relay) => books.workspace?.attachVoice(relay),
+    usageOf: realtimeUsage,
+  });
+  const pipelineVoice = (ownBind) => createPipelineBackend({
+    userData: stateDir,
+    bind: startsWithBook(ownBind),
+    notify: voiceNotify,
+    access: () => books.workspace?.endpointAccess() ?? null,
+    think: thinkOnRoute,
+    memory: voiceMemory,
+    contextBriefing: () => books.workspace?.contextBriefing() ?? '',
+    attachVoice: (relay) => books.workspace?.attachVoice(relay),
+  });
+  voice = createVoiceBackend({ bind, adapters: { codex: codexVoice, realtime: realtimeVoice, pipeline: pipelineVoice }, readSession: readVoiceSession });
   await books.start();
   if (bookArgument) await openBookArgument(bookArgument);
   wc.on('render-process-gone', () => voice.stop());

@@ -21,6 +21,33 @@ function channelPrefixes(value) {
 
 // The voice a call uses when the user has chosen none in Settings, Voice.
 const DEFAULT_VOICE = 'arbor'
+// Who opens the call's session (session.cjs): Codex unless the user chose to open it themselves.
+const SESSION_IDS = ['codex', 'realtime', 'pipeline']
+// What a session Adam opens itself can be given (realtime-backend.cjs). The endpoint has no
+// list of these to ask for, so they are the documented ones; a model can also be typed.
+const REALTIME = Object.freeze({
+  voices: ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'],
+  defaultVoice: 'marin',
+  models: ['gpt-realtime-2.1', 'gpt-realtime-2.1-mini', 'gpt-realtime-2', 'gpt-realtime-1.5', 'gpt-realtime', 'gpt-realtime-mini'],
+  defaultModel: 'gpt-realtime-2.1',
+  transcriptionModels: ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'gpt-transcribe', 'whisper-1'],
+  defaultTranscription: 'gpt-4o-mini-transcribe',
+  // How a turn ends: the service hears the pause, the service judges the sentence finished, or
+  // only the talk key ends it.
+  turnDetections: ['server', 'semantic', 'none'],
+  thinkings: ['speaker', 'route'],
+})
+// A session with hearing and speaking as separate services (pipeline-backend.cjs): the models
+// and voices an OpenAI-compatible speech service is asked for. A local speech server has its
+// own names, so each can also be typed.
+const PIPELINE = Object.freeze({
+  hearingModels: ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'],
+  defaultHearing: 'gpt-4o-mini-transcribe',
+  speakingModels: ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'],
+  defaultSpeaking: 'gpt-4o-mini-tts',
+  voices: ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'],
+  defaultVoice: 'alloy',
+})
 
 // Construct separate allowlisted payloads for realtime startup and backing thread startup.
 function sessionOptions(input, voices) {
@@ -95,17 +122,38 @@ function preferences(input, voices) {
   if (input.autoStart === false) result.autoStart = false
   // Memory across calls is on unless switched off.
   if (input.memory === false) result.memory = false
-  for (const key of ['showTranscripts', 'greetingEnabled', 'continuityEnabled']) {
+  for (const key of ['showTranscripts', 'greetingEnabled']) {
     if (input[key] === true) result[key] = true
   }
-  if (result.memory !== false) {
-    for (const [key, fallback, min, max] of MEMORY_LIMITS) {
-      if (input[key] === undefined || input[key] === '') continue
-      const value = Number(input[key] || fallback)
-      if (!Number.isInteger(value) || value < min || value > max) throw new Error(key + ' must be between ' + min + ' and ' + max + '.')
-      result[key] = value
-    }
+  // The session Adam opens itself: stored only where it differs from the default.
+  if (input.session !== undefined && input.session !== '' && !SESSION_IDS.includes(input.session)) throw new Error('Unknown session: ' + input.session)
+  if (['realtime', 'pipeline'].includes(input.session)) result.session = input.session
+  if (input.thinking !== undefined && input.thinking !== '' && !REALTIME.thinkings.includes(input.thinking)) throw new Error('Unknown choice of who thinks.')
+  if (input.thinking === 'route') result.thinking = 'route'
+  if (input.turnDetection !== undefined && input.turnDetection !== '' && !REALTIME.turnDetections.includes(input.turnDetection)) throw new Error('Unknown turn detection.')
+  if (['semantic', 'none'].includes(input.turnDetection)) result.turnDetection = input.turnDetection
+  if (input.realtimeVoice) {
+    if (!REALTIME.voices.includes(input.realtimeVoice)) throw new Error('Select a voice from the list.')
+    result.realtimeVoice = input.realtimeVoice
+  }
+  if (typeof input.speechBaseUrl === 'string' && input.speechBaseUrl.trim()) {
+    let url
+    try { url = new URL(input.speechBaseUrl.trim()) } catch { throw new Error('Enter a valid address for the speech server.') }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('The speech server needs an HTTP(S) address without credentials.')
+    result.speechBaseUrl = url.href.replace(/\/+$/, '')
+  }
+  for (const key of ['realtimeModel', 'transcriptionModel', 'hearingModel', 'speakingModel', 'speakingVoice']) {
+    const value = typeof input[key] === 'string' ? input[key].trim() : ''
+    if (value.length > 200 || /\s/.test(value)) throw new Error(key + ' is not a model id.')
+    if (value) result[key] = value
+  }
+  // Kept while memory is off too, so that switching it on again brings the user's amounts back.
+  for (const [key, fallback, min, max] of MEMORY_LIMITS) {
+    if (input[key] === undefined || input[key] === '') continue
+    const value = Number(input[key] || fallback)
+    if (!Number.isInteger(value) || value < min || value > max) throw new Error(key + ' must be between ' + min + ' and ' + max + '.')
+    result[key] = value
   }
   return result
 }
-module.exports = { DEFAULT_VOICE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS }
+module.exports = { DEFAULT_VOICE, SESSION_IDS, REALTIME, PIPELINE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS }

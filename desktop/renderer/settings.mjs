@@ -1,5 +1,7 @@
-// The settings dialog behind the cog: how the workspace looks, the voice and the models.
-// Workspace appearance applies as you change it; the other panes are saved with Save.
+// The settings dialog behind the cog. Most panes apply a change at once; the Voice and Models
+// panes are saved with Save (the microphone's own controls in Voice apply at once). An open pane
+// follows what changes behind it (settingsEvent): the agent's change of a setting, a followed
+// host's state.
 import { DEFAULT_THEME } from './theme.mjs';
 import { button, call, commandList, element, get, notice } from './ui.mjs';
 import { attachScrollbar } from './scrollbar.mjs';
@@ -9,7 +11,15 @@ import { librariesPane } from './libraries-pane.mjs';
 import { mcpPane, sharingPane } from './mcp-settings.mjs';
 import { ACTIONS, DEFAULT_KEYS, MAX_BINDINGS, actionFor, bindingOf, isMac, layoutKeyName, refusal, resolveKeys, shown } from './keys.mjs';
 
-const FONTS = [['serif', 'Serif'], ['sans', 'Sans-serif'], ['mono', 'Monospace']];
+// The words for the values the host's fixed lists take (workspace.config choices): the lists
+// themselves are the host's, so a value added there shows here, by its own name until it has one.
+const FONT_NAMES = { serif: 'Serif', sans: 'Sans-serif', mono: 'Monospace' };
+const DENSITY_NAMES = { regular: 'Regular', compact: 'Compact' };
+const ADJUST_NAMES = { size: 'Its size (page width, column gap, panel height)', padding: 'Its padding (page margin, column padding, panel padding)' };
+const named = (values, names) => values.map(value => [value, names[value] ?? value]);
+// Controls that apply at once inside a pane that is saved with Save: their changes are not the
+// pane's to save.
+const applyAtOnce = node => { for (const type of ['input', 'change']) node.addEventListener(type, event => event.stopPropagation()); return node; };
 
 function labelled(text, control, hint) {
   const label = element('label', 'setting h-field', text);
@@ -59,6 +69,8 @@ async function workspacePane({ current, preview }) {
   let timer;
   let pending = {};
   const status = element('p', 'error quiet h-notice h-bad');
+  const host = await call('workspace.config').catch(() => ({}));
+  const choices = { fonts: Object.keys(FONT_NAMES), densities: Object.keys(DENSITY_NAMES), scrollAdjusts: Object.keys(ADJUST_NAMES), maxSpellLanguages: 5, ...host.choices };
   const push = patch => {
     config = { ...config, ...patch };
     pending = { ...pending, ...patch };
@@ -92,7 +104,7 @@ async function workspacePane({ current, preview }) {
     return row;
   };
   const picker = (label, key) => {
-    const input = selectInput(FONTS, config[key]);
+    const input = selectInput(named(choices.fonts, FONT_NAMES), config[key]);
     input.onchange = () => push({ [key]: input.value });
     setters.push(() => { input.value = config[key]; });
     return labelled(label, input);
@@ -110,7 +122,7 @@ async function workspacePane({ current, preview }) {
   const themeInput = selectInput((themes.length ? themes : [{ name: config.theme ?? DEFAULT_THEME }]).map(theme => [theme.name, theme.name + (theme.source === 'book' ? ' (this book)' : '')]), config.theme);
   themeInput.onchange = () => push({ theme: themeInput.value });
   setters.push(() => { themeInput.value = config.theme; });
-  const densityInput = selectInput([['regular', 'Regular'], ['compact', 'Compact']], config.density ?? 'regular');
+  const densityInput = selectInput(named(choices.densities, DENSITY_NAMES), config.density ?? 'regular');
   densityInput.onchange = () => push({ density: densityInput.value });
   setters.push(() => { densityInput.value = config.density ?? 'regular'; });
   lookPair.append(labelled('Theme', themeInput), labelled('Density', densityInput));
@@ -141,7 +153,18 @@ async function workspacePane({ current, preview }) {
     look.append(entry);
   }
   const layout = element('section', 'settings-group');
-  layout.append(element('h3', '', 'Layout'), slider('Columns', 'columns', 1, 6, 1, value => String(value)));
+  const times = value => Math.round(value * 100) + '%';
+  const adjustInput = selectInput(named(choices.scrollAdjusts, ADJUST_NAMES), config.ctrlScrollAdjusts ?? 'size');
+  adjustInput.dataset.setting = 'ctrlScrollAdjusts';
+  adjustInput.onchange = () => push({ ctrlScrollAdjusts: adjustInput.value });
+  setters.push(() => { adjustInput.value = config.ctrlScrollAdjusts ?? 'size'; });
+  layout.append(element('h3', '', 'Layout'), slider('Columns', 'columns', 1, 6, 1, value => String(value)),
+    slider('Page width', 'pageWidth', 40, 100, 1, value => Math.round(value) + '% of the window'),
+    slider('Page margin', 'pageMargin', 0, 4, 0.05, times),
+    slider('Column gap', 'columnGap', 0, 4, 0.05, times),
+    slider('Column padding', 'columnPadding', 0, 80, 1, value => Math.round(value) + ' px'),
+    labelled('The wheel over a container, with ' + layoutKeyName(config.layoutKey ?? 'auto') + ' held, changes', adjustInput,
+      'The same amounts as the sliders above, set where they show. The key held is chosen under Keys.'));
   const type = element('section', 'settings-group');
   const fonts = element('div', 'settings-pair');
   fonts.append(picker('Text', 'font'), picker('Headings', 'headingFont'));
@@ -156,7 +179,7 @@ async function workspacePane({ current, preview }) {
     slider('Paragraph spacing', 'paragraphSpacing', 0, 2.5, 0.05, value => value.toFixed(2) + ' em'), flags);
   // Spelling: on or off, and the languages checked together while writing (kept with the book).
   const spelling = element('section', 'settings-group');
-  const available = (await call('workspace.config').catch(() => ({}))).spellLanguagesAvailable ?? [];
+  const available = host.spellLanguagesAvailable ?? [];
   const chosen = element('ul', 'settings-list spelling-languages');
   const adder = element('select', 'h-select');
   const paintLanguages = () => {
@@ -169,7 +192,7 @@ async function workspacePane({ current, preview }) {
     if (!languages.length) chosen.append(element('li', 'quiet', 'The system language'));
     adder.replaceChildren(new Option('Add a language…', ''), ...available.filter(code => !languages.includes(code))
       .map(code => [languageName(code), code]).sort(([a], [b]) => a.localeCompare(b)).map(([name, code]) => new Option(name, code)));
-    adder.disabled = languages.length >= 5;
+    adder.disabled = languages.length >= choices.maxSpellLanguages;
     adder.setAttribute('aria-label', 'Add a spelling language');
   };
   adder.onchange = () => {
@@ -196,25 +219,29 @@ async function workspacePane({ current, preview }) {
     })));
   node.append(look, layout, type, format, spelling, folder, status,
     element('p', 'quiet settings-note', 'Changes here apply at once. The agent can change them too when you ask.'));
-  return { node, live: true, close: flush };
+  // A change made elsewhere while this pane is open (the agent, the wheel): shown, unless the
+  // user is mid-change here, whose own save answers with the settings in effect.
+  const changed = (type, payload) => {
+    if (type !== 'workspace.config.changed' || Object.keys(pending).length) return;
+    config = { ...config, ...payload.config };
+    for (const set of setters) set();
+  };
+  return { node, live: true, close: flush, changed };
 }
 
 // ----- keys: which keys run which action, and the key held to move and resize; applied live
 async function keysPane({ current, preview }) {
   const node = element('div', 'settings-pane');
   let config = { ...current() };
-  config.globalTalkStatus = (await call('workspace.config').catch(() => ({}))).globalTalkStatus ?? null;
   const status = element('p', 'error quiet h-notice h-bad');
   status.setAttribute('role', 'status');
   let capture = null;   // { action, stop } while the next key pressed becomes a binding
   const save = async patch => {
     try {
       status.textContent = '';
-      const { keys = {}, layoutKey = 'auto', wheelTurnsPages = true, voiceInput = 'open', globalTalk = 'off' } = await call('workspace.configure', patch);
-      // Which keys the system gave the global talk key is the host's to say.
-      const { globalTalkStatus = null } = await call('workspace.config').catch(() => ({}));
-      config = { ...config, keys, layoutKey, wheelTurnsPages, voiceInput, globalTalk, globalTalkStatus };
-      preview({ keys, layoutKey, wheelTurnsPages, voiceInput, globalTalk });
+      const { keys = {}, layoutKey = 'auto', wheelTurnsPages = true } = await call('workspace.configure', patch);
+      config = { ...config, keys, layoutKey, wheelTurnsPages };
+      preview({ keys, layoutKey, wheelTurnsPages });
     } catch (err) { status.textContent = err.message; }
     paint();
   };
@@ -235,19 +262,10 @@ async function keysPane({ current, preview }) {
   const wheelLabel = element('label', 'setting-check');
   wheelLabel.dataset.setting = 'wheelTurnsPages';
   wheelLabel.append(wheelInput, element('span', '', 'The wheel turns the page'));
-  const voiceInput = selectInput([['open', 'Open through the call'], ['hold', 'Only while the talk key is held']], config.voiceInput ?? 'open');
-  voiceInput.dataset.setting = 'voiceInput';
-  voiceInput.onchange = () => save({ voiceInput: voiceInput.value });
-  const voiceHint = element('p', 'quiet settings-note');
-  const globalInput = selectInput([['off', 'Only in Adam’s window'], ['hold', 'Everywhere, while held'], ['toggle', 'Everywhere, each press turns it on or off']], config.globalTalk ?? 'off');
-  globalInput.dataset.setting = 'globalTalk';
-  globalInput.onchange = () => save({ globalTalk: globalInput.value });
-  const globalHint = element('p', 'quiet settings-note');
   const behaving = element('section', 'settings-group');
   behaving.append(element('h3', '', 'Behaviour'), wheelLabel,
     element('p', 'quiet settings-note', 'Over a part of the page that does not scroll by itself. Off, the page turns only by its numbers and the keys.'),
-    labelled('Microphone in a voice call', voiceInput), voiceHint,
-    labelled('Where the talk key works', globalInput), globalHint);
+    element('p', 'quiet settings-note', 'Whether the microphone is open through a call or only while the talk key is held, and whether that key works outside Adam, are under Voice.'));
   const list = element('ul', 'settings-list key-bindings');
   const shortcuts = element('section', 'settings-group');
   function listen(action, control) {
@@ -275,18 +293,6 @@ async function keysPane({ current, preview }) {
     const keys = resolveKeys(config.keys);
     layoutInput.value = config.layoutKey ?? 'auto';
     wheelInput.checked = config.wheelTurnsPages !== false;
-    voiceInput.value = config.voiceInput ?? 'open';
-    globalInput.value = config.globalTalk ?? 'off';
-    const given = config.globalTalkStatus;
-    globalHint.textContent = (config.globalTalk ?? 'off') === 'off' ? 'Everywhere means while another program has the keyboard too. The key is then taken from every other program.'
-      : given?.detail ? given.detail
-      : given?.refused?.length ? 'The system would not give ' + given.refused.join(', ') + ' (another program has it, or this desktop does not allow global keys). Choose another talk key below.'
-      : config.globalTalk === 'hold' ? 'Held outside Adam, the microphone closes about a third of a second after you let go. If it closes while you still hold the key, this desktop does not repeat a held global key: choose the other way.'
-      : 'Each press outside Adam turns the microphone on or off. In Adam’s own window the key is taken the same way.';
-    const talk = keys.talk.map(binding => shown(binding)).join(' or ');
-    voiceHint.textContent = !talk ? 'The talk action has no key: give it one below, or the microphone cannot be opened by a key.'
-      : config.voiceInput === 'hold' ? 'A call starts muted. Hold ' + talk + ' while you speak; let go and it is muted again.'
-      : 'When you have muted the microphone, holding ' + talk + ' opens it for as long as you hold.';
     list.replaceChildren(...ACTIONS.map(([action, name]) => {
       const row = element('li', 'h-row h-between');
       row.dataset.action = action;
@@ -313,20 +319,198 @@ async function keysPane({ current, preview }) {
   node.append(moving, behaving, shortcuts, status,
     element('p', 'quiet settings-note', 'Changes here apply at once and are kept with the book. An action can have up to ' + MAX_BINDINGS + ' keys. ' +
       (isMac() ? 'Copy, paste, cut and select all keep their own keys.' : 'Copy, paste, cut and select all keep their own keys, and in a terminal the search key needs Shift added.')));
-  return { node, live: true, close: () => capture?.stop() };
+  const changed = (type, payload) => {
+    if (type !== 'workspace.config.changed' || capture) return;
+    const { keys = {}, layoutKey = 'auto', wheelTurnsPages = true } = payload.config;
+    config = { ...config, keys, layoutKey, wheelTurnsPages };
+    paint();
+  };
+  return { node, live: true, close: () => capture?.stop(), changed };
 }
 
-// ----- voice: what the realtime voice and the helper behind it run with
-async function voicePane() {
-  const node = element('div', 'settings-pane');
-  if (!window.voice?.settings) {
-    node.append(element('p', 'quiet', 'The voice service is unavailable in this window.'));
-    return { node, live: true };
+// ----- voice: what the realtime voice and the assistant behind it run with. The assistant is the
+// model that thinks for the call; the helpers it dispatches work to are set under Models.
+// The microphone in a call: open, or only while the talk key is held, and whether that key works
+// outside Adam's window. Kept with the book (workspace.configure) and applied at once, unlike the
+// rest of the Voice pane.
+async function microphoneGroup({ current, preview }) {
+  let config = { ...current() };
+  config.globalTalkStatus = (await call('workspace.config').catch(() => ({}))).globalTalkStatus ?? null;
+  const status = element('p', 'error quiet h-notice h-bad');
+  const voiceInput = selectInput([['open', 'Open through the call'], ['hold', 'Only while the talk key is held']], config.voiceInput ?? 'open');
+  voiceInput.dataset.setting = 'voiceInput';
+  const voiceHint = element('p', 'quiet settings-note');
+  const globalInput = selectInput([['off', 'Only in Adam’s window'], ['hold', 'Everywhere, while held'], ['toggle', 'Everywhere, each press turns it on or off']], config.globalTalk ?? 'off');
+  globalInput.dataset.setting = 'globalTalk';
+  const globalHint = element('p', 'quiet settings-note');
+  function paint() {
+    voiceInput.value = config.voiceInput ?? 'open';
+    globalInput.value = config.globalTalk ?? 'off';
+    const given = config.globalTalkStatus;
+    globalHint.textContent = (config.globalTalk ?? 'off') === 'off' ? 'Everywhere means while another program has the keyboard too. The key is then taken from every other program.'
+      : given?.detail ? given.detail
+      : given?.refused?.length ? 'The system would not give ' + given.refused.join(', ') + ' (another program has it, or this desktop does not allow global keys). Choose another talk key under Keys.'
+      : config.globalTalk === 'hold' ? 'Held outside Adam, the microphone closes about a third of a second after you let go. If it closes while you still hold the key, this desktop does not repeat a held global key: choose the other way.'
+      : 'Each press outside Adam turns the microphone on or off. In Adam’s own window the key is taken the same way.';
+    const talk = resolveKeys(config.keys).talk.map(binding => shown(binding)).join(' or ');
+    voiceHint.textContent = !talk ? 'The talk action has no key: give it one under Keys, or the microphone cannot be opened by a key.'
+      : config.voiceInput === 'hold' ? 'A call starts muted. Hold ' + talk + ' while you speak; let go and it is muted again.'
+      : 'When you have muted the microphone, holding ' + talk + ' opens it for as long as you hold.';
   }
-  const { saved = {}, voices = [], defaultVoice, memoryLimits: limits } = await window.voice.settings();
+  const save = async patch => {
+    try {
+      status.textContent = '';
+      const { keys = {}, voiceInput = 'open', globalTalk = 'off' } = await call('workspace.configure', patch);
+      // Which keys the system gave the global talk key is the host's to say.
+      const { globalTalkStatus = null } = await call('workspace.config').catch(() => ({}));
+      config = { ...config, keys, voiceInput, globalTalk, globalTalkStatus };
+      preview({ voiceInput, globalTalk });
+    } catch (err) { status.textContent = err.message; }
+    paint();
+  };
+  voiceInput.onchange = () => save({ voiceInput: voiceInput.value });
+  globalInput.onchange = () => save({ globalTalk: globalInput.value });
+  paint();
+  const node = applyAtOnce(element('section', 'settings-group'));
+  node.append(element('h3', '', 'Microphone'), labelled('Microphone in a voice call', voiceInput), voiceHint,
+    labelled('Where the talk key works', globalInput), globalHint, status,
+    element('p', 'quiet settings-note', 'These two apply at once and are kept with the book. The talk key itself is chosen under Keys.'));
+  const changed = async (type, payload) => {
+    if (type !== 'workspace.config.changed') return;
+    const { keys = {}, voiceInput: input = 'open', globalTalk = 'off' } = payload.config;
+    config = { ...config, keys, voiceInput: input, globalTalk };
+    paint();
+    config.globalTalkStatus = (await call('workspace.config').catch(() => ({}))).globalTalkStatus ?? null;
+    paint();
+  };
+  return { node, changed };
+}
+
+const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high' };
+const EFFORTS = ['minimal', 'low', 'medium', 'high'];
+
+async function voicePane(context) {
+  const node = element('div', 'settings-pane');
+  const microphone = await microphoneGroup(context);
+  if (!window.voice?.settings) {
+    node.append(microphone.node, element('p', 'quiet', 'The voice service is unavailable in this window.'));
+    return { node, live: true, changed: microphone.changed };
+  }
+  let read;
+  try { read = await window.voice.settings(); }
+  catch (err) {
+    node.append(microphone.node, element('p', 'error h-notice h-bad', err.message));
+    return { node, live: true, changed: microphone.changed };
+  }
+  const { saved = {}, voices = [], defaultVoice, memoryLimits: limits, sessions = [{ id: 'codex', label: 'Codex', hint: '' }], realtime = null, pipeline = null, catalogError } = read;
+  // The routes (Models): the one that thinks for a call is shown here and changed there.
+  let routes = (await call('models.read').catch(() => null))?.routes ?? {};
+  // A model chosen here before the route existed moves to the route, where it is chosen now.
+  if (saved.backendModel && routes.assistant && !routes.assistant.model && routes.assistant.provider === 'codex')
+    routes = (await call('models.save', { routes: { assistant: { provider: 'codex', model: saved.backendModel } } }).catch(() => null))?.routes ?? routes;
+  const assistant = routes.assistant ?? { provider: 'codex', model: '' };
+  const providerName = { codex: 'Codex', claude: 'Claude', openai: 'the OpenAI-compatible endpoint' };
+  const routeWords = route => (providerName[route.provider] ?? route.provider) + ' · ' + (route.model || 'its default model');
+  const toModels = () => button('Change under Models', () => context.show?.('models'), 'h-button-quiet');
+  // The models Codex offers, for the efforts the thinking model takes; null when they cannot be read.
+  const offered = await call('models.list', { provider: 'codex' }).then(found => found.filter(model => model.id), () => null);
+  const picked = (values, stored, names = {}) => {
+    const choices = named(values, names);
+    if (stored && !values.includes(stored)) choices.push([stored, stored]);
+    return choices;
+  };
+
+  // ----- session: who opens the call
+  const session = selectInput(sessions.map(item => [item.id, item.label]), read.session ?? saved.session ?? 'codex');
+  session.dataset.setting = 'session';
+  const sessionHint = element('p', 'quiet settings-note');
+  const sessionGroup = element('section', 'settings-group');
+  const speechServer = textInput(saved.speechBaseUrl, 'The endpoint under Models');
+  speechServer.dataset.setting = 'speechBaseUrl';
+  const speechField = labelled('Speech server', speechServer, 'Where hearing and speaking are done. Empty: the endpoint under Models, with its key. A local speech server that speaks the same API can be named instead, such as http://localhost:8000/v1; no key is sent to it.');
+  sessionGroup.append(element('h3', '', 'Session'), labelled('Who opens the call', session), sessionHint, speechField);
+  const own = () => session.value === 'realtime';
+  const parts = () => session.value === 'pipeline';
+
+  // ----- hearing: the microphone (applied at once) and when a turn ends
+  const TURN_NAMES = { server: 'When the service hears a pause', semantic: 'When the service judges you have finished', none: 'Only when the microphone closes (the talk key)' };
+  const turnDetection = selectInput(named(realtime?.turnDetections ?? ['server'], TURN_NAMES), saved.turnDetection ?? 'server');
+  turnDetection.dataset.setting = 'turnDetection';
+  const transcription = selectInput(picked(realtime?.transcriptionModels ?? [], saved.transcriptionModel || realtime?.defaultTranscription), saved.transcriptionModel || realtime?.defaultTranscription || '');
+  const turnHint = element('p', 'quiet settings-note');
+  const hearingOwn = element('div', 'settings-pair');
+  hearingOwn.append(labelled('A turn ends', turnDetection), labelled('Transcription model', transcription));
+  // With separate services, each is asked for by a model name: picked from the usual ones, or
+  // typed when the speech server has names of its own.
+  const typedOrPicked = (values, stored, fallback, setting) => {
+    const input = textInput(stored || fallback || '');
+    input.dataset.setting = setting;
+    const list = element('datalist');
+    list.id = 'voice-' + setting;
+    list.append(...values.map(value => new Option(value, value)));
+    input.setAttribute('list', list.id);
+    const holder = element('span', 'h-stack-tight');
+    holder.append(input, list);
+    return { input, holder };
+  };
+  const hearingModel = typedOrPicked(pipeline?.hearingModels ?? [], saved.hearingModel, pipeline?.defaultHearing, 'hearingModel');
+  const speakingModel = typedOrPicked(pipeline?.speakingModels ?? [], saved.speakingModel, pipeline?.defaultSpeaking, 'speakingModel');
+  const speakingVoice = typedOrPicked(pipeline?.voices ?? [], saved.speakingVoice, pipeline?.defaultVoice, 'speakingVoice');
+  const PARTS_TURN_NAMES = { server: 'When you pause', none: 'Only when the microphone closes (the talk key)' };
+  const partsTurn = selectInput(named(['server', 'none'], PARTS_TURN_NAMES), saved.turnDetection === 'none' ? 'none' : 'server');
+  partsTurn.dataset.setting = 'partsTurn';
+  const hearingParts = element('div', 'settings-pair');
+  hearingParts.append(labelled('A turn ends', partsTurn), labelled('Transcription model', hearingModel.holder, 'Pick one, or type the name your speech server uses.'));
+  const hearing = element('section', 'settings-group');
+  microphone.node.querySelector('h3')?.remove();
+  hearing.append(element('h3', '', 'Hearing'), microphone.node, hearingOwn, hearingParts, turnHint);
+
+  // ----- thinking: which model decides and acts
+  const THINKING_NAMES = { speaker: 'The speaking model itself, with the workspace tools', route: 'The Models route “Thinking in a call”' };
+  const thinking = selectInput(named(realtime?.thinkings ?? ['speaker'], THINKING_NAMES), saved.thinking ?? 'speaker');
+  thinking.dataset.setting = 'thinking';
+  const thinkingField = labelled('Who thinks', thinking);
+  const routeLine = element('p', 'settings-note');
+  routeLine.dataset.setting = 'assistantRoute';
+  const backendEffort = element('select', 'h-select');
+  backendEffort.dataset.setting = 'backendEffort';
+  const effortField = labelled('Reasoning effort', backendEffort);
+  const offerEfforts = wanted => {
+    const model = (offered ?? []).find(item => item.id === assistant.model);
+    const efforts = model?.efforts?.length ? model.efforts : EFFORTS;
+    const choices = [['', model?.defaultEffort ? 'Default (' + (EFFORT_NAMES[model.defaultEffort] ?? model.defaultEffort) + ')' : 'Default'], ...named(efforts, EFFORT_NAMES)];
+    // With no model chosen, or none to ask, a stored effort is kept as it is.
+    if (wanted && !efforts.includes(wanted) && !model) choices.push([wanted, EFFORT_NAMES[wanted] ?? wanted]);
+    backendEffort.replaceChildren(...choices.map(([id, label]) => new Option(label, id)));
+    backendEffort.value = choices.some(([id]) => id === wanted) ? wanted : '';
+  };
+  offerEfforts(saved.backendEffort ?? '');
+  const helperInstructions = textArea(saved.realtimeStartInstructions, 'Built-in instructions');
+  const instructionsField = labelled('Instructions for the thinking model', helperInstructions, 'Replaces the built-in ones. The tool guide is always added.');
+  const thinkingHint = element('p', 'quiet settings-note');
+  const thinkingGroup = element('section', 'settings-group');
+  thinkingGroup.append(element('h3', '', 'Thinking'), thinkingHint, thinkingField, routeLine, commandList('settings-actions', toModels()), effortField, instructionsField);
+
+  // ----- speaking: the voice and the model that hears and speaks
   const voice = selectInput([['', defaultVoice ? 'Default (' + defaultVoice + ')' : 'Default'], ...voices.map(name => [name, name])], saved.voice ?? '');
-  const autoStart = checkbox('Start voice when Adam opens', saved.autoStart !== false);
+  const voiceField = labelled('Voice', voice, catalogError ? 'Codex’s voices could not be read: ' + catalogError : '');
+  const ownVoice = selectInput(picked(realtime?.voices ?? [], saved.realtimeVoice || realtime?.defaultVoice), saved.realtimeVoice || realtime?.defaultVoice || '');
+  ownVoice.dataset.setting = 'realtimeVoice';
+  const ownVoiceField = labelled('Voice', ownVoice);
+  const ownModel = selectInput(picked(realtime?.models ?? [], saved.realtimeModel || realtime?.defaultModel), saved.realtimeModel || realtime?.defaultModel || '');
+  ownModel.dataset.setting = 'realtimeModel';
+  const ownModelField = labelled('Speaking model', ownModel, 'The endpoint has no list of these to ask for; these are the documented ones.');
+  const prompt = textArea(saved.prompt, 'Built-in');
   const greeting = checkbox('Greet when a call starts', saved.greetingEnabled);
+  const speakingPair = element('div', 'settings-pair');
+  const partsVoiceField = labelled('Voice', speakingVoice.holder);
+  const partsModelField = labelled('Speech model', speakingModel.holder);
+  speakingPair.append(voiceField, ownVoiceField, ownModelField, partsVoiceField, partsModelField);
+  const speaking = element('section', 'settings-group');
+  speaking.append(element('h3', '', 'Speaking'), speakingPair, labelled('What the speaking model is told about itself', prompt), greeting.label);
+
+  // ----- the call itself, and memory
+  const autoStart = checkbox('Start voice when Adam opens', saved.autoStart !== false);
   const transcripts = checkbox('Show transcripts in the activity log', saved.showTranscripts);
   const continuity = checkbox('Remember across calls', saved.memory !== false, 'Keeps the conversation and the assistant’s notes in this workspace and starts each call from them.');
   // How much of the memory a call starts with. The limits and defaults come from the host.
@@ -347,7 +531,7 @@ async function voicePane() {
   replay.append(labelled('Spoken turns replayed to the voice', historyItems, range('historyItems') + '. What the speaking model hears of earlier calls.'),
     labelled('Characters per replayed turn', historyChars, range('historyChars') + '. The replay stops at about 8,000 tokens in all.'));
   const brief = element('div', 'settings-pair');
-  brief.append(labelled('Recent entries in the helper’s briefing', briefingTurns, range('briefingTurns') + '. Things said or done, newest kept.'),
+  brief.append(labelled('Recent entries in the briefing', briefingTurns, range('briefingTurns') + '. Things said or done, newest kept.'),
     labelled('Briefing size in characters', briefingChars, range('briefingChars') + '. Notes, recent entries and a workspace snapshot.'));
   const history = element('div', 'settings-memory');
   history.append(replay, brief);
@@ -355,27 +539,12 @@ async function voicePane() {
   continuity.input.addEventListener('change', syncHistory);
   syncHistory();
   const call_ = element('section', 'settings-group');
-  call_.append(element('h3', '', 'Call'), labelled('Voice', voice), autoStart.label, greeting.label, transcripts.label, continuity.label, history);
+  call_.append(element('h3', '', 'Call'), autoStart.label, transcripts.label);
+  const memoryGroup = element('section', 'settings-group');
+  memoryGroup.append(element('h3', '', 'Memory across calls'), continuity.label, history);
 
-  const backendModel = textInput(saved.backendModel, 'Codex default');
-  const backendEffort = selectInput([['', 'Default'], ['minimal', 'Minimal'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], saved.backendEffort ?? '');
-  if (saved.backendEffort && backendEffort.value !== saved.backendEffort) {
-    const option = element('option', '', saved.backendEffort);
-    option.value = saved.backendEffort;
-    backendEffort.append(option);
-    backendEffort.value = saved.backendEffort;
-  }
-  const helperPair = element('div', 'settings-pair');
-  helperPair.append(labelled('Model', backendModel), labelled('Reasoning effort', backendEffort));
-  const helperInstructions = textArea(saved.realtimeStartInstructions, 'Built-in helper instructions');
-  const helper = element('section', 'settings-group');
-  helper.append(element('h3', '', 'Helper'),
-    element('p', 'quiet settings-note', 'The model behind the voice. It answers, uses the workspace tools and writes what the voice speaks.'),
-    helperPair,
-    labelled('Instructions', helperInstructions, 'Replaces the built-in helper instructions. The tool guide is always added.'));
-
+  // ----- Codex's own options: what only a session Codex opens has
   const model = textInput(saved.model, 'Realtime default');
-  const prompt = textArea(saved.prompt, 'Realtime default');
   const endInstructions = textArea(saved.realtimeEndInstructions);
   const baseInstructions = textArea(saved.baseInstructions);
   const developerInstructions = textArea(saved.developerInstructions);
@@ -383,18 +552,57 @@ async function voicePane() {
   const filler = selectInput([['', 'Default'], ['on', 'On'], ['off', 'Off']],
     saved.delegationAckFiller === true ? 'on' : saved.delegationAckFiller === false ? 'off' : '');
   const startupContext = checkbox('Include startup context', saved.includeStartupContext);
-  const reasoningStatus = checkbox('Report helper reasoning status', saved.backendReasoningStatus);
+  const reasoningStatus = checkbox('Report the thinking model’s reasoning status', saved.backendReasoningStatus);
   const flushTail = checkbox('Flush the transcript tail when a call ends', saved.flushTranscriptTailOnSessionEnd);
   const advancedPair = element('div', 'settings-pair');
-  advancedPair.append(labelled('Handoff mode', handoff), labelled('Filler line while the helper works', filler));
+  advancedPair.append(labelled('Handoff mode', handoff), labelled('Filler line while the thinking model works', filler));
   const advanced = element('details', 'settings-group settings-advanced');
-  advanced.append(element('summary', '', 'Advanced'),
-    labelled('Realtime model', model),
-    labelled('Voice prompt', prompt, 'What the speaking model is told about itself.'),
+  advanced.append(element('summary', '', 'Codex options'),
+    element('p', 'quiet settings-note', 'What only a session Codex opens has. Codex writes that session; these are the parts it lets through.'),
+    labelled('Speaking model', model, 'Codex offers no list of these, so it is typed; leave it empty for the default.'),
     labelled('Instructions at call end', endInstructions),
-    labelled('Helper base instructions', baseInstructions),
-    labelled('Helper developer instructions', developerInstructions),
+    labelled('Base instructions of the thinking model', baseInstructions),
+    labelled('Developer instructions of the thinking model', developerInstructions),
     advancedPair, startupContext.label, reasoningStatus.label, flushTail.label);
+
+  // What shows follows who opens the call: each function names what that adapter lets be chosen.
+  const sync = () => {
+    const mine = own();
+    const split = parts();
+    const chosen = sessions.find(item => item.id === session.value);
+    sessionHint.textContent = (chosen?.hint ?? '') + (mine ? ' The key and the endpoint are under Models.' : '');
+    speechField.hidden = !split;
+    hearingOwn.hidden = !mine;
+    hearingParts.hidden = !split;
+    partsVoiceField.hidden = !split;
+    partsModelField.hidden = !split;
+    turnHint.textContent = split ? (partsTurn.value === 'none' ? 'A turn is what you say while the microphone is open. Use it with “Only while the talk key is held” above: letting go hands the turn over, and pressing again interrupts the answer.'
+        : 'Adam listens for you to start and to pause, on this machine. Speaking while the answer is read interrupts it; in a noisy room, prefer the talk key.')
+      : !mine ? 'Codex decides when a turn ends: its session does not let that be chosen.'
+      : turnDetection.value === 'none' ? 'A turn is what you say while the microphone is open. Use it with “Only while the talk key is held” above: letting go hands the turn over, and pressing again interrupts the answer.'
+      : 'Speaking while the assistant talks interrupts it.';
+    const byRoute = !mine || thinking.value === 'route';
+    const codexOpens = !mine && !split;
+    thinkingField.hidden = !mine;
+    routeLine.hidden = !byRoute;
+    routeLine.nextElementSibling.hidden = !byRoute;
+    routeLine.textContent = codexOpens && assistant.provider !== 'codex'
+      ? 'The route “Thinking in a call” is set to ' + routeWords(assistant) + ', but in a session Codex opens the thinking is a Codex model: Codex’s default is used.'
+      : 'Runs on ' + routeWords(codexOpens ? { provider: 'codex', model: assistant.model } : assistant) + '.';
+    thinkingHint.textContent = split ? 'Each turn goes to the route below as a run with the helpers’ tools, continuing the turn before. Any provider can think for the call.'
+      : !mine ? 'In a session Codex opens, the speaking model hands each request to a Codex model paired with the call. It answers, uses the workspace tools and writes what is spoken.'
+      : thinking.value === 'route' ? 'The speaking model hands each request to the route below, which has the helpers’ tools, and speaks what it answers. Any provider can think for the call this way; an answer takes longer.'
+      : 'The speaking model answers and uses the workspace tools itself. Fastest; nothing else thinks for the call.';
+    effortField.hidden = !codexOpens;
+    instructionsField.hidden = !codexOpens;
+    voiceField.hidden = !codexOpens;
+    ownVoiceField.hidden = !mine;
+    ownModelField.hidden = !mine;
+    advanced.hidden = !codexOpens;
+  };
+  for (const control of [session, thinking, turnDetection, partsTurn]) control.addEventListener('change', sync);
+  sync();
+
   // What the assistant has stored about this workspace, for the user to see and remove.
   const remembered = element('section', 'settings-group');
   async function loadMemory() {
@@ -416,20 +624,27 @@ async function voicePane() {
         button('Clear everything', () => call('memory.clear', { what: 'all' }).then(loadMemory).catch(notice))));
   }
   await loadMemory().catch(() => remembered.replaceChildren());
-  node.append(call_, remembered, helper, advanced, element('p', 'quiet settings-note', 'Voice settings take effect on the next call.'));
+  node.append(sessionGroup, hearing, thinkingGroup, speaking, call_, memoryGroup, remembered, advanced,
+    element('p', 'quiet settings-note', 'Apart from the microphone’s two settings, these are saved with Save and take effect on the next call.'));
   return {
     node,
+    changed: microphone.changed,
     async save() {
       // Start from what is stored so settings this pane does not show are kept.
       const next = { ...saved };
-      const text = { voice: voice.value, backendModel: backendModel.value, backendEffort: backendEffort.value,
+      const text = { voice: voice.value, backendEffort: backendEffort.value,
         realtimeStartInstructions: helperInstructions.value, model: model.value, prompt: prompt.value,
         realtimeEndInstructions: endInstructions.value, baseInstructions: baseInstructions.value,
-        developerInstructions: developerInstructions.value, codexResponseHandoffMode: handoff.value };
+        developerInstructions: developerInstructions.value, codexResponseHandoffMode: handoff.value,
+        session: session.value, thinking: thinking.value, turnDetection: parts() ? partsTurn.value : turnDetection.value,
+        realtimeVoice: ownVoice.value, realtimeModel: ownModel.value, transcriptionModel: transcription.value,
+        speechBaseUrl: speechServer.value, hearingModel: hearingModel.input.value, speakingModel: speakingModel.input.value, speakingVoice: speakingVoice.input.value };
       for (const [key, value] of Object.entries(text)) {
         if (value.trim()) next[key] = value.trim();
         else delete next[key];
       }
+      // The thinking model is the Models route now.
+      delete next.backendModel;
       // An explicitly empty voice prompt is a setting of its own; keep it unless text replaces it.
       if (!prompt.value.trim() && saved.prompt === '') next.prompt = '';
       if (filler.value) next.delegationAckFiller = filler.value === 'on';
@@ -439,13 +654,12 @@ async function voicePane() {
       Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked,
         includeStartupContext: startupContext.input.checked,
         backendReasoningStatus: reasoningStatus.input.checked, flushTranscriptTailOnSessionEnd: flushTail.input.checked });
-      delete next.continuityEnabled;
-      if (continuity.input.checked) {
-        delete next.memory;
-        Object.assign(next, { historyItems: Number(historyItems.value), historyChars: Number(historyChars.value),
-          briefingTurns: Number(briefingTurns.value), briefingChars: Number(briefingChars.value) });
-      }
+      delete next.continuityEnabled;   // read by nothing; dropped from files that still carry it
+      if (continuity.input.checked) delete next.memory;
       else next.memory = false;
+      // The amounts stay with memory off, so switching it on again brings them back.
+      Object.assign(next, { historyItems: Number(historyItems.value), historyChars: Number(historyChars.value),
+        briefingTurns: Number(briefingTurns.value), briefingChars: Number(briefingChars.value) });
       await window.voice.saveSettings(next);
       Object.keys(saved).forEach(key => delete saved[key]);
       Object.assign(saved, next);
@@ -690,7 +904,15 @@ async function connectionsPane() {
     node.replaceChildren(feeds, contracts, progs, wake, hosts, status);
   }
   await load();
-  return { node, live: true };
+  // What changes behind the pane (a source's state, a trigger, a followed host) is shown, soon
+  // after and once for a burst.
+  let again;
+  const changed = type => {
+    if (!['connections.changed', 'triggers.changed', 'trigger.finished', 'sessions.host.changed'].includes(type)) return;
+    clearTimeout(again);
+    again = setTimeout(() => load().catch(() => {}), 400);
+  };
+  return { node, live: true, changed, close: () => clearTimeout(again) };
 }
 
 // ----- access: what the voice assistant and dispatched helpers can do, read from the host
@@ -769,6 +991,10 @@ async function accessPane() {
 
 const TABS = [['workspace', 'Workspace', workspacePane], ['keys', 'Keys', keysPane], ['voice', 'Voice', voicePane], ['models', 'Models', modelsPane], ['secrets', 'Secrets', secretsPane], ['connections', 'Connections', connectionsPane], ['mcp', 'MCP', mcpPane], ['sharing', 'Sharing', sharingPane], ['libraries', 'Libraries', librariesPane], ['access', 'Access', accessPane]];
 
+// A host event, for the panes of an open dialog that follow it (pane.changed).
+let follow = null;
+export function settingsEvent(type, payload) { follow?.(type, payload); }
+
 export function openSettings({ onVisibility = () => {}, runInTerminal, current, preview, tab = 'workspace' }) {
   const dialog = get('dialog');
   if (dialog.open) return;
@@ -786,7 +1012,7 @@ export function openSettings({ onVisibility = () => {}, runInTerminal, current, 
     const waiting = dirty();
     save.disabled = !waiting.length;
   };
-  const context = { runInTerminal, leave: () => dialog.close(), current, preview };
+  const context = { runInTerminal, leave: () => dialog.close(), current, preview, show: id => show(id) };
   let closed = false;
   function show(id) {
     for (const control of tabs.children) {
@@ -837,9 +1063,11 @@ export function openSettings({ onVisibility = () => {}, runInTerminal, current, 
     } catch (err) { error.textContent = err.message; }
     refresh();
   };
+  follow = (type, payload) => { for (const entry of panes.values()) { try { Promise.resolve(entry.pane?.changed?.(type, payload)).catch(() => {}); } catch {} } };
   dialog.addEventListener('close', () => {
     delete dialog.dataset.settings;
     closed = true;
+    follow = null;
     for (const entry of panes.values()) entry.pane?.close?.();
     onVisibility(false);
   }, { once: true });

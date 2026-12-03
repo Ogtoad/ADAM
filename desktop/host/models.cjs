@@ -13,7 +13,12 @@ const { detached } = require('./cancel.cjs');
 const endpointCache = require('./endpoint-cache.cjs');
 
 const KINDS = ['codex', 'claude', 'openai'];
-const ROLES = ['worker'];
+// The routes: which provider and model a job runs on. worker: dispatched helpers. wake: the
+// turns a trigger or a waking signal starts. assistant: the model that thinks for a voice call
+// (which providers it can be depends on who opens the call's session, voice/session.cjs).
+const ROLES = ['worker', 'wake', 'assistant'];
+// The routes whose runs are dispatched: these must be usable for dispatch to be on.
+const DISPATCHED = ['worker', 'wake'];
 const LABELS = { codex: 'Codex', claude: 'Claude', openai: 'OpenAI-compatible endpoint' };
 const CLAUDE_MODELS = [
   { id: '', label: 'Claude Code default' },
@@ -76,7 +81,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     } };
     const routes = {};
     for (const role of ROLES) {
-      const given = saved.routes?.[role];
+      // A book from before waking had a route of its own runs those turns where its helpers run.
+      const given = saved.routes?.[role] ?? (role === 'wake' ? saved.routes?.worker : undefined);
       const known = KINDS.includes(given?.provider);
       routes[role] = { provider: known ? given.provider : 'codex', model: known && str(given.model, 200) ? given.model : '' };
     }
@@ -131,8 +137,12 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   }
 
   const routeFor = (role) => config.routes[ROLES.includes(role) ? role : 'worker'].provider;
+  const route = (role) => ({ ...config.routes[ROLES.includes(role) ? role : 'worker'] });
+  // The endpoint and its key, for the host's own use of it (a voice session Adam opens itself,
+  // voice/realtime-backend.cjs). Never given to the page or an agent.
+  const endpoint = () => ({ baseUrl: config.providers.openai.baseUrl, apiKey: config.providers.openai.apiKey });
   // Dispatch is possible when every role has a usable provider.
-  const enabled = () => ROLES.every((role) => {
+  const enabled = () => DISPATCHED.every((role) => {
     const { provider, model } = config.routes[role];
     if (provider === 'openai') return Boolean(config.providers.openai.apiKey && model);
     return true;
@@ -457,7 +467,10 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     if (provider === 'codex') {
       const server = await codexServer();
       const { data } = await server.request('model/list', {});
-      return [{ id: '', label: 'Codex default' }, ...(data ?? []).filter((m) => !m.hidden).map((m) => ({ id: m.id, label: m.displayName || m.id, description: m.description }))];
+      return [{ id: '', label: 'Codex default' }, ...(data ?? []).filter((m) => !m.hidden).map((m) => ({ id: m.id, label: m.displayName || m.id, description: m.description,
+        // The reasoning efforts the model takes, for a control that offers only those.
+        efforts: (m.supportedReasoningEfforts ?? []).map((effort) => (typeof effort === 'string' ? effort : effort?.reasoningEffort)).filter((effort) => typeof effort === 'string'),
+        ...(typeof m.defaultReasoningEffort === 'string' ? { defaultEffort: m.defaultReasoningEffort } : {}) }))];
     }
     if (provider === 'openai') {
       if (!config.providers.openai.apiKey) throw Error('Set an API key to list models');
@@ -490,7 +503,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, enabled, complete, status, list, test, login, close() { const done = codex?.close?.(); codex = null; return done; }, KINDS };
+  return { read, save, routeFor, route, endpoint, enabled, complete, status, list, test, login, close() { const done = codex?.close?.(); codex = null; return done; }, KINDS };
 }
 
-module.exports = { createModels, KINDS, ROLES };
+module.exports = { createModels, KINDS, ROLES, DISPATCHED };

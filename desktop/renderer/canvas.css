@@ -475,6 +475,8 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
 .model-routes, .model-providers { margin-bottom: 18px; }
 .model-route { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-4); align-items: center; padding: var(--space-3) 0; border-top: var(--rule); }
 .model-route-name { display: grid; gap: 1px; }
+.model-route-model { display: grid; gap: var(--space-1); min-width: 0; }
+.model-route-model span:empty { display: none; }
 .model-route-name strong { font-weight: var(--weight-medium); font-size: var(--size-text); }
 .model-route-name span { font-size: var(--size-label); }
 

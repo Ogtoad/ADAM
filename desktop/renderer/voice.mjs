@@ -1,4 +1,4 @@
-import { AudioCall, wireLabel } from './media.mjs';
+import { AudioCall, PipelineCall, wireLabel } from './media.mjs';
 import { lineDriver } from './scope.mjs';
 import { call, element, notice } from './ui.mjs';
 import { follower } from './voice-log.mjs';
@@ -129,6 +129,8 @@ export function voiceView(callbacks, config = {}) {
   }
 
   let track, starting, connected, deadline, key, state = 'Idle', signed = false;
+  // Turn detection is off in this call's session: a turn is what is said while the microphone is open.
+  let manualTurns = false;
   let generation = 0;
   // The line: the voice's waveform while it speaks, the listening eye between (scope.mjs,
   // voice-eye.mjs). Its random glances go to something on the page that is in sight.
@@ -253,8 +255,14 @@ export function voiceView(callbacks, config = {}) {
   }
   const setMuted = muted => {
     if (!track || track.muted === muted) return;
+    const wasOpen = track.muted === false;
     track.mute(muted);
     status(muted ? 'Muted' : 'Listening', muted ? 'none' : 'microphone');
+    if (!manualTurns) return;
+    // Opening the microphone starts a turn afresh and stops the assistant mid-sentence; closing
+    // it hands the turn over and asks for the answer.
+    if (!muted) for (const type of ['response.cancel', 'output_audio_buffer.clear', 'input_audio_buffer.clear']) track.send({ type });
+    else if (wasOpen) for (const type of ['input_audio_buffer.commit', 'response.create']) track.send({ type });
   };
   async function mute() { if (track) setMuted(!track.muted); }
   // Hold to talk (keys.mjs, the talk action): while its key is held the microphone is on, and
@@ -321,7 +329,10 @@ export function voiceView(callbacks, config = {}) {
         'Microphone quiet': 'quiet',
         'First incoming audio above threshold': 'audio',
       };
-      const current = new AudioCall(audio, (label, at) => {
+      // A session with no realtime service has nothing to connect to: its call only records and plays.
+      const pipeline = await window.voice.settings().then(read => read.session === 'pipeline', () => false);
+      if (attempt !== generation) return;
+      const current = new (pipeline ? PipelineCall : AudioCall)(audio, (label, at) => {
         if (processingStates[label]) observe({ kind: processingStates[label], at });
       }, connection => {
         if (connection === 'connected') {
@@ -337,7 +348,7 @@ export function voiceView(callbacks, config = {}) {
       deadline = setTimeout(() => stop('Voice connection timed out'), 60000);
       const offer = await current.offer();
       if (track !== current) return;
-      if (behaviourNow().voiceInput === 'hold' && !talking) { current.mute(true); say('Muted · hold ' + (hint('talk') || 'the talk key (none is set)') + ' to talk'); }
+      if ((pipeline || behaviourNow().voiceInput === 'hold') && !talking) { current.mute(true); say('Muted · hold ' + (hint('talk') || 'the talk key (none is set)') + ' to talk'); }
       await window.voice.start(offer, callKey);
       if (track !== current) return;
       signaling = false;
@@ -353,6 +364,7 @@ export function voiceView(callbacks, config = {}) {
   }
   function stop(reason) {
     generation++;
+    manualTurns = false;
     clearTimeout(deadline);
     track?.close?.();
     track = null;
@@ -387,6 +399,18 @@ export function voiceView(callbacks, config = {}) {
       try { await track.answer(event.sdp); } catch (err) { stop(err.message); }
     }
     if (event.kind === 'ended') stop(event.label);
+    // A session Adam opened itself: what the host wants sent on its channel, and whether a turn
+    // ends when the microphone closes (turn detection off) instead of when the service hears a pause.
+    if (event.kind === 'send') for (const item of event.events ?? []) track.send(item);
+    if (event.kind === 'session') {
+      manualTurns = event.manualTurns === true;
+      // A session that hears a pause itself (separate hearing): the microphone opens now, unless
+      // the user talks only with the key held.
+      track.configure?.(event);
+      if (event.detect === true && behaviourNow().voiceInput !== 'hold') setMuted(false);
+    }
+    if (event.kind === 'play') track.play?.(event);
+    if (event.kind === 'hush') track.hush?.();
     if (event.kind === 'mark' && /^Dispatch: /.test(event.label)) notice(event.label);
     if (event.kind === 'wire') {
       const label = wireLabel(event.type, event.role);
@@ -427,6 +451,16 @@ export function voiceView(callbacks, config = {}) {
     session(event) { hostEvent(event); },
     // The global talk key as the host would send it, for a card with no call: what it would do.
     talk: () => ({ talking, muted: track?.muted ?? null }),
+    // A call started and ended as the card's own menu does, once the account is asked again
+    // (a check changes who opens the session first).
+    start: async () => { await account(); return start(); },
+    stop: () => stop(),
+    call: () => ({ state, connected: connected === true, manualTurns, speaking: track?.speaking === true, played: track?.played ?? 0, turns: track?.turns ?? 0,
+      seen: [...(track?.seen ?? [])], lastError: track?.lastError ?? null, errors: track?.errors ?? 0, updates: track?.updates ?? 0, channel: track?.channel?.readyState ?? null }),
+    // A session event sent from this side, for trying what a session accepts.
+    send: event => track?.send?.(event),
+    // Other limits for hearing a turn's start and end (media.mjs DETECT), for this call.
+    tune: limits => track?.tune?.(limits),
   } });
   paint();
   return { root, actions, event: hostEvent, configure(next) { setShow(next?.show ?? 'essential'); setExpanded(next?.logExpanded === true); },

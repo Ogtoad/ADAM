@@ -8,6 +8,8 @@ async function coordinate(
   beforeAdmission,
   // continues: the run of the task this assignment follows up, if it is one.
   continues = null,
+  // route: the model route of the run, when not its role's own ('wake').
+  route = null,
 ) {
   const runs = [];
   const stopping = new Map();
@@ -37,7 +39,7 @@ async function coordinate(
   signal?.addEventListener('abort', cancel, { once: true });
   try {
     // One run does the assignment: the worker has the tools, so nothing plans for it first.
-    const worker = await start({ prompt, commandId: 'work-' + commandId, ...(continues ? { continues } : {}) });
+    const worker = await start({ prompt, commandId: 'work-' + commandId, ...(continues ? { continues } : {}), ...(route ? { route } : {}) });
     signal?.throwIfAborted();
     send({
       type: 'worker.dispatched',

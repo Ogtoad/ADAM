@@ -47,7 +47,10 @@ test('the configure command changes only what it is given and can reset', async 
   assert.deepEqual(await commands.call('workspace.configure', { reset: true, columns: 2 }, principal), { ...DEFAULTS, columns: 2 });
   assert.deepEqual(await commands.call('workspace.configure', { reset: true }, principal), DEFAULTS);
   await assert.rejects(commands.call('workspace.configure', { fontSize: 'big' }, principal), /Invalid/);
-  assert.deepEqual(await commands.call('workspace.config', {}, principal), DEFAULTS);
+  // Reading also says which values the fixed lists take, so Settings offers the host's own lists.
+  const { choices, ...read } = await commands.call('workspace.config', {}, principal);
+  assert.deepEqual(read, DEFAULTS);
+  assert.deepEqual(choices, { fonts: ['serif', 'sans', 'mono'], densities: ['regular', 'compact'], scrollAdjusts: ['size', 'padding'], maxSpellLanguages: 5 });
 });
 
 test('spelling: the checker gets the book\'s choice at once and at every change; an unknown language is refused', (t) => {

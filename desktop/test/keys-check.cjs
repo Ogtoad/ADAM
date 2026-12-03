@@ -97,13 +97,53 @@ async function verifyKeys({ window, call }) {
   assert.deepEqual(await bound('talk'), ['F9']);
   await js(`(() => { const box = document.querySelector('[data-setting="wheelTurnsPages"] input'); box.checked = false; box.onchange(); })()`);
   await wait(async () => (await call('workspace.config')).wheelTurnsPages === false);
-  await js(`(() => { const pick = document.querySelector('[data-setting="voiceInput"]'); pick.value = 'hold'; pick.onchange(); })()`);
+  // The microphone's mode is the Voice pane's, applied at once there (no Save), and the Keys pane
+  // open behind it follows a change made elsewhere.
+  await js('document.querySelector("[data-tab=voice]").click()');
+  await wait(() => js(`!!document.querySelector('[data-setting="voiceInput"]')`), 40000);
+  await js(`(() => { const pick = document.querySelector('[data-setting="voiceInput"]'); pick.value = 'hold'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await wait(async () => (await call('workspace.config')).voiceInput === 'hold');
   await wait(async () => /A call starts muted\. Hold F9/.test(await js(`document.querySelector('[data-setting="voiceInput"]').closest('.settings-group').textContent`)));
   // The global talk key is offered, off unless chosen (it is not chosen here: it would take F9 from the desktop).
   assert.equal(await js(`document.querySelector('[data-setting="globalTalk"]').value`), 'off');
   assert.equal((await call('workspace.config')).globalTalkStatus.mode, 'off');
+  assert.equal(await js(`[...document.querySelectorAll('#dialog-form button')].find(node => node.textContent === 'Save').disabled`), true, 'the microphone is not waiting for Save');
+  // The pane is laid out by what a call is made of, and what can be chosen follows who opens
+  // the session: one Adam opens itself lets the turn's end, the voice and who thinks be chosen.
+  assert.deepEqual(await js(`[...document.querySelectorAll('.settings-holder:not([hidden]) .settings-pane > .settings-group > h3')].map(node => node.textContent)`),
+    ['Session', 'Hearing', 'Thinking', 'Speaking', 'Call', 'Memory across calls', 'Memory']);
+  const shows = (setting) => js(`(() => { const node = document.querySelector('[data-setting="${setting}"]'); return !!node && !node.closest('[hidden]'); })()`);
+  assert.equal(await js(`document.querySelector('[data-setting="session"]').value`), 'codex');
+  assert.equal(await shows('turnDetection'), false);
+  assert.equal(await shows('backendEffort'), true);
+  await js(`(() => { const pick = document.querySelector('[data-setting="session"]'); pick.value = 'realtime'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  assert.equal(await shows('turnDetection'), true);
+  assert.equal(await shows('thinking'), true);
+  assert.equal(await shows('realtimeVoice'), true);
+  assert.equal(await shows('backendEffort'), false);
+  assert.equal(await js(`document.querySelector('.settings-advanced').hidden`), true, 'Codex options are only a Codex session\'s');
+  await js(`(() => { const pick = document.querySelector('[data-setting="session"]'); pick.value = 'codex'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  if (process.env.ADAM_SHOTS) {
+    const shot = async (name) => require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, name), (await contents.capturePage()).toPNG());
+    await shot('settings-voice.png');
+    await js('document.querySelector("[data-tab=workspace]").click()');
+    await wait(() => js(`!!document.querySelector('[data-setting="ctrlScrollAdjusts"]')`));
+    await shot('settings-workspace.png');
+    await js('document.querySelector("[data-tab=voice]").click()');
+  }
+  // Models: the dispatched helpers' model is picked from the provider's list (typed only when the
+  // provider gives none), and choosing Claude offers Claude's models.
+  await js('document.querySelector("[data-tab=models]").click()');
+  await wait(() => js(`!!document.querySelector('.model-route-model')`), 40000);
+  await js(`(() => { const pick = document.querySelector('.model-route select'); pick.value = 'claude'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await wait(() => js(`[...document.querySelectorAll('.model-route-model select option')].some(option => option.value === 'sonnet')`));
+  assert.equal(await js(`document.querySelector('.model-route-model input').hidden`), true, 'a provider with a list is picked from, not typed');
+  assert.deepEqual(await js(`[...document.querySelectorAll('.model-route-name strong')].map(node => node.textContent)`), ['Thinking in a call', 'Dispatched helpers', 'Triggers and waking']);
+  await js('document.querySelector("[data-tab=voice]").click()');
   await call('workspace.configure', { wheelTurnsPages: true, voiceInput: 'open' });
+  await wait(() => js(`document.querySelector('[data-setting="voiceInput"]').value === 'open'`));
+  await js('document.querySelector("[data-tab=keys]").click()');
+  await wait(() => js(`document.querySelector('[data-setting="wheelTurnsPages"] input').checked === true`));
   await js(`[...document.querySelectorAll('.settings-holder:not([hidden]) button')].find(node => node.textContent === 'Reset keys').click()`);
   await wait(async () => (await bound('settings')).join() === 'Mod+,');
   const config = await call('workspace.config');

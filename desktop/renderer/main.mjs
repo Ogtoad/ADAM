@@ -2,7 +2,7 @@ import { button, buttonRole, call, commandList, copySelection, copyText, element
 import { definitions, sourceEvent, subscribe } from './panels.mjs';
 import { attention } from './attention.mjs';
 import { pointing } from './pointing.mjs';
-import { openSettings } from './settings.mjs';
+import { openSettings, settingsEvent } from './settings.mjs';
 import { installSearch } from './search.mjs';
 import { actionOf, behaviourNow, configureKeys, hint, layoutHeld } from './keys.mjs';
 import { applyTheme } from './theme.mjs';
@@ -2071,6 +2071,7 @@ async function consumeEvent(event) {
   const payload = event.payload || {};
   for (const mount of mounted.values()) mount.view.event?.(event);
   if (type === 'workspace.config.changed') applyConfig(payload.config);
+  settingsEvent(type, payload);
   if (type === 'workspace.theme.changed' && payload?.name === config.theme) applyTheme(config, { force: true }).catch(notice);
   // Dispatched work always ends in a visible line, whether or not a call was there to hear it.
   if (type === 'voice.dispatch.finished') notice((payload.ok ? 'Work finished' : 'Work failed') + (payload.delivered ? '' : ' (kept for the next call)') + ': ' + payload.summary, 12000);

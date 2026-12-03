@@ -96,7 +96,8 @@ Not proven before this check: real `chat/*` actions from Harness2 reaching Adam'
 
 ## 7. Hold to talk and the wheel (2 minutes)
 
-Settings, Keys, **Behaviour**.
+Settings, Voice, **Microphone** (steps 1 to 3; they apply at once, no Save) and Settings, Keys,
+**Behaviour** (step 4).
 
 1. Choose **Only while the talk key is held** and start a call. The card says
    `Muted · hold F9 to talk` and the caption reads Muted.
@@ -108,11 +109,12 @@ Settings, Keys, **Behaviour**.
    numbers still do.
 
 If F9 does nothing: the key is taken while a browser panel or another program has the keyboard;
-click the page first. The key can be changed in the Shortcuts list (Talk to the voice assistant).
+click the page first. The key can be changed under Settings, Keys, in the Shortcuts list (Talk to
+the voice assistant).
 
 ## 8. The talk key outside Adam (2 minutes)
 
-Settings, Keys, Behaviour, **Where the talk key works**. In a call, with the microphone muted
+Settings, Voice, Microphone, **Where the talk key works**. In a call, with the microphone muted
 (hold mode, or muted from the card):
 
 1. **Everywhere, each press turns it on or off**: click into another program and press F9. The
@@ -124,3 +126,66 @@ Settings, Keys, Behaviour, **Where the talk key works**. In a call, with the mic
 3. The note under the choice names a key the system refused. On Wayland the desktop may ask you
    to allow the shortcut the first time.
 4. Back to **Only in Adam's window**: F9 reaches other programs again.
+
+## 9. Settings that pick instead of type (2 minutes)
+
+1. Settings, Voice, **Assistant**: Model is a list of the Codex account's models (Codex default
+   first), and Reasoning effort offers only what the chosen model takes. Pick one, Save, start a
+   call and ask something that needs the helper: it answers.
+2. Settings, Workspace, **Layout**: Page width, Page margin, Column gap and Column padding move
+   the page as you drag. Hold Ctrl and turn the wheel over the page area: the Page width slider
+   follows.
+3. With Settings open on Workspace, ask the assistant (typed, or in a call) to switch to the dark
+   theme: the Theme list shows dark without reopening Settings.
+4. Settings, Models: the Dispatched helpers model is a list for the chosen provider. Switch the
+   provider to Claude and back to Codex: the list follows. With the OpenAI-compatible endpoint
+   and no key, the model is typed and a line says why; after a key and a passing Test it becomes
+   a list.
+
+## 10. A call Adam opens itself (5 minutes, needs an OpenAI API key)
+
+Settings, Models: OpenAI-compatible endpoint, base URL `https://api.openai.com/v1`, the key, Test.
+Settings, Voice, Session: **Adam, with an API key**; Save. This is charged per use.
+
+1. Start a call from the card. The log says `Session opened by Adam · gpt-realtime-2.1 · with N
+   tools`, then `Voice ready`. Say hello: it answers.
+2. Ask it to write a line on the page: the log shows `Tool · write_canvas` and the line appears.
+   No "Helper is working" line: nothing sits between the speaking model and the tool.
+3. Thinking: choose **The Models route "Thinking in a call"**, set that route to Claude under
+   Models, Save, start a new call and ask for the same. The log shows `Assistant is working`,
+   a run appears under Processes, and the voice speaks its answer.
+4. Hearing, **A turn ends**: **Only when the microphone closes**, with **Only while the talk key
+   is held**. Hold F9, speak, let go: it answers only after you let go. Hold F9 while it speaks:
+   it stops.
+
+Not proven before this check: anything against the real endpoint. The adapter is tested against
+a made-up one, and the event names are taken from the documentation.
+
+## 11. Separate hearing and speaking (3 minutes, same key or a local speech server)
+
+Settings, Voice, Session: **Adam, with separate hearing and speaking**; Save. Set the route
+*Thinking in a call* under Models to any provider.
+
+1. Start a call and ask what is on the page, then stop talking. After a moment the answer is
+   read aloud, and the run that thought is under Processes.
+2. Speak while it reads: it stops. If it stops by itself (it hears its own voice), or a noisy
+   room keeps starting turns, tell me: the thresholds are in `renderer/media.mjs` (DETECT).
+3. Hearing, **A turn ends**: **Only when the microphone closes**, with **Only while the talk key
+   is held**. Hold F9, speak, let go: the turn is what you said while it was held.
+4. With a local speech server (one that serves `/v1/audio/transcriptions` and `/v1/audio/speech`),
+   put its address under **Speech server** and type its model and voice names: the same, with
+   nothing leaving the machine for hearing and speaking.
+
+The in-app check `ADAM_CHECK_ONLY=voice-session` does steps 1 and 3 against made-up services
+and a made-up microphone; a real voice in a real room is what it cannot show.
+
+## 12. Does Codex's session take a session.update? (answered: no)
+
+Tried on 2026-12-03 with `ADAM_CHECK_ONLY=codex-session-update` (`test/codex-session-update.cjs`),
+which makes one short real call per shape of update on the signed-in account. Every shape ended
+the call within seconds: the documented one (answered `Unknown parameter: 'session.type'` before
+the call closed), a flat `turn_detection`, `instructions` alone, a tool, and nested `audio`
+without a type. So a session Codex opens cannot be configured from our side of its channel, and
+trying costs the call. Turn detection, the tools of the speaking model and its instructions are
+ours only in a session Adam opens (steps 10 and 11). Run it again after a Codex update if that
+is worth knowing.

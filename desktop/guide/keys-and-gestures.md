@@ -71,9 +71,9 @@ The user opens Settings, *Keys*. A change there applies at once and is kept with
 | Take a key away | Clicks the key in the action's row. An action may be left with no key. |
 | Change the key held to move and resize | Chooses it under *Moving and resizing*: Automatic (Cmd on macOS, Ctrl elsewhere), Ctrl, Alt or the Command key. |
 | Go back to the defaults | Clicks *Reset keys*. |
-| Use the talk key while another program has the keyboard | Chooses under *Where the talk key works*: everywhere while held, or everywhere with each press turning the microphone on or off. The key is then taken from every other program. Off unless chosen. |
+| Use the talk key while another program has the keyboard | Chooses under Settings, Voice, *Where the talk key works*: everywhere while held, or everywhere with each press turning the microphone on or off. The key is then taken from every other program. Off unless chosen. |
 | Stop the wheel from turning the page | Unticks *The wheel turns the page* under *Behaviour*. |
-| Talk to the voice assistant only while a key is held | Chooses *Only while the talk key is held* under *Behaviour*. A call then starts muted, and the microphone is on while the talk key (F9 unless changed) is held. With the microphone open through the call, the same key opens a microphone the user has muted for as long as it is held. |
+| Talk to the voice assistant only while a key is held | Chooses *Only while the talk key is held* under Settings, Voice, *Microphone*. A call then starts muted, and the microphone is on while the talk key (F9 unless changed) is held. With the microphone open through the call, the same key opens a microphone the user has muted for as long as it is held. |
 
 The actions that have keys: find in the book, open the Processes panel, open Settings, undo, redo, bold, italic, underline, and talking to the voice assistant (a key that is held, F9). A key needs Ctrl, Alt or the Command key, or is a function key; a key another action has is refused until it is removed there; copy, paste, cut and select all keep their own keys. In a terminal the search key goes to the program running there, and opens search with Shift added.
 
