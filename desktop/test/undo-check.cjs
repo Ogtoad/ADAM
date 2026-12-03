@@ -7,6 +7,7 @@
 // as it was saved. It works in a chapter of its own, deleted again at the end, so it can run again
 // on the same state.
 const assert = require('node:assert/strict');
+const { MOD, MOD_KEY } = require('./mod.cjs');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function wait(check, ms = 15000) {
@@ -37,8 +38,8 @@ async function verifyUndo({ window, call }) {
   };
   const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
   const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
-  const undo = () => key('z', ['control']);
-  const redo = () => key('Z', ['control', 'shift']);
+  const undo = () => key('z', [MOD]);
+  const redo = () => key('Z', [MOD, 'shift']);
   const blockWith = (start) => `() => [...document.querySelectorAll('#canvas .block')].find(node => node.textContent.startsWith(${JSON.stringify(start)}))`;
   const entry = (start) => `[...document.querySelectorAll('#context button')].find(node => node.firstChild?.textContent?.startsWith(${JSON.stringify(start)}))`;
   const menuEntry = (start) => js(`(()=>{ const node=${entry(start)}; return node && !document.getElementById('context').hidden ? { label: node.firstChild.textContent, disabled: node.disabled } : null })()`);
@@ -104,17 +105,17 @@ async function verifyUndo({ window, call }) {
   await wait(() => js(`document.querySelector('#canvas').dataset.editing === 'false'`));
   const from = await at(blockWith('Hello undo'));
   const below = await at(blockWith('Agent line between'));
-  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
-  send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: ['control'] });
-  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: ['control'] });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+  send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: [MOD] });
+  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: [MOD] });
   await pause(60);
   const to = { x: below.x, y: below.bottom + 6 };
   for (let i = 1; i <= 10; i++) {
-    send({ type: 'mouseMove', x: Math.round(from.x + (to.x - from.x) * i / 10), y: Math.round(from.y + (to.y - from.y) * i / 10), button: 'left', modifiers: ['control', 'leftButtonDown'] });
+    send({ type: 'mouseMove', x: Math.round(from.x + (to.x - from.x) * i / 10), y: Math.round(from.y + (to.y - from.y) * i / 10), button: 'left', modifiers: [MOD, 'leftButtonDown'] });
     await pause(25);
   }
-  send({ type: 'mouseUp', x: to.x, y: to.y, button: 'left', clickCount: 1, modifiers: ['control'] });
-  send({ type: 'keyUp', keyCode: 'Control' });
+  send({ type: 'mouseUp', x: to.x, y: to.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
   await wait(async () => JSON.stringify(await lines()) === JSON.stringify(['Agent line between', 'Hello undo world']));
   await pause(300);
   undo();

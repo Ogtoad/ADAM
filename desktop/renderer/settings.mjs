@@ -7,6 +7,7 @@ import { languageName } from './spelling.mjs';
 import { modelsPane } from './models.mjs';
 import { librariesPane } from './libraries-pane.mjs';
 import { mcpPane, sharingPane } from './mcp-settings.mjs';
+import { ACTIONS, DEFAULT_KEYS, MAX_BINDINGS, actionFor, bindingOf, isMac, layoutKeyName, refusal, resolveKeys, shown } from './keys.mjs';
 
 const FONTS = [['serif', 'Serif'], ['sans', 'Sans-serif'], ['mono', 'Monospace']];
 
@@ -61,7 +62,9 @@ async function workspacePane({ current, preview }) {
   const push = patch => {
     config = { ...config, ...patch };
     pending = { ...pending, ...patch };
-    preview(config);
+    // Only the look: the keys are the Keys pane's, which may have changed them since.
+    const { keys, layoutKey, ...look } = config;
+    preview(look);
     clearTimeout(timer);
     timer = setTimeout(flush, 180);
   };
@@ -193,6 +196,127 @@ async function workspacePane({ current, preview }) {
   node.append(look, layout, type, format, spelling, folder, status,
     element('p', 'quiet settings-note', 'Changes here apply at once. The agent can change them too when you ask.'));
   return { node, live: true, close: flush };
+}
+
+// ----- keys: which keys run which action, and the key held to move and resize; applied live
+async function keysPane({ current, preview }) {
+  const node = element('div', 'settings-pane');
+  let config = { ...current() };
+  config.globalTalkStatus = (await call('workspace.config').catch(() => ({}))).globalTalkStatus ?? null;
+  const status = element('p', 'error quiet h-notice h-bad');
+  status.setAttribute('role', 'status');
+  let capture = null;   // { action, stop } while the next key pressed becomes a binding
+  const save = async patch => {
+    try {
+      status.textContent = '';
+      const { keys = {}, layoutKey = 'auto', wheelTurnsPages = true, voiceInput = 'open', globalTalk = 'off' } = await call('workspace.configure', patch);
+      // Which keys the system gave the global talk key is the host's to say.
+      const { globalTalkStatus = null } = await call('workspace.config').catch(() => ({}));
+      config = { ...config, keys, layoutKey, wheelTurnsPages, voiceInput, globalTalk, globalTalkStatus };
+      preview({ keys, layoutKey, wheelTurnsPages, voiceInput, globalTalk });
+    } catch (err) { status.textContent = err.message; }
+    paint();
+  };
+  const label = action => ACTIONS.find(([id]) => id === action)[1];
+  // Only what differs from the defaults is stored, so a later change of a default reaches the book.
+  const setKeys = (action, bindings) => {
+    const keys = { ...config.keys };
+    if (JSON.stringify(bindings) === JSON.stringify(DEFAULT_KEYS[action])) delete keys[action];
+    else keys[action] = bindings;
+    return save({ keys });
+  };
+  const layoutInput = selectInput([
+    ['auto', 'Automatic (' + layoutKeyName('auto') + ')'], ['ctrl', 'Ctrl'], ['alt', layoutKeyName('alt')], ['meta', layoutKeyName('meta')],
+  ], config.layoutKey ?? 'auto');
+  layoutInput.onchange = () => save({ layoutKey: layoutInput.value });
+  const moving = element('section', 'settings-group');
+  moving.append(element('h3', '', 'Moving and resizing'),
+    labelled('Key held to move and resize', layoutInput, 'Held while dragging a block, a panel, a page number or the voice card, and while turning the wheel over a container. Automatic is Cmd on a Mac and Ctrl elsewhere.'));
+  // How the window behaves, beside its keys.
+  const wheelInput = Object.assign(document.createElement('input'), { type: 'checkbox', checked: config.wheelTurnsPages !== false });
+  wheelInput.onchange = () => save({ wheelTurnsPages: wheelInput.checked });
+  const wheelLabel = element('label', 'setting-check');
+  wheelLabel.dataset.setting = 'wheelTurnsPages';
+  wheelLabel.append(wheelInput, element('span', '', 'The wheel turns the page'));
+  const voiceInput = selectInput([['open', 'Open through the call'], ['hold', 'Only while the talk key is held']], config.voiceInput ?? 'open');
+  voiceInput.dataset.setting = 'voiceInput';
+  voiceInput.onchange = () => save({ voiceInput: voiceInput.value });
+  const voiceHint = element('p', 'quiet settings-note');
+  const globalInput = selectInput([['off', 'Only in Adam’s window'], ['hold', 'Everywhere, while held'], ['toggle', 'Everywhere, each press turns it on or off']], config.globalTalk ?? 'off');
+  globalInput.dataset.setting = 'globalTalk';
+  globalInput.onchange = () => save({ globalTalk: globalInput.value });
+  const globalHint = element('p', 'quiet settings-note');
+  const behaving = element('section', 'settings-group');
+  behaving.append(element('h3', '', 'Behaviour'), wheelLabel,
+    element('p', 'quiet settings-note', 'Over a part of the page that does not scroll by itself. Off, the page turns only by its numbers and the keys.'),
+    labelled('Microphone in a voice call', voiceInput), voiceHint,
+    labelled('Where the talk key works', globalInput), globalHint);
+  const list = element('ul', 'settings-list key-bindings');
+  const shortcuts = element('section', 'settings-group');
+  function listen(action, control) {
+    capture?.stop();
+    control.textContent = 'Press the keys… (Esc to cancel)';
+    status.textContent = '';
+    const onKey = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') { capture.stop(); paint(); return; }
+      const binding = bindingOf(event);
+      if (!binding) return;   // only modifiers so far
+      capture.stop();
+      const keys = resolveKeys(config.keys);
+      const owner = actionFor(keys, binding);
+      const why = refusal(binding) || (owner && owner !== action ? shown(binding) + ' is the key of “' + label(owner) + '”. Remove it there first.' : '');
+      if (why) { status.textContent = why; paint(); return; }
+      if (owner === action) { paint(); return; }
+      setKeys(action, [...keys[action], binding]);
+    };
+    window.addEventListener('keydown', onKey, true);
+    capture = { action, stop: () => { window.removeEventListener('keydown', onKey, true); capture = null; } };
+  }
+  function paint() {
+    const keys = resolveKeys(config.keys);
+    layoutInput.value = config.layoutKey ?? 'auto';
+    wheelInput.checked = config.wheelTurnsPages !== false;
+    voiceInput.value = config.voiceInput ?? 'open';
+    globalInput.value = config.globalTalk ?? 'off';
+    const given = config.globalTalkStatus;
+    globalHint.textContent = (config.globalTalk ?? 'off') === 'off' ? 'Everywhere means while another program has the keyboard too. The key is then taken from every other program.'
+      : given?.detail ? given.detail
+      : given?.refused?.length ? 'The system would not give ' + given.refused.join(', ') + ' (another program has it, or this desktop does not allow global keys). Choose another talk key below.'
+      : config.globalTalk === 'hold' ? 'Held outside Adam, the microphone closes about a third of a second after you let go. If it closes while you still hold the key, this desktop does not repeat a held global key: choose the other way.'
+      : 'Each press outside Adam turns the microphone on or off. In Adam’s own window the key is taken the same way.';
+    const talk = keys.talk.map(binding => shown(binding)).join(' or ');
+    voiceHint.textContent = !talk ? 'The talk action has no key: give it one below, or the microphone cannot be opened by a key.'
+      : config.voiceInput === 'hold' ? 'A call starts muted. Hold ' + talk + ' while you speak; let go and it is muted again.'
+      : 'When you have muted the microphone, holding ' + talk + ' opens it for as long as you hold.';
+    list.replaceChildren(...ACTIONS.map(([action, name]) => {
+      const row = element('li', 'h-row h-between');
+      row.dataset.action = action;
+      const bound = element('span', 'h-row');
+      for (const binding of keys[action]) {
+        const chip = button(shown(binding) + '  ×', () => setKeys(action, keys[action].filter(other => other !== binding)), 'h-button-quiet key-binding');
+        chip.dataset.binding = binding;
+        chip.title = 'Remove ' + shown(binding);
+        chip.setAttribute('aria-label', 'Remove ' + shown(binding) + ' from ' + name);
+        bound.append(chip);
+      }
+      if (!keys[action].length) bound.append(element('span', 'quiet', 'No key'));
+      const add = button('Add…', () => listen(action, add), 'h-button-quiet key-add');
+      add.disabled = keys[action].length >= MAX_BINDINGS;
+      add.setAttribute('aria-label', 'Add a key for ' + name);
+      bound.append(add);
+      row.append(element('span', '', name), bound);
+      return row;
+    }));
+  }
+  paint();
+  shortcuts.append(element('h3', '', 'Shortcuts'), list, commandList('settings-actions',
+    button('Reset keys', () => { capture?.stop(); return save({ keys: {}, layoutKey: 'auto' }); })));
+  node.append(moving, behaving, shortcuts, status,
+    element('p', 'quiet settings-note', 'Changes here apply at once and are kept with the book. An action can have up to ' + MAX_BINDINGS + ' keys. ' +
+      (isMac() ? 'Copy, paste, cut and select all keep their own keys.' : 'Copy, paste, cut and select all keep their own keys, and in a terminal the search key needs Shift added.')));
+  return { node, live: true, close: () => capture?.stop() };
 }
 
 // ----- voice: what the realtime voice and the helper behind it run with
@@ -646,7 +770,7 @@ async function accessPane() {
   return { node, live: true };
 }
 
-const TABS = [['workspace', 'Workspace', workspacePane], ['voice', 'Voice', voicePane], ['models', 'Models', modelsPane], ['secrets', 'Secrets', secretsPane], ['connections', 'Connections', connectionsPane], ['mcp', 'MCP', mcpPane], ['sharing', 'Sharing', sharingPane], ['libraries', 'Libraries', librariesPane], ['access', 'Access', accessPane]];
+const TABS = [['workspace', 'Workspace', workspacePane], ['keys', 'Keys', keysPane], ['voice', 'Voice', voicePane], ['models', 'Models', modelsPane], ['secrets', 'Secrets', secretsPane], ['connections', 'Connections', connectionsPane], ['mcp', 'MCP', mcpPane], ['sharing', 'Sharing', sharingPane], ['libraries', 'Libraries', librariesPane], ['access', 'Access', accessPane]];
 
 export function openSettings({ onVisibility = () => {}, runInTerminal, current, preview, tab = 'workspace' }) {
   const dialog = get('dialog');

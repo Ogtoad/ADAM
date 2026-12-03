@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
+const { MOD, MOD_FLAG } = require('./mod.cjs');
 const { once } = require('node:events');
 const { createServer } = require('node:http');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -53,6 +54,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // ADAM_CHECK_ONLY=voice-widget: the card alone (its wrap, the eye, what it looks at, arrivals).
   if (process.env.ADAM_CHECK_ONLY === 'voice-widget') { await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
+  if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'connector') { await require('./connector-check.cjs').verifyConnector({ call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'terminal') { await require('./terminal-check.cjs').verifyTerminal({ window, call, wait }); return; }
@@ -107,6 +109,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
   await verifyThemes({ window, js, call });
   await require('./layout-check.cjs').verifyLayout({ window, call });
+  await require('./keys-check.cjs').verifyKeys({ window, call });
   if (process.env.ADAM_CHECK_SIZE) console.log('CONFIG ' + JSON.stringify(await call('workspace.config', {})));
   await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call });
   await verifyHelperRuns({ workspace, call });
@@ -146,7 +149,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   const typeText = (text) => { for (const keyCode of text) window.webContents.sendInputEvent({ type: 'char', keyCode }); };
   await call('page.show', { number: 1 });
   await js('document.activeElement?.blur(), getSelection().removeAllRanges()');
-  key('F', ['control']);
+  key('F', [MOD]);
   await wait(() => js('!document.getElementById("search").hidden && document.activeElement === document.querySelector("#search input")'));
   const searchStarted = Date.now();
   typeText('zebra quokka');
@@ -166,7 +169,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   await wait(() => js(`document.getElementById("search").hidden && !!document.querySelector('[data-block-id="${target.blockId}"].highlight')`), 5000);
   assert.equal((await call('canvas.read', {})).pageId, target.pageId);
   // Escape closes the bar and hands focus back; in a terminal Ctrl+F is the program's.
-  key('F', ['control']);
+  key('F', [MOD]);
   await wait(() => js('!document.getElementById("search").hidden'));
   key('Escape');
   await wait(() => js('document.getElementById("search").hidden'));
@@ -174,7 +177,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     const surface = Object.assign(document.createElement('div'), { className: 'xterm' });
     const field = document.createElement('textarea');
     surface.append(field); document.body.append(surface); field.focus();
-    const press = (shiftKey) => { const event = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', ctrlKey: true, shiftKey, bubbles: true, cancelable: true }); field.dispatchEvent(event); return [event.defaultPrevented, !document.getElementById('search').hidden]; };
+    const press = (shiftKey) => { const event = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', ${MOD_FLAG}: true, shiftKey, bubbles: true, cancelable: true }); field.dispatchEvent(event); return [event.defaultPrevented, !document.getElementById('search').hidden]; };
     const plain = press(false); const shifted = press(true);
     document.querySelector('#search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     surface.remove();

@@ -161,7 +161,7 @@ Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 
 ## Holding Ctrl: adjust the layout and move things
 
-Ctrl is the key for changing the page itself rather than what is written on it. Nothing below needs a settings dialog; you do it where you are looking.
+Ctrl (Cmd on macOS) is the key for changing the page itself rather than what is written on it. It can be another key, and so can the shortcuts: Settings, *Keys*. Nothing below needs a settings dialog; you do it where you are looking.
 
 **Hold Ctrl and the layout shows itself.** After a moment, outlines appear around the page, the columns and every panel, with dividers between the columns, and anything that can be moved shows that it can be grabbed. Release Ctrl and they are gone.
 

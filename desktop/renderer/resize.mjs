@@ -4,6 +4,7 @@
 // Height: a handle along the bottom edge. Dragging it changes the height of the panel's body as
 // the pointer moves (the page re-flows on release), and releasing keeps it in the placement
 // (height). A double click on it lets the panel take the height of its content again.
+import { layoutHeld, layoutKeyName } from './keys.mjs';
 import { ADJUSTERS, MAX_SPAN, draggedHeight, resizedStart, snapSpan } from './layout.mjs';
 
 const columnsOf = canvas => [...canvas.querySelectorAll(':scope > .column')];
@@ -27,12 +28,12 @@ export function placeHandle(node, start, span, columns) {
 export function attachResize(node, { canvas, onResize }) {
   const handle = document.createElement('div');
   handle.className = 'span-handle';
-  handle.title = 'Hold Ctrl and drag to make this panel wider or narrower, by whole columns';
+  handle.title = 'Hold ' + layoutKeyName() + ' and drag to make this panel wider or narrower, by whole columns';
   handle.setAttribute('aria-hidden', 'true');
   node.append(handle);
   handle.addEventListener('pointerdown', event => {
     // Sizing is a layout gesture: like moving, it needs Ctrl held (the handle shows then).
-    if (event.button !== 0 || !event.ctrlKey) return;
+    if (event.button !== 0 || !layoutHeld(event)) return;
     const columns = columnsOf(canvas);
     if (columns.length < 2) return;
     event.preventDefault();
@@ -107,12 +108,12 @@ export function attachResize(node, { canvas, onResize }) {
 export function attachHeightResize(node, { minimum = ADJUSTERS.panel.size.min, preview, onResize, onFit }) {
   const handle = document.createElement('div');
   handle.className = 'height-handle';
-  handle.title = 'Hold Ctrl and drag to change this panel\'s height; Ctrl and double-click to fit its content';
+  handle.title = 'Hold ' + layoutKeyName() + ' and drag to change this panel\'s height; ' + layoutKeyName() + ' and double-click to fit its content';
   handle.setAttribute('aria-hidden', 'true');
   node.append(handle);
-  handle.addEventListener('dblclick', event => { if (!event.ctrlKey) return; event.preventDefault(); event.stopPropagation(); onFit(); });
+  handle.addEventListener('dblclick', event => { if (!layoutHeld(event)) return; event.preventDefault(); event.stopPropagation(); onFit(); });
   handle.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !event.ctrlKey) return;
+    if (event.button !== 0 || !layoutHeld(event)) return;
     const body = node.querySelector(':scope > .panel-body');
     if (!body) return;
     event.preventDefault();

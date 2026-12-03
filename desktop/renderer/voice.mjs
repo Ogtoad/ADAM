@@ -7,10 +7,13 @@ import { attention, rank } from './attention.mjs';
 import { TIMING } from './voice-eye.mjs';
 import { pointing } from './pointing.mjs';
 import { voiceState, published, sessionWork } from './voice-state.mjs';
+import { behaviourNow, hint, holdAction, onKeysChanged } from './keys.mjs';
 
 // How much of the activity log is shown. Each line has a level; a setting shows its own level
 // and everything more important.
 // None hides the log altogether.
+// A global talk key held: how long without a repeat ends it, before and after the first repeat.
+const GLOBAL_HOLD = { firstMs: 1200, repeatMs: 350 };
 export const SHOW_LEVELS = [['none', 'None'], ['essential', 'Essential'], ['status', 'Status'], ['debug', 'Debug']];
 const RANK = { none: -1, essential: 0, status: 1, debug: 2 };
 const PROGRESS = /^(Opening mic|Connecting|Listening|Speaking|Muted|Heard |Helper is working|Helper interrupted|Tool · |Speaking a result|Call ended|Signed in$)/;
@@ -199,6 +202,7 @@ export function voiceView(callbacks, config = {}) {
     if (type === 'voice.dispatch.finished') setWorking(false);
     // Every session the voice asked for, as the journal tells it: thinking, in a tool, waiting.
     if (type.startsWith('session.')) { const t = performance.now(); vstate.sessions(sessions.seen(event, t), t); reflect(); }
+    if (type === 'talk.global') globalTalk(event.payload?.mode);
   }
   // What is pointed out on the page while the voice speaks of it (pointing.mjs) has a tick on the
   // card's rim towards it: while it speaks the line is the waveform, and there is no eye to look.
@@ -247,11 +251,46 @@ export function voiceView(callbacks, config = {}) {
   async function signIn() {
     try { await window.voice.login(); } catch (err) { notice(err); }
   }
-  async function mute() {
-    const muted = !track.muted;
+  const setMuted = muted => {
+    if (!track || track.muted === muted) return;
     track.mute(muted);
     status(muted ? 'Muted' : 'Listening', muted ? 'none' : 'microphone');
+  };
+  async function mute() { if (track) setMuted(!track.muted); }
+  // Hold to talk (keys.mjs, the talk action): while its key is held the microphone is on, and
+  // off again when it comes up. With voiceInput 'hold' a call starts muted, so the key is the
+  // only way in; with 'open' the key still lets a muted microphone through for a moment.
+  let talking = false;
+  const stopHold = holdAction(window, 'talk', {
+    start() { if (track?.muted) { talking = true; setMuted(false); } },
+    end() { if (talking) { talking = false; setMuted(true); } },
+  });
+  // The talk key pressed while another program has the keyboard (host/global-talk.cjs). It only
+  // ever says "down": toggle turns the microphone over at each press; hold opens it and keeps it
+  // open while the key's repeats keep arriving, the first wait being long enough for the
+  // system's delay before a held key starts repeating.
+  let globalTimer = null, globalPulses = 0;
+  const endGlobal = () => { clearTimeout(globalTimer); globalTimer = null; if (talking) { talking = false; setMuted(true); } };
+  function globalTalk(mode) {
+    if (!track) return;
+    if (mode === 'toggle') { endGlobal(); setMuted(!track.muted); return; }
+    if (globalTimer === null) {
+      if (!track.muted) return;
+      talking = true; globalPulses = 0;
+      setMuted(false);
+    }
+    globalPulses += 1;
+    clearTimeout(globalTimer);
+    globalTimer = setTimeout(endGlobal, globalPulses > 1 ? GLOBAL_HOLD.repeatMs : GLOBAL_HOLD.firstMs);
   }
+  // The setting changed during a call: the microphone follows it at once.
+  let voiceInput = behaviourNow().voiceInput;
+  const stopFollowing = onKeysChanged(() => {
+    const next = behaviourNow().voiceInput;
+    if (next === voiceInput) return;
+    voiceInput = next;
+    if (!talking) setMuted(next === 'hold');
+  });
   async function start() {
     if (starting) return;
     if (!window.voice) { notice('Voice service is unavailable'); return; }
@@ -298,6 +337,7 @@ export function voiceView(callbacks, config = {}) {
       deadline = setTimeout(() => stop('Voice connection timed out'), 60000);
       const offer = await current.offer();
       if (track !== current) return;
+      if (behaviourNow().voiceInput === 'hold' && !talking) { current.mute(true); say('Muted · hold ' + (hint('talk') || 'the talk key (none is set)') + ' to talk'); }
       await window.voice.start(offer, callKey);
       if (track !== current) return;
       signaling = false;
@@ -385,8 +425,10 @@ export function voiceView(callbacks, config = {}) {
     routed(decision) { if (!track) { vstate.routed(decision, performance.now()); reflect(); } },
     // A session signal as the host would send it (session.started, session.tool, session.ended).
     session(event) { hostEvent(event); },
+    // The global talk key as the host would send it, for a card with no call: what it would do.
+    talk: () => ({ talking, muted: track?.muted ?? null }),
   } });
   paint();
   return { root, actions, event: hostEvent, configure(next) { setShow(next?.show ?? 'essential'); setExpanded(next?.logExpanded === true); },
-    dispose() { line.dispose(); logSize.disconnect(); stopAttending(); stopPointing(); removeEventListener('scroll', scrolled, { capture: true }); removeEventListener('resize', scrolled); cancelAnimationFrame(aiming); pointing.speech(false); clearTimeout(telling); clearTimeout(settling); document.removeEventListener('pointerdown', clicked, true); detach?.(); stop(); } };
+    dispose() { stopHold(); stopFollowing(); clearTimeout(globalTimer); line.dispose(); logSize.disconnect(); stopAttending(); stopPointing(); removeEventListener('scroll', scrolled, { capture: true }); removeEventListener('resize', scrolled); cancelAnimationFrame(aiming); pointing.speech(false); clearTimeout(telling); clearTimeout(settling); document.removeEventListener('pointerdown', clicked, true); detach?.(); stop(); } };
 }

@@ -23,6 +23,8 @@
 // The pure parts (where in a list a point falls, which target takes it, one drag's states) are
 // exported for tests; installDrag wires them to the page.
 
+import { isLayoutKey, layoutHeld } from './keys.mjs';
+
 export const THRESHOLD = 5;   // px the pointer moves before a press is a drag
 const EDGE = 36;              // px from a scrolling container's edge where it scrolls by itself
 const SPRING_MS = 450;        // ms the pointer rests on a target before it opens
@@ -247,7 +249,7 @@ export function installDrag({ kinds }) {
         active = null;
       },
     });
-    active = { kind, source, drag, pointerId: event.pointerId, ctrl: event.ctrlKey, point: origin, frame: 0 };
+    active = { kind, source, drag, pointerId: event.pointerId, ctrl: layoutHeld(event), point: origin, frame: 0 };
     // No text selection, native drag or focus change from this press; its click still comes.
     event.preventDefault();
     try { node.setPointerCapture(event.pointerId); } catch {}
@@ -273,7 +275,7 @@ export function installDrag({ kinds }) {
   function onMove(event) {
     if (!active || event.pointerId !== active.pointerId) return;
     // Ctrl let go where its keyup was not seen (another window): the next move says so.
-    if (active.ctrl && !event.ctrlKey) { active.drag.cancel('ctrl'); return; }
+    if (active.ctrl && !layoutHeld(event)) { active.drag.cancel('ctrl'); return; }
     active.point = { x: event.clientX, y: event.clientY };
     active.drag.move(active.point);
     cancelAnimationFrame(active.frame);
@@ -297,7 +299,7 @@ export function installDrag({ kinds }) {
       active.drag.cancel('escape');
     }
   }, true);
-  window.addEventListener('keyup', event => { if (active?.ctrl && event.key === 'Control') active.drag.cancel('ctrl'); }, true);
+  window.addEventListener('keyup', event => { if (active?.ctrl && isLayoutKey(event)) active.drag.cancel('ctrl'); }, true);
   window.addEventListener('blur', () => active?.drag.cancel('blur'));
   document.addEventListener('visibilitychange', () => { if (document.hidden) active?.drag.cancel('hidden'); });
   return { active: () => Boolean(active), cancel: () => active?.drag.cancel('asked') };

@@ -4,6 +4,7 @@ import { attention } from './attention.mjs';
 import { pointing } from './pointing.mjs';
 import { openSettings } from './settings.mjs';
 import { installSearch } from './search.mjs';
+import { actionOf, behaviourNow, configureKeys, hint, layoutHeld } from './keys.mjs';
 import { applyTheme } from './theme.mjs';
 import { SHOW_LEVELS } from './voice.mjs';
 import { capPanel, paintLayout, paintPanelSize, spanFor, spanOf, startOf } from './layout.mjs';
@@ -170,15 +171,14 @@ function undo(redo = false) {
   if (pageId && pageById(pageId) && pageId !== renderedPage()) jump(pageId, null, true);
   putSelection(redo ? step.after : step.before);
 }
-const undoKey = event => (event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key?.toLowerCase());
 // The page's own keys: not a field, a terminal, a widget or a dialog, which keep their own undo.
 const ownsUndo = event => !get('dialog').open && (event.target === canvas || !event.target.closest?.('input, textarea, select, [contenteditable="true"], .panel, dialog, #search'));
 function undoEntries() {
   const undoing = history.undoLabel();
   const redoing = history.redoLabel();
   return [
-    { label: undoing ? 'Undo ' + undoing : 'Undo', run: () => undo(false), hint: 'Ctrl+Z', disabled: !undoing },
-    { label: redoing ? 'Redo ' + redoing : 'Redo', run: () => undo(true), hint: 'Ctrl+Shift+Z', disabled: !redoing },
+    { label: undoing ? 'Undo ' + undoing : 'Undo', run: () => undo(false), hint: hint('undo'), disabled: !undoing },
+    { label: redoing ? 'Redo ' + redoing : 'Redo', run: () => undo(true), hint: hint('redo'), disabled: !redoing },
   ];
 }
 
@@ -1070,7 +1070,7 @@ function openPageMenu(event, node) {
       { label: 'Export…', run: () => exportDocument({ what: 'page', pageId: renderedPage(), setModal }) },
       { label: 'Import from another book…', run: () => importFromBook({ setModal }).catch(notice) },
     ]);
-    sections.push([{ title: 'Add here' }, ...adding, { label: 'Processes', run: () => openProcesses(place), hint: 'Ctrl+Shift+P' }]);
+    sections.push([{ title: 'Add here' }, ...adding, { label: 'Processes', run: () => openProcesses(place), hint: hint('processes') }]);
     sections.push([
       { title: 'Work' },
       { label: 'Dispatch work…', run: () => dispatchWork(place) },
@@ -1466,8 +1466,8 @@ function placeVoice(node, count, capacity, width, panel) {
 // Drag the voice widget to wherever it is out of the way. Its place is kept with the widget, as
 // fractions of the canvas, so it holds through resizes and column changes.
 function dragVoice(event, node) {
-  // Like every move on the page, it needs Ctrl held.
-  if (event.button !== 0 || !event.ctrlKey || isNarrow() || !voiceSpot || event.target.closest('.voice-log[data-expanded="true"]')) return;
+  // Like every move on the page, it needs the layout key held (keys.mjs).
+  if (event.button !== 0 || !layoutHeld(event) || isNarrow() || !voiceSpot || event.target.closest('.voice-log[data-expanded="true"]')) return;
   const origin = { x: event.clientX, y: event.clientY };
   const start = { ...voiceSpot };
   const pointerId = event.pointerId;
@@ -2006,6 +2006,7 @@ function paintConfig() {
   canvas.dataset.justify = String(config.justify);
   canvas.dataset.hyphenate = String(config.hyphenate);
   canvas.spellcheck = config.spellcheck !== false;
+  configureKeys(config);
   paintLayout(canvas, config);
   applyTheme(config).catch(notice);
 }
@@ -2210,6 +2211,22 @@ async function boot() {
     intend({ label: event.shiftKey ? 'outdent' : 'indent' });
     indentItems(nodes, event.shiftKey ? -1 : 1, { model, findBlock, changeBlock, readRuns, render });
   });
+  // Bold, italic and underline by their bound keys. The browser's own keys for them (the command
+  // key with B, I or U) do nothing unless they are the bound ones.
+  canvas.addEventListener('keydown', event => {
+    if (event.target !== canvas || event.isComposing) return;
+    const action = actionOf(event);
+    const mark = MARKS.find(([, command]) => command === action)?.[1];
+    const native = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && ['KeyB', 'KeyI', 'KeyU'].includes(event.code);
+    if (!mark && !native) return;
+    event.preventDefault();
+    if (!mark || !writable()) return;
+    // Within one block being written in, the browser's own command (it reports the change as
+    // input); over several blocks, or outside writing, as the menu does it (onBeforeInput).
+    const ends = selectionEnds();
+    if (editing && ends && ends.start === ends.end) document.execCommand(mark, false);
+    else { intend({}); markSelection(mark); }
+  });
   canvas.addEventListener('keydown', event => {
     if (event.target !== canvas || event.isComposing || event.key !== 'Enter' || event.shiftKey || !writable()) return;
     event.preventDefault();
@@ -2287,13 +2304,15 @@ async function boot() {
   // An open menu takes its keys before the page does (the caret would move otherwise).
   document.addEventListener('keydown', event => { if (menuKeys(event)) event.stopPropagation(); }, true);
   document.addEventListener('keydown', event => {
-    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyP') {
+    // The bound keys (keys.mjs; search's is taken in search.mjs, before a panel sees it).
+    const action = actionOf(event);
+    if (action === 'processes') {
       event.preventDefault();
       if (writable()) openProcesses();
-    } else if (undoKey(event) && ownsUndo(event)) {
+    } else if ((action === 'undo' || action === 'redo') && ownsUndo(event)) {
       event.preventDefault();
-      undo(event.key.toLowerCase() === 'y' || event.shiftKey);
-    } else if ((event.ctrlKey || event.metaKey) && event.key === ',') {
+      undo(action === 'redo');
+    } else if (action === 'settings') {
       event.preventDefault();
       configure();
     } else if (event.key === 'Escape' && !get('context').hidden) closeMenu();
@@ -2301,7 +2320,7 @@ async function boot() {
   });
   window.addEventListener('blur', closeMenu);
   // The wheel over a part of the page that does not scroll turns the page (page-wheel.mjs). With
-  // Ctrl it adjusts a container instead (outlines.mjs); in a dialog or a menu it is theirs.
+  // the layout key it adjusts a container instead (outlines.mjs); in a dialog or a menu it is theirs.
   const turnOf = wheelTurner();
   const scrollsNow = element => {
     const bar = scrollbarOf(element);
@@ -2311,7 +2330,7 @@ async function boot() {
     return overflow === 'auto' || overflow === 'scroll';
   };
   window.addEventListener('wheel', event => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY || !writable() || get('dialog').open || !get('context').hidden) return;
+    if (!behaviourNow().wheelTurnsPages || event.ctrlKey || event.metaKey || event.shiftKey || layoutHeld(event) || !event.deltaY || !writable() || get('dialog').open || !get('context').hidden) return;
     if (!canvas.contains(event.target) || wheelIsTaken(event.target, canvas, { scrolls: scrollsNow, owns: '.terminal-surface, .xterm, iframe, .browser-surface' })) return;
     const turn = turnOf(wheelPixels(event), performance.now());
     if (!turn) return;

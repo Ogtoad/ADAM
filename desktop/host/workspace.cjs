@@ -195,7 +195,7 @@ const workerTools = [
 // runtimeDir: the book's runtime folder (sockets, materialised files; book-session.cjs).
 // books: the app's books (books-host.cjs); agents reach only its agentCall (book.list, book.rename).
 // exporter: { choose, printToPDF } from the app: the save dialog for exports and Electron's PDF printer.
-async function createWorkspace({ book, runtimeDir, settings, browser, send, terminal, codexClient = null, openUrl = null, vault, pickPaths = null, exporter = {}, books = null, spelling = null }) {
+async function createWorkspace({ book, runtimeDir, settings, browser, send, terminal, codexClient = null, openUrl = null, vault, pickPaths = null, exporter = {}, books = null, spelling = null, globalTalk = null }) {
   const { db } = book;
   const docs = documents(db);
   const docOf = (name) => docs.of(name);
@@ -502,7 +502,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const { createWorkspaceConfig, registerWorkspaceConfig } = require('./workspace-config.cjs');
   // Themes: built-in ones and the book's own (kept files under themes/); the config names one.
   const themesStore = require('./themes.cjs').createThemes({ files: within(kept, 'themes/') });
-  const workspaceConfig = createWorkspaceConfig({ doc: docOf('workspace-config'), notify: send, themes: themesStore, spelling });
+  const workspaceConfig = createWorkspaceConfig({ doc: docOf('workspace-config'), notify: send, themes: themesStore, spelling, globalTalk });
   registerWorkspaceConfig({ add, config: workspaceConfig, themes: themesStore });
   require('./themes.cjs').registerThemes({ add, themes: themesStore, current: () => workspaceConfig.read().theme, notify: send });
   // The theme in effect, for widget frames: its name, stylesheet and the density.

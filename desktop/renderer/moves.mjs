@@ -16,6 +16,7 @@
 // host operations (page.move, chapter.move). Nodes are never re-created for a move: the layout
 // moves them (render(), moveBefore), so a widget's frame and a terminal keep running.
 import { insertionIndex, installDrag, moveIndex } from './drag.mjs';
+import { layoutHeld } from './keys.mjs';
 import { call, get, notice } from './ui.mjs';
 import { isBlank as blank, newBlock } from './document.mjs';
 import { baseRevision, openChapterList } from './chapters.mjs';
@@ -92,7 +93,7 @@ export function installMoves(app) {
   const block = {
     name: 'block',
     grab: event => {
-      if (!event.ctrlKey) return null;
+      if (!layoutHeld(event)) return null;
       const node = event.target.closest?.('#canvas .block');
       if (!node || node.closest('.panel') || !node.dataset.blockId) return null;
       return { node, id: node.dataset.blockId };
@@ -131,7 +132,7 @@ export function installMoves(app) {
     name: 'panel',
     grab: event => {
       if (app.isNarrow()) return null;
-      const head = event.ctrlKey && event.target.closest?.('.panel-head');
+      const head = layoutHeld(event) && event.target.closest?.('.panel-head');
       if (!head || event.target.closest('input, textarea, select')) return null;
       const node = head.closest('.panel');
       if (!node || node.classList.contains('voice') || !app.panelById(node.dataset.panelId)) return null;
@@ -158,7 +159,7 @@ export function installMoves(app) {
   const page = {
     name: 'page',
     grab: event => {
-      if (!event.ctrlKey) return null;
+      if (!layoutHeld(event)) return null;
       const node = event.target.closest?.('#pages ol button[data-page-id]');
       return node ? { node, pageId: node.dataset.pageId } : null;
     },
@@ -212,7 +213,7 @@ export function installMoves(app) {
   const chapter = {
     name: 'chapter',
     grab: event => {
-      if (!event.ctrlKey) return null;
+      if (!layoutHeld(event)) return null;
       const node = event.target.closest?.('#context [data-entry^="chapter:"]');
       if (!node || node.dataset.entry === 'chapter:new') return null;
       return { node, chapterId: node.dataset.entry.slice('chapter:'.length) };

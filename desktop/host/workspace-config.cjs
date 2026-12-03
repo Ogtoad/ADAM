@@ -7,6 +7,14 @@ const { NAME: THEME_NAME, DEFAULT: DEFAULT_THEME, DENSITIES } = require('./theme
 
 const FONTS = ['serif', 'sans', 'mono'];
 const SCROLL_ADJUSTS = ['size', 'padding'];
+// Key bindings (renderer/keys.mjs): the actions that can be bound, how a binding is written
+// (Mod+Shift+P; Mod is Cmd on macOS and Ctrl elsewhere), and the key held to move and resize.
+const KEY_ACTIONS = ['search', 'processes', 'settings', 'undo', 'redo', 'bold', 'italic', 'underline', 'talk'];
+const KEY_BINDING = /^(?:(?:Mod|Ctrl|Meta|Alt|Shift)\+)*\S{1,16}$/;
+const MAX_BINDINGS = 3;
+const LAYOUT_KEYS = ['auto', 'ctrl', 'alt', 'meta'];
+const VOICE_INPUTS = ['open', 'hold'];
+const GLOBAL_TALKS = ['off', 'hold', 'toggle'];   // global-talk.cjs
 const DEFAULTS = Object.freeze({
   columns: 4,
   font: 'serif',
@@ -34,6 +42,18 @@ const DEFAULTS = Object.freeze({
   // means the system's own.
   spellcheck: true,
   spellLanguages: [],
+  // Key bindings the user changed, by action; an action not named keeps its default, one with an
+  // empty list has no key. layoutKey is the key held to move and resize: auto is Cmd on macOS
+  // and Ctrl elsewhere.
+  keys: Object.freeze({}),
+  layoutKey: 'auto',
+  // How the window behaves: whether the wheel over the page turns it, and whether the microphone
+  // in a voice call is open, or on only while the talk key is held (hold to talk).
+  wheelTurnsPages: true,
+  voiceInput: 'open',
+  // Whether the talk key also works while another program has the keyboard (global-talk.cjs):
+  // off, hold (on while held) or toggle (each press turns the microphone on or off).
+  globalTalk: 'off',
 });
 // A spell checker language as Chromium names them: en-GB, sv, pt-BR.
 const LANGUAGE = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
@@ -77,6 +97,26 @@ const RULES = {
       throw Error(key + ' must be a list of up to ' + MAX_LANGUAGES + ' different language codes, such as ["en-GB", "sv"]; an empty list means the system language');
     return [...value];
   },
+  keys: (value, key) => {
+    const wrong = () => Error(key + ' must give, by action (' + KEY_ACTIONS.join(', ') + '), a list of up to ' + MAX_BINDINGS + ' bindings such as "Mod+Shift+P" (Mod is Cmd on macOS and Ctrl elsewhere; an empty list leaves the action without a key)');
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw wrong();
+    const result = {};
+    const taken = new Set();
+    for (const [action, bindings] of Object.entries(value)) {
+      if (!KEY_ACTIONS.includes(action) || !Array.isArray(bindings) || bindings.length > MAX_BINDINGS) throw wrong();
+      for (const binding of bindings) {
+        if (typeof binding !== 'string' || !KEY_BINDING.test(binding)) throw wrong();
+        if (taken.has(binding)) throw Error(key + ' gives ' + binding + ' to two actions');
+        taken.add(binding);
+      }
+      result[action] = [...bindings];
+    }
+    return result;
+  },
+  layoutKey: choice(LAYOUT_KEYS),
+  wheelTurnsPages: flag,
+  voiceInput: choice(VOICE_INPUTS),
+  globalTalk: choice(GLOBAL_TALKS),
 };
 
 // Keep what validates and fall back to the default for the rest, so an old or hand-edited
@@ -104,17 +144,22 @@ function merge(current, patch) {
 // spelling: the window's spell checker ({ available(), apply({ spellcheck, spellLanguages }) }):
 // it is given the book's choice when the book opens and at every change, and a language it has
 // no dictionary for is refused by name.
-function createWorkspaceConfig({ stateDir, doc, notify = () => {}, themes = null, spelling = null }) {
+// globalTalk: the talk key outside the window ({ apply({ globalTalk, keys }), status() }), given
+// the book's choice the same way.
+function createWorkspaceConfig({ stateDir, doc, notify = () => {}, themes = null, spelling = null, globalTalk = null }) {
   const store = require('./librorum-file.cjs').documentOf({ doc, file: stateDir && path.join(stateDir, 'workspace-config.json') });
   let current;
   try { current = sanitize(store.read()); }
   catch { current = { ...DEFAULTS }; }
   const spell = (config) => { try { spelling?.apply({ spellcheck: config.spellcheck, spellLanguages: [...config.spellLanguages] }); } catch {} };
+  const talk = (config) => { try { globalTalk?.apply({ globalTalk: config.globalTalk, keys: config.keys }); } catch {} };
   spell(current);
+  talk(current);
   const write = (next) => {
     store.write(next);
     current = next;
     spell(current);
+    talk(current);
     notify({ type: 'workspace.config.changed', payload: { config: { ...current } } });
     return { ...current };
   };
@@ -131,7 +176,10 @@ function createWorkspaceConfig({ stateDir, doc, notify = () => {}, themes = null
       return write(merge(current, patch));
     },
     spellLanguagesAvailable: () => (spelling ? [...spelling.available()] : null),
-    reset: () => write({ ...DEFAULTS }),
+    globalTalkStatus: () => (globalTalk ? globalTalk.status() : null),
+    // The look goes back to the defaults; the user's keys and how the window behaves are not
+    // part of the look and stay.
+    reset: () => write({ ...DEFAULTS, keys: current.keys, layoutKey: current.layoutKey, wheelTurnsPages: current.wheelTurnsPages, voiceInput: current.voiceInput, globalTalk: current.globalTalk }),
   };
 }
 
@@ -140,21 +188,23 @@ function registerWorkspaceConfig({ add, config, themes = null }) {
   const int = { type: 'integer' };
   const bool = { type: 'boolean' };
   const font = { type: 'string', enum: FONTS };
-  add('workspace.config', {}, [], () => ({ ...config.read(), ...(themes ? { themes: themes.list().map((theme) => theme.name) } : {}), ...(config.spellLanguagesAvailable() ? { spellLanguagesAvailable: config.spellLanguagesAvailable() } : {}) }),
-    'Read how the workspace is set up for reading and writing: number of columns, body and heading typeface, font size in pixels, line height, paragraph spacing, heading scale, justification and hyphenation, the layout containers (page width, page margin, column gap, column padding, what Ctrl+scroll adjusts), the theme and the density, and spelling (spellcheck on or off, spellLanguages: the languages checked while the user writes; empty means the system language). themes lists the theme names that can be chosen, spellLanguagesAvailable the language codes that can.');
+  add('workspace.config', {}, [], () => ({ ...config.read(), ...(themes ? { themes: themes.list().map((theme) => theme.name) } : {}), ...(config.globalTalkStatus() ? { globalTalkStatus: config.globalTalkStatus() } : {}), ...(config.spellLanguagesAvailable() ? { spellLanguagesAvailable: config.spellLanguagesAvailable() } : {}) }),
+    'Read how the workspace is set up for reading and writing: number of columns, body and heading typeface, font size in pixels, line height, paragraph spacing, heading scale, justification and hyphenation, the layout containers (page width, page margin, column gap, column padding, what Ctrl+scroll adjusts), the theme and the density, and spelling (spellcheck on or off, spellLanguages: the languages checked while the user writes; empty means the system language), and the keys (keys: the bindings the user changed, by action; layoutKey: the key held to move and resize things) and how the window behaves (wheelTurnsPages: whether the wheel over the page turns it; voiceInput: open, or hold when the microphone in a call is on only while the talk key is held; globalTalk: off, hold or toggle, whether the talk key also works while another program has the keyboard, with globalTalkStatus saying which keys the system gave). themes lists the theme names that can be chosen, spellLanguagesAvailable the language codes that can.');
   add(
     'workspace.configure',
     { columns: int, font, headingFont: font, fontSize: num, lineHeight: num, paragraphSpacing: num, headingScale: num,
       justify: bool, hyphenate: bool, pageWidth: num, pageMargin: num, columnGap: num, columnPadding: num,
       ctrlScrollAdjusts: { type: 'string', enum: SCROLL_ADJUSTS }, theme: { type: 'string' }, density: { type: 'string', enum: DENSITIES },
-      spellcheck: bool, spellLanguages: { type: 'array', items: { type: 'string' } }, reset: bool },
+      spellcheck: bool, spellLanguages: { type: 'array', items: { type: 'string' } },
+      keys: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } }, layoutKey: { type: 'string', enum: LAYOUT_KEYS },
+      wheelTurnsPages: bool, voiceInput: { type: 'string', enum: VOICE_INPUTS }, globalTalk: { type: 'string', enum: GLOBAL_TALKS }, reset: bool },
     [],
     ({ reset, ...patch }) => {
       if (reset) config.reset();
       return Object.keys(patch).length || !reset ? config.set(patch) : config.read();
     },
-    'Change how the workspace looks, live. Give only what should change: columns (1 to 6), font and headingFont (serif, sans or mono), fontSize in pixels (11 to 28), lineHeight (1.1 to 2.2), paragraphSpacing in em (0 to 2.5), headingScale (0.7 to 1.6, 1 is normal), justify, hyphenate; pageWidth in percent of the window (40 to 100), pageMargin and columnGap as multiples of the normal spacing (0 to 4, 1 is normal), columnPadding in pixels (0 to 80), ctrlScrollAdjusts (size or padding: whether Ctrl+scroll over a container changes its size or its padding); theme (a theme name from workspace.config themes, such as dark or 1930s: the whole look, applied to the page and to widgets); density (regular or compact: the spacing and control height of the interface). spellcheck (true or false: mark misspelled words while the user writes) and spellLanguages (up to 5 codes from workspace.config spellLanguagesAvailable, such as ["en-GB", "sv"], checked together; [] for the system language). reset: true restores the defaults first. Returns the settings now in effect.',
+    'Change how the workspace looks, live. Give only what should change: columns (1 to 6), font and headingFont (serif, sans or mono), fontSize in pixels (11 to 28), lineHeight (1.1 to 2.2), paragraphSpacing in em (0 to 2.5), headingScale (0.7 to 1.6, 1 is normal), justify, hyphenate; pageWidth in percent of the window (40 to 100), pageMargin and columnGap as multiples of the normal spacing (0 to 4, 1 is normal), columnPadding in pixels (0 to 80), ctrlScrollAdjusts (size or padding: whether Ctrl+scroll over a container changes its size or its padding); theme (a theme name from workspace.config themes, such as dark or 1930s: the whole look, applied to the page and to widgets); density (regular or compact: the spacing and control height of the interface). spellcheck (true or false: mark misspelled words while the user writes) and spellLanguages (up to 5 codes from workspace.config spellLanguagesAvailable, such as ["en-GB", "sv"], checked together; [] for the system language). keys (the user\'s key bindings by action: ' + KEY_ACTIONS.join(', ') + '; each a list of up to 3 such as ["Mod+Shift+P"], where Mod is Cmd on macOS and Ctrl elsewhere; change them only when the user asks) and layoutKey (auto, ctrl, alt or meta: the key held to move and resize things; auto is Cmd on macOS and Ctrl elsewhere), and how the window behaves: wheelTurnsPages (true or false: whether the wheel over the page turns it) and voiceInput (open: the microphone is on through a call; hold: only while the talk key is held) and globalTalk (off, hold or toggle: whether the talk key also works outside Adam\'s window, which takes that key from other programs; set it only when the user asks). reset: true restores the defaults of the look first (the keys stay). Returns the settings now in effect.',
   );
 }
 
-module.exports = { DEFAULTS, FONTS, SCROLL_ADJUSTS, DENSITIES, sanitize, merge, createWorkspaceConfig, registerWorkspaceConfig };
+module.exports = { DEFAULTS, FONTS, SCROLL_ADJUSTS, DENSITIES, KEY_ACTIONS, LAYOUT_KEYS, VOICE_INPUTS, GLOBAL_TALKS, MAX_BINDINGS, sanitize, merge, createWorkspaceConfig, registerWorkspaceConfig };

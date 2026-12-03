@@ -4,6 +4,7 @@
 // its padding, whichever the workspace's ctrlScrollAdjusts switch says (see ADJUSTERS). Releasing
 // Ctrl hides the outlines and scrolling is normal again. Ctrl+wheel never zooms the page.
 import { ADJUSTERS, adjust } from './layout.mjs';
+import { isLayoutKey, layoutHeld } from './keys.mjs';
 
 const SHOW_AFTER = 150;   // ms Ctrl is held alone before the outlines show, so Ctrl+C does not flash them
 const SAVE_AFTER = 450;   // ms after the last notch before an adjustment is saved
@@ -106,19 +107,19 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
   };
 
   window.addEventListener('keydown', event => {
-    if (event.key === 'Control') {
+    if (isLayoutKey(event)) {
       if (!event.repeat && !shown && !timer) timer = setTimeout(show, SHOW_AFTER);
       return;
     }
     // Ctrl is part of a shortcut (Ctrl+C, Ctrl+F, …): no outlines for it.
     if (timer || shown) hide();
   }, true);
-  window.addEventListener('keyup', event => { if (event.key === 'Control' || !event.ctrlKey) hide(); }, true);
+  window.addEventListener('keyup', event => { if (isLayoutKey(event) || !layoutHeld(event)) hide(); }, true);
   window.addEventListener('blur', hide);
   document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
   // A keyup that went elsewhere (a dialog, another window) is caught by the next pointer event.
   document.addEventListener('pointermove', event => {
-    if (!event.ctrlKey) { if (shown || timer) hide(); return; }
+    if (!layoutHeld(event)) { if (shown || timer) hide(); return; }
     if (!shown) return;
     // While something is dragged (drag.mjs) only its drop is shown.
     if (document.body.classList.contains('dragging')) { mark(null); readout.hidden = true; return; }
@@ -126,10 +127,12 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
     mark(found);
     describe(found, event.clientX, event.clientY);
   }, true);
-  document.addEventListener('pointerdown', event => { if (!event.ctrlKey && (shown || timer)) hide(); }, true);
+  document.addEventListener('pointerdown', event => { if (!layoutHeld(event) && (shown || timer)) hide(); }, true);
 
   window.addEventListener('wheel', event => {
-    if (!event.ctrlKey) return;
+    // Ctrl with the wheel never zooms the page, whichever key is the layout key.
+    if (event.ctrlKey && !layoutHeld(event)) { event.preventDefault(); return; }
+    if (!layoutHeld(event)) return;
     event.preventDefault();      // no page zoom, and no scrolling while adjusting
     show();
     const found = containerAt(event.target);

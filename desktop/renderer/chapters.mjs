@@ -11,6 +11,7 @@
 import { button, call, element, form, get, notice } from './ui.mjs';
 import { explain, exportDocument, openBookMenu } from './books.mjs';
 import { nameInPlace } from './naming.mjs';
+import { layoutKeyName } from './keys.mjs';
 
 const pagesOf = count => count + (count === 1 ? ' page' : ' pages');
 let hooks;
@@ -82,7 +83,7 @@ export function openChapterList({ naming } = {}) {
     [{ title: 'Chapters' }, ...model.chapters.map(chapter => ({
       // The chapter showing is counted here: its pages may have grown since the view was read.
       key: 'chapter:' + chapter.id, label: chapter.title, hint: pagesOf(chapter.current ? model.pages.length : chapter.pages), current: chapter.current,
-      tip: 'Turn to ' + chapter.title + ' · right-click for its menu · Ctrl-drag to reorder',
+      tip: 'Turn to ' + chapter.title + ' · right-click for its menu · ' + layoutKeyName() + '-drag to reorder',
       run: () => chapter.current ? undefined : call('chapter.open', { chapterId: chapter.id }),
       menu: event => openChapterMenu(chapter, event),
     }))],

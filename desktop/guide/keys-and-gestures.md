@@ -3,6 +3,8 @@ Everything the user does with the mouse and keyboard in the window: turning page
 
 These are the user's own controls. An agent cannot press a key or move the pointer; it uses its tools for the same results (`page.show`, `canvas.move`, `panel.arrange` and so on). Read this topic to tell the user how to do something by hand.
 
+The keys below are the defaults as they are on Linux and Windows. On macOS, Cmd takes the place of Ctrl throughout: Cmd+F, Cmd+Z, and Cmd held to move and resize. The user can change them (see *Changing the keys*), so say the key the book has, from `workspace.config`, when it differs.
+
 ## Turning pages
 
 | To do this | The user does |
@@ -58,6 +60,24 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | Open Settings | Clicks the cog in the top bar, or presses Ctrl+comma. |
 | Close a menu | Presses Esc. |
 | Scroll a long panel | Turns the wheel over it, drags or clicks its scrollbar, or focuses the scrollbar and uses the arrow keys, Page Up, Page Down, Home and End. |
+
+## Changing the keys
+
+The user opens Settings, *Keys*. A change there applies at once and is kept with the book.
+
+| To do this | The user does |
+|---|---|
+| Give an action another key | Clicks *Add…* in the action's row and presses the keys. An action can have up to three. |
+| Take a key away | Clicks the key in the action's row. An action may be left with no key. |
+| Change the key held to move and resize | Chooses it under *Moving and resizing*: Automatic (Cmd on macOS, Ctrl elsewhere), Ctrl, Alt or the Command key. |
+| Go back to the defaults | Clicks *Reset keys*. |
+| Use the talk key while another program has the keyboard | Chooses under *Where the talk key works*: everywhere while held, or everywhere with each press turning the microphone on or off. The key is then taken from every other program. Off unless chosen. |
+| Stop the wheel from turning the page | Unticks *The wheel turns the page* under *Behaviour*. |
+| Talk to the voice assistant only while a key is held | Chooses *Only while the talk key is held* under *Behaviour*. A call then starts muted, and the microphone is on while the talk key (F9 unless changed) is held. With the microphone open through the call, the same key opens a microphone the user has muted for as long as it is held. |
+
+The actions that have keys: find in the book, open the Processes panel, open Settings, undo, redo, bold, italic, underline, and talking to the voice assistant (a key that is held, F9). A key needs Ctrl, Alt or the Command key, or is a function key; a key another action has is refused until it is removed there; copy, paste, cut and select all keep their own keys. In a terminal the search key goes to the program running there, and opens search with Shift added.
+
+An agent changes them only when the user asks, with `workspace.configure { keys, layoutKey }`: `keys` names the actions to change (`search`, `processes`, `settings`, `undo`, `redo`, `bold`, `italic`, `underline`, `talk`), each with its list of keys written like `Mod+Shift+P`, where `Mod` is Cmd on macOS and Ctrl elsewhere; an action left out keeps its default. `layoutKey` is `auto`, `ctrl`, `alt` or `meta`. `wheelTurnsPages` (true or false), `voiceInput` (`open` or `hold`) and `globalTalk` (`off`, `hold` or `toggle`) are set the same way.
 
 ## The voice card and the footer
 

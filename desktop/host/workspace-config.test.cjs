@@ -69,3 +69,35 @@ test('spelling: the checker gets the book\'s choice at once and at every change;
   createWorkspaceConfig({ stateDir: dir, spelling: { ...spelling, apply: (choice) => reopened.push(choice) } });
   assert.deepEqual(reopened, [{ spellcheck: false, spellLanguages: ['sv', 'en-GB'] }], 'kept with the book');
 });
+
+test('key bindings are kept by action, and refused when unknown, malformed or given twice', (t) => {
+  const config = createWorkspaceConfig({ stateDir: stateDir(t) });
+  assert.deepEqual(config.read().keys, {});
+  assert.equal(config.read().layoutKey, 'auto');
+  const set = config.set({ keys: { undo: ['Mod+Z'], redo: [], search: ['Mod+Shift+F', 'F3'] }, layoutKey: 'alt' });
+  assert.deepEqual(set.keys, { undo: ['Mod+Z'], redo: [], search: ['Mod+Shift+F', 'F3'] });
+  assert.equal(set.layoutKey, 'alt');
+  assert.throws(() => config.set({ keys: { undo: ['Mod+Z'], redo: ['Mod+Z'] } }), /to two actions/);
+  assert.throws(() => config.set({ keys: { fly: [] } }), /keys must give/);
+  assert.throws(() => config.set({ keys: { undo: ['Mod+ Z'] } }), /keys must give/);
+  assert.throws(() => config.set({ keys: { undo: ['A', 'B', 'C', 'D'] } }), /keys must give/);
+  assert.throws(() => config.set({ layoutKey: 'hyper' }), /layoutKey must be one of/);
+  assert.deepEqual(config.read().keys, set.keys, 'a refused change changes nothing');
+  assert.deepEqual(config.set({ wheelTurnsPages: false, voiceInput: 'hold' }).voiceInput, 'hold');
+  assert.throws(() => config.set({ voiceInput: 'shout' }), /voiceInput must be one of/);
+  assert.throws(() => config.set({ globalTalk: 'always' }), /globalTalk must be one of/);
+  assert.throws(() => config.set({ wheelTurnsPages: 'no' }), /wheelTurnsPages/);
+  assert.deepEqual(config.reset(), { ...DEFAULTS, keys: set.keys, layoutKey: 'alt', wheelTurnsPages: false, voiceInput: 'hold' }, 'resetting the look keeps the keys and the behaviour');
+  config.set({ wheelTurnsPages: true, voiceInput: 'open' });
+  assert.deepEqual(config.set({ keys: {}, layoutKey: 'auto' }), DEFAULTS);
+});
+
+test('the global talk key is given the book\'s choice and its talk keys, at once and at every change', (t) => {
+  const applied = [];
+  const config = createWorkspaceConfig({ stateDir: stateDir(t), globalTalk: { apply: (choice) => applied.push(choice), status: () => ({ mode: applied.at(-1).globalTalk }) } });
+  assert.deepEqual(applied, [{ globalTalk: 'off', keys: {} }]);
+  config.set({ globalTalk: 'toggle', keys: { talk: ['Mod+Shift+T'] } });
+  assert.deepEqual(applied.at(-1), { globalTalk: 'toggle', keys: { talk: ['Mod+Shift+T'] } });
+  assert.deepEqual(config.globalTalkStatus(), { mode: 'toggle' });
+  assert.equal(config.reset().globalTalk, 'toggle', 'resetting the look leaves it');
+});

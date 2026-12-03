@@ -93,3 +93,34 @@ assistant turn about three seconds after the waiting (this one costs a model tur
 6. **Remove** takes the rows away.
 
 Not proven before this check: real `chat/*` actions from Harness2 reaching Adam's journal.
+
+## 7. Hold to talk and the wheel (2 minutes)
+
+Settings, Keys, **Behaviour**.
+
+1. Choose **Only while the talk key is held** and start a call. The card says
+   `Muted · hold F9 to talk` and the caption reads Muted.
+2. Hold F9 and speak: the caption reads Listening and the eye hears you; let go and it is Muted
+   again. Speaking without the key reaches nobody.
+3. Switch back to **Open through the call** during the call: the microphone opens at once. Mute it
+   from the card's menu, then hold F9: it opens only while held.
+4. Untick **The wheel turns the page**: the wheel over the page no longer turns it; the page
+   numbers still do.
+
+If F9 does nothing: the key is taken while a browser panel or another program has the keyboard;
+click the page first. The key can be changed in the Shortcuts list (Talk to the voice assistant).
+
+## 8. The talk key outside Adam (2 minutes)
+
+Settings, Keys, Behaviour, **Where the talk key works**. In a call, with the microphone muted
+(hold mode, or muted from the card):
+
+1. **Everywhere, each press turns it on or off**: click into another program and press F9. The
+   card's caption goes Listening; press again, Muted.
+2. **Everywhere, while held**: in another program hold F9 and speak; let go, and it is Muted
+   about a third of a second later.
+   - If it goes Muted after about a second while you still hold the key, this desktop does not
+     repeat a held global key (Wayland's portal does not): use the other way.
+3. The note under the choice names a key the system refused. On Wayland the desktop may ask you
+   to allow the shortcut the first time.
+4. Back to **Only in Adam's window**: F9 reaches other programs again.

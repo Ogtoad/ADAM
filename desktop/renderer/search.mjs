@@ -6,6 +6,7 @@
 // forward-char, less and vim's page down), so it is passed through; Ctrl+Shift+F opens search
 // from anywhere, a terminal included.
 import { call, element } from './ui.mjs';
+import { actionOf } from './keys.mjs';
 import { attachScrollbar } from './scrollbar.mjs';
 
 const WAIT = 120;     // ms of quiet typing before a search is sent
@@ -176,8 +177,10 @@ export function installSearch() {
   document.addEventListener('pointerdown', event => { if (!bar.hidden && !bar.contains(event.target)) close({ restore: false }); }, true);
   // Capture, so the shortcut is seen before the canvas, a panel or a terminal acts on it.
   document.addEventListener('keydown', event => {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== 'KeyF') return;
-    if (!event.shiftKey && event.target.closest?.('.xterm')) return;
+    // In a terminal the bound key goes to the program there; with Shift added it opens search.
+    const inTerminal = Boolean(event.target.closest?.('.xterm'));
+    const asked = inTerminal ? event.shiftKey && actionOf({ key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: false }) : actionOf(event);
+    if (asked !== 'search') return;
     event.preventDefault();
     event.stopPropagation();
     open();

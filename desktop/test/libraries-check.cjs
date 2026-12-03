@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { MOD_FLAG } = require('./mod.cjs');
 const { once } = require('node:events');
 const { createServer } = require('node:http');
 
@@ -93,7 +94,7 @@ async function verifyLibraries({ window, call, workspace, wait }) {
   const shots = process.env.ADAM_CHECK_SHOTS;
   if (shots) fs.writeFileSync(path.join(shots, 'library-widgets.png'), (await window.webContents.capturePage()).toPNG());
   const js = (source) => window.webContents.executeJavaScript(source, true);
-  await js('document.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true }))');
+  await js('document.dispatchEvent(new KeyboardEvent("keydown", { key: ",", code: "Comma", ' + MOD_FLAG + ': true }))');
   await wait(() => js('!!document.querySelector("[data-tab=libraries]")'));
   await js('document.querySelector("[data-tab=libraries]").click()');
   await wait(() => js('document.querySelector("#dialog").innerText').then((text) => text.includes('uplot@1.6.31') && text.includes('d3@7.9.0') && text.includes('Add a library')));

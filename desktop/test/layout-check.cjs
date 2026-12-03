@@ -1,6 +1,7 @@
 // Real-app checks for the layout interactions: column-snapped resizing of a panel, Ctrl outlines,
 // Ctrl+scroll adjustments, and that Ctrl+wheel no longer zooms. Driven with real input events.
 const assert = require('node:assert/strict');
+const { MOD, MOD_KEY } = require('./mod.cjs');
 
 async function wait(check, ms = 10000) {
   const end = Date.now() + ms;
@@ -31,7 +32,7 @@ async function verifyLayout({ window, call }) {
   // The page may still be settling after the panel arrived, so the press is retried until it
   // lands on the handle.
   // Sizing needs Ctrl held: the handles show and take the pointer only then.
-  send({ type: 'keyDown', keyCode: 'Control' });
+  send({ type: 'keyDown', keyCode: MOD_KEY });
   await wait(() => js(`document.body.classList.contains('layout-outlines')`));
   let at;
   for (let attempt = 0; ; attempt++) {
@@ -40,24 +41,24 @@ async function verifyLayout({ window, call }) {
       const second=document.querySelector('#canvas > .column[data-column="2"]').getBoundingClientRect()
       return { x: Math.round(handle.x + handle.width / 2), y: Math.round(handle.y + handle.height / 2), to: Math.round(second.right - 20) }
     })()`);
-    send({ type: 'mouseMove', x: at.x, y: at.y, modifiers: ['control'] });
-    send({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers: ['control'] });
+    send({ type: 'mouseMove', x: at.x, y: at.y, modifiers: [MOD] });
+    send({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers: [MOD] });
     await pause(120);
     if (await js(`document.body.classList.contains('resizing')`)) break;
-    send({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers: ['control'] });
+    send({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers: [MOD] });
     assert(attempt < 10, 'the resize handle could not be pressed');
     await pause(300);
   }
   // The window may have been maximised since the press was aimed: the target column is measured now.
   at.to = await js(`Math.round(document.querySelector('#canvas > .column[data-column="2"]').getBoundingClientRect().right - 20)`);
-  for (let x = at.x; x <= at.to; x += 40) send({ type: 'mouseMove', x, y: at.y, button: 'left', modifiers: ['leftButtonDown', 'control'] });
-  send({ type: 'mouseMove', x: at.to, y: at.y, button: 'left', modifiers: ['leftButtonDown', 'control'] });
+  for (let x = at.x; x <= at.to; x += 40) send({ type: 'mouseMove', x, y: at.y, button: 'left', modifiers: ['leftButtonDown', MOD] });
+  send({ type: 'mouseMove', x: at.to, y: at.y, button: 'left', modifiers: ['leftButtonDown', MOD] });
   await wait(() => js(`document.querySelector('.span-ghost')?.textContent === '2 columns'`)).catch(async (error) => {
     console.error('The outline did not show two columns; aimed at', JSON.stringify(at), await js(`JSON.stringify({ ghost: document.querySelector('.span-ghost')?.textContent ?? null, resizing: document.body.classList.contains('resizing'),
       columns: [...document.querySelectorAll('#canvas > .column')].map((node) => Math.round(node.getBoundingClientRect().right)), scrollY, inner: [innerWidth, innerHeight] })`));
     throw error;
   });
-  send({ type: 'mouseUp', x: at.to, y: at.y, button: 'left', clickCount: 1, modifiers: ['control'] });
+  send({ type: 'mouseUp', x: at.to, y: at.y, button: 'left', clickCount: 1, modifiers: [MOD] });
   await wait(() => call('canvas.read', {}).then((doc) => doc.panels.find((p) => p.id === panelId)?.placement.columnSpan === 2));
   const wide = () => js(`(()=>{
     const node=document.querySelector(${selector}); const one=document.querySelector('#canvas > .column[data-column="1"]').getBoundingClientRect()
@@ -86,33 +87,33 @@ async function verifyLayout({ window, call }) {
   const head = await js(`(()=>{ const r=document.querySelector(${selector}).querySelector('.panel-head').getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + r.height / 2) } })()`);
   const outlined = () => js(`document.body.classList.contains('layout-outlines')`);
   contents.focus();
-  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   await wait(outlined);
-  send({ type: 'mouseMove', x: head.x, y: head.y, modifiers: ['control'] });
-  for (let i = 0; i < 3; i++) send({ type: 'mouseWheel', x: head.x, y: head.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: ['control'] });
+  send({ type: 'mouseMove', x: head.x, y: head.y, modifiers: [MOD] });
+  for (let i = 0; i < 3; i++) send({ type: 'mouseWheel', x: head.x, y: head.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: [MOD] });
   await wait(() => call('canvas.read', {}).then((doc) => Number.isFinite(doc.panels.find((p) => p.id === panelId)?.placement.height)));
   assert.equal(contents.getZoomFactor(), 1, 'Ctrl+wheel does not zoom the page');
-  send({ type: 'keyUp', keyCode: 'Control' });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
   await wait(async () => !(await outlined()));
   // Ctrl used for a shortcut does not leave the outlines on, nor does losing focus.
-  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
-  send({ type: 'keyDown', keyCode: 'C', modifiers: ['control'] });
-  send({ type: 'keyUp', keyCode: 'C', modifiers: ['control'] });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+  send({ type: 'keyDown', keyCode: 'C', modifiers: [MOD] });
+  send({ type: 'keyUp', keyCode: 'C', modifiers: [MOD] });
   await pause(400);
   assert.equal(await outlined(), false, 'Ctrl+C shows no outlines');
-  send({ type: 'keyUp', keyCode: 'Control' });
-  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   await wait(outlined);
   await js(`window.dispatchEvent(new Event('blur'))`);
   assert.equal(await outlined(), false, 'losing focus clears the outlines');
-  send({ type: 'keyUp', keyCode: 'Control' });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
   // Over a column, Ctrl+wheel changes the workspace config.
   const gapBefore = (await call('workspace.config', {})).columnGap;
   const column = await js(`(()=>{ const r=document.querySelector('#canvas > .column[data-column="3"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + 40) } })()`);
-  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
-  send({ type: 'mouseMove', x: column.x, y: column.y, modifiers: ['control'] });
-  for (let i = 0; i < 2; i++) send({ type: 'mouseWheel', x: column.x, y: column.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: ['control'] });
-  send({ type: 'keyUp', keyCode: 'Control' });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+  send({ type: 'mouseMove', x: column.x, y: column.y, modifiers: [MOD] });
+  for (let i = 0; i < 2; i++) send({ type: 'mouseWheel', x: column.x, y: column.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: [MOD] });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
   await wait(() => call('workspace.config', {}).then((value) => value.columnGap !== gapBefore));
   assert.equal(contents.getZoomFactor(), 1);
   console.log('PASS Ctrl shows the layout outlines, Ctrl+wheel adjusts a panel and the columns without zooming, shortcuts and blur clear the outlines');
@@ -124,35 +125,35 @@ async function verifyLayout({ window, call }) {
   const bodyHeight = () => js(`Math.round(document.querySelector(${selector}).querySelector(':scope > .panel-body').getBoundingClientRect().height)`);
   const edge = () => js(`(()=>{ const r=document.querySelector(${selector}).querySelector(':scope > .height-handle').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`);
   // Ctrl held again: the handles take the pointer only then.
-  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   await wait(() => js(`document.body.classList.contains('layout-outlines')`));
   const from = await edge();
   const before = await bodyHeight();
-  send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: ['control'] });
-  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: ['control'] });
-  for (const step of [20, 45, 70]) { send({ type: 'mouseMove', x: from.x, y: from.y + step, button: 'left', modifiers: ['control'] }); await pause(40); }
+  send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: [MOD] });
+  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+  for (const step of [20, 45, 70]) { send({ type: 'mouseMove', x: from.x, y: from.y + step, button: 'left', modifiers: [MOD] }); await pause(40); }
   // While dragging, the body already has the height and the handle says it.
   await wait(async () => (await bodyHeight()) === before + 70);
   assert.equal(await js(`document.querySelector(${selector}).querySelector(':scope > .height-handle').dataset.height`), before + 70 + ' px');
   if (process.env.ADAM_SHOTS) require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, 'panel-height-drag.png'), (await contents.capturePage()).toPNG());
-  send({ type: 'mouseUp', x: from.x, y: from.y + 70, button: 'left', clickCount: 1, modifiers: ['control'] });
+  send({ type: 'mouseUp', x: from.x, y: from.y + 70, button: 'left', clickCount: 1, modifiers: [MOD] });
   await wait(async () => (await heightOf()) === before + 70);
   await wait(async () => (await bodyHeight()) === before + 70);
   // Ctrl+Z takes the height back, as any change of the user's.
-  send({ type: 'keyDown', keyCode: 'z', modifiers: ['control'] }); send({ type: 'keyUp', keyCode: 'z', modifiers: ['control'] });
+  send({ type: 'keyDown', keyCode: 'z', modifiers: [MOD] }); send({ type: 'keyUp', keyCode: 'z', modifiers: [MOD] });
   await wait(async () => (await heightOf()) !== before + 70);
-  send({ type: 'keyDown', keyCode: 'Z', modifiers: ['control', 'shift'] }); send({ type: 'keyUp', keyCode: 'Z', modifiers: ['control', 'shift'] });
+  send({ type: 'keyDown', keyCode: 'Z', modifiers: [MOD, 'shift'] }); send({ type: 'keyUp', keyCode: 'Z', modifiers: [MOD, 'shift'] });
   await wait(async () => (await heightOf()) === before + 70);
   // A double click on the edge lets the panel take its content's height again.
   // (The shortcut above put the outlines away.)
-  send({ type: 'keyUp', keyCode: 'Control' });
-  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   await wait(() => js(`document.body.classList.contains('layout-outlines')`));
   const again = await edge();
-  for (const clickCount of [1, 2]) { send({ type: 'mouseDown', x: again.x, y: again.y, button: 'left', clickCount, modifiers: ['control'] }); send({ type: 'mouseUp', x: again.x, y: again.y, button: 'left', clickCount, modifiers: ['control'] }); }
+  for (const clickCount of [1, 2]) { send({ type: 'mouseDown', x: again.x, y: again.y, button: 'left', clickCount, modifiers: [MOD] }); send({ type: 'mouseUp', x: again.x, y: again.y, button: 'left', clickCount, modifiers: [MOD] }); }
   await wait(async () => (await heightOf()) === undefined);
   assert.equal(await js(`document.querySelector(${selector}).dataset.sized`), undefined, 'the panel is as tall as its content');
-  send({ type: 'keyUp', keyCode: 'Control' });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
   console.log('PASS a panel\'s bottom edge is dragged for its height (with Ctrl held: shown while dragging, kept, undone and redone), and a Ctrl double click fits the content again');
   await call('panel.close', { panelId });
 }

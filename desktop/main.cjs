@@ -29,6 +29,10 @@ if (process.env.ADAM_FAKE_MEDIA === '1') {
       path.resolve(process.env.ADAM_AUDIO_FIXTURE),
     );
 }
+// Global shortcuts under Wayland go through the desktop's portal (host/global-talk.cjs); nothing
+// is asked of it unless the book turns the global talk key on.
+if (process.platform === 'linux')
+  app.commandLine.appendSwitch('enable-features', [app.commandLine.getSwitchValue('enable-features'), 'GlobalShortcutsPortal'].filter(Boolean).join(','));
 const page = path.join(__dirname, 'renderer', 'index.html');
 const origin = pathToFileURL(page).href;
 const bundled = path.resolve(__dirname) === path.resolve(process.resourcesPath, 'app');
@@ -183,6 +187,12 @@ async function launch() {
   // The window's spell checker, set from each book's own settings (workspace-config.cjs). With no
   // language chosen it checks in the languages it started with: the system's. Chromium fetches a
   // language's dictionary the first time that language is used.
+  // The talk key while another program has the keyboard, when the book asks for it (host/global-talk.cjs).
+  const globalTalk = require('./host/global-talk.cjs').createGlobalTalk({ globalShortcut: require('electron').globalShortcut,
+    focused: () => Boolean(window && !window.isDestroyed() && window.isFocused()), send: (event) => send('workspace:event', event) });
+  window.on('focus', () => globalTalk.focusChanged());
+  window.on('blur', () => globalTalk.focusChanged());
+  app.on('will-quit', () => globalTalk.close());
   const spelling = (() => {
     const own = () => window.webContents.session;
     let system = null;
@@ -228,6 +238,7 @@ async function launch() {
         vault,
         codexClient: () => new Codex(profile),
         spelling,
+        globalTalk,
         // Exports go where the user picks in a save dialog, offered in Documents, never the project.
         // Checks write theirs into the isolated state folder instead of asking.
         exporter: require('./host/export-window.cjs').createExporter({

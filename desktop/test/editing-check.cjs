@@ -4,6 +4,7 @@
 // delete at the start of a block joins it to the one before, once. It works in a chapter of its
 // own, deleted again at the end.
 const assert = require('node:assert/strict');
+const { MOD, WORD } = require('./mod.cjs');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function wait(check, ms = 15000) {
@@ -51,7 +52,7 @@ async function verifyEditing({ window, call, clipboard }) {
 
   // ---------- a mark over a selection that spans blocks ----------
   await select('Alpha', 6, 'Beta', 4);
-  key('b', ['control']);
+  key('b', [MOD]);
   await wait(async () => (await blocks()).filter((block) => block.runs.some((run) => run.marks?.includes('bold'))).length === 2);
   assert.deepEqual(await lines(), ['Alpha first paragraph', 'Beta second paragraph', 'Gamma third paragraph'], 'nothing was deleted');
   const bold = (await blocks()).map((block) => block.runs.filter((run) => run.marks?.includes('bold')).map((run) => run.text).join(''));
@@ -73,7 +74,7 @@ async function verifyEditing({ window, call, clipboard }) {
 
   // ---------- a word delete at the start of a block joins it to the one before, once ----------
   await select('two', 0, 'two', 0);
-  key('Backspace', ['control']);
+  key('Backspace', [WORD]);
   await wait(async () => (await lines()).includes('Gamma onetwo'));
   await pause(300);
   assert.deepEqual((await lines()).slice(2, 4), ['Gamma onetwo', 'three third paragraph'], 'joined once, and the joined block is gone');

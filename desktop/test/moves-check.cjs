@@ -7,6 +7,7 @@
 // it stopped; a book deleted with its file. Run twice on the same state, it leaves nothing behind:
 // its chapter and its book are deleted again at the end.
 const assert = require('node:assert/strict');
+const { MOD, MOD_KEY } = require('./mod.cjs');
 const fs = require('node:fs');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -41,14 +42,14 @@ async function verifyMoves({ window, call }) {
   // Press with Ctrl held, move there in steps, release; `to` may be a function, measured once the
   // drag is under way (a menu that opens on the way, a column that moved).
   async function ctrlDrag(from, to, { letGo = false, steps = 10 } = {}) {
-    const held = ['control'];
-    send({ type: 'keyDown', keyCode: 'Control', modifiers: held });
+    const held = [MOD];
+    send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: held });
     send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: held });
     send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: held });
     await pause(60);
     let target = typeof to === 'function' ? await to() : to;
     for (let i = 1; i <= steps; i++) {
-      if (letGo && i === Math.ceil(steps / 2)) { send({ type: 'keyUp', keyCode: 'Control' }); held.length = 0; }
+      if (letGo && i === Math.ceil(steps / 2)) { send({ type: 'keyUp', keyCode: MOD_KEY }); held.length = 0; }
       const x = Math.round(from.x + (target.x - from.x) * i / steps);
       const y = Math.round(from.y + (target.y - from.y) * i / steps);
       send({ type: 'mouseMove', x, y, button: 'left', modifiers: [...held, 'leftButtonDown'] });
@@ -61,7 +62,7 @@ async function verifyMoves({ window, call }) {
     }
     const shown = await js(`({ dragging: document.body.classList.contains('dragging'), drop: !!document.querySelector('[data-drop], [data-drop-target]') })`);
     send({ type: 'mouseUp', x: target.x, y: target.y, button: 'left', clickCount: 1, modifiers: held });
-    if (held.length) send({ type: 'keyUp', keyCode: 'Control' });
+    if (held.length) send({ type: 'keyUp', keyCode: MOD_KEY });
     await pause(80);
     return shown;
   }
@@ -143,10 +144,10 @@ async function verifyMoves({ window, call }) {
   const unchanged = JSON.stringify(await order());
   const revision = (await doc()).revision;
   const press = await at(firstBlock);
-  send({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
-  click(press, { modifiers: ['control'] });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+  click(press, { modifiers: [MOD] });
   await pause(300);
-  send({ type: 'keyUp', keyCode: 'Control' });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
   const secondColumn = `() => [...document.querySelectorAll('#canvas > .column[data-column="2"] > .block')][1]`;
   const into = await at(secondColumn);
   const letGo = await ctrlDrag(await at(firstBlock), { x: into.x, y: into.top + 3 }, { letGo: true });
