@@ -54,6 +54,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // ADAM_CHECK_ONLY=voice-widget: the card alone (its wrap, the eye, what it looks at, arrivals).
   if (process.env.ADAM_CHECK_ONLY === 'voice-widget') { await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
+  if (process.env.ADAM_CHECK_ONLY === 'voice-session') { await require('./voice-session-check.cjs').verifyVoiceSession({ window, js, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'connector') { await require('./connector-check.cjs').verifyConnector({ call, wait }); return; }
@@ -166,11 +167,13 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   key('Down');
   key('Up');
   // The highlight lasts a second: it is noted as it happens, so a slow machine's poll cannot miss it.
+  // The block is known by its text: a paragraph the window set over two pages has another id for
+  // its second part, anew each time the page is set (seen on a Mac, whose type sets it differently).
   await js(`(() => { window.__highlighted = []; window.__highlightWatch?.disconnect();
-    window.__highlightWatch = new MutationObserver(() => { for (const node of document.querySelectorAll('#canvas .block.highlight')) if (!window.__highlighted.includes(node.dataset.blockId)) window.__highlighted.push(node.dataset.blockId); });
+    window.__highlightWatch = new MutationObserver(() => { for (const node of document.querySelectorAll('#canvas .block.highlight')) if (!window.__highlighted.includes(node.textContent)) window.__highlighted.push(node.textContent); });
     window.__highlightWatch.observe(document.getElementById('canvas'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); })()`);
   key('Enter');
-  await wait(() => js(`document.getElementById("search").hidden && window.__highlighted.includes(${JSON.stringify(target.blockId)})`), 8000).catch(async (error) => {
+  await wait(() => js(`document.getElementById("search").hidden && window.__highlighted.some(text => /section 41/i.test(text))`), 8000).catch(async (error) => {
     const state = await js(`({ searchHidden: document.getElementById('search').hidden, focus: document.activeElement?.id || document.activeElement?.tagName, highlighted: window.__highlighted, blockShown: !!document.querySelector('[data-block-id=${JSON.stringify(target.blockId)}]'), results: document.querySelectorAll('#search .search-result').length, status: document.querySelector('#search .search-status')?.textContent })`);
     throw Error(error.message.slice(0, 60) + ': wanted block ' + target.blockId + ' on page ' + target.page + '; ' + JSON.stringify(state) + '; workspace page ' + (await call('canvas.read', {})).pageId + ' (wanted ' + target.pageId + ')');
   });
