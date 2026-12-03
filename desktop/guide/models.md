@@ -37,6 +37,8 @@ The providers:
 
 On Codex and Claude a run works in the project folder with that tool's own file and command access, under that tool's own rules, and that tool runs the steps between tool calls. On an endpoint a run has the workspace tools only, and Adam runs every step itself.
 
+Each Codex or Claude route can instead be set to **Adam runs the steps**. The provider then only writes text: Adam shows it the assignment and what was done so far, runs the one tool call it asks for, and asks again. Every step is Adam's own and in the run's log, the run has the workspace tools only (no file or command tools of the provider's), nothing of the conversation is kept with the provider, and each step is a separate request, so a run takes longer.
+
 ## Signed in
 
 Adam does not hold the ChatGPT or Claude sign-in: the two command-line tools do. Settings › Models shows for each provider whether it is ready (the tool was found, the account is signed in, a key is set) and can test it with one small request.

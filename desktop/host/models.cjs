@@ -84,7 +84,10 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       // A book from before waking had a route of its own runs those turns where its helpers run.
       const given = saved.routes?.[role] ?? (role === 'wake' ? saved.routes?.worker : undefined);
       const known = KINDS.includes(given?.provider);
-      routes[role] = { provider: known ? given.provider : 'codex', model: known && str(given.model, 200) ? given.model : '' };
+      routes[role] = { provider: known ? given.provider : 'codex', model: known && str(given.model, 200) ? given.model : '',
+        // Who runs the steps between tool calls on Codex or Claude: that tool's own agent, or Adam
+        // (completeOwnLoop). On the endpoint it is always Adam.
+        ...(known && given.provider !== 'openai' && given.loop === 'own' ? { loop: 'own' } : {}) };
     }
     return { providers, routes };
   }
@@ -122,7 +125,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       if (route === undefined) continue;
       if (!route || !KINDS.includes(route.provider)) throw Error('Unknown provider for the ' + role);
       if (route.model !== undefined && !str(route.model, 200)) throw Error('Invalid model for the ' + role);
-      next.routes[role] = { provider: route.provider, model: (route.model ?? '').trim() };
+      if (route.loop !== undefined && !['own', 'provider', ''].includes(route.loop)) throw Error('Unknown choice of who runs the steps for the ' + role);
+      next.routes[role] = { provider: route.provider, model: (route.model ?? '').trim(), ...(route.provider !== 'openai' && route.loop === 'own' ? { loop: 'own' } : {}) };
     }
     for (const role of ROLES) {
       const { provider, model } = next.routes[role];
@@ -138,6 +142,9 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
 
   const routeFor = (role) => config.routes[ROLES.includes(role) ? role : 'worker'].provider;
   const route = (role) => ({ ...config.routes[ROLES.includes(role) ? role : 'worker'] });
+  // Who runs the steps between a run's tool calls on a route: Adam (the endpoint always; Codex
+  // or Claude when the route says so), or the provider's own agent.
+  const stepsBy = (role) => { const found = config.routes[ROLES.includes(role) ? role : 'worker']; return found.provider === 'openai' || found.loop === 'own' ? 'adam' : 'provider'; };
   // The endpoint and its key, for the host's own use of it (a voice session Adam opens itself,
   // voice/realtime-backend.cjs). Never given to the page or an agent.
   const endpoint = () => ({ baseUrl: config.providers.openai.baseUrl, apiKey: config.providers.openai.apiKey });
@@ -218,6 +225,59 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         }
         messages.push({ role: 'tool', tool_call_id: call.id, content });
       }
+    }
+  }
+
+  // Adam's own steps on Codex or Claude (a route with loop 'own'). Those sign-ins give no API
+  // that takes tool definitions, and both tools are agents with a loop of their own; here the
+  // provider only writes text. Each step is one plain completion, with no tools of the
+  // provider's and nothing kept: it is shown the assignment and everything done so far, and
+  // answers with one tool call written as a line of text, or with the final answer. Adam runs
+  // the call (through the same broker as on the endpoint, so every step is in the run's log)
+  // and asks again. The run has the workspace tools only, as on the endpoint.
+  const OWN_CALL = /^\s*(?:```\w*\s*)?ADAM_TOOL\s+(\{[\s\S]*\})\s*(?:```)?\s*$/;
+  const OWN_LIMITS = { result: 20000, transcript: 180000 };
+  function ownRules(tools) {
+    const catalog = tools.map((tool) => '- ' + tool.name + ': ' + String(tool.description ?? '').replace(/\s+/g, ' ').slice(0, 600) +
+      '\n  arguments (JSON Schema): ' + JSON.stringify(tool.inputSchema ?? { type: 'object', properties: {} })).join('\n');
+    return ['You work step by step, and Adam runs each step for you. You have no tools of your own here: do not try to read files, run commands or search by yourself.',
+      'To use a tool, reply with exactly one line and nothing else:\nADAM_TOOL {"name": "<tool name>", "arguments": { ... }}',
+      'One call per reply. You are then shown its result and asked again. When the assignment is done, or cannot be done, reply with your final answer as plain text instead, and no ADAM_TOOL line.',
+      'The tools:\n' + catalog].join('\n\n');
+  }
+  async function completeOwnLoop({ kind, system, prompt, model, signal, tools, callTool }) {
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    const ordered = [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const instructions = [system, ownRules(ordered)].filter(Boolean).join('\n\n');
+    const write = kind === 'claude' ? completeClaude : completeCodex;
+    const steps = [];
+    let usage;
+    for (let calls = 0; ; ) {
+      // The oldest results go first when what was done no longer fits.
+      let done = steps.map((step, index) => (index + 1) + '. You called ' + step.name + ' with ' + step.args + '\n   Result: ' + step.result);
+      while (done.length > 1 && done.join('\n').length > OWN_LIMITS.transcript) done = ['(earlier steps left out)', ...done.slice(2)];
+      const asked = 'The assignment:\n' + prompt + (done.length ? '\n\nWhat you have done so far:\n' + done.join('\n') + '\n\nReply with the next ADAM_TOOL line, or with your final answer.' : '');
+      const out = await write({ system: instructions, prompt: asked, model, signal, session: {} });
+      if (out?.usage) usage = out.usage;
+      const reply = String(typeof out === 'string' || out == null ? out ?? '' : out.text ?? '').trim();
+      const found = OWN_CALL.exec(reply) ?? OWN_CALL.exec(reply.split('\n').find((line) => /^\s*ADAM_TOOL\s+\{/.test(line)) ?? '');
+      if (!found) return { text: reply, usage };
+      let name = '?', args = {}, result;
+      try {
+        const call = JSON.parse(found[1]);
+        name = String(call.name ?? '?');
+        args = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+        const tool = byName.get(name);
+        if (!tool) result = 'Unknown tool ' + name + '. Tools: ' + [...byName.keys()].join(', ');
+        else if (++calls > LIMITS.toolCalls) result = 'Too many tool calls in one turn; finish with what you have.';
+        else {
+          try { result = JSON.stringify(await callTool(tool.name, args) ?? null); }
+          catch (error) { result = name + ' failed: ' + error.message; }
+        }
+      } catch { result = 'That ADAM_TOOL line was not valid JSON; write {"name": ..., "arguments": {...}} on one line.'; }
+      steps.push({ name, args: JSON.stringify(args).slice(0, 2000), result: String(result).slice(0, OWN_LIMITS.result) });
+      // A model that keeps writing calls that cannot run is stopped by the same limit.
+      if (steps.length > LIMITS.toolCalls + 8) return { text: 'Stopped after ' + steps.length + ' steps without a final answer.', usage };
     }
   }
 
@@ -406,12 +466,14 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const chosen = str(model, 200) ? model : (route.provider === kind ? route.model : '');
     const tokens = Math.min(8192, Math.max(16, Number.isSafeInteger(maxTokens) ? maxTokens : 1024));
     const controller = new AbortController();
-    const usesTools = Array.isArray(tools) && tools.length > 0 && (kind === 'openai' ? typeof callTool === 'function' : typeof mcpServer === 'function');
+    // Adam runs the steps itself on Codex or Claude when the route says so (completeOwnLoop).
+    const own = kind !== 'openai' && route.provider === kind && route.loop === 'own' && Array.isArray(tools) && tools.length > 0 && typeof callTool === 'function';
+    const usesTools = own || (Array.isArray(tools) && tools.length > 0 && (kind === 'openai' ? typeof callTool === 'function' : typeof mcpServer === 'function'));
     const limit = usesTools ? LIMITS.toolTimeoutMs : LIMITS.timeoutMs;
     const timer = setTimeout(() => controller.abort(Error('The provider timed out after ' + limit / 1000 + ' s')), limit);
     signal?.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
-    const folder = usesTools && kind !== 'openai' && typeof workspace === 'string' && workspace ? workspace : '';
-    const kept = Boolean(keep) && (kind === 'codex' || kind === 'claude');
+    const folder = usesTools && !own && kind !== 'openai' && typeof workspace === 'string' && workspace ? workspace : '';
+    const kept = Boolean(keep) && !own && (kind === 'codex' || kind === 'claude');
     const print = fingerprint([kind, chosen, system, folder, usesTools ? tools.map((t) => [t.name, t.description ?? '', t.inputSchema ?? null]) : []]);
     const continued = kept && resume && resume.provider === kind && resume.fingerprint === print && typeof resume.id === 'string' && resume.id ? resume.id : null;
     // Why a follow-up starts afresh, for the run's log.
@@ -420,10 +482,10 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const session = { keep: kept, id: continued, onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
     const started = Date.now();
     try {
-      const run = { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
+      const run = own ? (given) => completeOwnLoop({ kind, ...given, tools, callTool }) : { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
       const out = await run({ system, prompt, maxTokens: tokens, model: chosen, signal: controller.signal, session,
         ...(kind === 'openai' ? { cacheKey, ...(measure !== undefined ? { measure } : {}) } : {}),
-        ...(!usesTools ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }) });
+        ...(!usesTools || own ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }) });
       const text = typeof out === 'string' || out == null ? out : out.text;
       const resumed = Boolean(continued && !out?.resumeFailed);
       measureSession(kind, chosen, resumed, started, out?.usage);
@@ -503,7 +565,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, route, endpoint, enabled, complete, status, list, test, login, close() { const done = codex?.close?.(); codex = null; return done; }, KINDS };
+  return { read, save, routeFor, route, stepsBy, endpoint, enabled, complete, status, list, test, login, close() { const done = codex?.close?.(); codex = null; return done; }, KINDS };
 }
 
 module.exports = { createModels, KINDS, ROLES, DISPATCHED };

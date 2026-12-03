@@ -179,6 +179,13 @@ Settings, Voice, Session: **Adam, with separate hearing and speaking**; Save. Se
 The in-app check `ADAM_CHECK_ONLY=voice-session` does steps 1 and 3 against made-up services
 and a made-up microphone; a real voice in a real room is what it cannot show.
 
+## 11b. Adam runs the steps on Codex or Claude (2 minutes)
+
+Settings, Models, *Dispatched helpers*: under the model, choose **Adam runs the steps**; Save.
+Dispatch something small ("put today's date on the page"). Under Processes the run's log shows
+each tool call as Adam's own; the page changes. Tried for real on 2026-12-03 on both signed-in
+tools with made-up tools (about 13 s for two calls each); not yet with the workspace's own tools.
+
 ## 12. Does Codex's session take a session.update? (answered: no)
 
 Tried on 2026-12-03 with `ADAM_CHECK_ONLY=codex-session-update` (`test/codex-session-update.cjs`),

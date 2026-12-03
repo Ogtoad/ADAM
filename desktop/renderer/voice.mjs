@@ -455,7 +455,7 @@ export function voiceView(callbacks, config = {}) {
     // (a check changes who opens the session first).
     start: async () => { await account(); return start(); },
     stop: () => stop(),
-    call: () => ({ state, connected: connected === true, manualTurns, speaking: track?.speaking === true, played: track?.played ?? 0, turns: track?.turns ?? 0,
+    call: () => ({ state, connected: connected === true, manualTurns, speaking: track?.speaking === true, played: track?.played ?? 0, turns: track?.turns ?? 0, peak: track?.peak ?? 0, audioContext: track?.ctx?.state ?? null,
       seen: [...(track?.seen ?? [])], lastError: track?.lastError ?? null, errors: track?.errors ?? 0, updates: track?.updates ?? 0, channel: track?.channel?.readyState ?? null }),
     // A session event sent from this side, for trying what a session accepts.
     send: event => track?.send?.(event),

@@ -459,13 +459,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     const changes = sources.recent(user, { selector: { scope }, limit: 200 })
       .filter((event) => Date.parse(event.utcTime) >= since && ['source.entry.changed', 'canvas.updated'].includes(event.type))
       .slice(0, 40).map((event) => ({ time: event.utcTime, type: event.type, ...(event.subject?.sourceId ? { sourceId: event.subject.sourceId, entryId: event.subject.entryId, op: event.payload?.op } : {}) }));
-    const canChangeFiles = ['codex', 'claude'].includes(models.routeFor('worker'));
+    const canChangeFiles = models.stepsBy(run.route ?? run.role) === 'provider';
     return {
       runId, role: run.role, assignment: run.prompt.slice(0, 600), state: run.state, stage,
       ...(run.error ? { error: run.error, errorType: run.errorType } : {}),
       started: run.created, ...(run.modifiedAt ? { lastActivity: run.modifiedAt } : {}),
       // Where it ran: in Adam's own process, on the provider routed for its role.
-      ranOn: models.routeFor(run.route ?? run.role) + ', in Adam\'s own process',
+      ranOn: models.routeFor(run.route ?? run.role) + ', in Adam\'s own process' + (models.stepsBy(run.route ?? run.role) === 'adam' ? ', each step run by Adam' : ''),
       tools, toolCalls: tools.filter((tool) => tool.tool !== 'workspace.recent').length, output: tail(run.output, 1500),
       // The run's last recorded events, in order; agent.logs has the whole log.
       events: agents.logTail(runId, 'events', 15).map((entry) => entry.at.slice(11, 19) + ' ' + entry.text.slice(0, 300)),
@@ -741,9 +741,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       // workspace folder under that provider's rules. The endpoint is a bare model: tools only.
       worker: () => {
         const provider = models.routeFor('worker');
-        const agent = provider === 'codex' || provider === 'claude';
+        // With Adam running the steps (the endpoint, or a route set so) the model has the tools only.
+        const agent = models.stepsBy('worker') === 'provider';
         const inFolder = agent ? { permitted: true, scope: settings.root, via: 'its provider\'s own file tools (' + provider + ')' }
-          : nothing('The model on the OpenAI-compatible endpoint has no file tools; route helpers to Codex or Claude for file work.');
+          : nothing(provider === 'openai' ? 'The model on the OpenAI-compatible endpoint has no file tools; route helpers to Codex or Claude for file work.'
+            : 'Adam runs this route\'s steps itself, so the model has the workspace tools only; let ' + provider + ' run its own steps (Settings, Models) for file work.');
         return {
           // Adam adds no sandbox of its own: the run lives in Adam's own process and its
           // provider's own rules decide what that provider's tools may do.
@@ -804,7 +806,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const names = [...helperTools().filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
       const text = system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
-        (models.routeFor(run.route ?? run.role) === 'openai' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
+        (models.stepsBy(run.route ?? run.role) === 'adam' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       let attachment;
       return models.complete({ role: run.route ?? run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession,
         tools: names.map((name) => cmds.handlers.get(name).descriptor),

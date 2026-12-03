@@ -85,8 +85,8 @@ async function verifyVoiceSession({ window, js, call }) {
     await wait(() => js(`${probe}.call().connected`));
     await wait(() => js(`${probe}.talk().muted === false`));
     // The made-up microphone beeps briefly and not loudly: heard as speech with limits to match.
-    await js(`${probe}.tune({ open: 0.004, close: 0.003, openTicks: 1, closeTicks: 12 })`);
-    await wait(() => js(`${probe}.call().turns >= 1`), 30000);
+    await js(`${probe}.tune({ open: 0.0008, close: 0.0004, openTicks: 1, closeTicks: 12 })`);
+    await wait(() => js(`${probe}.call().turns >= 1`), 30000).catch(async (error) => { throw Error(error.message + ' · ' + JSON.stringify(await js(`${probe}.call()`))); });
     await wait(() => asked.some((request) => request.url === '/v1/audio/transcriptions'), 90000);
     await js(`${probe}.stop()`);
     console.log('PASS voice session: with a pause ending the turn, what the microphone hears is a turn by itself');

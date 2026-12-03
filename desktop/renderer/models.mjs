@@ -77,14 +77,31 @@ export async function modelsPane({ runInTerminal, leave }) {
     };
     picked.onchange = () => { wanted = picked.value; };
     typed.oninput = () => { wanted = typed.value.trim(); };
-    provider.onchange = () => { wanted = ''; refresh(); };
+    // Who runs the steps between tool calls: on Codex and Claude that tool's own agent, unless
+    // the user has Adam run them (then the model has the workspace tools only, and every step is
+    // Adam's own and in the run's log). On the endpoint it is always Adam.
+    const steps = element('select', 'h-select');
+    steps.setAttribute('aria-label', label + ' steps');
+    steps.dataset.setting = 'loop-' + role;
+    const offerSteps = () => {
+      const kind = provider.value;
+      const name = current.kinds.find(item => item.id === kind)?.label ?? kind;
+      steps.replaceChildren(...(kind === 'openai' ? [new Option('Adam runs the steps', 'own')]
+        : [new Option(name + ' runs its own steps, with its file and command tools', ''), new Option('Adam runs the steps (workspace tools only)', 'own')]));
+      steps.value = kind === 'openai' || loop === 'own' ? 'own' : '';
+      steps.disabled = kind === 'openai';
+    };
+    let loop = current.routes[role].loop ?? '';
+    steps.onchange = () => { loop = steps.value; };
+    provider.onchange = () => { wanted = ''; refresh(); offerSteps(); };
+    offerSteps();
     refresh();
     refreshers.push(refresh);
     const choice = element('div', 'model-route-model');
-    choice.append(picked, typed, note);
+    choice.append(picked, typed, steps, note);
     row.append(name, provider, choice);
     routes.append(row);
-    routeControls[role] = { provider, model };
+    routeControls[role] = { provider, model, steps };
   }
 
   // ----- providers: status, connection settings, sign-in, test
@@ -173,7 +190,7 @@ export async function modelsPane({ runInTerminal, leave }) {
     node,
     async save() {
       await call('models.save', { ...connection(),
-        routes: Object.fromEntries(Object.entries(routeControls).map(([role, c]) => [role, { provider: c.provider.value, model: c.model.value }])) });
+        routes: Object.fromEntries(Object.entries(routeControls).map(([role, c]) => [role, { provider: c.provider.value, model: c.model.value, loop: c.provider.value === 'openai' ? '' : c.steps.value }])) });
       apiKey.value = '';
     },
   };

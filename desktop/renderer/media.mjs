@@ -247,6 +247,7 @@ export class PipelineCall {
     const mic = meter(this.ctx, stream)
     this.timer = setInterval(() => {
       const level = mic.read()
+      this.peak = Math.max(this.peak ?? 0, level)
       this.paint(level)
       if (!this.detect || this.muted) return
       const heard = this.detector.sample(level, this.speaking === true, this.limits ?? DETECT)

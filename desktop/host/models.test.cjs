@@ -439,3 +439,38 @@ test('Claude keeps its session for follow-ups with --session-id and --resume, fr
   await bare.complete({ provider: 'claude', prompt: 'x' });
   assert.equal(samples.at(-1).countersMissing, true);
 });
+
+test('a route can have Adam run the steps on Claude: the provider only writes text, each tool call is Adam\'s, and nothing of the provider\'s acts', async () => {
+  const asked = [], called = [];
+  const replies = ['ADAM_TOOL {"name": "canvas.read", "arguments": {}}', '```\nADAM_TOOL {"name": "canvas.write", "arguments": {"markdown": "# Plan"}}\n```',
+    'ADAM_TOOL {not json}', 'ADAM_TOOL {"name": "rm.rf", "arguments": {}}', 'The plan is on the page.'];
+  const models = createModels({ stateDir: dir(), claudeRunner: async ({ args, input }) => {
+    if (args[0] === 'auth') return { stdout: JSON.stringify({ loggedIn: true }), code: 0 };
+    asked.push({ args, input });
+    return { stdout: JSON.stringify({ result: replies[asked.length - 1] }), code: 0 };
+  } });
+  models.save({ routes: { worker: { provider: 'claude', model: 'sonnet', loop: 'own' } } });
+  assert.deepEqual(models.read().routes.worker, { provider: 'claude', model: 'sonnet', loop: 'own' });
+  assert.equal(models.stepsBy('worker'), 'adam');
+  assert.equal(models.stepsBy('wake'), 'provider');
+  const tools = [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }, { name: 'canvas.read', description: 'Read' }];
+  const out = await models.complete({ role: 'worker', system: 'You are a helper.', prompt: 'Write the plan.', tools, workspace: '/somewhere', keep: true,
+    callTool: async (name, args) => { called.push([name, args]); return name === 'canvas.read' ? { pages: 1 } : { ok: true }; },
+    mcpServer: () => { throw Error('no MCP server is made when Adam runs the steps'); } });
+  assert.equal(out.text, 'The plan is on the page.');
+  assert.deepEqual(called, [['canvas.read', {}], ['canvas.write', { markdown: '# Plan' }]]);
+  assert.equal(asked.length, 5);
+  // Each step is a plain completion: no MCP server, none of Claude's own tools, nothing kept, not in the user's folder.
+  for (const { args } of asked) {
+    assert.equal(args.includes('--mcp-config'), false);
+    assert.equal(args.includes('--restricted'), true);
+    assert.equal(args.includes('--no-session-persistence'), true);
+  }
+  assert.match(asked[0].args[asked[0].args.indexOf('--system-prompt') + 1], /^You are a helper\.[\s\S]*ADAM_TOOL \{"name"[\s\S]*- canvas\.read: Read[\s\S]*- canvas\.write: Write/);
+  assert.equal(asked[0].input, 'The assignment:\nWrite the plan.');
+  assert.match(asked[4].input, /1\. You called canvas\.read with \{\}\n   Result: \{"pages":1\}\n2\. You called canvas\.write[\s\S]*3\. You called \? with \{\}\n   Result: That ADAM_TOOL line was not valid JSON[\s\S]*4\. You called rm\.rf[\s\S]*Unknown tool rm\.rf/);
+  // The same route with the provider running its own steps is unchanged, and the endpoint never stores the choice.
+  models.save({ routes: { worker: { provider: 'claude', model: 'sonnet', loop: '' } } });
+  assert.deepEqual(models.read().routes.worker, { provider: 'claude', model: 'sonnet' });
+  assert.throws(() => models.save({ routes: { worker: { provider: 'claude', model: '', loop: 'theirs' } } }), /who runs the steps/);
+});
