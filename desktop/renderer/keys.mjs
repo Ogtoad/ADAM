@@ -142,7 +142,7 @@ export function layoutKeyName(choice = layout, mac = isMac()) {
 }
 
 // A held action: `start` when its key goes down, `end` when that key comes up (or the window
-// loses the keyboard). The key's repeats while held are swallowed. bound(event) names the action
+// loses the keyboard, or the Command key comes up). The key's repeats while held are swallowed. bound(event) names the action
 // of a key event, so a test can give its own. Returns what takes the listeners away.
 export function holdAction(target, action, { start, end }, bound = actionOf) {
   let held = null;   // the code of the key that is down
@@ -154,7 +154,8 @@ export function holdAction(target, action, { start, end }, bound = actionOf) {
     held = event.code;
     start();
   };
-  const up = event => { if (event.code === held) { event.preventDefault(); release(); } };
+  // The Command key coming up ends it too: macOS reports no key coming up while Cmd is held.
+  const up = event => { if (held === null) return; if (event.code === held) { event.preventDefault(); release(); } else if (event.key === 'Meta') release(); };
   target.addEventListener('keydown', down, true);
   target.addEventListener('keyup', up, true);
   target.addEventListener('blur', release);

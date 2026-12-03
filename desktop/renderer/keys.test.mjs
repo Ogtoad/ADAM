@@ -14,7 +14,8 @@ test('the host accepts exactly the actions, layout keys and number of bindings t
   assert.deepEqual(Object.keys(DEFAULT_KEYS), host.KEY_ACTIONS);
   assert.deepEqual(LAYOUT_KEYS, host.LAYOUT_KEYS);
   assert.equal(MAX_BINDINGS, host.MAX_BINDINGS);
-  assert.deepEqual(host.merge(host.DEFAULTS, { keys: DEFAULT_KEYS }).keys, DEFAULT_KEYS, 'the defaults are bindings the host stores');
+  assert.deepEqual({ ...DEFAULT_KEYS }, { ...host.DEFAULT_KEYS }, 'the same default keys');
+  assert.deepEqual(host.merge(host.DEFAULTS, { keys: DEFAULT_KEYS }).keys, {}, 'the defaults are bindings the host accepts, and stores as no change');
 });
 
 test('a key event is named with Mod for the platform\'s command key', () => {
@@ -118,6 +119,11 @@ test('a held action starts when its key goes down and ends when that key comes u
   assert.deepEqual(log, ['start'], 'another key neither starts it again nor ends it');
   listeners.keyup(event('F9'));
   assert.deepEqual(log, ['start', 'end']);
+  // On a Mac no key is reported coming up while Cmd is held: the Command key coming up ends it.
+  listeners.keydown(event('F9'));
+  listeners.keyup(event('MetaLeft', { key: 'Meta' }));
+  assert.deepEqual(log.splice(0), ['start', 'end', 'start', 'end']);
+  log.push('start', 'end');
   // A key held as it repeats when the listener arrives does not start it; losing the window ends it.
   listeners.keydown(event('F9', { repeat: true }));
   assert.deepEqual(log, ['start', 'end']);

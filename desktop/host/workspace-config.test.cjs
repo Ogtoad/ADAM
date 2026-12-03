@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULTS, createWorkspaceConfig, registerWorkspaceConfig } = require('./workspace-config.cjs');
+const { DEFAULTS, DEFAULT_KEYS, createWorkspaceConfig, registerWorkspaceConfig } = require('./workspace-config.cjs');
 const { Commands } = require('./commands.cjs');
 
 function stateDir(t) {
@@ -70,17 +70,32 @@ test('spelling: the checker gets the book\'s choice at once and at every change;
   assert.deepEqual(reopened, [{ spellcheck: false, spellLanguages: ['sv', 'en-GB'] }], 'kept with the book');
 });
 
-test('key bindings are kept by action, and refused when unknown, malformed or given twice', (t) => {
+test('key bindings are kept by action, and refused when unknown, malformed, typed with or given twice', async (t) => {
   const config = createWorkspaceConfig({ stateDir: stateDir(t) });
   assert.deepEqual(config.read().keys, {});
   assert.equal(config.read().layoutKey, 'auto');
   const set = config.set({ keys: { undo: ['Mod+Z'], redo: [], search: ['Mod+Shift+F', 'F3'] }, layoutKey: 'alt' });
-  assert.deepEqual(set.keys, { undo: ['Mod+Z'], redo: [], search: ['Mod+Shift+F', 'F3'] });
+  assert.deepEqual(set.keys, { redo: [], search: ['Mod+Shift+F', 'F3'] }, 'an action given its default keys is not stored');
+  // Only the actions named change; a binding is kept in its one spelling.
+  assert.deepEqual(config.set({ keys: { talk: ['shift+mod+t', 'Mod+Shift+T'] } }).keys, { redo: [], search: ['Mod+Shift+F', 'F3'], talk: ['Mod+Shift+T'] });
+  config.set({ keys: { talk: ['F9'] } });
+  // A key one types with, the clipboard's keys, a modifier alone, and a key another action has
+  // (its default included) are refused by name.
+  assert.throws(() => config.set({ keys: { bold: ['e'] } }), /keys: E needs Ctrl, Alt or the Command key/);
+  assert.throws(() => config.set({ keys: { bold: ['Shift+E'] } }), /needs Ctrl/);
+  assert.throws(() => config.set({ keys: { bold: ['Mod+C'] } }), /belongs to copy/);
+  assert.throws(() => config.set({ keys: { bold: ['Mod+Shift'] } }), /keys must give/);
+  assert.throws(() => config.set({ keys: { italic: ['Mod+Z'] } }), /Mod\+Z to two actions: undo and italic/);
+  assert.throws(() => config.set({ keys: { italic: ['Shift+Mod+P'] } }), /Mod\+Shift\+P to two actions/);
+  assert.deepEqual(config.set({ keys: { italic: ['Mod+Z'], undo: ['Alt+Z'] } }).keys.italic, ['Mod+Z'], 'a key is moved by giving its old action others in the same change');
+  config.set({ keys: { italic: ['Mod+I'], undo: ['Mod+Z'] } });
+  const renderer = await import('../renderer/keys.mjs');
+  assert.deepEqual(DEFAULT_KEYS, { ...renderer.DEFAULT_KEYS }, 'the host and the window agree on the default keys');
   assert.equal(set.layoutKey, 'alt');
   assert.throws(() => config.set({ keys: { undo: ['Mod+Z'], redo: ['Mod+Z'] } }), /to two actions/);
   assert.throws(() => config.set({ keys: { fly: [] } }), /keys must give/);
   assert.throws(() => config.set({ keys: { undo: ['Mod+ Z'] } }), /keys must give/);
-  assert.throws(() => config.set({ keys: { undo: ['A', 'B', 'C', 'D'] } }), /keys must give/);
+  assert.throws(() => config.set({ keys: { undo: ['F1', 'F2', 'F3', 'F4'] } }), /keys must give/);
   assert.throws(() => config.set({ layoutKey: 'hyper' }), /layoutKey must be one of/);
   assert.deepEqual(config.read().keys, set.keys, 'a refused change changes nothing');
   assert.deepEqual(config.set({ wheelTurnsPages: false, voiceInput: 'hold' }).voiceInput, 'hold');
@@ -89,7 +104,7 @@ test('key bindings are kept by action, and refused when unknown, malformed or gi
   assert.throws(() => config.set({ wheelTurnsPages: 'no' }), /wheelTurnsPages/);
   assert.deepEqual(config.reset(), { ...DEFAULTS, keys: set.keys, layoutKey: 'alt', wheelTurnsPages: false, voiceInput: 'hold' }, 'resetting the look keeps the keys and the behaviour');
   config.set({ wheelTurnsPages: true, voiceInput: 'open' });
-  assert.deepEqual(config.set({ keys: {}, layoutKey: 'auto' }), DEFAULTS);
+  assert.deepEqual(config.set({ keys: DEFAULT_KEYS, layoutKey: 'auto' }), DEFAULTS, 'every action back at its default keys stores none');
 });
 
 test('the global talk key is given the book\'s choice and its talk keys, at once and at every change', (t) => {

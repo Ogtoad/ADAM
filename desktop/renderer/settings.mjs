@@ -62,8 +62,9 @@ async function workspacePane({ current, preview }) {
   const push = patch => {
     config = { ...config, ...patch };
     pending = { ...pending, ...patch };
-    // Only the look: the keys are the Keys pane's, which may have changed them since.
-    const { keys, layoutKey, ...look } = config;
+    // Only the look: the keys and how the window behaves are the Keys pane's, which may have
+    // changed them since this pane read them (a stale voiceInput here would open the microphone).
+    const { keys, layoutKey, wheelTurnsPages, voiceInput, globalTalk, ...look } = config;
     preview(look);
     clearTimeout(timer);
     timer = setTimeout(flush, 180);
@@ -218,13 +219,9 @@ async function keysPane({ current, preview }) {
     paint();
   };
   const label = action => ACTIONS.find(([id]) => id === action)[1];
-  // Only what differs from the defaults is stored, so a later change of a default reaches the book.
-  const setKeys = (action, bindings) => {
-    const keys = { ...config.keys };
-    if (JSON.stringify(bindings) === JSON.stringify(DEFAULT_KEYS[action])) delete keys[action];
-    else keys[action] = bindings;
-    return save({ keys });
-  };
+  // One action's keys; the host stores only what differs from the defaults, so a later change of
+  // a default reaches the book.
+  const setKeys = (action, bindings) => save({ keys: { [action]: bindings } });
   const layoutInput = selectInput([
     ['auto', 'Automatic (' + layoutKeyName('auto') + ')'], ['ctrl', 'Ctrl'], ['alt', layoutKeyName('alt')], ['meta', layoutKeyName('meta')],
   ], config.layoutKey ?? 'auto');
@@ -312,7 +309,7 @@ async function keysPane({ current, preview }) {
   }
   paint();
   shortcuts.append(element('h3', '', 'Shortcuts'), list, commandList('settings-actions',
-    button('Reset keys', () => { capture?.stop(); return save({ keys: {}, layoutKey: 'auto' }); })));
+    button('Reset keys', () => { capture?.stop(); return save({ keys: Object.fromEntries(ACTIONS.map(([action]) => [action, [...DEFAULT_KEYS[action]]])), layoutKey: 'auto' }); })));
   node.append(moving, behaving, shortcuts, status,
     element('p', 'quiet settings-note', 'Changes here apply at once and are kept with the book. An action can have up to ' + MAX_BINDINGS + ' keys. ' +
       (isMac() ? 'Copy, paste, cut and select all keep their own keys.' : 'Copy, paste, cut and select all keep their own keys, and in a terminal the search key needs Shift added.')));

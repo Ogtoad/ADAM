@@ -3,8 +3,8 @@
 // through canvas.goto, which scrolls to the block and highlights it.
 //
 // In a live terminal or shell panel Ctrl+F belongs to the program running there (readline's
-// forward-char, less and vim's page down), so it is passed through; Ctrl+Shift+F opens search
-// from anywhere, a terminal included.
+// forward-char, less and vim's page down), so it is passed through; the search key with Shift
+// added (Ctrl+Shift+F) opens search from anywhere, a terminal included.
 import { call, element } from './ui.mjs';
 import { actionOf } from './keys.mjs';
 import { attachScrollbar } from './scrollbar.mjs';
@@ -177,10 +177,14 @@ export function installSearch() {
   document.addEventListener('pointerdown', event => { if (!bar.hidden && !bar.contains(event.target)) close({ restore: false }); }, true);
   // Capture, so the shortcut is seen before the canvas, a panel or a terminal acts on it.
   document.addEventListener('keydown', event => {
-    // In a terminal the bound key goes to the program there; with Shift added it opens search.
+    // In a terminal the bound key goes to the program there. With Shift added it opens search
+    // from anywhere, a terminal included, unless that key is itself bound to something; a search
+    // key that has Shift in it opens search in a terminal as it is.
     const inTerminal = Boolean(event.target.closest?.('.xterm'));
-    const asked = inTerminal ? event.shiftKey && actionOf({ key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: false }) : actionOf(event);
-    if (asked !== 'search') return;
+    const own = actionOf(event);
+    const shifted = event.shiftKey && own === null && actionOf({ key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: false });
+    const asked = inTerminal ? (event.shiftKey && own === 'search') || shifted === 'search' : own === 'search' || shifted === 'search';
+    if (!asked) return;
     event.preventDefault();
     event.stopPropagation();
     open();

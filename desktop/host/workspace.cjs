@@ -1439,6 +1439,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       apis.close();
       scheduler.close();
       connections.close();
+      // The talk key outside the window is this book's choice: it is given back to the system with
+      // the book, and the next book to open asks for its own.
+      try { globalTalk?.close(); } catch {}
       watching.close();
       releaseView();
       unsubscribe();
