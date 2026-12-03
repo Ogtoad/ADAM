@@ -178,6 +178,8 @@ async function launch() {
   // first (books-host.cjs, workspace.close) and has the window load its state again.
   let loaded = false;
   const checking = process.argv.some((arg) => arg.startsWith('--verify-'));
+  // A check has no one to press Ok on an error dialog: an uncaught error is printed and fails it.
+  if (checking) process.on('uncaughtException', (error) => { console.error('UNCAUGHT ' + (error?.stack ?? error)); process.exit(1); });
   // The window's spell checker, set from each book's own settings (workspace-config.cjs). With no
   // language chosen it checks in the languages it started with: the system's. Chromium fetches a
   // language's dictionary the first time that language is used.

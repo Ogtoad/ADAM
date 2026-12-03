@@ -283,6 +283,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   cancel.install();
   const cmds = new Commands();
   let api;   // the local MCP server, started once every command is registered
+  let gone = false;   // set as the book's sources close: a late process exit is then not recorded
   const add = (...args) => cmds.add(...args);
   const principal = { id: 'local-owner', grants: new Set() };
   const call = (name, args) => cmds.call(name, args, principal);
@@ -1106,6 +1107,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     send({ type: 'terminal.output', payload: { sessionId: event.sessionId } }),
   );
   terminal.on('exit', (event) => {
+    if (gone) return;   // the book has closed: its sources are no longer there to write to
     adapters.upsertProcess({
       id: event.sessionId,
       runState: event.code === 0 ? 'exited' : 'failed',
@@ -1129,7 +1131,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     add, terminal, permissions, root: settings.root, notify: send,
     placePanel: shellPanel,
     removePanel: (panelId) => call('panel.close', { panelId }).catch(() => {}),
-    trackProcess: (entry) => adapters.upsertProcess(entry),
+    trackProcess: (entry) => { if (!gone) adapters.upsertProcess(entry); },
     // Owners of shell processes (the process law, processes.cjs): a live run, a voice call.
     runLive: (runId) => { const run = agents.get(runId); return Boolean(run) && !['complete', 'error', 'cancelled'].includes(run.state); },
     voiceActive: () => voice.active(),
@@ -1448,6 +1450,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       closeProjector();
       followedHosts.close();
       sessionNotes?.close();
+      gone = true;
       adapters.close();
       widgetRows.close();
       canvas.close();

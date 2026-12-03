@@ -147,7 +147,12 @@ export class TerminalSessions extends EventEmitter {
 
   // Every session ends, with everything it started; resolves once all of it is gone.
   close() {
-    for (const session of this.sessions.values()) if (session.running) try { session.child.stdin.end(); } catch {}
-    return this.owner.end('the terminal sessions closed');
+    // A session has ended for its listeners once its child has closed, which comes a moment after
+    // the process is gone: close waits for that too, so no exit is reported after it resolves.
+    const closed = [...this.sessions.values()].filter((session) => session.running).map((session) => {
+      try { session.child.stdin.end(); } catch {}
+      return Promise.race([once(session.child, 'close'), new Promise((resolve) => setTimeout(resolve, 2000).unref())]).catch(() => {});
+    });
+    return this.owner.end('the terminal sessions closed').then((result) => Promise.all(closed).then(() => result));
   }
 }

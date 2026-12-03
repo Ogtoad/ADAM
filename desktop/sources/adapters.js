@@ -426,6 +426,9 @@ function installWorkspaceSources(sources, options) {
   };
   const updateProcess = (entry, merge) => {
     const current = readProcess(entry.id);
+    // News of a process that is not listed (it ended before it was, or its line is gone) and
+    // that does not say what it is: there is nothing to record.
+    if (merge && !current && !entry.label) return;
     const next = { kind: 'process', ...(merge ? current : null), ...entry };
     if (!isDeepStrictEqual(current, next)) {
       sources.apply(ids.processes, { batchId: randomUUID(), changes: [{ op: current ? 'update' : 'add', entry: next }] });

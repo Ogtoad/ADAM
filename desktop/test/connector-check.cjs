@@ -27,6 +27,10 @@ async function verifyConnector({ call, wait }) {
   await new Promise((resolve) => setTimeout(resolve, 7000));
   assert.equal((await call('sources.snapshot', { sourceId: 'workspace.check-connector' })).entries.length, count, 'a disconnected connector ran again');
   await call('connections.remove', { id: 'check' });
+  // One is left running: the book closes with it, and its end then is not an error.
+  await call('connections.connect', { kind: 'command', id: 'check-stay', command: 'sleep 600' });
+  await call('connections.approve', { id: 'check-stay' });
+  await wait(async () => (await call('connections.list', {})).find((item) => item.id === 'check-stay')?.running, 10000);
   console.log('connector check passed');
 }
 
