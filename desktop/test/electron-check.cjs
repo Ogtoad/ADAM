@@ -165,8 +165,16 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   assert.match(listed[0], new RegExp('^Page ' + target.page + ' · '));
   key('Down');
   key('Up');
+  // The highlight lasts a second: it is noted as it happens, so a slow machine's poll cannot miss it.
+  await js(`(() => { window.__highlighted = []; window.__highlightWatch?.disconnect();
+    window.__highlightWatch = new MutationObserver(() => { for (const node of document.querySelectorAll('#canvas .block.highlight')) if (!window.__highlighted.includes(node.dataset.blockId)) window.__highlighted.push(node.dataset.blockId); });
+    window.__highlightWatch.observe(document.getElementById('canvas'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); })()`);
   key('Enter');
-  await wait(() => js(`document.getElementById("search").hidden && !!document.querySelector('[data-block-id="${target.blockId}"].highlight')`), 5000);
+  await wait(() => js(`document.getElementById("search").hidden && window.__highlighted.includes(${JSON.stringify(target.blockId)})`), 8000).catch(async (error) => {
+    const state = await js(`({ searchHidden: document.getElementById('search').hidden, focus: document.activeElement?.id || document.activeElement?.tagName, highlighted: window.__highlighted, blockShown: !!document.querySelector('[data-block-id=${JSON.stringify(target.blockId)}]'), results: document.querySelectorAll('#search .search-result').length, status: document.querySelector('#search .search-status')?.textContent })`);
+    throw Error(error.message.slice(0, 60) + ': wanted block ' + target.blockId + ' on page ' + target.page + '; ' + JSON.stringify(state) + '; workspace page ' + (await call('canvas.read', {})).pageId + ' (wanted ' + target.pageId + ')');
+  });
+  await js('window.__highlightWatch.disconnect()');
   assert.equal((await call('canvas.read', {})).pageId, target.pageId);
   // Escape closes the bar and hands focus back; in a terminal Ctrl+F is the program's.
   key('F', [MOD]);
