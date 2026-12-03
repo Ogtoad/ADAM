@@ -155,9 +155,12 @@ async function verifyArrivals({ js, call, until, shoot, after }) {
   // The window's own save (the user typing) adds one: it is shown, and not marked.
   const own = 'check-own-' + Date.now();
   added.push(own);
-  await js(`(async()=>{const doc=await window.adam.call('canvas.read',{});const {book,chapters,bookId,chapterId,locked,...canvas}=doc;
+  // Tried again when the window saved in between (it may still be settling what just arrived,
+  // as on a slow Mac): the save is then refused for its revision, and the document is read anew.
+  await js(`(async()=>{for(let attempt=0;;attempt++){const doc=await window.adam.call('canvas.read',{});const {book,chapters,bookId,chapterId,locked,...canvas}=doc;
     canvas.pages.find(p=>p.id===canvas.pageId).blocks.push(${JSON.stringify(paragraph(own, 'Typed by the user.'))});
-    await window.adam.call('canvas.save',{baseRevision:doc.revision,canvas:{...canvas,...(chapterId?{chapterId}:{})}})})()`);
+    try{await window.adam.call('canvas.save',{baseRevision:doc.revision,canvas:{...canvas,...(chapterId?{chapterId}:{})}});return}
+    catch(error){if(attempt>=4||!/conflict|revision/i.test(error.message))throw error;await new Promise(r=>setTimeout(r,150))}}})()`);
   await wait(() => shown(own), 4000);
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal(await marked(own), false, 'the user\'s own new paragraph is not marked as arrived');

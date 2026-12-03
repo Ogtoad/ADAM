@@ -287,7 +287,8 @@ test('a package carries of desktop/test only the checks the packaged app runs, w
   assert.deepEqual(packagedTestFiles(fake), ['test/data/a.txt', 'test/data/sub/b.txt', 'test/entry.cjs', 'test/late.mjs', 'test/used.cjs']);
 });
 
-test('Linux: Adam registers itself at its first start, again when its folder moved, and not once the user removed it', () => {
+// Its paths are Linux paths, which Windows' path functions would rewrite.
+test('Linux: Adam registers itself at its first start, again when its folder moved, and not once the user removed it', { skip: process.platform === 'win32' }, () => {
   const share = tmp(), state = tmp();
   const calls = [];
   const exec = (file) => { calls.push(file); return { ran: true, status: 0 }; };

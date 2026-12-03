@@ -11,7 +11,6 @@ async function workspaceFor(t, type = 'canvas.updated') {
   const { createWorkspace } = require('./workspace.cjs');
   const bookFile = require('./librorum-file.cjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-canvas-updated-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
   const root = path.join(dir, 'project'), runtimeDir = path.join(dir, 'run');
   fs.mkdirSync(root);
   fs.mkdirSync(runtimeDir);
@@ -19,10 +18,17 @@ async function workspaceFor(t, type = 'canvas.updated') {
   const terminal = new TerminalSessions({ shell: require('./platform.cjs').shell?.({ checking: true }) ?? '/bin/sh' });
   const workspace = await createWorkspace({ book: { db, entry: () => ({ id: 'book', title: 'Test' }) }, runtimeDir, settings: { root }, browser: null,
     send: () => {}, terminal, codexClient: () => { throw Error('no provider in this test'); } });
-  t.after(async () => { await workspace.close(); try { db.close(); } catch {} });
   const frames = [];
   const close = workspace.subscribe({ selector: { scope: { workspaceId: 'workspace' }, types: [type] }, start: { mode: 'live' } }, (frame) => { if (frame.kind === 'event') frames.push(frame.event.payload); });
-  t.after(close);
+  // In this order: Windows refuses to remove a folder whose book is still open, and a workspace
+  // left open keeps the test file from ending.
+  t.after(async () => {
+    close();
+    try { await workspace.close(); } finally {
+      try { db.close(); } catch {}
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
   return { workspace, last: () => frames.at(-1), count: () => frames.length };
 }
 
