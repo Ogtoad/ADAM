@@ -2,6 +2,7 @@
 // parent and children), what each is doing now, and a way to follow one as it happens. The same
 // records AHP serves over the socket; these are the tool-call face of them, for models that
 // cannot hold a subscription (the voice helper, a worker, an outside MCP client).
+const { sessionEvent } = require('../sources/session-events.js');
 const terminal = new Set(['complete', 'error', 'cancelled']);
 
 // shown(processIds, principal): the caller was shown these commands waiting for approval.
@@ -80,18 +81,7 @@ function createSessionView({ agents, shown = () => {} }) {
         if (last?.type === 'text') { last.text += action.content; last.seq = serverSeq; } else events.push({ seq: serverSeq, type: 'text', text: action.content });
         continue;
       }
-      const entry = {
-        'chat/turnStarted': () => ({ type: 'started', prompt: action.message?.text?.slice(0, 400) }),
-        'chat/toolCallStart': () => ({ type: 'tool.started', tool: action.displayName || action.toolName, toolCallId: action.toolCallId }),
-        'chat/toolCallReady': () => (action.confirmationTitle ? { type: 'tool.waiting', toolCallId: action.toolCallId, title: action.confirmationTitle } : null),
-        'chat/toolCallConfirmed': () => ({ type: action.approved ? 'tool.approved' : 'tool.declined', toolCallId: action.toolCallId }),
-        'chat/toolCallComplete': () => ({ type: action.result?.success ? 'tool.finished' : 'tool.failed', toolCallId: action.toolCallId, outcome: action.result?.pastTenseMessage }),
-        'chat/turnComplete': () => ({ type: 'completed' }),
-        'chat/turnCancelled': () => ({ type: 'cancelled' }),
-        'chat/error': () => ({ type: 'failed', error: action.part?.error?.message }),
-        'session/childAdded': () => ({ type: 'child.added', child: action.child?.resource?.replace('ahp-session:/', ''), title: action.child?.title }),
-        'session/childUpdated': () => ({ type: 'child.' + (action.changes?.state ?? 'updated'), child: action.child?.replace('ahp-session:/', ''), ...(action.changes?.error ? { error: action.changes.error } : {}) }),
-      }[action.type]?.();
+      const entry = sessionEvent(action);
       if (entry) events.push({ seq: serverSeq, ...entry });
     }
     for (const event of events) if (event.type === 'text' && event.text.length > 4000) event.text = '…' + event.text.slice(-4000);

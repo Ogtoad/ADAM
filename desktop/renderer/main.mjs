@@ -1,5 +1,7 @@
-import { button, buttonRole, call, commandList, copySelection, copyText, element, form, get, listItem, notice } from './ui.mjs';
+import { button, buttonRole, call, commandList, copySelection, copyText, element, form, get, listItem, markArrived, notice } from './ui.mjs';
 import { definitions, sourceEvent, subscribe } from './panels.mjs';
+import { attention } from './attention.mjs';
+import { pointing } from './pointing.mjs';
 import { openSettings } from './settings.mjs';
 import { installSearch } from './search.mjs';
 import { applyTheme } from './theme.mjs';
@@ -28,6 +30,8 @@ const processes = 'workspace.processes';
 const voiceId = 'panel.voice';
 const mounted = new Map();
 const blocks = new Map();
+// Pages that got something new from somebody else while another page was showing (see announce).
+const arrivedPages = new Set();
 const heights = new Map();
 const estimates = new Map();
 const tableWidths = new Map();   // each table's natural width, as last measured
@@ -1202,7 +1206,9 @@ function renderPages() {
     });
     nav.setAttribute('aria-label', 'Page ' + (index + 1));
     nav.dataset.pageId = page.id;
-    if (page.id === renderedPage()) nav.setAttribute('aria-current', 'page');
+    if (page.id === renderedPage()) { nav.setAttribute('aria-current', 'page'); arrivedPages.delete(page.id); }
+    // Something was put on this page while another was showing.
+    else if (arrivedPages.has(page.id)) { nav.dataset.arrived = 'true'; nav.title = 'New on this page'; }
     const runs = [...pageForRun].filter(([, pageId]) => pageId === page.id).map(([id]) => id);
     if (runs.length) {
       nav.dataset.active = String(runs.some(id => running(findRun(id))));
@@ -2021,6 +2027,42 @@ function bookNotice({ id, message }) {
   if (id) toldNotices.add(id);
   notice(message, 12000);
 }
+// What somebody else put on the canvas is shown as new (canvas.updated says what a save added,
+// what it rewrote, and whose it is; the user's own editing is theirs and marks nothing). Each new
+// block or panel on the page showing is marked `arrived`; a page that got something while another
+// was showing carries a dot in the page strip until it is turned to. The page also says where:
+// the first new thing has arrived, or else the first rewritten block is where work is.
+async function announce({ revision: at, by, added, changed }) {
+  if (!by || by.kind === 'user' || (!added && !changed)) return;
+  // This window may not have that revision yet (it was saving, or reading): it catches up first.
+  for (const until = Date.now() + 2500; revision < at && Date.now() < until;) {
+    await syncCanvas().catch(() => {});
+    if (revision < at) await new Promise(resolve => setTimeout(resolve, 120));
+  }
+  if (!model || model.locked) return;
+  const here = renderedPage();
+  const fresh = [];
+  let elsewhere = false;
+  for (const id of added?.blocks ?? []) {
+    const found = findBlock(model, id);
+    if (!found.page || isBlank(found.block)) continue;   // gone again already, or only an empty line
+    if (found.page.id === here) fresh.push(blocks.get(id));
+    else { arrivedPages.add(found.page.id); elsewhere = true; }
+  }
+  for (const id of added?.panels ?? []) {
+    const panel = panelById(id);
+    if (!panel) continue;
+    if (panel.placement.kind !== 'page' || panel.placement.pageId === here) fresh.push(mounted.get(id)?.node);
+    else if (pageById(panel.placement.pageId)) { arrivedPages.add(panel.placement.pageId); elsewhere = true; }
+  }
+  const shown = fresh.filter(node => node?.isConnected);
+  for (const node of shown) markArrived(node);
+  if (elsewhere) renderPages();
+  if (shown.length) { attention.attend({ node: shown[0], kind: 'arrived', by }); return; }
+  const rewritten = (changed?.blocks ?? []).map(id => blocks.get(id)).find(node => node?.isConnected)
+    ?? (changed?.panels ?? []).map(id => mounted.get(id)?.node).find(node => node?.isConnected);
+  if (rewritten) attention.attend({ node: rewritten, kind: 'work', by });
+}
 async function consumeEvent(event) {
   if (!event) return;
   sourceEvent(event);
@@ -2036,6 +2078,18 @@ async function consumeEvent(event) {
   if (type === 'canvas.updated' && Number.isSafeInteger(payload.revision)) {
     newestRevision = Math.max(newestRevision, payload.revision);
     await syncCanvas();
+    announce(payload).catch(() => {});
+  }
+  // Output from a run or shell whose panel is here: that is where work is.
+  if (type === 'terminal.output' && payload.sessionId)
+    attention.attend({ node: canvas.querySelector('.panel[data-panel-id$="' + CSS.escape('.' + payload.sessionId) + '"]'), kind: 'work' });
+  // A session (a helper's run) as the journal and the host tell it: where it shows on the page
+  // (its own panel, or its row's list) is where work is, where something waits for the user, or
+  // where a result came.
+  if (type?.startsWith('session.') && payload.runId) {
+    const node = [mounted.get(payload.panelId)?.node, mounted.get('panel.run.' + payload.runId)?.node, mounted.get('panel.processes')?.node].find(at => at?.isConnected);
+    const kind = ['session.tool', 'session.command'].includes(type) && payload.event === 'waiting' ? 'needs-you' : type === 'session.ended' ? 'arrived' : 'work';
+    if (node) attention.attend({ node, kind, by: { kind: 'worker', runId: payload.runId } });
   }
   // Delegated work runs in the background: a line says it started, and its panel opens only
   // when it needs the user or someone asks to see it (it is always in the Processes list).
@@ -2048,6 +2102,8 @@ async function consumeEvent(event) {
     const runId = payload.runId;
     addPanel('terminal', { sessionId: runId, runId, title: payload.label || 'Managed worker', interactive: false }, 'panel.run.' + runId, 2, { record: false });
     notice(payload.reason + ': ' + payload.label, 8000);
+    const node = mounted.get('panel.run.' + runId)?.node;
+    if (node?.isConnected) attention.attend({ node, kind: payload.reason === 'Shown on request' ? 'pointed' : 'needs-you', by: { kind: 'worker', runId } });
   }
   if (!type?.startsWith('ui.')) return;
   const id = event.eventId || event.id || payload.effectId;
@@ -2072,9 +2128,9 @@ async function consumeEvent(event) {
   }
   if (seenEffects.has(id)) return;
   // The page was changed after the effect was asked for (the user turned it, or something showed
-  // another page): the window stays where it now is, and the effect only marks its target if that
-  // is on this page.
-  const movedOn = typeof payload.page === 'string' && payload.page !== model.pageId;
+  // another page), or the effect asks the window to stay: it stays where it now is, and the
+  // effect only marks its target if that is on this page.
+  const movedOn = payload.stay === true || (typeof payload.page === 'string' && payload.page !== model.pageId);
   const targetPanel = panelId && panelById(panelId);
   if (panelId && !targetPanel) return;
   if (targetPanel && !definitions[targetPanel.kind]?.effects.includes(effect)) return;
@@ -2099,6 +2155,10 @@ async function consumeEvent(event) {
     }
   } else if (effect === 'select' && blockId) {
     placeCursor(node, 0, node.textContent.length);
+  } else if (effect === 'point') {
+    // Pointed out to be talked about: it stays marked while the voice speaks of it (pointing.mjs).
+    node.scrollIntoView({ block: 'nearest' });
+    pointing.point(node);
   } else if (effect === 'show' || effect === 'highlight') {
     node.scrollIntoView({ block: 'nearest' });
     if (effect === 'highlight') {
@@ -2107,6 +2167,8 @@ async function consumeEvent(event) {
       setTimeout(() => node.classList.remove('highlight'), 1100);
     }
   } else return;
+  // Whoever follows what is happening on the page (the voice card's eye) is told it was pointed out.
+  attention.attend({ node, kind: 'pointed', by: event.producer ?? null });
   if (id) {
     seenEffects.add(id);
     setTimeout(() => seenEffects.delete(id), 60000);

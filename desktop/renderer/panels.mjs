@@ -1122,30 +1122,30 @@ function widgetView(config, hooks) {
 export const definitions = {
   voice: {
     validate: config => config && typeof config === 'object', create: (config, hooks) => voiceView(hooks, config),
-    effects: ['show', 'highlight', 'focus'], resize: false,
+    effects: ['show', 'highlight', 'focus', 'point'], resize: false,
     size: { preferredAvailableWidthFraction: .12, widthToHeight: .82, minimum: { width: 92, height: 112 } },
   },
   source: {
-    validate: sourceConfig, create: genericView, effects: ['show', 'highlight', 'focus'], resize: true,
+    validate: sourceConfig, create: genericView, effects: ['show', 'highlight', 'focus', 'point'], resize: true,
     size: { preferredAvailableWidthFraction: .34, widthToHeight: 1.8, minimum: { width: 170, height: 85 }, narrowLayout: 'stack' },
   },
   terminal: {
     validate: config => typeof config?.sessionId === 'string', create: terminalView, resize: true,
-    effects: ['show', 'highlight', 'focus'],
+    effects: ['show', 'highlight', 'focus', 'point'],
     size: { preferredAvailableWidthFraction: .66, widthToHeight: 2.5, minimum: { width: 210, height: 110 } },
   },
   shell: {
     validate: config => typeof config?.processId === 'string' && typeof config.command === 'string', create: shellView, resize: true,
-    effects: ['show', 'highlight', 'focus'],
+    effects: ['show', 'highlight', 'focus', 'point'],
     size: { preferredAvailableWidthFraction: .66, widthToHeight: 2.5, minimum: { width: 210, height: 110 } },
   },
   browser: {
     validate: config => typeof config?.url === 'string', create: browserView, resize: true,
-    effects: ['show', 'highlight', 'focus'],
+    effects: ['show', 'highlight', 'focus', 'point'],
     size: { preferredAvailableWidthFraction: .66, widthToHeight: 1.8, minimum: { width: 210, height: 140 } },
   },
   widget: {
-    validate: widgetConfig, create: widgetView, resize: false, effects: ['show', 'highlight', 'focus'],
+    validate: widgetConfig, create: widgetView, resize: false, effects: ['show', 'highlight', 'focus', 'point'],
     size: { preferredAvailableWidthFraction: .34, widthToHeight: 1.4, minimum: { width: 170, height: 60 } },
   },
 };

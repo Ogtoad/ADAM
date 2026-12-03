@@ -3,6 +3,10 @@ import { lineDriver } from './scope.mjs';
 import { call, element, notice } from './ui.mjs';
 import { follower } from './voice-log.mjs';
 import { attachScrollbar } from './scrollbar.mjs';
+import { attention, rank } from './attention.mjs';
+import { TIMING } from './voice-eye.mjs';
+import { pointing } from './pointing.mjs';
+import { voiceState, published, sessionWork } from './voice-state.mjs';
 
 // How much of the activity log is shown. Each line has a level; a setting shows its own level
 // and everything more important.
@@ -132,70 +136,94 @@ export function voiceView(callbacks, config = {}) {
     const rect = rects[Math.floor(Math.random() * rects.length)];
     return rect && { x: rect.left + rect.width / 2, y: rect.top + Math.min(rect.height / 2, 40) };
   } });
-  // A helper working on what was asked: the eye stops wandering and looks only where work is.
-  let working = false;
-  const setWorking = next => { if (next !== working) { working = next; line.call(callState()); } };
-  const callState = () => ({ Idle: 'none', 'Opening mic': 'connecting', Connecting: 'connecting', Muted: 'muted' })[state] ?? (working ? 'thinking' : 'listening');
-  // The eye looks briefly towards any click on the page (not on the widget itself).
-  const clicked = event => { if (!root.contains(event.target)) line.look({ x: event.clientX, y: event.clientY }, 'click'); };
-  document.addEventListener('pointerdown', clicked, true);
-  // ... and towards a block or panel on screen that Adam is working on.
-  const lookedAt = new WeakMap();
-  function workAt(node) {
-    if (!node?.isConnected || node.contains(root)) return;
-    const rect = node.getBoundingClientRect();
-    if (!inSight(rect)) return;
+  // The call's state (voice-state.mjs): the call, what comes from the user, the assistant's voice,
+  // and a helper's work. The eye shows it: a helper working makes it stop wandering and look only
+  // where work is; a sound lifts the lids a little, speech opens them wide, and what was said
+  // being understood is a blink. It is written on the card (data-voice-*) and told to the host,
+  // which publishes it as the `voice.state` signal, each time it changes.
+  const vstate = voiceState();
+  let known = vstate.snapshot(), told = JSON.stringify(published(known)), telling = null, settling = null;
+  function reflect() {
+    clearTimeout(settling);
     const t = performance.now();
-    if (t - (lookedAt.get(node) ?? -Infinity) < 2500) return;   // a stream of output is one look
-    lookedAt.set(node, t);
-    line.look({ x: rect.left + rect.width / 2, y: rect.top + Math.min(rect.height / 2, 60) }, 'work');
+    vstate.advance(t);
+    const now = vstate.snapshot();
+    const before = known;
+    known = now;
+    line.call({ none: 'none', connecting: 'connecting', muted: 'muted' }[now.call] ?? (now.work !== 'idle' ? 'thinking' : 'listening'));
+    if (now.input === 'recognised' && before.input !== 'recognised') line.nod();
+    for (const key of ['call', 'input', 'output', 'work']) root.dataset['voice' + key[0].toUpperCase() + key.slice(1)] = now[key];
+    // Changes that come together (recognised, then routed) are told as one.
+    if (JSON.stringify(published(now)) !== told) telling ??= setTimeout(() => {
+      telling = null;
+      const next = published(vstate.snapshot());
+      if (JSON.stringify(next) === told) return;
+      told = JSON.stringify(next);
+      if (window.adam) call('voice.status', next).catch(() => {});
+    }, 150);
+    // Something changes by itself later (a sound let go, `recognised` settling): come back then.
+    const wake = vstate.wake();
+    if (wake !== null) settling = setTimeout(reflect, Math.max(0, wake - t) + 1);
   }
-  // After the canvas is changed from outside, the first block whose text is rewritten, or that
-  // is new on the page, is where the work is. The user's own typing (the block holding the
-  // caret) is not.
-  let writes = null, writesTimer = null;
-  function watchWrites() {
-    const canvas = root.closest('#canvas');
-    if (!canvas) return;
-    writes?.disconnect();
-    clearTimeout(writesTimer);
-    const before = new Set(canvas.querySelectorAll('.block'));
-    writes = new MutationObserver(records => {
-      const caret = getSelection()?.anchorNode;
-      const own = block => canvas.isContentEditable && caret && block.contains(caret);
-      const rewritten = records.map(r => (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest?.('.block')).find(block => block && !own(block));
-      const added = records.flatMap(r => [...r.addedNodes]).find(node => node.classList?.contains('block') && !before.has(node));
-      const block = rewritten ?? added;
-      if (!block) return;
-      writes.disconnect();
-      writes = null;
-      workAt(block);
-    });
-    writes.observe(canvas, { childList: true, subtree: true, characterData: true });
-    writesTimer = setTimeout(() => { writes?.disconnect(); writes = null; }, 1500);
-  }
+  const sessions = sessionWork();
+  const setWorking = next => { vstate.working(Boolean(next), performance.now()); reflect(); };
+  // What the service reports of the user's turn, as it arrives (media.mjs wireStage).
+  const heardStage = stage => { vstate.wire(stage, performance.now()); say('Heard · ' + stage, '', 'debug'); reflect(); };
+  // Where the eye looks is whatever the page says is happening (attention.mjs): a click, something
+  // new or being written, a panel whose process is writing, something pointed out. A click is a
+  // quick look; everything else is a look at work. While it looks at something more pressing (a
+  // pointing, an arrival) a lesser thing does not take it away; only what is on screen, and not
+  // this card itself, is looked at.
+  let held = { rank: Infinity, until: 0 };
+  const stopAttending = attention.on(({ node, point, kind }) => {
+    let target = point;
+    if (node) {
+      if (!node.isConnected || node.contains(root)) return;
+      const rect = node.getBoundingClientRect();
+      if (!inSight(rect)) return;
+      target = { x: rect.left + rect.width / 2, y: rect.top + Math.min(rect.height / 2, 60) };
+    }
+    if (!target) return;
+    const t = performance.now();
+    if (rank(kind) > held.rank && t < held.until) return;
+    const look = kind === 'interacted' ? 'click' : 'work';
+    line.look(target, look);
+    held = { rank: rank(kind), until: t + (look === 'click' ? TIMING.clickMove + TIMING.clickHold : TIMING.workMove + TIMING.workHold) };
+  });
+  // The user's own clicks on the page (not on this card) are said here: the card is what cares.
+  const clicked = event => { if (!root.contains(event.target)) attention.attend({ point: { x: event.clientX, y: event.clientY }, kind: 'interacted', by: { kind: 'user' } }); };
+  document.addEventListener('pointerdown', clicked, true);
   function hostEvent(event) {
     const type = event?.type ?? '';
-    const payload = event?.payload ?? {};
     if (type === 'voice.dispatched' || type === 'worker.dispatched') setWorking(true);
     if (type === 'voice.dispatch.finished') setWorking(false);
-    if (type === 'canvas.updated') watchWrites();
-    // Output from a run or shell whose panel is in sight.
-    if (type === 'terminal.output' && payload.sessionId) workAt(page().querySelector('.panel[data-panel-id$="' + CSS.escape('.' + payload.sessionId) + '"]'));
-    // An effect the voice or a helper put on a block or panel (show, highlight, focus, select).
-    if (type.startsWith('ui.')) {
-      const address = payload.target ?? event.target ?? event.subject ?? {};
-      const blockId = address.blockId ?? (address.element?.kind === 'block' ? address.element.id : undefined);
-      const panelId = address.panelId ?? (address.element?.kind === 'panel' ? address.element.id : undefined);
-      const find = () => blockId ? page().querySelector('[data-block-id="' + CSS.escape(blockId) + '"]') : panelId ? page().querySelector('[data-panel-id="' + CSS.escape(panelId) + '"]') : null;
-      // The effect may turn the page or scroll first.
-      setTimeout(() => workAt(find()), 250);
-    }
+    // Every session the voice asked for, as the journal tells it: thinking, in a tool, waiting.
+    if (type.startsWith('session.')) { const t = performance.now(); vstate.sessions(sessions.seen(event, t), t); reflect(); }
   }
+  // What is pointed out on the page while the voice speaks of it (pointing.mjs) has a tick on the
+  // card's rim towards it: while it speaks the line is the waveform, and there is no eye to look.
+  let pointedAt = [], aiming = 0;
+  const aim = (nodes = pointedAt) => {
+    pointedAt = nodes;
+    const target = nodes.at(-1);
+    const from = root.getBoundingClientRect();
+    const rect = target?.isConnected && !target.contains(root) ? target.getBoundingClientRect() : null;
+    if (!rect || !from.width) { delete root.dataset.pointing; return; }
+    const angle = Math.atan2(rect.top + Math.min(rect.height / 2, 60) - (from.top + from.height / 2), rect.left + rect.width / 2 - (from.left + from.width / 2));
+    root.style.setProperty('--point-angle', angle.toFixed(3) + 'rad');
+    root.dataset.pointing = 'true';
+  };
+  const stopPointing = pointing.on(aim);
+  // The page moving under the card moves where the tick should point.
+  const scrolled = () => { if (pointedAt.length && !aiming) aiming = requestAnimationFrame(() => { aiming = 0; aim(); }); };
+  addEventListener('scroll', scrolled, { capture: true, passive: true });
+  addEventListener('resize', scrolled, { passive: true });
   function status(next, source = 'none') {
     if (next !== state && next !== 'Idle') say(next);
+    if ((next === 'Speaking') !== (state === 'Speaking')) pointing.speech(next === 'Speaking');
     state = next;
-    line.call(callState());
+    vstate.status(next, performance.now());
+    reflect();
     root.dataset.input = source;
     caption.textContent = next === 'Idle' ? (signed || !window.voice ? 'Voice' : 'Signed out') : next;
     caption.dataset.live = String(next !== 'Idle');
@@ -204,8 +232,13 @@ export function voiceView(callbacks, config = {}) {
   function waveform(frame, next = state, source = 'none', heard = 0) {
     // The audio first: a call's first frame of speech must not open the eye on its way.
     line.audio(frame);
+    vstate.level(heard, performance.now());
     status(next, source);
-    line.hear(heard);
+    // Speech as the service hears it keeps the eye attending; a sound alone only lifts the lids.
+    // (Speech taken from the level alone attends only while there is sound: the eye's own hold
+    // covers the gaps between words, and is not added to the state's.)
+    if (known.input === 'speech') { if (!vstate.fromLevel() || vstate.loud(heard)) line.hear(1); }
+    else if (known.input === 'sound') line.sound(heard);
   }
   async function account() {
     if (!window.voice) return;
@@ -218,7 +251,6 @@ export function voiceView(callbacks, config = {}) {
     const muted = !track.muted;
     track.mute(muted);
     status(muted ? 'Muted' : 'Listening', muted ? 'none' : 'microphone');
-    await call('voice.mute', { muted }).catch(() => {});
   }
   async function start() {
     if (starting) return;
@@ -260,7 +292,7 @@ export function voiceView(callbacks, config = {}) {
         if (['failed', 'playback failed'].includes(connection)) stop('Voice connection ended');
       }, (frame, next, source, heard) => {
         if (track === current && connected) waveform(frame, next, source, heard);
-      }, observe);
+      }, observe, stage => { if (track === current) heardStage(stage); });
       track = current;
       status('Connecting');
       deadline = setTimeout(() => stop('Voice connection timed out'), 60000);
@@ -290,7 +322,6 @@ export function voiceView(callbacks, config = {}) {
     if (window.voice && key) window.voice.stop(reason ? 'lost' : 'user').catch(() => {});
     key = null;
     const wasActive = state !== 'Idle';
-    working = false;
     waveform(null, 'Idle');
     if (reason) { say(reason, 'warn'); notice(reason); }
     else if (wasActive) say('Call ended');
@@ -305,9 +336,10 @@ export function voiceView(callbacks, config = {}) {
     if (event.callKey && key && event.callKey !== key) return;
     if (event.kind === 'mark' || event.kind === 'adamMark') {
       say(event.label, /fail|error|Dispatch: /i.test(event.label ?? '') ? 'warn' : '');
-      if (/^Helper is working/.test(event.label ?? '')) setWorking(true);
-      if (/^(Helper answered|Helper interrupted|Call ended)|without an answer/i.test(event.label ?? '')) setWorking(false);
     }
+    // A helper's turn starting and ending, said as such by the host (not read off the log's lines).
+    if (event.kind === 'work') setWorking(event.working === true);
+    if (event.kind === 'routing') { vstate.routed(event.decision, performance.now()); reflect(); }
     if (event.kind === 'routing') say({ work: 'Heard a request', replace: 'Heard a correction · cancelling earlier work', cancel: 'Heard a cancellation', hold: 'Heard a correction', presentation: 'Heard a request', conversation: 'Heard you' }[event.decision] ?? 'Heard you');
     if (event.kind === 'speechRequest') say('Speaking a result');
     if (!track || !key) return;
@@ -346,10 +378,15 @@ export function voiceView(callbacks, config = {}) {
   // the call state it would report. Ignored while a real call is on.
   Object.defineProperty(root, 'voiceProbe', { value: {
     audio(frame, next, heard = 0) { if (!track) waveform(frame, next ?? (frame ? 'Speaking' : 'Listening'), frame ? 'playback' : 'microphone', heard); },
-    end() { if (!track) { working = false; waveform(null, 'Idle'); } },
+    end() { if (!track) waveform(null, 'Idle'); },
     work: setWorking,
+    // What the service would report of the user's turn (voice-state.mjs STAGES), and a routing decision.
+    stage(name) { if (!track) heardStage(name); },
+    routed(decision) { if (!track) { vstate.routed(decision, performance.now()); reflect(); } },
+    // A session signal as the host would send it (session.started, session.tool, session.ended).
+    session(event) { hostEvent(event); },
   } });
   paint();
   return { root, actions, event: hostEvent, configure(next) { setShow(next?.show ?? 'essential'); setExpanded(next?.logExpanded === true); },
-    dispose() { line.dispose(); logSize.disconnect(); writes?.disconnect(); clearTimeout(writesTimer); document.removeEventListener('pointerdown', clicked, true); detach?.(); stop(); } };
+    dispose() { line.dispose(); logSize.disconnect(); stopAttending(); stopPointing(); removeEventListener('scroll', scrolled, { capture: true }); removeEventListener('resize', scrolled); cancelAnimationFrame(aiming); pointing.speech(false); clearTimeout(telling); clearTimeout(settling); document.removeEventListener('pointerdown', clicked, true); detach?.(); stop(); } };
 }

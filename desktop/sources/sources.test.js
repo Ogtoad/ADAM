@@ -383,3 +383,46 @@ test('file entry ids use forward slashes on every system, in a git tree and in a
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test('a session is journaled as session.* signals, and its streaming text is told coalesced and unjournaled', async () => {
+  const { ManagedAgents } = require('../host/agents.cjs');
+  const { createManagedProjector } = require('./managed-projector');
+  const root = mkdtempSync(join(tmpdir(), 'adam-session-signals-'));
+  const live = new LiveSources(':memory:', config);
+  const agents = new ManagedAgents({ stateDir: root });
+  try {
+    for (const name of ['agent.changed', 'worker.result.ready']) live.registerSignal(name, ({ subject }) => subject.kind === 'run');
+    const work = installWorkspaceSources(live, { workspaceId: 'test', root });
+    const output = [];
+    const { project } = createManagedProjector({ sources: live, adapters: work, agents, scope, host: actor, onOutput: (frame) => output.push(frame), outputEvery: 30 });
+    agents.on('changed', project);
+    const run = { runId: 'r', commandId: 'c', turnId: 't', chatUri: 'ahp-chat:/r', sessionUri: 'ahp-session:/r', created: new Date().toISOString(), tools: [],
+      prompt: 'Find the figures', role: 'helper', origin: 'dispatch-1', state: 'running', output: '' };
+    agents.change(run, { type: 'chat/turnStarted', turnId: 't' });
+    agents.change(run, { type: 'chat/toolCallStart', turnId: 't', toolCallId: 'k', toolName: 'shell.run', displayName: 'Run a command' });
+    agents.change(run, { type: 'chat/toolCallReady', turnId: 't', toolCallId: 'k', confirmationTitle: 'Run make' });
+    agents.change(run, { type: 'chat/toolCallConfirmed', turnId: 't', toolCallId: 'k', approved: true });
+    agents.change(run, { type: 'chat/toolCallComplete', turnId: 't', toolCallId: 'k', result: { success: true, pastTenseMessage: 'Ran make' } });
+    for (const piece of ['secret ', 'words ', 'here']) agents.change({ ...agents.get('r'), output: (agents.get('r').output ?? '') + piece }, { type: 'chat/delta', turnId: 't', content: piece });
+    agents.change({ ...agents.get('r'), state: 'complete' }, { type: 'chat/turnComplete', turnId: 't' });
+    const said = live.recent(actor, { selector: { scope, types: ['session.started', 'session.tool', 'session.child', 'session.ended'] } }).reverse();
+    assert.deepEqual(said.map((event) => event.type + (event.payload.event ? ':' + event.payload.event : '')),
+      ['session.started', 'session.tool:started', 'session.tool:waiting', 'session.tool:approved', 'session.tool:finished', 'session.ended']);
+    assert.deepEqual(said[0].payload, { runId: 'r', role: 'helper', sequence: said[0].payload.sequence, origin: 'dispatch-1', title: 'Find the figures' });
+    assert.equal(said[2].payload.title, 'Run make');
+    assert.equal(said[1].payload.tool, 'Run a command');
+    assert.equal(said.at(-1).payload.outcome, 'completed');
+    assert.ok(said.every((event) => event.subject.kind === 'run' && event.subject.id === 'r'));
+    assert.equal(output.length, 1, 'the first text is told at once, what follows within the interval is held');
+    assert.equal(output[0].type, 'session.output');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(output.length, 2, 'the rest is told once, together');
+    assert.equal(output[0].payload.chars + output[1].payload.chars, 'secret words here'.length);
+    assert.equal(output[1].payload.tail, 'secret words here');
+    assert.equal(live.recent(actor, { selector: { scope }, text: 'secret' }).length, 0, 'what a session writes is not in the journal');
+  } finally {
+    live.close();
+    agents.db.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});

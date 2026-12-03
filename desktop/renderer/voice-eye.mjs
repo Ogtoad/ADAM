@@ -12,9 +12,11 @@
 //   none        no call (idle, signed out, ended): the flat line and its dot, as at rest.
 //   connecting  opening the mic, connecting: still the flat line; nothing is listening yet.
 //   listening   the eye is open and blinks now and then. What it does follows what it hears:
-//               while the user speaks it is wide open and looks straight ahead, attending;
-//               when they stop the lids lower a little; after a longer quiet it idles,
-//               glancing about the page until someone speaks again.
+//               a sound that is not known to be speech lifts the lids a little, and they sink
+//               back if nothing comes of it; while the user speaks it is wide open and looks
+//               straight ahead, attending; when they stop the lids lower a little; when what
+//               they said has been understood it blinks once, a nod; after a longer quiet it
+//               idles, glancing about the page until someone speaks again.
 //   thinking    a helper is working on what was asked: the eye stays open and still, looking
 //               only where the work is (no random glances), and still blinks.
 //   muted       the user muted the microphone: the lids drop to a third open, no blinks and no
@@ -42,6 +44,8 @@ export const TIMING = {
   attend: 160,      // the lids widening and the pupil coming forward when the user speaks
   relax: 520,       // the lids lowering when they stop
   restOpen: .72,    // how open the lids are when nobody is speaking
+  soundOpen: .86,   // ... and when the microphone hears something that may or may not be speech
+  soundHold: 400,   // how long after the last such sound the lids stay lifted
 };
 
 const curves = {
@@ -79,8 +83,8 @@ export function eyeMachine({ random = Math.random, reduced = false, glance = nul
   const timers = new Map();  // name -> due time
   let heardAt = -Infinity;   // when the user was last heard speaking
   let quietFrom = 0;         // when the present quiet began (the call began listening, or the user stopped)
-  let mood = 'quiet';        // while listening: heard | quiet | idle
-  const openness = () => (call === 'muted' ? .34 : call === 'listening' && mood !== 'heard' ? T.restOpen : 1);
+  let mood = 'quiet';        // while listening: heard | sound | quiet | idle
+  const openness = () => (call === 'muted' ? .34 : call !== 'listening' || mood === 'heard' ? 1 : mood === 'sound' ? T.soundOpen : T.restOpen);
   const wantsEye = () => call === 'listening' || call === 'thinking' || call === 'muted';
   const blinks = () => !reduced && (call === 'listening' || call === 'thinking');
   const wanders = () => !reduced && call === 'listening' && mood === 'idle';
@@ -120,6 +124,8 @@ export function eyeMachine({ random = Math.random, reduced = false, glance = nul
   const run = {
     // The user stopped speaking: the lids lower a little.
     hush: (t) => { if (mood !== 'heard') return; mood = 'quiet'; quietFrom = t; settleLids(t, T.relax); if (!reduced) timers.set('idle', t + T.idleAfter); },
+    // The sound came to nothing: the lids sink back, and the quiet goes on from here.
+    unsound: (t) => { if (mood !== 'sound') return; mood = 'quiet'; quietFrom = t; settleLids(t, T.relax); if (!reduced) timers.set('idle', t + T.idleAfter); },
     // Quiet for a while: the eye starts to look around.
     idle: (t) => { if (mood !== 'quiet') return; mood = 'idle'; if (phase === 'open' && wanders() && !looking) timers.set('glance', t + span(T.glanceHold)); },
     open: (t) => { if (phase === 'settling' || phase === 'flat') startOpening(t); },
@@ -188,10 +194,31 @@ export function eyeMachine({ random = Math.random, reduced = false, glance = nul
       heardAt = t;
       timers.set('hush', t + T.heardHold);
       timers.delete('idle');
+      timers.delete('unsound');
       if (mood === 'heard') return;
       mood = 'heard';
       forward(t, T.attend);
       settleLids(t, T.attend);
+    },
+    // The microphone hears something, not known to be speech: the lids lift a little, and no
+    // new glance starts; a look already under way (at work, at a click) goes on.
+    sound(level, t) {
+      advance(t);
+      if (call !== 'listening' || mood === 'heard' || !(level >= T.heardLevel)) return;
+      timers.set('unsound', t + T.soundHold);
+      timers.delete('idle');
+      timers.delete('glance');
+      if (mood === 'sound') return;
+      mood = 'sound';
+      settleLids(t, T.attend);
+    },
+    // What the user said has been understood: one blink, now, as a nod.
+    nod(t) {
+      advance(t);
+      if (phase !== 'open' || !blinks() || timers.has('unblink')) return false;
+      timers.delete('blink');
+      run.blink(t);
+      return true;
     },
     // The call's state: none | connecting | listening | thinking | muted.
     setCall(next, t) {
@@ -201,6 +228,7 @@ export function eyeMachine({ random = Math.random, reduced = false, glance = nul
       // Listening starts quiet: nobody has spoken yet, and the idle clock starts now.
       timers.delete('hush');
       timers.delete('idle');
+      timers.delete('unsound');
       mood = 'quiet';
       quietFrom = t;
       if (call === 'listening' && !reduced) timers.set('idle', t + T.idleAfter);

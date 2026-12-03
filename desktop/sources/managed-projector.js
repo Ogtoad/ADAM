@@ -1,3 +1,5 @@
+const { sessionSignal, SESSION_SIGNALS } = require('./session-events.js');
+
 const actions = new Map([
   ['chat/turnStarted', 'running'],
   ['chat/toolCallStart', 'running'],
@@ -10,7 +12,13 @@ const actions = new Map([
 ]);
 const runStates = { complete: 'exited', error: 'failed', cancelled: 'cancelled' };
 
-function createManagedProjector({ sources, adapters, agents, scope, host, onOutput }) {
+// How often a session's streaming text is told to the window, at most.
+const OUTPUT_EVERY = 500;
+
+function createManagedProjector({ sources, adapters, agents, scope, host, onOutput, outputEvery = OUTPUT_EVERY }) {
+  // What happens in a session, journaled (session-events.js): anything that follows signals (a
+  // widget, a trigger, the voice card, an outside client) can follow every session at once.
+  for (const type of SESSION_SIGNALS) sources.registerSignal(type, (f) => f.scope.workspaceId === scope.workspaceId && f.subject.kind === 'run');
   sources.db.exec(`
     CREATE TABLE IF NOT EXISTS live_managed_cursor (
       workspace_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL
@@ -39,7 +47,36 @@ function createManagedProjector({ sources, adapters, agents, scope, host, onOutp
           result: { kind: 'worker.result', id: run.runId } });
       }
     }
+    const said = sessionSignal(action);
+    if (said) fact(run, said.type, { runId: run.runId, ...(run.role ? { role: run.role } : {}), sequence: serverSeq,
+      ...(run.parentRunId ? { parentRunId: run.parentRunId } : {}), ...(run.origin ? { origin: run.origin } : {}),
+      ...(said.type === 'session.started' ? { title: String(run.prompt ?? '').trim().slice(0, 120) } : {}), ...said.payload });
     advance.run(scope.workspaceId, serverSeq);
+  }
+
+  // Text as a session writes it is not journaled (it is in the session's own log, and
+  // agent.follow reads it). The window is told that it is being written, at most every
+  // `outputEvery` ms a session, with how much came and how it ends: enough to show where work is.
+  const writing = new Map();   // runId -> { chars, sequence, channel, timer }
+  function wrote(run, envelope) {
+    let entry = writing.get(run.runId);
+    const tell = () => {
+      const now = writing.get(run.runId);
+      if (!now?.chars) { writing.delete(run.runId); return; }
+      let current = run;
+      try { current = agents.get?.(run.runId) ?? run; } catch { /* the store closed under a last tick */ }
+      onOutput?.({ type: 'session.output', subject: { kind: 'run', id: run.runId },
+        payload: { runId: run.runId, channel: now.channel, sequence: now.sequence, chars: now.chars, tail: String(current.output ?? '').slice(-200),
+          ...(run.origin ? { origin: run.origin } : {}) } });
+      now.chars = 0;
+      now.timer = setTimeout(tell, outputEvery);
+      now.timer.unref?.();
+    };
+    if (!entry) writing.set(run.runId, entry = { chars: 0 });
+    entry.chars += envelope.action.content?.length ?? 0;
+    entry.sequence = envelope.serverSeq;
+    entry.channel = envelope.channel;
+    if (!entry.timer) tell();
   }
 
   function projectRun(run) {
@@ -80,13 +117,13 @@ function createManagedProjector({ sources, adapters, agents, scope, host, onOutp
       if (envelope) projectAction(run, envelope);
       projectRun(run);
     });
-    if (envelope?.action.type === 'chat/delta') onOutput?.({
-      type: 'agent.output', subject: { kind: 'run', id: run.runId },
-      payload: { runId: run.runId, channel: envelope.channel, sequence: envelope.serverSeq },
-    });
+    if (envelope?.action.type === 'chat/delta') wrote(run, envelope);
   }
 
-  return { project, reconcile };
+  // Nothing more is told once the workspace closes.
+  function close() { for (const entry of writing.values()) clearTimeout(entry.timer); writing.clear(); }
+
+  return { project, reconcile, close };
 }
 
 module.exports = { createManagedProjector };

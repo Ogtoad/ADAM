@@ -81,6 +81,10 @@ export function lineDriver(canvas, { marks = canvas, glance } = {}) {
     },
     // The microphone's level while the call samples it (the user speaking or not).
     hear(level) { const before = machine.mood; machine.hear(level, now()); if (machine.mood !== before) soon() },
+    // ... or hears something that is not known to be speech.
+    sound(level) { const before = machine.mood; machine.sound(level, now()); if (machine.mood !== before) soon() },
+    // What the user said was understood: a blink.
+    nod() { if (machine.nod(now())) soon() },
     call(state) { const before = machine.call; machine.setCall(state, now()); if (machine.call !== before) soon() },
     // Look at a point on the page (viewport px): 'click' or 'work'.
     look(point, kind) { if (machine.look(pupilToward(point, centre()), kind, now())) soon() },

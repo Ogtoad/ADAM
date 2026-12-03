@@ -214,3 +214,45 @@ test('listening follows what is heard: forward and wide while the user speaks, l
   assert.equal(eye.mood, null);
   assert.equal(eye.frame(stopped + 20000 + TIMING.open + 1).open, 1);
 });
+
+test('a sound that may not be speech lifts the lids a little and comes to nothing; speech takes over from it', () => {
+  const eye = eyeMachine({ random: () => .5 });
+  eye.setCall('listening', 0);
+  let t = TIMING.open + 10;
+  assert.deepEqual([eye.frame(t).open, eye.mood], [TIMING.restOpen, 'quiet']);
+  eye.sound(.05, t);
+  assert.equal(eye.mood, 'sound');
+  assert.equal(eye.frame(t + TIMING.attend).open, TIMING.soundOpen);
+  // Nothing comes of it: back to rest.
+  const gone = t + TIMING.soundHold;
+  assert.equal(eye.frame(gone + TIMING.relax).open, TIMING.restOpen);
+  assert.equal(eye.mood, 'quiet');
+  // A sound that turns out to be speech: wide open, and it does not sink back when the sound's time is up.
+  t = gone + 1000;
+  eye.sound(.05, t);
+  eye.hear(.05, t + 100);
+  assert.equal(eye.mood, 'heard');
+  eye.sound(.05, t + 150);
+  assert.equal(eye.mood, 'heard', 'sound does not lower an eye that attends');
+  assert.equal(eye.frame(t + 100 + TIMING.soundHold + 50).open, 1);
+  // While muted or with no call there is no mood to change.
+  eye.setCall('muted', t + 5000);
+  eye.sound(.2, t + 5001);
+  assert.equal(eye.mood, null);
+});
+
+test('a nod is one blink, only from an open eye, and not on top of another', () => {
+  const eye = eyeMachine({ random: () => .5 });
+  assert.equal(eye.nod(0), false, 'no eye yet');
+  eye.setCall('listening', 0);
+  const t = TIMING.open + 10;
+  eye.frame(t);
+  assert.equal(eye.nod(t), true);
+  assert.equal(eye.nod(t + 10), false, 'already blinking');
+  assert.equal(eye.frame(t + TIMING.blinkDown).open, 0);
+  assert.equal(eye.frame(t + TIMING.blinkDown + TIMING.blinkHold + TIMING.blinkUp).open, TIMING.restOpen);
+  const still = eyeMachine({ random: () => .5, reduced: true });
+  still.setCall('listening', 0);
+  still.frame(10);
+  assert.equal(still.nod(10), false, 'no blinking under reduced motion');
+});

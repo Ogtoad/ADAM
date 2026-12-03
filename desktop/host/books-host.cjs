@@ -153,11 +153,12 @@ class BooksHost {
   }
 
   // ---------- the two ways in ----------
-  // The user's own window: answered once everything is done.
-  async call(name, args = {}) {
+  // The user's own window: answered once everything is done. from: { window: true } when the
+  // call is the window's own (main.cjs), so the workspace knows the user's editing from a tool's.
+  async call(name, args = {}, from = undefined) {
     if (USER.has(name)) return this.enqueue(() => this.run(name, args));
     await this.idle();
-    if (this.workspace) return this.workspace.call(name, args);
+    if (this.workspace) return this.workspace.call(name, args, from);
     return this.lockedCall(name, args);
   }
   // An agent's book tool (books-commands.cjs): only what is about the open book, answered at once.

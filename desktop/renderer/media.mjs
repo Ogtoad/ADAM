@@ -10,6 +10,21 @@ export function wireLabel(type, role) {
   })[type]
 }
 
+// What an event on the call's data channel says of the user's turn, as voice-state.mjs names it
+// (STAGES): the service's voice detection starting and stopping, its transcription arriving and
+// finishing, and the turn itself. Anything else: null.
+export function wireStage(event) {
+  const type = event?.type
+  if (event?.turn?.role === 'user' && type === 'turn.created') return 'turn-started'
+  if (event?.turn?.role === 'user' && type === 'turn.done') return 'turn-done'
+  return ({
+    'input_audio_buffer.speech_started': 'speech-started',
+    'input_audio_buffer.speech_stopped': 'speech-stopped',
+    'conversation.item.input_audio_transcription.delta': 'transcribing',
+    'conversation.item.input_audio_transcription.completed': 'transcribed',
+  })[type] ?? null
+}
+
 // Sampled RMS, with a quiet hold to keep short dips inside words out of the log.
 export class Timing {
   talking = false
@@ -67,7 +82,8 @@ export function numbersOnly(value, depth = 0) {
 }
 
 export class AudioCall {
-  constructor(audio, mark, state, waveform, observe) {
+  // stage(name): what the service reports of the user's turn, as it arrives (wireStage).
+  constructor(audio, mark, state, waveform, observe, stage) {
     this.audio = audio
     this.mark = mark
     this.waveform = waveform
@@ -78,6 +94,8 @@ export class AudioCall {
       let event
       try { event = JSON.parse(data) } catch { return }
       const at = performance.now()
+      const reported = wireStage(event)
+      if (reported) stage?.(reported)
       // The voice session is up; and what it reports of its usage, as numbers only.
       if (event?.type === 'session.started' || event?.type === 'session.created') observe?.({ kind: 'ready', at })
       const usage = event?.type === 'response.done' ? event.response?.usage : event?.type === 'session.usage.updated' ? event.usage : null

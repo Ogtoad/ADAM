@@ -191,12 +191,15 @@ function createCodexBackend({ userData, bind, notify, openExternal, bridged, man
         if (method === 'turn/started') {
           session.helper = { text: '' }
           notify({ kind: 'mark', label: 'Helper is working', callKey: key })
+          // The card's state follows this, not the wording of the line above.
+          notify({ kind: 'work', working: true, callKey: key })
         }
         if (method === 'item/completed' && p.item?.type === 'agentMessage' && typeof p.item.text === 'string' && p.item.text.trim() && session.helper)
           session.helper.text = p.item.text.trim()
         if (method === 'turn/completed' && session.helper) {
           const reply = session.helper.text
           session.helper = null
+          notify({ kind: 'work', working: false, callKey: key })
           const status = p.turn?.status
           // An interrupted turn was cut off by the user speaking; the next turn answers.
           if (status === 'interrupted') return notify({ kind: 'mark', label: 'Helper interrupted', callKey: key })
