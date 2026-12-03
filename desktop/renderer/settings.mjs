@@ -541,10 +541,16 @@ async function connectionsPane() {
       state.dataset.ready = String(host.state === 'following');
       head.append(element('h4', '', host.name), state);
       card.append(head, element('p', 'quiet', [host.socket, host.state === 'following' ? host.sessions + (host.sessions === 1 ? ' session' : ' sessions') : host.detail].filter(Boolean).join(' · ')),
-        commandList('settings-actions', button('Remove', guard(() => call('sessions.host.remove', { name: host.name })))));
+        element('p', 'quiet', host.wake ? 'Wakes the assistant when a session there waits for you or ends.' : 'Does not wake the assistant.'),
+        commandList('settings-actions',
+          button(host.wake ? 'Stop waking' : 'Wake the assistant', guard(() => call('sessions.host.wake', { name: host.name, wake: !host.wake }))),
+          button('Remove', guard(() => call('sessions.host.remove', { name: host.name })))));
       hosts.append(card);
     }
     if (!followed.hosts.length) hosts.append(element('p', 'quiet', 'None yet.'));
+    // What the assistant was last woken for by a flagged session (host/wake-listener.cjs).
+    const woken = history.find(item => item.triggerId === 'sessions');
+    if (woken) hosts.append(element('p', 'result', 'Last waking: ' + woken.outcome + (woken.detail ? ' · ' + woken.detail : '') + ' · ' + new Date(woken.at).toLocaleString()));
     {
       const name = textInput('', 'harness');
       const where = textInput('', '/path/to/the/repository, or the path of an AHP socket');
@@ -558,7 +564,8 @@ async function connectionsPane() {
       hosts.append(adder);
     }
     // Started with ADAM_REHEARSE: a made-up session through the real journal, for trying things by hand.
-    if (followed.rehearsal) hosts.append(commandList('settings-actions', button('Rehearse a session', guard(() => call('dev.rehearse', {})))));
+    if (followed.rehearsal) hosts.append(commandList('settings-actions', button('Rehearse a session', guard(() => call('dev.rehearse', {}))),
+      button('Rehearse, waking the assistant', guard(() => call('dev.rehearse', { wake: true })))));
     node.replaceChildren(feeds, contracts, progs, wake, hosts, status);
   }
   await load();

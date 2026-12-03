@@ -91,6 +91,31 @@ test('followed hosts are kept with the book, journaled with the host\'s name and
   assert.deepEqual(listed.at(-1), { id: 'remote.lab.a', removed: true });
 });
 
+test('a host set to wake flags a session waiting on the user and its end, and nothing else', async (t) => {
+  const host = fakeHost({ sessions: [session('a', 'Fix the retry policy', '2026-01-02T00:00:00Z')] });
+  let kept = [];
+  const published = [];
+  const hosts = createFollowedHosts({ doc: { read: () => kept, write: (value) => { kept = value; } }, connectTo: host.connect,
+    publish: (type, runId, payload) => published.push({ type, wake: payload.wake }) });
+  t.after(() => hosts.close());
+  hosts.add({ name: 'lab', socket: '/run/lab.sock', wake: true });
+  assert.deepEqual(kept, [{ name: 'lab', socket: '/run/lab.sock', wake: true }]);
+  assert.equal(hosts.list()[0].wake, true);
+  const connection = await until(() => host.connections[0]?.subscribed.length === 2 && host.connections[0]);
+  connection.action('ahp-chat:/a', 1, { type: 'chat/turnStarted' });
+  connection.action('ahp-chat:/a', 2, { type: 'chat/turnComplete' });
+  await until(() => published.length === 2);
+  assert.deepEqual(published, [{ type: 'session.started', wake: undefined }, { type: 'session.ended', wake: true }]);
+  // Switched off, it goes on being followed and flags nothing.
+  assert.deepEqual(hosts.wake({ name: 'lab', wake: false }), { name: 'lab', wake: false });
+  assert.deepEqual(kept, [{ name: 'lab', socket: '/run/lab.sock' }]);
+  connection.action('ahp-chat:/a', 3, { type: 'chat/turnStarted' });
+  connection.action('ahp-chat:/a', 4, { type: 'chat/turnComplete' });
+  await until(() => published.length === 4);
+  assert.equal(published[3].wake, undefined);
+  assert.throws(() => hosts.wake({ name: 'nowhere', wake: true }), /No followed host/);
+});
+
 test('a Harness2 repository\'s socket follows from its common Git directory', () => {
   const { harnessSocket } = require('./ahp-follow.cjs');
   const socket = harnessSocket('/repo/worktree', { execFileSync: () => '/repo/.git\n', fs: { realpathSync: (p) => p },

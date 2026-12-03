@@ -181,6 +181,19 @@ function createTriggers({ file, doc, sources, user, scope, approved, voice, star
       sync();
       return { removed: id };
     },
+    // A flagged signal its listener accepted (wake-listener.cjs), delivered as a trigger's is: a
+    // turn when idle, the running turn's inbox otherwise. An event wakes once. With inCall false
+    // a voice call in progress is not told (it hears of it some other way).
+    signal({ id, name, from, time, instruction, events }, { inCall = true } = {}) {
+      if (closed) return { delivered: false };
+      const fresh = events.filter((event) => claim.run('signal:' + id + ':' + event.eventId, Date.now()).changes);
+      if (!fresh.length) return { delivered: false };
+      const eventIds = fresh.map((event) => event.eventId);
+      if (!inCall && voice.active()) { record({ triggerId: id, eventIds, outcome: 'skipped', detail: 'the voice call in progress was told' }); return { delivered: false }; }
+      deliver({ triggerId: id, trigger: name, sourceId: from, time: time ?? now().toISOString(), instruction,
+        events: fresh.slice(0, LIMITS.events), ...(fresh.length > LIMITS.events ? { more: fresh.length - LIMITS.events } : {}) }, eventIds);
+      return { delivered: true };
+    },
     // For the running wake turn: the signals delivered to it since it last looked.
     inbox() {
       if (!active) return { signals: [] };

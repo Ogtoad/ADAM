@@ -544,8 +544,10 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     process: (entry) => { if (entry.removed) adapters.removeProcess(entry.id); else adapters.setProcess(entry); } });
   add('sessions.hosts', {}, [], () => ({ hosts: followedHosts.list(), ...(process.env.ADAM_REHEARSE ? { rehearsal: true } : {}) }),
     'The other AHP hosts whose sessions this book follows, with each one\'s state (connecting, following, waiting to try again). Their sessions are journaled as session.* signals with host set, and listed under Processes.');
-  add('sessions.host.add', { name: str, socket: str, worktree: str }, ['name'], (a) => followedHosts.add(a),
+  add('sessions.host.add', { name: str, socket: str, worktree: str, wake: { type: 'boolean' } }, ['name'], (a) => followedHosts.add(a),
     'Follow the sessions of another AHP host: name is a short lowercase name for it; socket is the path of its AHP socket, or worktree the folder of a repository Harness2 hosts (its socket follows from that). Adam only listens there. For the user only.');
+  add('sessions.host.wake', { name: str, wake: { type: 'boolean' } }, ['name', 'wake'], (a) => followedHosts.wake(a),
+    'Whether a followed host\'s sessions wake the assistant: with wake true, a session there that waits for the user\'s approval, or ends, is flagged, and the assistant is woken for it when no call is in progress. For the user only.');
   add('sessions.host.remove', { name: str }, ['name'], (a) => followedHosts.remove(a), 'Stop following an AHP host. For the user only.');
   const sessionView = require('./session-view.cjs').createSessionView({ agents, shown: (processIds, principal) => shell.shown(processIds, principal) });
   require('./session-view.cjs').registerSessionView({ add, view: sessionView });
@@ -684,6 +686,10 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     startTurn: (prompt, id) => coordinate(prompt, id),
   });
   registerTriggers({ add, triggers });
+  // Signals flagged to wake reach whoever listens for them (wake-listener.cjs); the orchestrator
+  // listens for sessions that need attention.
+  const wakeLib = require('./wake-listener.cjs');
+  const wakeListener = wakeLib.createWakeListener({ sources, user, scope, listeners: [wakeLib.sessionListener], deliver: (signal, options) => triggers.signal(signal, options) });
   // The voice assistant's memory of this workspace: conversation and notes, in the workspace database.
   const { createVoiceMemory, registerVoiceMemory } = require('./voice-memory.cjs');
   const voiceMemory = createVoiceMemory({ db: sources.db, redact: (text) => wallet.redact(text), helperDoc: docOf('voice-helper-thread') });
@@ -1167,7 +1173,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // every `stepMs`. Only when Adam is started with ADAM_REHEARSE set.
   if (process.env.ADAM_REHEARSE) {
     let rehearsals = 0;
-    add('dev.rehearse', { stepMs: int }, [], ({ stepMs = 2500 }) => {
+    add('dev.rehearse', { stepMs: int, wake: { type: 'boolean' } }, [], ({ stepMs = 2500, wake = false }) => {
       const runId = 'rehearsal:' + (++rehearsals);
       const base = { runId, host: 'rehearsal', origin: 'rehearsal' };
       const steps = [
@@ -1179,9 +1185,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         ['session.ended', { outcome: 'completed' }],
       ];
       const pause = Math.max(200, Math.min(stepMs, 20000));
-      steps.forEach(([type, payload], at) => { const timer = setTimeout(() => { try { fact(type, { kind: 'run', id: runId }, { ...base, sequence: at + 1, ...payload }); } catch {} }, at * pause); timer.unref?.(); });
+      steps.forEach(([type, payload], at) => { const timer = setTimeout(() => { try { fact(type, { kind: 'run', id: runId }, { ...base, sequence: at + 1, ...payload, ...(wake && (type === 'session.ended' || payload.event === 'waiting') ? { wake: true } : {}) }); } catch {} }, at * pause); timer.unref?.(); });
       return { runId, steps: steps.map(([type, payload]) => type + (payload.event ? ' ' + payload.event : '')), everyMs: pause };
-    }, 'Rehearse a session: publish a made-up session\'s signals (started, a tool call that waits for approval and is approved, the end), one every stepMs. For trying the window and the voice by hand.');
+    }, 'Rehearse a session: publish a made-up session\'s signals (started, a tool call that waits for approval and is approved, the end), one every stepMs. With wake true the waiting and the end are flagged to wake the assistant, as a followed host set to wake would. For trying the window and the voice by hand.');
   }
   add('terminal.open', { sessionId: str }, [], async ({ sessionId }) => {
     // A session that is running is reused; one that ended (or is unknown after a restart) starts
@@ -1426,6 +1432,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const mcpClosed = mcp.close();
       unshare();
       api.close();
+      wakeListener.close();
       triggers.close();
       apis.close();
       scheduler.close();

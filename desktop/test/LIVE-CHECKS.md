@@ -69,6 +69,15 @@ started, a tool call, waiting for approval, approved, finished, ended.
   `Note to voice · …` appears for the waiting, the approval and the end (`ADAM_SESSION`).
 - Asking the assistant to "search the signals for session." shows the six signals.
 
+**Waking the assistant.** With no call in progress, press **Rehearse, waking the assistant**. The
+waiting and the end are flagged (`wake: true`), and the orchestrator's listener starts a real
+assistant turn about three seconds after the waiting (this one costs a model turn):
+
+- A short note about the waiting session appears on the page; the end reaches the same turn, or
+  starts a second one if the first had finished.
+- Reopen Settings, Connections: "Last waking: started…" then "finished…" under Agent hosts.
+- The plain rehearsal starts no turn. In a call neither does: the voice is told instead.
+
 ## 6. Another host's sessions (Harness2, 5 minutes)
 
 1. Settings, Connections, Agent hosts, **Follow a host**: name `harness`, and the repository's folder.
@@ -78,6 +87,9 @@ started, a tool call, waiting for approval, approved, finished, ended.
    asking the assistant to "search the signals for session." shows `session.started` with
    `host: "harness"`, its tool calls, and `session.ended`.
 4. In a call, a tool that waits for approval there is told to you by the voice.
-5. **Remove** takes the rows away.
+5. **Wake the assistant** on the host's card: from then on a session there that waits for you, or
+   ends, starts an assistant turn when no call is in progress (a note on the page). **Stop waking**
+   ends that; the host is still followed.
+6. **Remove** takes the rows away.
 
 Not proven before this check: real `chat/*` actions from Harness2 reaching Adam's journal.

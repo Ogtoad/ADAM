@@ -185,7 +185,9 @@ function harnessSocket(worktree, { execFileSync = require('node:child_process').
   return path.join(os.tmpdir(), 'harness-ahp-' + os.userInfo().uid, hash.toString(16).padStart(16, '0') + '.sock');
 }
 
-// The hosts a book follows, kept with the book: [{ name, socket }]. publish(type, runId, payload)
+// The hosts a book follows, kept with the book: [{ name, socket, wake? }]. With wake, a session
+// there that waits on the user or ends is flagged (`wake: true`) for whoever listens to be woken
+// (wake-listener.cjs). publish(type, runId, payload)
 // journals a signal; process(entry | { id, removed }) keeps the Processes list.
 const NAME = /^[a-z][a-z0-9-]{0,30}$/;
 function createFollowedHosts({ doc, publish, process: listed = () => {}, notify = () => {}, connectTo = (socket) => net.createConnection(socket), follow = followHost }) {
@@ -194,6 +196,8 @@ function createFollowedHosts({ doc, publish, process: listed = () => {}, notify 
   const live = new Map();        // name -> { follower, entries: Set of process ids }
   const idOf = (name, session) => 'remote.' + name + '.' + session.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80);
   const runStates = { completed: 'exited', failed: 'failed', cancelled: 'cancelled' };
+  const wakes = (name, type, payload) => known.find((host) => host.name === name)?.wake === true &&
+    (type === 'session.ended' || (type === 'session.tool' && payload.event === 'waiting'));
   function start({ name, socket }) {
     const entries = new Map();   // process id -> entry
     const put = (session, title, change) => {
@@ -205,7 +209,7 @@ function createFollowedHosts({ doc, publish, process: listed = () => {}, notify 
     const follower = follow({ name, connect: () => connectTo(socket),
       onSignal({ type, session, title, payload }) {
         const runId = name + ':' + session;
-        try { publish(type, runId, { runId, host: name, ...(type === 'session.started' && title ? { title } : {}), ...payload }); } catch {}
+        try { publish(type, runId, { runId, host: name, ...(type === 'session.started' && title ? { title } : {}), ...payload, ...(wakes(name, type, payload) ? { wake: true } : {}) }); } catch {}
         if (type === 'session.started') put(session, title, { runState: 'running', activity: 'thinking' });
         else if (type === 'session.tool') put(session, title, { runState: 'running',
           activity: payload.event === 'waiting' ? 'waiting for approval' : payload.event === 'started' ? ('calling ' + (payload.tool ?? 'a tool')).slice(0, 80) : 'thinking' });
@@ -228,7 +232,7 @@ function createFollowedHosts({ doc, publish, process: listed = () => {}, notify 
   for (const host of known) start(host);
   return {
     list: () => known.map((host) => ({ ...host, ...(live.get(host.name)?.follower.status() ?? { state: 'closed' }) })),
-    add({ name, socket, worktree }) {
+    add({ name, socket, worktree, wake }) {
       if (!NAME.test(name ?? '')) throw Error('Give the host a short lowercase name, such as harness or lab');
       // A Harness2 repository is named by its folder: its socket follows from that.
       if (!socket && typeof worktree === 'string' && worktree.trim()) {
@@ -236,10 +240,18 @@ function createFollowedHosts({ doc, publish, process: listed = () => {}, notify 
       }
       if (typeof socket !== 'string' || !socket.trim()) throw Error('Give socket (the path of the host\'s AHP socket) or worktree (a repository Harness2 hosts)');
       stop(name);
-      known = [...known.filter((host) => host.name !== name), { name, socket: socket.trim() }];
+      known = [...known.filter((host) => host.name !== name), { name, socket: socket.trim(), ...(wake === true ? { wake: true } : {}) }];
       doc.write(known);
       start(known.at(-1));
-      return { name, following: true };
+      return { name, following: true, wake: wake === true };
+    },
+    // Whether that host's sessions are flagged to wake; it goes on being followed as it is.
+    wake({ name, wake }) {
+      const host = known.find((item) => item.name === name);
+      if (!host) throw Error('No followed host named ' + name);
+      known = known.map((item) => (item === host ? { name, socket: host.socket, ...(wake === true ? { wake: true } : {}) } : item));
+      doc.write(known);
+      return { name, wake: wake === true };
     },
     remove({ name }) {
       if (!known.some((host) => host.name === name)) throw Error('No followed host named ' + name);
