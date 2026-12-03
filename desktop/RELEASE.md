@@ -70,7 +70,7 @@ What we give up: auto-update. A Windows installer is made separately, with NSIS 
 ## Metadata
 
 - **Name:** Adam. **Executables:** `adam` (Linux), `Adam.exe` (Windows) and `Adam.app` (macOS, bundle identifier `Adam.Workspace`). **Windows AppUserModelID:** `Adam.Workspace`. **Version:** from `desktop/package.json`. **Company:** not set; fill `company` in `release.json`.
-- **Icon:** [packaging/icons/](packaging/icons/). The source is `adam.svg`. The PNG files (16 to 1024) and the multi-size `adam.ico` (16 to 256) were rendered from it with ImageMagick (`magick -background none -density 384 adam.svg -resize NxN`, then combined into the ICO). They are committed, so the build needs no image tools. The window uses the icon on both platforms. The Windows exe and the registered file type use the ICO. The macOS bundle's `adam.icns` is made from the PNG files by the build.
+- **Icon:** [packaging/icons/](packaging/icons/). The drawing (an eye over an hourglass) is kept in [dev/icon/](dev/icon/): `source.png` as it was given, and `make-icon.py` (Python with Pillow and NumPy), which cuts it from its background, crops it to the drawing, rebuilds the lower half of the glass from the upper, and writes the mark alone (`adam-mark.png`, transparent) and on its dark tile (`adam-app.png`), then the PNG files here (16 to 1024) and the multi-size `adam.ico` (16 to 256), which are that tile scaled down. They are committed, so the build needs no image tools. The window uses the icon on both platforms. The Windows exe and the registered file type use the ICO. The macOS bundle's `adam.icns` is made from the PNG files by the build.
 
 ## `.librorum` files
 
