@@ -69,3 +69,16 @@ test('a session\'s command states are worded as session.command events', () => {
   assert.deepEqual(commandSignal({ processId: 'p', state: 'declined', previous: 'awaiting-approval' }), { event: 'declined', processId: 'p' });
   assert.deepEqual(commandSignal({ processId: 'p', state: 'exited', exitCode: 0 }), { event: 'ended', processId: 'p', state: 'exited', exitCode: 0 });
 });
+
+test('a rehearsal goes through the real journal when Adam is started for it, and hosts are listed', async (t) => {
+  process.env.ADAM_REHEARSE = '1';
+  t.after(() => { delete process.env.ADAM_REHEARSE; });
+  const { workspace, count, last } = await workspaceFor(t, 'session.tool');
+  assert.deepEqual(await workspace.call('sessions.hosts', {}), { hosts: [], rehearsal: true });
+  const started = await workspace.call('dev.rehearse', { stepMs: 200 });
+  assert.equal(started.steps.length, 6);
+  for (let i = 0; i < 100 && count() < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(count(), 4, 'started, waiting, approved and finished');
+  assert.equal(last().event, 'finished');
+  assert.equal(last().host, 'rehearsal');
+});

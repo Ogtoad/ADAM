@@ -325,11 +325,12 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       invalidatedSources.clear();
     });
   }
+  let sessionNotes = null;   // what the journal says to the voice call (session-notes.cjs), once the voice is set up
   const unsubscribe = sources.subscribe(
     user,
     { selector: { scope }, start: { mode: 'live' } },
     (frame) => {
-      if (frame.kind === 'event') notifyView(frame.event);
+      if (frame.kind === 'event') { notifyView(frame.event); sessionNotes?.observe(frame.event); }
     },
   );
   const releaseView = sources.registerView(user, viewId, (frame) => send(frame.event));
@@ -534,6 +535,18 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const sharingLib = require('./sharing.cjs');
   const sharing = sharingLib.createSharing({ doc: docOf('sharing') });
   // A session shown waiting on a command's approval counts as the reader's look at that command.
+  // Sessions on other AHP hosts (Harness2's, another agent host): followed, and journaled as the
+  // same session.* signals as Adam's own, with the host's name on them (ahp-follow.cjs).
+  // (Rows of another host's sessions left by a book that did not close are not anyone's now.)
+  for (const entry of sources.entries(adapters.ids.processes)) if (entry.id.startsWith('remote.')) adapters.removeProcess(entry.id);
+  const followedHosts = require('./ahp-follow.cjs').createFollowedHosts({ doc: docOf('ahp-hosts'), notify: send,
+    publish: (type, runId, payload) => fact(type, { kind: 'run', id: runId }, payload),
+    process: (entry) => { if (entry.removed) adapters.removeProcess(entry.id); else adapters.setProcess(entry); } });
+  add('sessions.hosts', {}, [], () => ({ hosts: followedHosts.list(), ...(process.env.ADAM_REHEARSE ? { rehearsal: true } : {}) }),
+    'The other AHP hosts whose sessions this book follows, with each one\'s state (connecting, following, waiting to try again). Their sessions are journaled as session.* signals with host set, and listed under Processes.');
+  add('sessions.host.add', { name: str, socket: str, worktree: str }, ['name'], (a) => followedHosts.add(a),
+    'Follow the sessions of another AHP host: name is a short lowercase name for it; socket is the path of its AHP socket, or worktree the folder of a repository Harness2 hosts (its socket follows from that). Adam only listens there. For the user only.');
+  add('sessions.host.remove', { name: str }, ['name'], (a) => followedHosts.remove(a), 'Stop following an AHP host. For the user only.');
   const sessionView = require('./session-view.cjs').createSessionView({ agents, shown: (processIds, principal) => shell.shown(processIds, principal) });
   require('./session-view.cjs').registerSessionView({ add, view: sessionView });
   const sourceListeners = new Set();
@@ -1145,6 +1158,31 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     toolName: (operation) => Object.entries(voiceProfile.tools ?? {}).find(([, op]) => op === operation)?.[0] ?? operation,
     // A helper's command concerns the call when the helper belongs to a voice dispatch.
     dispatchOf: (process) => dispatchOfRun(process.owner) });
+  // What arrives on the page and what a session waits for reach the call too (session-notes.cjs).
+  sessionNotes = require('./session-notes.cjs').createSessionNotes({ voice, readCanvas: () => canvas.read(),
+    toolName: (operation) => Object.entries(voiceProfile.tools ?? {}).find(([, op]) => op === operation)?.[0] ?? operation,
+    dispatchOf: (runId) => dispatchOfRun(runId) });
+  // A rehearsal, for trying the page, the eye and the voice notes by hand without a helper run or
+  // another host (test/LIVE-CHECKS.md): a made-up session told through the real journal, a step
+  // every `stepMs`. Only when Adam is started with ADAM_REHEARSE set.
+  if (process.env.ADAM_REHEARSE) {
+    let rehearsals = 0;
+    add('dev.rehearse', { stepMs: int }, [], ({ stepMs = 2500 }) => {
+      const runId = 'rehearsal:' + (++rehearsals);
+      const base = { runId, host: 'rehearsal', origin: 'rehearsal' };
+      const steps = [
+        ['session.started', { title: 'A rehearsed session' }],
+        ['session.tool', { event: 'started', toolCallId: 'k', tool: 'Run a command' }],
+        ['session.tool', { event: 'waiting', toolCallId: 'k', title: 'Run make check' }],
+        ['session.tool', { event: 'approved', toolCallId: 'k' }],
+        ['session.tool', { event: 'finished', toolCallId: 'k', outcome: 'Ran make check' }],
+        ['session.ended', { outcome: 'completed' }],
+      ];
+      const pause = Math.max(200, Math.min(stepMs, 20000));
+      steps.forEach(([type, payload], at) => { const timer = setTimeout(() => { try { fact(type, { kind: 'run', id: runId }, { ...base, sequence: at + 1, ...payload }); } catch {} }, at * pause); timer.unref?.(); });
+      return { runId, steps: steps.map(([type, payload]) => type + (payload.event ? ' ' + payload.event : '')), everyMs: pause };
+    }, 'Rehearse a session: publish a made-up session\'s signals (started, a tool call that waits for approval and is approved, the end), one every stepMs. For trying the window and the voice by hand.');
+  }
   add('terminal.open', { sessionId: str }, [], async ({ sessionId }) => {
     // A session that is running is reused; one that ended (or is unknown after a restart) starts
     // again under the same id, so the panel that shows it keeps working.
@@ -1401,6 +1439,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       await Promise.allSettled(ending);
       agents.off('changed', project);
       closeProjector();
+      followedHosts.close();
+      sessionNotes?.close();
       adapters.close();
       widgetRows.close();
       canvas.close();

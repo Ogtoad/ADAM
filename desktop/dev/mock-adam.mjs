@@ -316,6 +316,7 @@ const handlers = {
   'browser.close': () => ({}),
   'browser.devtools': () => ({}),
   'voice.status': () => ({ published: true }),
+  'sessions.hosts': () => ({ hosts: [] }),
   'voice.dispatch': ({ assignment }) => {
     const dispatchId = 'voice-tool-' + id();
     setTimeout(() => agentNotes.push('ADAM_RESULT ' + JSON.stringify({ dispatchId, output: 'Mock result for: ' + assignment })), 800);

@@ -529,7 +529,37 @@ async function connectionsPane() {
         }))));
       wake.append(adder);
     }
-    node.replaceChildren(feeds, contracts, progs, wake, status);
+    // Other agent hosts whose sessions the book follows (host/ahp-follow.cjs): Adam only listens.
+    const followed = await call('sessions.hosts').catch(() => ({ hosts: [] }));
+    const hosts = element('section', 'settings-group');
+    hosts.append(element('h3', '', 'Agent hosts'),
+      element('p', 'quiet settings-note', 'Other agent hosts whose sessions this book follows, such as Harness2 for a repository. Their sessions appear under Processes and in the journal as session signals; the voice tells you when one waits for your approval. Adam only listens there.'));
+    for (const host of followed.hosts) {
+      const card = element('article', 'entry');
+      const head = element('header');
+      const state = element('span', 'entry-state', { following: 'Following', connecting: 'Connecting', waiting: 'Not reachable, trying again', closed: 'Off' }[host.state] ?? host.state);
+      state.dataset.ready = String(host.state === 'following');
+      head.append(element('h4', '', host.name), state);
+      card.append(head, element('p', 'quiet', [host.socket, host.state === 'following' ? host.sessions + (host.sessions === 1 ? ' session' : ' sessions') : host.detail].filter(Boolean).join(' · ')),
+        commandList('settings-actions', button('Remove', guard(() => call('sessions.host.remove', { name: host.name })))));
+      hosts.append(card);
+    }
+    if (!followed.hosts.length) hosts.append(element('p', 'quiet', 'None yet.'));
+    {
+      const name = textInput('', 'harness');
+      const where = textInput('', '/path/to/the/repository, or the path of an AHP socket');
+      const pair = element('div', 'settings-pair');
+      pair.append(labelled('Name', name), labelled('Repository or socket', where, 'A repository folder is taken as one Harness2 hosts; a path ending in .sock as the socket itself.'));
+      const adder = element('details', 'disclosure h-disclosure');
+      adder.append(element('summary', 'quiet', 'Follow a host'), pair, commandList('settings-actions', button('Follow', guard(() => {
+        const path = where.value.trim();
+        return call('sessions.host.add', { name: name.value.trim(), ...(/\.sock(et)?$/.test(path) ? { socket: path } : { worktree: path }) });
+      }))));
+      hosts.append(adder);
+    }
+    // Started with ADAM_REHEARSE: a made-up session through the real journal, for trying things by hand.
+    if (followed.rehearsal) hosts.append(commandList('settings-actions', button('Rehearse a session', guard(() => call('dev.rehearse', {})))));
+    node.replaceChildren(feeds, contracts, progs, wake, hosts, status);
   }
   await load();
   return { node, live: true };
