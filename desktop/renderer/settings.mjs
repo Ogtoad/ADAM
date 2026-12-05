@@ -491,7 +491,7 @@ async function voicePane(context) {
   const thinkingGroup = element('section', 'settings-group');
   const follows = checkbox('The helper follows the call and speaks up', saved.helperFollows);
   follows.input.dataset.setting = 'helperFollows';
-  const followsHint = element('p', 'settings-hint', 'After each exchange the voice answers by itself, the route reads what was said and may look things up; it changes nothing. What it has to add, the voice tells you. One run of the route for every exchange.');
+  const followsHint = element('p', 'settings-hint', 'While the voice answers something by itself, the route reads what you said and may look things up; it changes nothing. What it has to add, the voice tells you, unless it has said it already. One run of the route for everything you say that is not handed over.');
   thinkingGroup.append(element('h3', '', 'Thinking'), thinkingHint, thinkingField, routeLine, commandList('settings-actions', toModels()), effortField, instructionsField, follows.label, followsHint);
 
   // ----- speaking: the voice and the model that hears and speaks

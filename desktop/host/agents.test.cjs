@@ -396,3 +396,67 @@ test('a follow-up continues its task\'s provider session; the session is kept wi
     await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test('a voice call is an AHP session that two clients follow at once: listed, ordered, snapshot, linked to its helper and closed', async () => {
+  const { createCallSession } = require('../voice/call-session.cjs');
+  const stateDir = await mkdtemp(join(tmpdir(), 'h-ahp-call-'));
+  const agents = new ManagedAgents({ stateDir, modelEnabled: true, recent: () => [] });
+  withProvider(agents, provider());
+  const api = new LocalAPI({ dir: join(stateDir, 'ipc'), agents, tools: {}, invoke() {} });
+  try {
+    await api.start();
+    const host = { open: (call) => agents.openCall(call), act: (...args) => agents.callAct(...args), link: (...args) => agents.callLink(...args),
+      close: (runId) => agents.closeCall(runId), on: (fn) => { agents.on('action', fn); return () => agents.off('action', fn); } };
+    const session = createCallSession({ host, key: 'k1' });
+    const { sessionUri, chatUri, runId } = session.record;
+    // Two clients, as the voice's side and the helper's side would be, attach and subscribe.
+    const follow = async (clientId) => {
+      const client = await socketClient(api.socket);
+      await client.call('adam/attach', { token: api.grant({ sessions: [sessionUri] }), protocol: 'ahp' });
+      const hello = await client.call('initialize', { channel: ROOT, clientId, protocolVersions: ['1.0.0'], initialSubscriptions: [ROOT, sessionUri, chatUri] });
+      assert.equal(hello.result.snapshots.length, 3);
+      return client;
+    };
+    const [one, two] = await Promise.all([follow('voice-side'), follow('helper-side')]);
+    const listed = await one.call('listSessions', { channel: ROOT });
+    assert.deepEqual(listed.result.items.map(({ resource, title, _meta }) => [resource, title, _meta['adam.role'], _meta['adam.activity']]), [[sessionUri, 'Voice call', 'call', 'listening']]);
+    // The call's turns, and a helper run working for it.
+    session.said('voice', 'Hello.');
+    session.said('user', 'Write a page about kestrels');
+    session.handedOver('Write a page about kestrels', 'Helper · claude sonnet');
+    const helper = await agents.dispatch({ prompt: 'Write a page about kestrels' });
+    session.link(helper.runId);
+    session.told('This will take a minute.', true);
+    session.answered('The page is written.');
+    session.said('voice', 'All set.');
+    const seen = (client) => client.received.filter((message) => message.method === 'action' && [sessionUri, chatUri].includes(message.params.channel))
+      .map(({ params }) => [params.action.type, params.action._meta?.['adam.by'], params.action._meta?.['adam.kind']].filter(Boolean).join(' '));
+    const expected = ['chat/turnStarted voice opened', 'session/chatUpdated', 'chat/responsePart voice said', 'session/chatUpdated',
+      'chat/turnStarted user said', 'session/chatUpdated', 'chat/toolCallStart voice handoff', 'session/chatUpdated', 'session/childAdded',
+      'chat/responsePart helper told', 'session/chatUpdated', 'chat/toolCallComplete helper answer', 'session/chatUpdated', 'chat/responsePart voice said', 'session/chatUpdated'];
+    await until(() => seen(one).length === expected.length && seen(two).length === expected.length);
+    assert.deepEqual(seen(one), expected);
+    assert.deepEqual(seen(two), expected, 'both read the same stream in the same order');
+    const order = (client) => client.received.filter((message) => message.method === 'action').map((message) => message.params.serverSeq);
+    assert.deepEqual(order(one), order(two));
+    // The helper's side of the subscription has what was said; the session says what it is doing.
+    assert.equal(session.lines(session.unread('helper')), 'Voice: Hello.\nUser: Write a page about kestrels\nVoice: All set.');
+    // A snapshot for someone who comes late: the finished turn and the one under way.
+    const chat = agents.snapshot(chatUri).state;
+    assert.equal(chat.title, 'Conversation');
+    assert.equal(chat.turns.length, 1);
+    assert.equal(chat.activeTurn.message.text, 'Write a page about kestrels');
+    assert.deepEqual(chat.activeTurn.responseParts.map((part) => part.kind + ' ' + (part.toolCall?.status ?? part.content)), ['toolCall completed', 'markdown This will take a minute.', 'markdown All set.']);
+    // A call is not a run: it cannot be cancelled from a client, calls no tools, and its turns are not a run's result.
+    await assert.rejects(agents.cancel({ runId, turnId: agents.get(runId).turnId }, true), /ended in Adam/);
+    await assert.rejects(agents.broker({ attemptId: runId, operation: 'workspace.recent', args: {} }), /calls no tools/);
+    session.close();
+    assert.equal(agents.get(runId).state, 'complete');
+    await until(() => one.received.some((message) => message.method === 'root/sessionSummaryChanged' && message.params.summary.resource === sessionUri && message.params.summary.status === 1));
+    one.socket.destroy(); two.socket.destroy();
+  } finally {
+    api.close();
+    await agents.close();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});

@@ -42,8 +42,21 @@ async function tryRouteThinking({ js, call, workspace }) {
   const runs = workspace.agents.list().map((run) => ({ route: run.route, model: run.model, state: run.state, output: String(run.output ?? '').slice(0, 200) }));
   console.log('RESULT route thinking on ' + provider + ' ' + model + ': handoff ' + marks.some((m) => m.endsWith('wire handoff_request')) +
     ' · route answered ' + marks.some((m) => m.includes(' Helper answered')) + ' · spoken ' + marks.some((m) => m.includes(' Assistant transcript final')) + ' · runs ' + JSON.stringify(runs));
+  // The call as an AHP session: what a client following it (and the runs working for it) reads.
+  const session = workspace.agents.list().find((run) => run.role === 'call' && run.state === 'running');
+  if (session) {
+    const children = workspace.agents.actionsSince([session.sessionUri], 0, 2000).filter((e) => e.action.type === 'session/childAdded').map((e) => e.action.child.resource.replace('ahp-session:', 'ahp-chat:'));
+    console.log('AHP session ' + session.sessionUri + ' · ' + workspace.agents.summary(session)._meta['adam.activity'] + ' · children ' + children.length);
+    for (const { serverSeq, channel, action } of workspace.agents.actionsSince([session.sessionUri, session.chatUri, ...children], 0, 2000)) {
+      if (action.type === 'session/chatUpdated' || action.type === 'chat/delta' || action.type === 'chat/toolCallReady') continue;
+      const text = action.message?.text ?? action.part?.content ?? action.result?.pastTenseMessage ?? action.displayName ?? action.toolName ?? '';
+      console.log('  # ' + serverSeq + ' ' + (channel === session.chatUri ? 'call' : channel === session.sessionUri ? 'call-session' : 'helper') + ' ' + action.type.split('/')[1] +
+        (action._meta?.['adam.by'] ? ' [' + action._meta['adam.by'] + ' ' + action._meta['adam.kind'] + ']' : '') + ' ' + String(text).replace(/\s+/g, ' ').slice(0, 110));
+    }
+  }
   await js(`${probe}.stop()`);
   await pause(2000);
+  if (session) console.log('AHP session after the call: ' + workspace.agents.get(session.runId).state);
 }
 // With no speech synthesizer on the machine, the call's own voice makes the recording a later run
 // uses as its microphone: it is asked to repeat ADAM_ASK, and what it says is written to

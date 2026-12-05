@@ -46,12 +46,13 @@ function runStatus(run) {
 }
 
 function chatSummary(run) {
-  return { resource: run.chatUri, title: 'Assignment', status: runStatus(run), modifiedAt: run.modifiedAt || run.created };
+  return { resource: run.chatUri, title: run.role === 'call' ? 'Conversation' : 'Assignment', status: runStatus(run), modifiedAt: run.modifiedAt || run.created };
 }
 
 // What a session is doing now, in a few words, for anyone following it. commands: the shell
 // commands it started (shell.cjs status()), so a run waiting on the user's approval says so.
 function activityOf(run, commands = []) {
+  if (run.role === 'call' && run.state === 'running') return run.call?.activity ?? 'listening';
   if (run.state === 'complete') return 'finished';
   if (run.state === 'error') return 'failed' + (run.error ? ': ' + run.error.slice(0, 160) : '');
   if (run.state === 'cancelled') return 'cancelled';
@@ -71,7 +72,7 @@ function sessionSummary(run, parent, commands = []) {
   return { resource: run.sessionUri, provider, title: run.prompt.trim().slice(0, 80),
     status: runStatus(run), createdAt: run.created, modifiedAt: run.modifiedAt || run.created,
     chats: [chatSummary(run)], defaultChat: run.chatUri,
-    _meta: { 'adam.control': { cancelHandoff: true, cancelTurn: true, steer: false },
+    _meta: { 'adam.control': run.role === 'call' ? { cancelHandoff: false, cancelTurn: false, steer: false } : { cancelHandoff: true, cancelTurn: true, steer: false },
       'adam.role': run.role, 'adam.state': run.state, 'adam.activity': activityOf(run, commands),
       ...(run.parentRunId ? { 'adam.parentSession': parent?.sessionUri ?? `ahp-session:/${run.parentRunId}` } : {}),
       ...(run.origin ? { 'adam.origin': run.origin } : {}),
@@ -489,6 +490,7 @@ class ManagedAgents extends EventEmitter {
   // whole handoff. A session has one turn, so both stop the run and the helpers it started.
   async cancel({ runId, turnId }, handoff, origin) {
     const run = this.get(runId);
+    if (run?.role === 'call') throw Error('A voice call is ended in Adam, not from here');
     if (!run || run.turnId !== turnId) throw Error('Unknown or stale turn');
     if (!handoff && (terminalStates.has(run.state) || run.cancelRequested)) throw Error('No active turn');
     if (terminalStates.has(run.state)) return run;
@@ -508,6 +510,7 @@ class ManagedAgents extends EventEmitter {
   // Every tool a run calls comes through here, checked against the run's own grants.
   async broker({ attemptId, operation, args }) {
     const run = this.get(attemptId);
+    if (run?.role === 'call') throw Error('A voice call calls no tools itself');
     const active_ = run && run.state === 'running' && !run.cancelRequested && run.admission === 'started' &&
       run.deadline > Date.now();
     if (active_ && operation !== toolName && this.workerTools?.grants(run).includes(operation)) {
@@ -627,6 +630,7 @@ class ManagedAgents extends EventEmitter {
   reconcile() {
     for (const run of this.list()) {
       if (terminalStates.has(run.state)) continue;
+      if (run.role === 'call') { this.closeCall(run.runId); continue; }
       this.end(run, run.cancelRequested ? 'cancelled' : 'error',
         'Adam stopped while this run was working; its provider call ended with that process. Partial output is retained.', 'hostRestart');
     }
@@ -642,8 +646,65 @@ class ManagedAgents extends EventEmitter {
     this.decisions.clear();
     for (const id of this.active.keys()) this.stop(id, reason ?? 'Adam closed while this run was working.', reason ? 'bookClosed' : 'hostShutdown');
     await Promise.allSettled([...this.launches.values()]);
+    for (const run of this.list()) if (run.role === 'call' && !terminalStates.has(run.state)) this.closeCall(run.runId);
     if (reason) for (const run of this.list()) if (!terminalStates.has(run.state)) this.end(run, 'cancelled', reason, 'bookClosed');
     if (this.ownsDb) this.db.close();
+  }
+
+  // A voice call as a session of this host. It is not a helper's run: nothing here launches it
+  // or completes it. It is the same kind of record, so it is listed, snapshot, followed and
+  // replayed like one, and the voice, its helper and any other client read one ordered stream.
+  // Its chat has a turn for each thing said to the voice (by the user, or by the helper to be
+  // passed on); what the voice says is the turn's text, and a request handed to the helper is
+  // a tool call of the turn. Every action says whose it is in _meta['adam.by'].
+  openCall({ id, title = 'Voice call' }) {
+    const runId = 'call-' + String(id).replace(/[^\w.-]/g, '-').slice(0, 80);
+    const existing = this.get(runId);
+    if (existing) return existing;
+    return this.change({ runId, sessionUri: `ahp-session:/${runId}`, chatUri: `ahp-chat:/${runId}`, turnId: null,
+      commandId: runId, parentRunId: null, role: 'call', prompt: title, created: now(), state: 'running', output: '', tools: [],
+      admission: 'started', call: { turns: [], activity: 'listening' } });
+  }
+
+  // One action on the call's chat. The record keeps the last turns for a snapshot.
+  callAct(runId, action, { activity } = {}) {
+    const run = this.get(runId);
+    if (!run || run.role !== 'call' || terminalStates.has(run.state)) return null;
+    const turns = run.call.turns;
+    const turn = turns.find((entry) => entry.id === action.turnId);
+    const part = (id) => turn?.responseParts.find((entry) => (entry.id ?? entry.toolCall?.toolCallId) === id);
+    if (action.type === 'chat/turnStarted') {
+      for (const open of turns) if (open.state === 'active') open.state = 'complete';
+      turns.push({ id: action.turnId, startedAt: action.startedAt, message: action.message, responseParts: [], state: 'active' });
+      if (turns.length > 40) turns.shift();
+      run.turnId = action.turnId;
+    } else if (action.type === 'chat/responsePart' && turn) turn.responseParts.push(action.part);
+    else if (action.type === 'chat/toolCallStart' && turn) turn.responseParts.push({ kind: 'toolCall',
+      toolCall: { toolCallId: action.toolCallId, toolName: action.toolName, displayName: action.displayName, status: 'running' } });
+    else if (action.type === 'chat/toolCallComplete' && part(action.toolCallId)) Object.assign(part(action.toolCallId).toolCall,
+      { status: action.result?.success ? 'completed' : 'failed', result: action.result });
+    else if (action.type === 'chat/turnComplete' && turn) turn.state = 'complete';
+    if (activity) run.call.activity = activity;
+    return this.change(run, action);
+  }
+
+  // A run that works for the call is told on the call's session channel, as a child is.
+  callLink(runId, childRunId) {
+    const run = this.get(runId);
+    const child = this.get(childRunId);
+    if (!run || run.role !== 'call' || !child) return null;
+    return this.change(run, null, { sessionActions: [{ type: 'session/childAdded', child: this.summary(child) }] });
+  }
+
+  closeCall(runId) {
+    const run = this.get(runId);
+    if (!run || run.role !== 'call' || terminalStates.has(run.state)) return run ?? null;
+    run.state = 'complete';
+    run.duration = Math.max(0, Date.now() - Date.parse(run.created));
+    const open = run.call.turns.find((entry) => entry.state === 'active');
+    if (open) open.state = 'complete';
+    return this.change(run, open ? { type: 'chat/turnComplete', turnId: open.id, duration: run.duration } : null,
+      { sessionActions: open ? [] : [{ type: 'session/chatUpdated', chat: run.chatUri, changes: { status: 1, modifiedAt: now() } }] });
   }
 
   summary(run) {
@@ -687,6 +748,12 @@ class ManagedAgents extends EventEmitter {
       if (children.length) summary._meta = { ...summary._meta, 'adam.children': children };
       return { resource: uri, fromSeq, state: { ...summary, lifecycle: 'ready', activeClients: [],
         ...(pending.length ? { inputNeeded: pending.map((tool) => confirmation(run, tool)) } : {}) } };
+    }
+    if (run.role === 'call') {
+      const shown = ({ state, ...turn }) => turn;
+      const active = run.call.turns.find((turn) => turn.state === 'active');
+      return { resource: uri, fromSeq, state: { ...chatSummary(run), turns: run.call.turns.filter((turn) => turn.state !== 'active')
+        .map((turn) => ({ ...shown(turn), state: 'complete', duration: 0 })), ...(active ? { activeTurn: shown(active) } : {}) } };
     }
     const responseParts = run.tools.filter((tool) => tool.toolCallId)
       .map((toolCall) => ({ kind: 'toolCall', toolCall }));

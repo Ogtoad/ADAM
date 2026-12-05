@@ -15,7 +15,6 @@ const { createCodexBackend } = require('./voice/codex-backend.cjs');
 const { createRealtimeBackend } = require('./voice/realtime-backend.cjs');
 const { createPipelineBackend } = require('./voice/pipeline-backend.cjs');
 const { createVoiceBackend } = require('./voice/session.cjs');
-const { sessionEvent } = require('./sources/session-events.js');
 const { realtimeUsage } = require('./voice/codex-backend.cjs');
 app.setName('Adam');
 // macOS, started from Finder or the Dock: the user's shell has the PATH their programs are on.
@@ -389,21 +388,11 @@ async function launch() {
   const startsWithBook = (ownBind) => (name, fn) => ownBind(name, name === 'start' ? (...args) => { open(); return fn(...args); } : fn);
   // Thinking on the Models route "Thinking in a call": a run there with the helpers' tools,
   // continuing the run of the turn before so the route keeps the conversation.
-  // onStep(text): each tool the run finished, in the words of its own session (AHP actions),
-  // for a call that shares its session with the run.
-  const thinkOnRoute = async ({ request, id, signal, continues, onStep }) => {
+  // onRun(runId): the run as soon as it exists, for a call that tells it on its own session.
+  const thinkOnRoute = async ({ request, id, signal, continues, onRun }) => {
     const book = open();
-    const names = new Map();
-    const watch = (run, envelope) => {
-      if (!envelope || typeof run?.commandId !== 'string' || !run.commandId.startsWith('work-' + id)) return;
-      const event = sessionEvent(envelope.action);
-      if (event?.type === 'tool.started') names.set(event.toolCallId, event.tool);
-      else if (event?.type === 'tool.finished' || event?.type === 'tool.failed') {
-        const tool = names.get(event.toolCallId);
-        try { onStep(event.outcome || (tool ? tool + (event.type === 'tool.failed' ? ' failed' : '') : '')); } catch {}
-      }
-    };
-    if (onStep) book.agents.on('changed', watch);
+    const watch = (run) => { if (typeof run?.commandId === 'string' && run.commandId.startsWith('work-' + id)) try { onRun(run.runId); } catch {} };
+    if (onRun) book.agents.on('added', watch);
     try {
       const run = await book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant').catch((error) => {
         // The turn before was cut off mid-run, so there is no finished run to continue: start afresh.
@@ -411,12 +400,21 @@ async function launch() {
         return book.coordinate(request, id + '-fresh', signal, undefined, undefined, 'assistant');
       });
       return { text: run.output, runId: run.runId };
-    } finally { if (onStep) book.agents.off('changed', watch); }
+    } finally { if (onRun) book.agents.off('added', watch); }
+  };
+  // A call is a session of the book's AHP host, beside the runs that work for it.
+  const callSessions = () => {
+    const agents = books.workspace?.agents;
+    if (!agents) return null;
+    return { open: (call) => agents.openCall(call), act: (runId, action, options) => agents.callAct(runId, action, options),
+      link: (runId, child) => agents.callLink(runId, child), close: (runId) => agents.closeCall(runId),
+      on: (fn) => { agents.on('action', fn); return () => agents.off('action', fn); } };
   };
   const codexVoice = (ownBind) => createCodexBackend({
     userData: stateDir,
     assistantRoute: () => books.workspace?.assistantRoute() ?? null,
     think: (turn) => thinkOnRoute(turn),
+    sessions: callSessions,
     profile,
     workspaceRoot: settings.root,
     workspaceTools: voiceTools,

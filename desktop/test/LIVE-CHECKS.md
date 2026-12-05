@@ -257,6 +257,19 @@ Seen: when the voice speaks the helper's answer it may repeat what the helper ha
 mid-run. Not tried: `call.tell` on a session Adam opens itself or with separate hearing and
 speaking (there it falls back to the call's own say and note).
 
+The call is an AHP session (`host/agents.cjs` openCall, `voice/call-session.cjs`): under
+Processes a row *Voice call* is there while the call is up, and an AHP client allowed to see
+sessions finds it in `listSessions` with role `call` and can subscribe to its chat. The helper
+that follows the call now starts on what you say, while the voice answers. Tried for real on
+2026-12-06 (`ADAM_CHECK_ONLY=codex-route-thinking` prints the session's stream at the end): in
+one call a wrong claim was read in parallel and cut off by the next request, that request was
+handed over and answered, and a later wrong claim was corrected by the voice 0.7 s after it
+had finished its own answer (it was about 5 s when the helper waited for the voice). The
+stream had each user turn, the handoff as a tool call inside it, three helper runs as
+children, and closed as complete when the call ended. `host/agents.test.cjs` has two clients
+following one call over the socket at once. Not tried: a client outside Adam following a real
+call, and a book closed or Adam quit during a call.
+
 Seen along the way: the voice does not always answer a remark that asks for nothing; the
 remark is then heard as part of the next thing said, and nothing is followed until the voice
 has answered. A call started seconds after another can open with the voice repeating its last

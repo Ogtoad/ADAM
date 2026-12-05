@@ -37,6 +37,8 @@ function createManagedProjector({ sources, adapters, agents, scope, host, onOutp
   function projectAction(run, envelope) {
     const { action, channel, serverSeq } = envelope;
     if (serverSeq <= currentPosition()) return;
+    // A voice call is a session to follow, not work with a result: its turns are not journaled as a run's are.
+    if (run.role === 'call') { advance.run(scope.workspaceId, serverSeq); return; }
     const state = actions.get(action.type);
     if (state) {
       const origin = { protocol: 'ahp', channel, sequence: serverSeq, action: action.type };
@@ -87,7 +89,7 @@ function createManagedProjector({ sources, adapters, agents, scope, host, onOutp
       ...(run.parentRunId ? { parentRunId: run.parentRunId } : {}),
       // What it is doing now (thinking, calling a tool, waiting for approval), for the live list.
       ...(typeof agents.activity === 'function' ? { activity: agents.activity(run) } : {}),
-      ...(run.state === 'complete' ? { result: { kind: 'worker.result', id: run.runId } } : {}),
+      ...(run.state === 'complete' && run.role !== 'call' ? { result: { kind: 'worker.result', id: run.runId } } : {}),
       ...(run.state === 'error' && run.error ? { detail: run.error.slice(-1024) } : {}) };
     adapters.setProcess(entry);
   }
