@@ -88,3 +88,18 @@ test('a rehearsal goes through the real journal when Adam is started for it, and
   assert.equal(last().event, 'finished');
   assert.equal(last().host, 'rehearsal');
 });
+
+test('ui.effect says which id is wrong and where the right one is found', async (t) => {
+  const { workspace } = await workspaceFor(t);
+  const { pageId, blockIds } = await workspace.call('canvas.write', { markdown: '## Rå rim' }, { window: true });
+  const effect = (target) => workspace.call('ui.effect', { action: 'highlight', target }, { window: true });
+  // The page id in place of the canvas id, as a voice call once did after writing a heading.
+  await assert.rejects(effect({ canvasId: pageId, element: { kind: 'block', id: blockIds[0] } }),
+    /target\.canvasId was given a page id\. It takes the canvasId that canvas\.overview \(workspace_layout for the voice\) returns \("workspace"\)/);
+  await assert.rejects(effect({ canvasId: 'somewhere' }), /Unknown target\.canvasId[\s\S]*canvas\.overview/);
+  await assert.rejects(effect({ canvasId: 'workspace', element: { kind: 'block', id: pageId } }), /target\.element\.id was given a page id[\s\S]*blockIds/);
+  await assert.rejects(effect({ canvasId: 'workspace', element: { kind: 'block', id: 'nope' } }), /No block has the id[\s\S]*blockIds/);
+  await assert.rejects(effect({ canvasId: 'workspace', element: { kind: 'panel', id: 'nope' } }), /No panel has the id/);
+  // The canvas id and the block id alone are a valid target.
+  assert.equal(typeof (await effect({ canvasId: 'workspace', element: { kind: 'block', id: blockIds[0] } })).outcome, 'string');
+});
