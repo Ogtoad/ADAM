@@ -6,7 +6,8 @@
 // Run it by hand: ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:<model>.
 // With "helperFollows": true in the state folder's voice-settings.json and a recording of
 // something the voice answers by itself, it shows whether the route read the exchange and what
-// the voice did with its note (ADAM_AFTER_MS: how long to listen after the helper is done).
+// the voice did with its note (ADAM_AFTER_MS: how long to listen after the helper is done;
+// ADAM_RUN_MS: listen for a fixed time instead, for a recording with several things said).
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function tryRouteThinking({ js, call, workspace }) {
   if (process.env.ADAM_RECORD) return recordSpeech({ js, workspace });
@@ -15,7 +16,7 @@ async function tryRouteThinking({ js, call, workspace }) {
   if (!(await js(`window.voice.account().catch(() => false)`))) { console.log('RESULT route thinking: not tried, Codex is not signed in'); return; }
   await call('models.save', { routes: { assistant: { provider, model } } });
   const probe = `document.querySelector('.voice-control').voiceProbe`;
-  await js(`(() => { globalThis.adamMarks = []; window.voice.onEvent(e => { if (e.kind === 'mark' || e.kind === 'adamMark' || e.kind === 'wire' || e.kind === 'ended') adamMarks.push((e.kind === 'wire' ? 'wire ' + e.type : e.label) ?? e.kind); }); })()`);
+  await js(`(() => { globalThis.adamMarks = []; globalThis.adamT0 = performance.now(); window.voice.onEvent(e => { if (e.kind === 'mark' || e.kind === 'adamMark' || e.kind === 'wire' || e.kind === 'ended') adamMarks.push(((performance.now() - adamT0) / 1000).toFixed(1) + 's ' + ((e.kind === 'wire' ? 'wire ' + e.type : e.label) ?? e.kind)); }); })()`);
   await js(`${probe}.start()`);
   let state = {};
   for (let i = 0; i < 400 && !(state.connected && state.channel === 'open' && state.seen?.length); i++) { await pause(100); state = await js(`${probe}.call()`); }
@@ -26,15 +27,17 @@ async function tryRouteThinking({ js, call, workspace }) {
   if (process.env.ADAM_AUDIO_FIXTURE) console.log('the request is spoken by the recording');
   else console.log('asked the call (typed): ' + (await workspace.askVoice(asked)));
   let marks = [];
-  for (let i = 0; i < 900; i++) {
+  // ADAM_RUN_MS: listen for a fixed time, for a recording with several things said in it.
+  if (process.env.ADAM_RUN_MS) { await pause(Number(process.env.ADAM_RUN_MS)); marks = await js('adamMarks'); }
+  else for (let i = 0; i < 900; i++) {
     await pause(100);
     marks = await js('adamMarks');
-    if (marks.some((m) => /^Helper (answered|failed|finished|followed|adds|could not)/.test(m)) && i > 50) { await pause(Number(process.env.ADAM_AFTER_MS || 8000)); marks = await js('adamMarks'); break; }
+    if (marks.some((m) => / Helper (answered|failed|finished|followed|adds|could not)/.test(m)) && i > 50) { await pause(Number(process.env.ADAM_AFTER_MS || 8000)); marks = await js('adamMarks'); break; }
   }
   for (const mark of marks) console.log('  · ' + mark);
   const runs = workspace.agents.list().map((run) => ({ route: run.route, model: run.model, state: run.state, output: String(run.output ?? '').slice(0, 200) }));
-  console.log('RESULT route thinking on ' + provider + ' ' + model + ': handoff ' + marks.some((m) => m === 'wire handoff_request') +
-    ' · route answered ' + marks.some((m) => m.startsWith('Helper answered')) + ' · spoken ' + marks.some((m) => m.startsWith('Assistant transcript final')) + ' · runs ' + JSON.stringify(runs));
+  console.log('RESULT route thinking on ' + provider + ' ' + model + ': handoff ' + marks.some((m) => m.endsWith('wire handoff_request')) +
+    ' · route answered ' + marks.some((m) => m.includes(' Helper answered')) + ' · spoken ' + marks.some((m) => m.includes(' Assistant transcript final')) + ' · runs ' + JSON.stringify(runs));
   await js(`${probe}.stop()`);
   await pause(2000);
 }

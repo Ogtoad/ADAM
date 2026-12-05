@@ -217,8 +217,8 @@ turn as it starts (34 ms in the trial) and answers the request on the route inst
 real on 2026-12-05 with `ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:sonnet` and a
 recorded spoken request as the microphone (`ADAM_FAKE_MEDIA=1 ADAM_AUDIO_FIXTURE=<wav>`): the
 request was handed over, Claude wrote the page, and the voice said so. A request typed to the
-call (not spoken) is not handed over: the voice only claims it was done. Not yet tried: a second
-handoff in one call, and the endpoint as the route.
+call (not spoken) is not handed over: the voice only claims it was done. Not yet tried: the endpoint as the
+route.
 
 The helper follows the call: each handoff carries what was said on both sides since the helper
 last heard of it, so "do that with the second one" has its conversation. Settings, Voice,
@@ -228,6 +228,23 @@ aloud"). The voice answers by itself; the log then shows `Helper adds · …` an
 you what the helper found, or `Helper followed · nothing to add` and it stays quiet. Tried for
 real on 2026-12-05 with Claude Sonnet and recorded speech, both ways: a wrong claim about
 kestrels the voice corrected itself (nothing to add), and a wrong claim about the page, which
-Claude read and the voice then corrected ("Quick update: your first page isn't empty…"). Not
-yet tried: a note arriving while the user or the voice is speaking, and several exchanges in
-one call.
+Claude read and the voice then corrected ("Quick update: your first page isn't empty…").
+
+Tried further the same day, in longer calls with several recorded things said (`ADAM_RUN_MS`
+keeps the experiment listening for a fixed time):
+
+- Two handoffs in one call: both answered on the route, the second continuing the first.
+- A handoff that leans on the conversation: asked the capital of Australia, the voice answered
+  by itself; "write what you just told me onto my page" was then handed over and Claude wrote
+  the Canberra sentence, which it could only know from the transcript.
+- Speaking while the helper follows: the log shows `Helper cut off · you spoke`, the new
+  request is handed over and answered, and what the helper was reading is given to it again.
+- A later exchange in the same call is followed again, and the helper's own answer, read aloud
+  by the voice, is not fed back to it.
+
+Seen along the way: the voice does not always answer a remark that asks for nothing; the
+remark is then heard as part of the next thing said, and nothing is followed until the voice
+has answered. A call started seconds after another can open with the voice repeating its last
+answer (Codex resumes the session). Not tried: the endpoint as the route (needs a key). A note
+cannot arrive while the voice speaks in the ordinary course (the helper reads an exchange only
+once the voice has finished, and the user speaking cuts it off), so that was not forced.

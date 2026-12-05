@@ -182,7 +182,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
   if (bridged) bind('turn:observe', (key, event) => {
     if (call && call.key === key) {
       voiceObserved(call, event)
-      if (event?.kind === 'user-start' && call.outsideTurn) { call.outsideTurn.abort(); call.outsideTurn = null }
+      if (event?.kind === 'user-start' && call.outsideTurn) { call.outsideTurn.abort(); call.outsideTurn = null; notify({ kind: 'mark', label: 'Helper cut off · you spoke', callKey: call.key }) }
       call.desk?.history.observe(event)
       call.routing?.observe(event)
     }
