@@ -177,7 +177,13 @@ Settings, Voice, Session: **Adam, with separate hearing and speaking**; Save. Se
    nothing leaving the machine for hearing and speaking.
 
 The in-app check `ADAM_CHECK_ONLY=voice-session` does steps 1 and 3 against made-up services
-and a made-up microphone; a real voice in a real room is what it cannot show.
+and a made-up microphone. With a recording as the microphone it also runs recorded speech through
+the detector as it ships (no limits changed): `ADAM_FAKE_MEDIA=1 ADAM_AUDIO_FIXTURE=<file.wav>
+ADAM_SPEECH_TURNS=<utterances in it>`, the file being 48 kHz mono with silence before, between
+and after. Tried on 2026-12-05 with two recorded human utterances (a two-phrase one with a quarter
+second inside it, then a single phrase): two turns, three runs in a row, none from the silence.
+What that cannot show is a live room: the machine's own loudspeaker reaching its microphone
+while the answer is read (step 2), and background noise.
 
 ## 11b. Adam runs the steps on Codex or Claude (2 minutes)
 

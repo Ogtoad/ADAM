@@ -47,6 +47,24 @@ async function verifyVoiceSession({ window, js, call }) {
   const probe = `document.querySelector('.voice-control').voiceProbe`;
   try {
     await call('models.save', { providers: { openai: { baseUrl: base, apiKey: 'made-up-key' } }, routes: { assistant: { provider: 'openai', model: 'made-up' } } });
+    // ADAM_SPEECH_TURNS=n, with a recording of n utterances as the microphone (ADAM_FAKE_MEDIA=1,
+    // ADAM_AUDIO_FIXTURE): recorded speech through the detector as it ships, no limits changed.
+    // Each utterance must become one turn, and the silence between and after them none.
+    if (process.env.ADAM_SPEECH_TURNS) {
+      const expected = Number(process.env.ADAM_SPEECH_TURNS);
+      await js(`window.voice.saveSettings({ session: 'pipeline' })`);
+      await js(`${probe}.start()`);
+      await wait(() => js(`${probe}.call().connected`));
+      await pause(Number(process.env.ADAM_SPEECH_SECONDS ?? 24) * 1000);
+      const heard = await js(`${probe}.call()`);
+      const sent = asked.filter((request) => request.url === '/v1/audio/transcriptions');
+      console.log('RESULT recorded speech: ' + heard.turns + ' turns begun, ' + sent.length + ' handed over (' + sent.map((request) => request.bytes + ' bytes').join(', ') + '), peak level ' + heard.peak.toFixed(3) + ', expected ' + expected);
+      assert.equal(heard.turns, expected, 'each utterance is one turn, and silence is none');
+      assert.equal(sent.length, expected);
+      await js(`${probe}.stop()`);
+      console.log('PASS voice session: recorded speech is heard as the turns it holds, with the detector\'s own limits');
+      return;
+    }
     await js(`window.voice.saveSettings({ session: 'pipeline', showTranscripts: true, turnDetection: 'none' })`);
     assert.equal(await js(`window.voice.settings().then(read => read.session)`), 'pipeline');
     assert.equal(await js(`window.voice.account()`), true, 'a speech service to reach is what signed in means here');
