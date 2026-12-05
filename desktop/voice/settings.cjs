@@ -122,7 +122,7 @@ function preferences(input, voices) {
   if (input.autoStart === false) result.autoStart = false
   // Memory across calls is on unless switched off.
   if (input.memory === false) result.memory = false
-  for (const key of ['showTranscripts', 'greetingEnabled']) {
+  for (const key of ['showTranscripts', 'greetingEnabled', 'helperFollows']) {
     if (input[key] === true) result[key] = true
   }
   // The session Adam opens itself: stored only where it differs from the default.

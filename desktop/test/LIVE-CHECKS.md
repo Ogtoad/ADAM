@@ -219,3 +219,15 @@ recorded spoken request as the microphone (`ADAM_FAKE_MEDIA=1 ADAM_AUDIO_FIXTURE
 request was handed over, Claude wrote the page, and the voice said so. A request typed to the
 call (not spoken) is not handed over: the voice only claims it was done. Not yet tried: a second
 handoff in one call, and the endpoint as the route.
+
+The helper follows the call: each handoff carries what was said on both sides since the helper
+last heard of it, so "do that with the second one" has its conversation. Settings, Voice,
+Thinking, **The helper follows the call and speaks up** goes further: say something wrong about
+the workspace without asking for anything ("my first page is still empty, I'm only thinking
+aloud"). The voice answers by itself; the log then shows `Helper adds · …` and the voice tells
+you what the helper found, or `Helper followed · nothing to add` and it stays quiet. Tried for
+real on 2026-12-05 with Claude Sonnet and recorded speech, both ways: a wrong claim about
+kestrels the voice corrected itself (nothing to add), and a wrong claim about the page, which
+Claude read and the voice then corrected ("Quick update: your first page isn't empty…"). Not
+yet tried: a note arriving while the user or the voice is speaking, and several exchanges in
+one call.

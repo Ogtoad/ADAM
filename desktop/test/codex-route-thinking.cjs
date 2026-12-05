@@ -4,6 +4,9 @@
 // the voice model as typed text, and prints what happened: whether the voice model handed off,
 // whether the route answered, and whether the answer was taken for speech.
 // Run it by hand: ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:<model>.
+// With "helperFollows": true in the state folder's voice-settings.json and a recording of
+// something the voice answers by itself, it shows whether the route read the exchange and what
+// the voice did with its note (ADAM_AFTER_MS: how long to listen after the helper is done).
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function tryRouteThinking({ js, call, workspace }) {
   if (process.env.ADAM_RECORD) return recordSpeech({ js, workspace });
@@ -26,7 +29,7 @@ async function tryRouteThinking({ js, call, workspace }) {
   for (let i = 0; i < 900; i++) {
     await pause(100);
     marks = await js('adamMarks');
-    if (marks.some((m) => /^Helper (answered|failed|finished)/.test(m)) && i > 50) { await pause(8000); marks = await js('adamMarks'); break; }
+    if (marks.some((m) => /^Helper (answered|failed|finished|followed|adds|could not)/.test(m)) && i > 50) { await pause(Number(process.env.ADAM_AFTER_MS || 8000)); marks = await js('adamMarks'); break; }
   }
   for (const mark of marks) console.log('  · ' + mark);
   const runs = workspace.agents.list().map((run) => ({ route: run.route, model: run.model, state: run.state, output: String(run.output ?? '').slice(0, 200) }));

@@ -30,6 +30,8 @@ async function call(t, extra = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-voice-'));
   t.after(() => fs.rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const servers = [], handlers = {}, marks = [], tools = [], dispatched = [];
+  const { saved, ...options } = extra;
+  if (saved) fs.writeFileSync(path.join(userData, 'voice-settings.json'), JSON.stringify(saved));
   let cancelled = 0, relay = null;
   const backend = createCodexBackend({
     userData, bridged: true, manualHandoffs: true,
@@ -41,7 +43,7 @@ async function call(t, extra = {}) {
     dispatchVoice: async (text) => { dispatched.push(text); return 'result'; },
     cancelDispatches: () => ++cancelled,
     attachVoice: (value) => { relay = value; },
-    ...extra,
+    ...options,
   });
   t.after(() => backend.close());
   await handlers.start('v=0\r\n', 'call-1');
@@ -104,15 +106,21 @@ test('with the thinking route on another provider, a handoff is answered there a
   server.notice('turn/completed', { turn: { id: 't1', status: 'interrupted' } });
   await nextTick(); await nextTick();
   assert.deepEqual(server.spoken(), ['The page is written.']);
-  assert.match(asked[0].request, /voice call[\s\S]*Write a page about kestrels$/);
+  assert.match(asked[0].request, /voice call[\s\S]*Handed to you now, to do and answer aloud: Write a page about kestrels$/);
   assert.equal(asked[0].continues, undefined);
   assert.ok(marks.includes('Helper is working · claude sonnet'));
   // The next handoff continues the run before it and carries only what was asked; without a
   // handed-over text, what the user was last heard to say is the request.
+  // The route's own answer, read aloud by the voice, is not told to it again; what else was
+  // said on both sides since goes with the next request.
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'The page is written.' });
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Nice weather today' });
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'It is.' });
   server.notice('thread/realtime/transcript/done', { role: 'user', text: ' And one about owls ' });
   server.notice('turn/started', { turn: { id: 't2' } });
   await nextTick(); await nextTick();
-  assert.equal(asked[1].request, 'And one about owls');
+  assert.equal(asked[1].request, 'Said on the call since you last heard of it:\nUser: Nice weather today\nVoice: It is.\nUser: And one about owls\n\nHanded to you now, to do and answer aloud: And one about owls');
+  assert.equal(asked.length, 2, 'without the setting, the route is not run for an exchange the voice answered');
   assert.equal(asked[1].continues, 'run-1');
   // A failure is said aloud; the user speaking cuts a turn off, and nothing of it is spoken.
   answer = new Error('no model');
@@ -124,6 +132,48 @@ test('with the thinking route on another provider, a handoff is answered there a
   handlers['turn:observe']('call-1', { kind: 'user-start', turnId: 'u9', startMs: 5, at: 5 });
   await nextTick(); await nextTick();
   assert.equal(server.spoken().includes('Too late.'), false);
+});
+
+test('a helper that follows the call reads each exchange the voice answered and passes on what it has to add', async (t) => {
+  const asked = [];
+  let answer = { text: 'NOTHING.', runId: 'run-1' };
+  const { server, marks, handlers } = await call(t, {
+    saved: { helperFollows: true },
+    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
+    think: async (turn) => { asked.push(turn); return answer; },
+  });
+  const notes = () => server.requests.filter((r) => r.method === 'thread/realtime/appendText' && /helper following/.test(r.params.text)).map((r) => r.params.text);
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Hello.' });
+  await nextTick(); await nextTick();
+  assert.equal(asked.length, 0, 'nothing to follow until the user has said something');
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'My page is empty, I think' });
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Got it.' });
+  await nextTick(); await nextTick();
+  assert.match(asked[0].request, /nothing was handed to you[\s\S]*Voice: Hello\.\nUser: My page is empty, I think\nVoice: Got it\.[\s\S]*Do not change anything/);
+  assert.deepEqual(notes(), []);
+  assert.ok(marks.includes('Helper followed · nothing to add'));
+  // What it adds goes to the voice as a note; the voice saying it is not followed again.
+  answer = { text: 'The page has a heading.', runId: 'run-2' };
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Still empty, surely' });
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Sure.' });
+  await nextTick(); await nextTick();
+  assert.equal(asked[1].continues, 'run-1');
+  assert.match(asked[1].request, /^You are following the call[\s\S]*:\nUser: Still empty, surely\nVoice: Sure\.\n/);
+  assert.match(notes()[0], /adds: The page has a heading\./);
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Quick update: the page has a heading.' });
+  await nextTick(); await nextTick();
+  assert.equal(asked.length, 2);
+  // The user speaking cuts it off; what it was given is given again with the next exchange.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  answer = held;
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'One' });
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Yes.' });
+  await nextTick();
+  handlers['turn:observe']('call-1', { kind: 'user-start', turnId: 'u2', startMs: 5, at: 5 });
+  release({ text: 'Too late.', runId: 'run-3' });
+  await nextTick(); await nextTick();
+  assert.equal(notes().length, 1);
 });
 
 test('a Codex thinking route keeps the turn with the Codex thread', async (t) => {
