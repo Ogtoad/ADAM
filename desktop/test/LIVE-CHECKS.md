@@ -202,3 +202,20 @@ without a type. So a session Codex opens cannot be configured from our side of i
 trying costs the call. Turn detection, the tools of the speaking model and its instructions are
 ours only in a session Adam opens (steps 10 and 11). Run it again after a Codex update if that
 is worth knowing.
+
+## 13. Any model thinks for a Codex call (3 minutes)
+
+Settings, Models, *Thinking in a call*: choose a Claude model (or the endpoint); Save. Settings,
+Voice: the session stays **Codex (your ChatGPT account)**, and *Thinking* says the route answers
+each request. Start a call and ask for something that needs the workspace ("write a page about
+kestrels"). The voice says it is on it, the call log shows `Helper is working · claude …`, then
+`Helper answered · …`, and the voice says the answer in its own words. Under Processes the run
+is on the route *Thinking in a call*. Speaking while it works cuts it off.
+
+How it works: Codex starts a turn of its own thread for every handoff; Adam interrupts that
+turn as it starts (34 ms in the trial) and answers the request on the route instead. Tried for
+real on 2026-12-05 with `ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:sonnet` and a
+recorded spoken request as the microphone (`ADAM_FAKE_MEDIA=1 ADAM_AUDIO_FIXTURE=<wav>`): the
+request was handed over, Claude wrote the page, and the voice said so. A request typed to the
+call (not spoken) is not handed over: the voice only claims it was done. Not yet tried: a second
+handoff in one call, and the endpoint as the route.

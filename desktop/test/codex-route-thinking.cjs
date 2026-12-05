@@ -1,0 +1,59 @@
+// An experiment, not a check: on a call Codex opens, can a model of another provider think?
+// It sets the Models route "Thinking in a call" to ADAM_THINK (provider:model, such as
+// claude:sonnet), makes one short real call on the signed-in ChatGPT account, puts a request to
+// the voice model as typed text, and prints what happened: whether the voice model handed off,
+// whether the route answered, and whether the answer was taken for speech.
+// Run it by hand: ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:<model>.
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function tryRouteThinking({ js, call, workspace }) {
+  if (process.env.ADAM_RECORD) return recordSpeech({ js, workspace });
+  const [provider, model] = String(process.env.ADAM_THINK ?? '').split(':');
+  if (!provider || !model) { console.log('RESULT route thinking: set ADAM_THINK=provider:model'); return; }
+  if (!(await js(`window.voice.account().catch(() => false)`))) { console.log('RESULT route thinking: not tried, Codex is not signed in'); return; }
+  await call('models.save', { routes: { assistant: { provider, model } } });
+  const probe = `document.querySelector('.voice-control').voiceProbe`;
+  await js(`(() => { globalThis.adamMarks = []; window.voice.onEvent(e => { if (e.kind === 'mark' || e.kind === 'adamMark' || e.kind === 'wire' || e.kind === 'ended') adamMarks.push((e.kind === 'wire' ? 'wire ' + e.type : e.label) ?? e.kind); }); })()`);
+  await js(`${probe}.start()`);
+  let state = {};
+  for (let i = 0; i < 400 && !(state.connected && state.channel === 'open' && state.seen?.length); i++) { await pause(100); state = await js(`${probe}.call()`); }
+  if (!state.connected) { console.log('RESULT route thinking: the call did not come up · ' + JSON.stringify(await js('adamMarks'))); return; }
+  await pause(3000);
+  const asked = process.env.ADAM_ASK || 'Please hand this to the helper: what is seventeen times twenty-three? I want the helper to work it out and tell me, and to add the word kestrel to its answer.';
+  // With a recording as the microphone (ADAM_AUDIO_FIXTURE) the request is spoken, not typed.
+  if (process.env.ADAM_AUDIO_FIXTURE) console.log('the request is spoken by the recording');
+  else console.log('asked the call (typed): ' + (await workspace.askVoice(asked)));
+  let marks = [];
+  for (let i = 0; i < 900; i++) {
+    await pause(100);
+    marks = await js('adamMarks');
+    if (marks.some((m) => /^Helper (answered|failed|finished)/.test(m)) && i > 50) { await pause(8000); marks = await js('adamMarks'); break; }
+  }
+  for (const mark of marks) console.log('  · ' + mark);
+  const runs = workspace.agents.list().map((run) => ({ route: run.route, model: run.model, state: run.state, output: String(run.output ?? '').slice(0, 200) }));
+  console.log('RESULT route thinking on ' + provider + ' ' + model + ': handoff ' + marks.some((m) => m === 'wire handoff_request') +
+    ' · route answered ' + marks.some((m) => m.startsWith('Helper answered')) + ' · spoken ' + marks.some((m) => m.startsWith('Assistant transcript final')) + ' · runs ' + JSON.stringify(runs));
+  await js(`${probe}.stop()`);
+  await pause(2000);
+}
+// With no speech synthesizer on the machine, the call's own voice makes the recording a later run
+// uses as its microphone: it is asked to repeat ADAM_ASK, and what it says is written to
+// ADAM_RECORD (webm; turned into a fixture with ffmpeg).
+async function recordSpeech({ js, workspace }) {
+  const probe = `document.querySelector('.voice-control').voiceProbe`;
+  await js(`${probe}.start()`);
+  let state = {};
+  for (let i = 0; i < 400 && !(state.connected && state.channel === 'open' && state.seen?.length); i++) { await pause(100); state = await js(`${probe}.call()`); }
+  await pause(2500);
+  const started = await js(`(() => { const audio = [...document.querySelectorAll('audio')].find(a => a.srcObject); if (!audio) return false;
+    const rec = globalThis.adamRec = new MediaRecorder(audio.srcObject); const parts = []; rec.ondataavailable = e => parts.push(e.data);
+    globalThis.adamRecDone = new Promise(resolve => { rec.onstop = async () => { const bytes = new Uint8Array(await new Blob(parts).arrayBuffer()); let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); resolve(btoa(s)); }; });
+    rec.start(); return true; })()`);
+  console.log('recording: ' + started + ' · asked: ' + (await workspace.askVoice('I am making a recording for a test. Read this sentence aloud exactly, word for word, and say nothing else at all: "' + process.env.ADAM_ASK + '"')));
+  await pause(Number(process.env.ADAM_RECORD_MS || 14000));
+  const data = await js(`(adamRec.stop(), adamRecDone)`);
+  require('node:fs').writeFileSync(process.env.ADAM_RECORD, Buffer.from(data, 'base64'));
+  console.log('RESULT recorded ' + Buffer.from(data, 'base64').length + ' bytes to ' + process.env.ADAM_RECORD);
+  await js(`${probe}.stop()`);
+  await pause(1500);
+}
+module.exports = { tryRouteThinking };

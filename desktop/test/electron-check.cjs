@@ -55,6 +55,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'voice-widget') { await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-session-update') { await require('./codex-session-update.cjs').tryCodexSessionUpdate({ js }); return; }
+  if (process.env.ADAM_CHECK_ONLY === 'codex-route-thinking') { await require('./codex-route-thinking.cjs').tryRouteThinking({ js, call, workspace }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'voice-session') { await require('./voice-session-check.cjs').verifyVoiceSession({ window, js, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }

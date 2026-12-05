@@ -89,6 +89,49 @@ test('the helper gets the role instructions and its reply to a handoff is spoken
   assert.equal(server.spoken().length, 3);
 });
 
+test('with the thinking route on another provider, a handoff is answered there and Codex\'s own turn is cut off', async (t) => {
+  const asked = [];
+  let answer = { text: 'The page is written.', runId: 'run-1' };
+  const { server, marks, handlers } = await call(t, {
+    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
+    think: async (turn) => { asked.push(turn); if (answer instanceof Error) throw answer; return answer; },
+  });
+  server.notice('thread/realtime/itemAdded', { item: { type: 'handoff_request', handoff_id: 'h1', input_transcript: 'Write a page about kestrels' } });
+  server.notice('turn/started', { turn: { id: 't1' } });
+  assert.deepEqual(server.requests.find((r) => r.method === 'turn/interrupt').params, { threadId: 'thread-1', turnId: 't1' });
+  // The Codex turn's own end and words are not the answer.
+  server.notice('item/completed', { item: { type: 'agentMessage', text: 'Codex wrote this.' } });
+  server.notice('turn/completed', { turn: { id: 't1', status: 'interrupted' } });
+  await nextTick(); await nextTick();
+  assert.deepEqual(server.spoken(), ['The page is written.']);
+  assert.match(asked[0].request, /voice call[\s\S]*Write a page about kestrels$/);
+  assert.equal(asked[0].continues, undefined);
+  assert.ok(marks.includes('Helper is working · claude sonnet'));
+  // The next handoff continues the run before it and carries only what was asked; without a
+  // handed-over text, what the user was last heard to say is the request.
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: ' And one about owls ' });
+  server.notice('turn/started', { turn: { id: 't2' } });
+  await nextTick(); await nextTick();
+  assert.equal(asked[1].request, 'And one about owls');
+  assert.equal(asked[1].continues, 'run-1');
+  // A failure is said aloud; the user speaking cuts a turn off, and nothing of it is spoken.
+  answer = new Error('no model');
+  server.notice('turn/started', { turn: { id: 't3' } });
+  await nextTick(); await nextTick();
+  assert.equal(server.spoken().at(-1), 'Sorry, I could not work that out just now.');
+  answer = { text: 'Too late.', runId: 'run-3' };
+  server.notice('turn/started', { turn: { id: 't4' } });
+  handlers['turn:observe']('call-1', { kind: 'user-start', turnId: 'u9', startMs: 5, at: 5 });
+  await nextTick(); await nextTick();
+  assert.equal(server.spoken().includes('Too late.'), false);
+});
+
+test('a Codex thinking route keeps the turn with the Codex thread', async (t) => {
+  const { server } = await call(t, { assistantRoute: () => ({ provider: 'codex', model: 'gpt-x' }), think: async () => { throw new Error('not used'); } });
+  server.notice('turn/started', { turn: { id: 't1' } });
+  assert.equal(server.requests.some((r) => r.method === 'turn/interrupt'), false);
+});
+
 test('the helper alone dispatches work; a spoken cancellation ends it; results are spoken as plain text', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { server, handlers, dispatched, cancelled, relay, tools } = await call(t);

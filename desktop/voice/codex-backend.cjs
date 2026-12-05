@@ -5,6 +5,7 @@ const { Codex, loginURL, safeFailure } = require('./codex.cjs')
 
 const { VoiceRouting } = require('./routing.cjs')
 const { HandoffDesk } = require('./handoff.cjs')
+const { SPOKEN } = require('./pipeline-backend.cjs')
 
 const { dynamicTools } = require('./turn-tools.cjs')
 const { helperPrefix, fingerprint, startupNote, resumeNote, helperStart } = require('./startup.cjs')
@@ -16,7 +17,7 @@ const QUIET_TOOLS = /^(workspace_layout|read_|list_|recall$|my_access$|wallet_na
 // process tree is ended anyway (host/processes.cjs: the call owns that tree).
 const STOP_GRACE_MS = 1000
 
-function createCodexBackend({ assistantRoute = () => null, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
+function createCodexBackend({ assistantRoute = () => null, think = null, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
   let call
   let recentTurns = []
   const signedIn = async server => (await server.request('account/read', { refreshToken: false })).account?.type === 'chatgpt'
@@ -36,6 +37,34 @@ function createCodexBackend({ assistantRoute = () => null, userData, bind, notif
     if (session.voiceAudioMs != null && !session.voiceCounted)
       sample({ route: 'realtime', model: session.voiceModel, kind: 'control', countersMissing: true, audioDurationMs: session.voiceAudioMs })
   }
+  // One handoff answered on the Models route, for a call whose thinking is not a Codex model.
+  // The request is what the voice model handed over, or else what the user was last heard to
+  // say. Each turn continues the run before it, so the route keeps the conversation; a newer
+  // handoff, or the user speaking, cuts it off.
+  function thinkOutside(session, speak) {
+    const key = session.key
+    session.outsideTurn?.abort()
+    const mine = session.outsideTurn = new AbortController()
+    const live = () => call === session && !mine.signal.aborted
+    const asked = session.asked || session.heard || ''
+    session.asked = ''
+    if (!asked) { notify({ kind: 'mark', label: 'Handoff without a request', callKey: key }); return }
+    const turn = session.outsideTurns = (session.outsideTurns ?? 0) + 1
+    notify({ kind: 'mark', label: 'Helper is working · ' + session.outside, callKey: key })
+    notify({ kind: 'work', working: true, callKey: key })
+    const request = [turn === 1 ? session.opening : '', asked].filter(Boolean).join('\n\n')
+    Promise.resolve().then(() => think({ request, id: 'voice-' + key + '-' + turn, signal: mine.signal, continues: session.lastRun })).then(answer => {
+      if (answer?.runId) session.lastRun = answer.runId
+      if (!live()) return
+      const reply = String(answer?.text ?? '').trim()
+      notify({ kind: 'mark', label: reply ? 'Helper answered · ' + reply.replace(/\s+/g, ' ').slice(0, 80) : 'Helper finished without an answer', callKey: key })
+      return speak(reply || 'That is done.')
+    }).catch(error => {
+      if (!live()) return
+      notify({ kind: 'mark', label: 'Helper failed · ' + String(error?.message ?? error).slice(0, 160), callKey: key })
+      return speak('Sorry, I could not work that out just now.').catch(() => {})
+    }).finally(() => { if (call === session && session.outsideTurn === mine) notify({ kind: 'work', working: false, callKey: key }) })
+  }
   // Ends the call. Answers a promise that resolves once the call's app-server and everything it
   // started are gone: the voice session is asked to stop first, and the tree is ended when that
   // is answered or after stopGraceMs, whichever comes first.
@@ -46,6 +75,7 @@ function createCodexBackend({ assistantRoute = () => null, userData, bind, notif
     if (!session) return Promise.resolve()
     finish(session, ended)
     attachVoice(null)
+    session.outsideTurn?.abort()
     session.routing?.close()
     session.desk?.close()
     let asked = Promise.resolve()
@@ -131,6 +161,7 @@ function createCodexBackend({ assistantRoute = () => null, userData, bind, notif
   if (bridged) bind('turn:observe', (key, event) => {
     if (call && call.key === key) {
       voiceObserved(call, event)
+      if (event?.kind === 'user-start') call.outsideTurn?.abort()
       call.desk?.history.observe(event)
       call.routing?.observe(event)
     }
@@ -190,6 +221,16 @@ function createCodexBackend({ assistantRoute = () => null, userData, bind, notif
       }
       if (method === 'item/completed' && p.item?.type === 'commandExecution')
         observeCommand({ phase: 'end', id: p.item.id, exitCode: p.item.exitCode, status: p.item.status, output: p.item.aggregatedOutput })
+      // Thinking on another provider. Codex starts a turn of its own thread for every handoff;
+      // that turn is cut off as it starts, and the request is answered on the Models route
+      // "Thinking in a call" instead. What the route answers is appended for the voice to say.
+      if (session.outside) {
+        if (method === 'turn/started' && p.turn?.id) {
+          server.request('turn/interrupt', { threadId: session.thread, turnId: p.turn.id }).catch(() => {})
+          thinkOutside(session, speak)
+        }
+        if (method.startsWith('turn/') || method.startsWith('item/')) return
+      }
       // A handoff runs a turn of the helper. Handoffs are client-managed, so the helper's reply
       // reaches the voice only when it is appended here; without that the voice stays silent.
       if (bridged && manualHandoffs) {
@@ -238,13 +279,17 @@ function createCodexBackend({ assistantRoute = () => null, userData, bind, notif
             recentTurns = recentTurns.slice(-session.historyItems)
           }
         }
+        if (p.role === 'user' && typeof p.text === 'string' && p.text.trim()) session.heard = p.text.trim()
         const label = p.role === 'user' ? 'User transcript final' : 'Assistant transcript final'
         notify({ kind: 'mark', label: session.showTranscripts && p.text ? label + ' · ' + p.text : label })
       }
       if (method === 'thread/realtime/itemAdded' || method === 'thread/realtime/item/completed') {
         const item = p.item
-        if (method === 'thread/realtime/itemAdded' && item?.type === 'handoff_request') {
-          session.desk?.observeHandoff(item.handoff_id)
+        if (method === 'thread/realtime/itemAdded' && item?.type === 'handoff_request') session.desk?.observeHandoff(item.handoff_id)
+        // What the voice model handed to the thread's turn: the request another provider answers.
+        if (item?.type === 'turnInputAccepted' || item?.type === 'handoff_request') {
+          const asked = [item.input, item.input_transcript, item.text].find(value => typeof value === 'string' && value.trim())
+          if (asked) session.asked = asked.trim()
         }
         if (item && typeof item.type === 'string') notify({ kind: 'wire', type: item.type,
           role: item.turn?.role ?? item.role, source: 'Codex' })
@@ -319,6 +364,10 @@ function createCodexBackend({ assistantRoute = () => null, userData, bind, notif
       // existed is used otherwise.
       const routed = assistantRoute()
       const thinking = routed?.provider === 'codex' && routed.model ? { ...saved, backendModel: routed.model } : saved
+      // Another provider thinks for the call: the Codex thread stays only as what Codex pairs
+      // the session with, and its turns are not run (thinkOutside).
+      if (guided && typeof think === 'function' && routed?.model && routed.provider && routed.provider !== 'codex')
+        session.outside = routed.provider + ' ' + routed.model
       const prefix = helperPrefix({ thread: threadOptions(thinking), tools: toolOptions.dynamicTools ?? [], guided, workspaceRoot,
         role: guided ? options.realtimeStartInstructions : null, sandbox: helperSandbox })
       if (guided) delete options.realtimeStartInstructions
@@ -330,6 +379,8 @@ function createCodexBackend({ assistantRoute = () => null, userData, bind, notif
       // The files and folders linked to the conversation are part of it whether or not memory is on.
       let linked = ''
       try { linked = contextBriefing() } catch {}
+      // What the route is told on its first turn when another provider thinks (thinkOutside).
+      if (session.outside) session.opening = [SPOKEN, startupNote({ recap, snapshot, linked })].filter(Boolean).join('\n\n')
       const print = fingerprint(prefix)
       const previous = memory?.helperThread?.() ?? null
       let decision = helperStart({ saved: previous, fingerprint: print, now: now(), remember: session.remember && typeof memory?.saveHelperThread === 'function',
@@ -376,6 +427,8 @@ function createCodexBackend({ assistantRoute = () => null, userData, bind, notif
       session.helperReadyMs = now() - session.started
       attachVoice({
         say: text => { notify({ kind: 'mark', label: 'Speaking a result', callKey: key }); return speak(text) },
+        // Text put to the voice model as if the user had said it.
+        ask: text => server.request('thread/realtime/appendText', { threadId: session.thread, role: 'user', text: String(text).slice(0, 12000) }),
         note: text => { notify({ kind: 'mark', label: 'Note to voice · ' + String(text).split(' — ').at(-1).slice(0, 90), callKey: key }); return server.request('thread/realtime/appendText', { threadId: session.thread, role: 'developer', text: String(text).slice(0, 12000) }) },
       })
     } catch (error) { if (call === session) stop(); throw error }

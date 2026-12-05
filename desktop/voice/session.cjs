@@ -27,11 +27,12 @@
 // lets through is what codex-backend.cjs passes when it starts the session.
 //
 // Adapters: codex (codex-backend.cjs; Codex opens the session on the ChatGPT account, and
-// thinking is the Codex thread paired with it), realtime (realtime-backend.cjs; Adam opens it
+// thinking is the Codex thread paired with it or, with another provider on the route, a run
+// there for each handoff), realtime (realtime-backend.cjs; Adam opens it
 // with an API key and writes the session itself) and pipeline (pipeline-backend.cjs; no realtime
 // session: hearing, thinking and speaking are separate services and the loop is Adam's).
 const SESSIONS = [
-  ['codex', 'Codex (your ChatGPT account)', 'Codex opens the call on your ChatGPT sign-in. No key and no charge per use; Codex writes the session, and thinking is a Codex model.'],
+  ['codex', 'Codex (your ChatGPT account)', 'Codex opens the call on your ChatGPT sign-in. No key and no charge per use for the call; Codex writes the session, and any model can think for it.'],
   ['realtime', 'Adam, with an API key', 'Adam opens the call itself against the endpoint of Settings, Models, and writes the session: turn detection, the voice, the tools. Charged per use by the endpoint.'],
   ['pipeline', 'Adam, with separate hearing and speaking', 'No realtime service: what you say while the talk key is held is transcribed, any model thinks, and the answer is read aloud. Each part can be its own service, a local speech server included. Slower to answer than a realtime session.'],
 ]

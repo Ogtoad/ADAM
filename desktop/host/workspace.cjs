@@ -1356,6 +1356,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       voiceHandoff(text, id, call, coordinate, signal, kind, beforeAdmission),
     // A call attaching is also when results that finished with nobody listening are handed over.
     // A call ending takes the shell processes it started with it, unless the user kept them.
+    // Text put to the call as if the user had said it; false when there is no call to take it.
+    askVoice: (text) => (voiceRelay?.ask ? voiceRelay.ask(text).then(() => true, () => false) : Promise.resolve(false)),
     attachVoice(relay) {
       const ending = voiceRelay && !relay;
       voiceRelay = relay;

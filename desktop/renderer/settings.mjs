@@ -586,15 +586,17 @@ async function voicePane(context) {
     thinkingField.hidden = !mine;
     routeLine.hidden = !byRoute;
     routeLine.nextElementSibling.hidden = !byRoute;
-    routeLine.textContent = codexOpens && assistant.provider !== 'codex'
-      ? 'The route “Thinking in a call” is set to ' + routeWords(assistant) + ', but in a session Codex opens the thinking is a Codex model: Codex’s default is used.'
-      : 'Runs on ' + routeWords(codexOpens ? { provider: 'codex', model: assistant.model } : assistant) + '.';
+    // In a session Codex opens, a Codex route is the model paired with the call; any other
+    // route answers each handoff in its place.
+    const other = codexOpens && Boolean(assistant.provider) && assistant.provider !== 'codex';
+    routeLine.textContent = 'Runs on ' + routeWords(assistant) + '.';
     thinkingHint.textContent = split ? 'Each turn goes to the route below as a run with the helpers’ tools, continuing the turn before. Any provider can think for the call.'
-      : !mine ? 'In a session Codex opens, the speaking model hands each request to a Codex model paired with the call. It answers, uses the workspace tools and writes what is spoken.'
+      : other ? 'The speaking model hands each request over, and Adam answers it on the route below as a run with the helpers’ tools; the voice speaks what it answers. Any provider can think for the call this way.'
+      : !mine ? 'In a session Codex opens, the speaking model hands each request to the Codex model of the route below, paired with the call. It answers, uses the workspace tools and writes what is spoken.'
       : thinking.value === 'route' ? 'The speaking model hands each request to the route below, which has the helpers’ tools, and speaks what it answers. Any provider can think for the call this way; an answer takes longer.'
       : 'The speaking model answers and uses the workspace tools itself. Fastest; nothing else thinks for the call.';
-    effortField.hidden = !codexOpens;
-    instructionsField.hidden = !codexOpens;
+    effortField.hidden = !codexOpens || other;
+    instructionsField.hidden = !codexOpens || other;
     voiceField.hidden = !codexOpens;
     ownVoiceField.hidden = !mine;
     ownModelField.hidden = !mine;

@@ -399,6 +399,7 @@ async function launch() {
   const codexVoice = (ownBind) => createCodexBackend({
     userData: stateDir,
     assistantRoute: () => books.workspace?.assistantRoute() ?? null,
+    think: (turn) => thinkOnRoute(turn),
     profile,
     workspaceRoot: settings.root,
     workspaceTools: voiceTools,

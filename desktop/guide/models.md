@@ -15,7 +15,7 @@ A call has parts, and Settings › Voice is laid out by them:
 
 Who opens the session is the user's choice, and it decides what else can be chosen:
 
-- **Codex (the ChatGPT account).** The default. Codex opens the call on the user's ChatGPT sign-in through the `codex` command-line tool: no key, no charge per use. Codex writes the session, so it decides when a turn ends, and the thinking is a Codex model paired with the call. Needs `codex` on `PATH`.
+- **Codex (the ChatGPT account).** The default. Codex opens the call on the user's ChatGPT sign-in through the `codex` command-line tool: no key, no charge per use. Codex writes the session, so it decides when a turn ends. The thinking is the route *Thinking in a call*: a Codex model there is paired with the call by Codex; a model of any other provider answers each request the voice hands over, as a run with the helpers' tools, and the voice speaks what it answers. Needs `codex` on `PATH`.
 - **Adam, with an API key.** Adam opens the call itself against the endpoint of Settings › Models and writes the session: how a turn ends (a pause, a finished sentence, or only the talk key), the voice, and the tools. The speaking model can use the workspace tools itself, or hand each request to the route *Thinking in a call* on any provider. Charged per use by the endpoint.
 - **Adam, with separate hearing and speaking.** No realtime service. What the user says is transcribed (a turn ends when Adam hears a pause, or only when the talk key comes up), the route *Thinking in a call* thinks (any provider), and the answer is read aloud. Hearing and speaking use the endpoint under Models or a speech server the user names, a local one included. Slower to answer than a realtime session.
 
