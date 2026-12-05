@@ -28,7 +28,7 @@
 //
 // Adapters: codex (codex-backend.cjs; Codex opens the session on the ChatGPT account, and
 // thinking is the Codex thread paired with it or, with another provider on the route, a run
-// there for each handoff), realtime (realtime-backend.cjs; Adam opens it
+// there for each handoff, which shares the call's session with the voice: shared-session.cjs), realtime (realtime-backend.cjs; Adam opens it
 // with an API key and writes the session itself) and pipeline (pipeline-backend.cjs; no realtime
 // session: hearing, thinking and speaking are separate services and the loop is Adam's).
 const SESSIONS = [

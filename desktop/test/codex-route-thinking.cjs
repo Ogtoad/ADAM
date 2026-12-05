@@ -27,6 +27,8 @@ async function tryRouteThinking({ js, call, workspace }) {
   if (process.env.ADAM_AUDIO_FIXTURE) console.log('the request is spoken by the recording');
   else console.log('asked the call (typed): ' + (await workspace.askVoice(asked)));
   let marks = [];
+  // ADAM_CONTEXT: text put into the call (as ADAM_CONTEXT_ROLE, developer by default) before anything is said.
+  if (process.env.ADAM_CONTEXT) console.log('context appended: ' + (await workspace.appendVoice(process.env.ADAM_CONTEXT_ROLE || 'developer', process.env.ADAM_CONTEXT)));
   // ADAM_RUN_MS: listen for a fixed time, for a recording with several things said in it.
   if (process.env.ADAM_RUN_MS) { await pause(Number(process.env.ADAM_RUN_MS)); marks = await js('adamMarks'); }
   else for (let i = 0; i < 900; i++) {

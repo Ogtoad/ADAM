@@ -242,6 +242,21 @@ keeps the experiment listening for a fixed time):
 - A later exchange in the same call is followed again, and the helper's own answer, read aloud
   by the voice, is not fed back to it.
 
+The voice and the helper share the call's session (`voice/shared-session.cjs`). Ask for
+something with a few steps ("read my page, then add a sentence about where kestrels nest, and
+let me know when you start"). The log shows `Helper tells you · …` while it works and the
+voice says it; then `Helper answered · …` and `Voice told what the helper did · n`. Afterwards
+ask "what exactly did the helper do just now?": the voice answers from what it was told, with
+no `Helper is working` line. Tried for real on 2026-12-05 with Claude Sonnet and recorded
+speech: Claude told the voice "Starting now. Code word: heron." mid-run and the voice said
+it; the steps reached the voice silently; a minute later the voice listed them itself (started,
+read the page, added nothing because the page already had a nesting sentence). Also tried:
+context given to the voice as "for your knowledge only, do not say anything now" was kept
+silent and used 20 seconds later ("what is the door code?" answered "4417" with no handoff).
+Seen: when the voice speaks the helper's answer it may repeat what the helper had it say
+mid-run. Not tried: `call.tell` on a session Adam opens itself or with separate hearing and
+speaking (there it falls back to the call's own say and note).
+
 Seen along the way: the voice does not always answer a remark that asks for nothing; the
 remark is then heard as part of the next thing said, and nothing is followed until the voice
 has answered. A call started seconds after another can open with the voice repeating its last

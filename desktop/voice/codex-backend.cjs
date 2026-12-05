@@ -9,6 +9,7 @@ const { SPOKEN } = require('./pipeline-backend.cjs')
 
 const { dynamicTools } = require('./turn-tools.cjs')
 const { helperPrefix, fingerprint, startupNote, resumeNote, helperStart } = require('./startup.cjs')
+const { createSharedSession } = require('./shared-session.cjs')
 
 // Reading tools are not worth remembering; what changed something or was asked for is.
 const QUIET_TOOLS = /^(workspace_layout|read_|list_|recall$|my_access$|wallet_names$|browser_(sessions|page|console|network|request)$|workspace_settings$|watched_sources$|handoff_status$|dispatch_status$|search_pages$)/
@@ -16,6 +17,10 @@ const QUIET_TOOLS = /^(workspace_layout|read_|list_|recall$|my_access$|wallet_na
 // How long a call's app-server has to answer the request to stop the voice session before its
 // process tree is ended anyway (host/processes.cjs: the call owns that tree).
 const NOTHING = 'NOTHING'
+// How the voice is given something to know and not to say (kept silent in a real call, and used when asked later).
+const QUIET = 'Context from the helper that shares this call with you, for your knowledge only. Do not say anything now.'
+// What the route is told of the session it shares, on its first turn.
+const SHARED = 'You share this call with the voice model that speaks to the user. You are given what was said on the call, and the voice is given what you do. While you work you can tell the voice something with the tool call.tell: context it should know (speak false), or something it should say to the user now, such as that this will take a while (speak true). Your final answer is spoken by the voice.'
 const STOP_GRACE_MS = 1000
 
 function createCodexBackend({ assistantRoute = () => null, think = null, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
@@ -42,21 +47,35 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
   // follows the call: it is given what was said on both sides since it last heard of it, so a
   // request arrives with its conversation. Each turn continues the run before it; a newer
   // turn, or the user speaking, cuts it off, and what it was given is then given again.
-  const said = session => session.said.map(turn => (turn.role === 'user' ? 'User: ' : 'Voice: ') + turn.text).join('\n')
-  function routeTurn(session, compose, done, failed) {
+  // The voice and the route share the call's session (shared-session.cjs): the route is given
+  // what was said, the voice is given what the route did.
+  function routeTurn(session, kind, compose, done, failed) {
     const key = session.key
     session.outsideTurn?.abort()
     const mine = session.outsideTurn = new AbortController()
+    session.outsideKind = kind
     const live = () => call === session && !mine.signal.aborted
     const turn = session.outsideTurns = (session.outsideTurns ?? 0) + 1
-    const given = session.said.length
-    const request = [session.lastRun ? '' : session.opening, compose(said(session))].filter(Boolean).join('\n\n')
+    const heard = session.shared.unread('helper')
+    const request = [session.lastRun ? '' : session.opening, compose(session.shared.lines(heard))].filter(Boolean).join('\n\n')
     notify({ kind: 'work', working: true, callKey: key })
-    Promise.resolve().then(() => think({ request, id: 'voice-' + key + '-' + turn, signal: mine.signal, continues: session.lastRun })).then(answer => {
-      if (answer?.runId) { session.lastRun = answer.runId; session.said.splice(0, given) }
+    const onStep = text => { if (live()) session.shared.add('helper', 'step', text) }
+    Promise.resolve().then(() => think({ request, id: 'voice-' + key + '-' + turn, signal: mine.signal, continues: session.lastRun, onStep })).then(answer => {
+      if (answer?.runId) { session.lastRun = answer.runId; session.shared.given('helper', heard) }
       if (live()) return done(String(answer?.text ?? '').trim())
     }).catch(error => (live() ? failed(error) : undefined))
       .finally(() => { if (session.outsideTurn === mine) session.outsideTurn = null; if (call === session && !session.outsideTurn) notify({ kind: 'work', working: false, callKey: key }) })
+  }
+  // What the route did that the voice has not been told, given to it as context it keeps to
+  // itself: after a request is answered, and when the user speaking cut the route off.
+  function briefVoice(session, cut = false) {
+    const steps = session.shared.unread('voice')
+    session.shared.given('voice', steps)
+    const did = steps.filter(entry => entry.kind === 'step').slice(-12).map(entry => '- ' + entry.text.slice(0, 160)).join('\n')
+    if (!did && !cut) return Promise.resolve()
+    notify({ kind: 'mark', label: 'Voice told what the helper did · ' + steps.length + (cut ? ' · cut off' : ''), callKey: session.key })
+    return session.note(QUIET + '\n' + (cut ? 'The helper was cut off when the user spoke, before it finished what was handed to it. ' + (did ? 'Up to then it did:\n' + did : 'It had not done anything yet.')
+      : 'For what was last handed to it, the helper did:\n' + did)).catch(() => {})
   }
   // One handoff answered on the route. The request is what the voice model handed over, or
   // else what the user was last heard to say.
@@ -66,8 +85,10 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
     session.asked = ''
     if (!asked) { notify({ kind: 'mark', label: 'Handoff without a request', callKey: key }); return }
     notify({ kind: 'mark', label: 'Helper is working · ' + session.outside, callKey: key })
-    routeTurn(session, heard => [heard ? 'Said on the call since you last heard of it:\n' + heard : '', 'Handed to you now, to do and answer aloud: ' + asked].filter(Boolean).join('\n\n'), reply => {
+    routeTurn(session, 'handoff', heard => [heard ? 'Said on the call since you last heard of it:\n' + heard : '', 'Handed to you now, to do and answer aloud: ' + asked].filter(Boolean).join('\n\n'), async reply => {
       notify({ kind: 'mark', label: reply ? 'Helper answered · ' + reply.replace(/\s+/g, ' ').slice(0, 80) : 'Helper finished without an answer', callKey: key })
+      session.shared.add('helper', 'answer', reply || 'That is done.', { voiceHas: true })
+      await briefVoice(session)
       session.spoke = true
       return speak(reply || 'That is done.')
     }, error => {
@@ -77,14 +98,23 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
   }
   // An exchange the voice model answered by itself, read by the route (settings.helperFollows):
   // it may look things up, changes nothing, and what it has to add goes to the voice as a note.
-  function followOutside(session, note) {
+  function followOutside(session) {
     const key = session.key
-    routeTurn(session, heard => 'You are following the call; nothing was handed to you this time. Said since you last heard of it:\n' + heard +
+    routeTurn(session, 'follow', heard => 'You are following the call; nothing was handed to you this time. Said since you last heard of it:\n' + heard +
       '\n\nDo not change anything. You may read the workspace to check what was said. If the voice got something wrong, or you know something the user would want to hear now, answer with it in one or two plain sentences; the voice will be told. Otherwise answer with the single word ' + NOTHING + '.', reply => {
+      // What it read to decide is not news to the voice.
+      session.shared.given('voice', session.shared.unread('voice'))
       if (!reply || reply.replace(/[^a-z]/gi, '').toUpperCase() === NOTHING) { notify({ kind: 'mark', label: 'Helper followed · nothing to add', callKey: key }); return }
       notify({ kind: 'mark', label: 'Helper adds · ' + reply.replace(/\s+/g, ' ').slice(0, 80), callKey: key })
-      return note('The helper following this call adds: ' + reply + '\nTell the user this now, briefly, in your own words.')
+      return tell(session, reply, true)
     }, error => notify({ kind: 'mark', label: 'Helper could not follow · ' + String(error?.message ?? error).slice(0, 160), callKey: key }))
+  }
+  // The helper tells the voice something: for the user now (speak), or as context it keeps.
+  function tell(session, text, speak) {
+    const clean = String(text ?? '').trim().slice(0, 4000)
+    if (!clean) return Promise.resolve()
+    session.shared.add('helper', 'told', clean, { voiceHas: true })
+    return session.note(speak ? 'The helper that shares this call with you says: ' + clean + '\nTell the user this now, briefly, in your own words.' : QUIET + '\n' + clean)
   }
   // Ends the call. Answers a promise that resolves once the call's app-server and everything it
   // started are gone: the voice session is asked to stop first, and the tree is ended when that
@@ -182,7 +212,13 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
   if (bridged) bind('turn:observe', (key, event) => {
     if (call && call.key === key) {
       voiceObserved(call, event)
-      if (event?.kind === 'user-start' && call.outsideTurn) { call.outsideTurn.abort(); call.outsideTurn = null; notify({ kind: 'mark', label: 'Helper cut off · you spoke', callKey: call.key }) }
+      if (event?.kind === 'user-start' && call.outsideTurn) {
+        call.outsideTurn.abort(); call.outsideTurn = null
+        notify({ kind: 'mark', label: 'Helper cut off · you spoke', callKey: call.key })
+        // The voice had said it was on it: it is told how far the helper got.
+        if (call.outsideKind === 'handoff') briefVoice(call, true)
+        else call.shared.given('voice', call.shared.unread('voice'))
+      }
       call.desk?.history.observe(event)
       call.routing?.observe(event)
     }
@@ -306,11 +342,12 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
           // What the route said itself, read aloud by the voice, is not told to it again.
           const own = p.role === 'assistant' && session.spoke
           if (own) session.spoke = false
-          else { session.said.push({ role: p.role, text: p.text.trim().slice(0, 2000) }); if (session.said.length > 40) session.said.shift() }
+          else session.shared.add(p.role === 'user' ? 'user' : 'voice', 'said', p.text)
           // The voice finished answering a turn by itself: the route reads the exchange.
-          if (p.role === 'assistant' && !own && session.follows && !session.outsideTurn && session.said.some(turn => turn.role === 'user' && !turn.followed)) {
-            for (const turn of session.said) turn.followed = true
-            followOutside(session, session.note)
+          const fresh = session.shared.unread('helper').filter(entry => entry.by === 'user' && !entry.followed)
+          if (p.role === 'assistant' && !own && session.follows && !session.outsideTurn && fresh.length) {
+            for (const entry of fresh) entry.followed = true
+            followOutside(session)
           }
         }
         const label = p.role === 'user' ? 'User transcript final' : 'Assistant transcript final'
@@ -331,7 +368,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
     try {
       const saved = readSettings()
       session.showTranscripts = saved.showTranscripts === true
-      session.said = []
+      session.shared = createSharedSession({ now })
       session.follows = saved.helperFollows === true
       session.greet = saved.greetingEnabled === true
       session.remember = saved.memory !== false
@@ -415,7 +452,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
       let linked = ''
       try { linked = contextBriefing() } catch {}
       // What the route is told on its first turn when another provider thinks (thinkOutside).
-      if (session.outside) session.opening = [SPOKEN, startupNote({ recap, snapshot, linked })].filter(Boolean).join('\n\n')
+      if (session.outside) session.opening = [SPOKEN, SHARED, startupNote({ recap, snapshot, linked })].filter(Boolean).join('\n\n')
       const print = fingerprint(prefix)
       const previous = memory?.helperThread?.() ?? null
       let decision = helperStart({ saved: previous, fingerprint: print, now: now(), remember: session.remember && typeof memory?.saveHelperThread === 'function',
@@ -464,6 +501,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, userDat
         say: text => { notify({ kind: 'mark', label: 'Speaking a result', callKey: key }); return speak(text) },
         // Text put to the voice model as if the user had said it.
         ask: text => server.request('thread/realtime/appendText', { threadId: session.thread, role: 'user', text: String(text).slice(0, 12000) }),
+        tell: ({ text, speak }) => { notify({ kind: 'mark', label: (speak ? 'Helper tells you · ' : 'Helper tells the voice · ') + String(text).replace(/\s+/g, ' ').slice(0, 80), callKey: key }); return tell(session, text, speak === true) },
+        append: (role, text) => server.request('thread/realtime/appendText', { threadId: session.thread, role, text: String(text).slice(0, 12000) }),
         note: text => { notify({ kind: 'mark', label: 'Note to voice · ' + String(text).split(' — ').at(-1).slice(0, 90), callKey: key }); return server.request('thread/realtime/appendText', { threadId: session.thread, role: 'developer', text: String(text).slice(0, 12000) }) },
       })
     } catch (error) { if (call === session) stop(); throw error }

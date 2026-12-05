@@ -15,6 +15,7 @@ const { createCodexBackend } = require('./voice/codex-backend.cjs');
 const { createRealtimeBackend } = require('./voice/realtime-backend.cjs');
 const { createPipelineBackend } = require('./voice/pipeline-backend.cjs');
 const { createVoiceBackend } = require('./voice/session.cjs');
+const { sessionEvent } = require('./sources/session-events.js');
 const { realtimeUsage } = require('./voice/codex-backend.cjs');
 app.setName('Adam');
 // macOS, started from Finder or the Dock: the user's shell has the PATH their programs are on.
@@ -388,13 +389,29 @@ async function launch() {
   const startsWithBook = (ownBind) => (name, fn) => ownBind(name, name === 'start' ? (...args) => { open(); return fn(...args); } : fn);
   // Thinking on the Models route "Thinking in a call": a run there with the helpers' tools,
   // continuing the run of the turn before so the route keeps the conversation.
-  const thinkOnRoute = async ({ request, id, signal, continues }) => {
-    const run = await open().coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant').catch((error) => {
-      // The turn before was cut off mid-run, so there is no finished run to continue: start afresh.
-      if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
-      return open().coordinate(request, id + '-fresh', signal, undefined, undefined, 'assistant');
-    });
-    return { text: run.output, runId: run.runId };
+  // onStep(text): each tool the run finished, in the words of its own session (AHP actions),
+  // for a call that shares its session with the run.
+  const thinkOnRoute = async ({ request, id, signal, continues, onStep }) => {
+    const book = open();
+    const names = new Map();
+    const watch = (run, envelope) => {
+      if (!envelope || typeof run?.commandId !== 'string' || !run.commandId.startsWith('work-' + id)) return;
+      const event = sessionEvent(envelope.action);
+      if (event?.type === 'tool.started') names.set(event.toolCallId, event.tool);
+      else if (event?.type === 'tool.finished' || event?.type === 'tool.failed') {
+        const tool = names.get(event.toolCallId);
+        try { onStep(event.outcome || (tool ? tool + (event.type === 'tool.failed' ? ' failed' : '') : '')); } catch {}
+      }
+    };
+    if (onStep) book.agents.on('changed', watch);
+    try {
+      const run = await book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant').catch((error) => {
+        // The turn before was cut off mid-run, so there is no finished run to continue: start afresh.
+        if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
+        return book.coordinate(request, id + '-fresh', signal, undefined, undefined, 'assistant');
+      });
+      return { text: run.output, runId: run.runId };
+    } finally { if (onStep) book.agents.off('changed', watch); }
   };
   const codexVoice = (ownBind) => createCodexBackend({
     userData: stateDir,

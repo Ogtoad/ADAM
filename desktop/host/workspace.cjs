@@ -131,6 +131,7 @@ const publicTools = [
 // Tools a dispatched helper may call through its run-bound broker. Ownership and caps are
 // enforced per command.
 const workerTools = [
+  'call.tell',
   'source.put',
   'source.info',
   'canvas.overview',
@@ -1104,6 +1105,12 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // follows signals (a widget, a trigger, an outside client) can tell listening from hearing.
   const voiceStates = { call: ['none', 'connecting', 'live', 'muted'], input: ['silent', 'speech', 'recognising', 'recognised', 'routed'],
     output: ['silent', 'speaking'], work: ['idle', 'thinking', 'tool', 'waiting'], decision: ['work', 'replace', 'cancel', 'hold', 'presentation', 'conversation'] };
+  add('call.tell', { text: str, speak: { type: 'boolean' } }, ['text'], async (a) => {
+    if (!voiceRelay) throw Error('There is no voice call now.');
+    const speak = a.speak === true;
+    const told = await Promise.resolve(voiceRelay.tell ? voiceRelay.tell({ text: a.text, speak }) : speak ? voiceRelay.say(a.text) : voiceRelay.note(a.text)).then(() => true, () => false);
+    return { told, spoken: told && speak };
+  }, 'Tell the voice call something while you work for it. speak false (the default): context the voice should know and keeps to itself. speak true: something the voice should say to the user now, such as that the work will take a while, or a question only the user can answer. Fails when there is no call.');
   add('voice.status', Object.fromEntries(Object.entries(voiceStates).map(([key, values]) => [key, { type: 'string', enum: values }])),
     ['call', 'input', 'output', 'work'], (state) => { fact('voice.state', { kind: 'panel', id: 'panel.voice' }, state); return { published: true }; });
   terminal.on('output', (event) =>
@@ -1357,6 +1364,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // A call attaching is also when results that finished with nobody listening are handed over.
     // A call ending takes the shell processes it started with it, unless the user kept them.
     // Text put to the call as if the user had said it; false when there is no call to take it.
+    appendVoice: (role, text) => (voiceRelay?.append ? voiceRelay.append(role, text).then(() => true, (error) => String(error?.message ?? error)) : Promise.resolve(false)),
     askVoice: (text) => (voiceRelay?.ask ? voiceRelay.ask(text).then(() => true, () => false) : Promise.resolve(false)),
     attachVoice(relay) {
       const ending = voiceRelay && !relay;
