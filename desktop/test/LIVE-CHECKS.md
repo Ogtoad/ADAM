@@ -261,5 +261,8 @@ Seen along the way: the voice does not always answer a remark that asks for noth
 remark is then heard as part of the next thing said, and nothing is followed until the voice
 has answered. A call started seconds after another can open with the voice repeating its last
 answer (Codex resumes the session). Not tried: the endpoint as the route (needs a key). A note
-cannot arrive while the voice speaks in the ordinary course (the helper reads an exchange only
-once the voice has finished, and the user speaking cuts it off), so that was not forced.
+that arrives while the voice is speaking was forced (`ADAM_CONTEXT`, `ADAM_CONTEXT_AT_MS`): ten
+seconds into a one-minute story the voice was sent "the door code changed to 5521, tell the
+user this now". It finished its sentence, said the door code, said "as I was saying" and went
+on with the story, all in one answer. So a note is taken in at the next sentence, not held to
+the end of the answer, and nothing is cut off.

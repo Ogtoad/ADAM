@@ -28,7 +28,9 @@ async function tryRouteThinking({ js, call, workspace }) {
   else console.log('asked the call (typed): ' + (await workspace.askVoice(asked)));
   let marks = [];
   // ADAM_CONTEXT: text put into the call (as ADAM_CONTEXT_ROLE, developer by default) before anything is said.
-  if (process.env.ADAM_CONTEXT) console.log('context appended: ' + (await workspace.appendVoice(process.env.ADAM_CONTEXT_ROLE || 'developer', process.env.ADAM_CONTEXT)));
+  // ADAM_CONTEXT_AT_MS: put it in that long after the call is up instead (while the voice is speaking, say).
+  if (process.env.ADAM_CONTEXT && process.env.ADAM_CONTEXT_AT_MS) setTimeout(() => workspace.appendVoice(process.env.ADAM_CONTEXT_ROLE || 'developer', process.env.ADAM_CONTEXT).then((took) => js(`adamMarks.push(((performance.now() - adamT0) / 1000).toFixed(1) + 's context appended: ${took}')`)), Number(process.env.ADAM_CONTEXT_AT_MS));
+  else if (process.env.ADAM_CONTEXT) console.log('context appended: ' + (await workspace.appendVoice(process.env.ADAM_CONTEXT_ROLE || 'developer', process.env.ADAM_CONTEXT)));
   // ADAM_RUN_MS: listen for a fixed time, for a recording with several things said in it.
   if (process.env.ADAM_RUN_MS) { await pause(Number(process.env.ADAM_RUN_MS)); marks = await js('adamMarks'); }
   else for (let i = 0; i < 900; i++) {
