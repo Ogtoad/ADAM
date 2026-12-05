@@ -465,7 +465,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       ...(run.error ? { error: run.error, errorType: run.errorType } : {}),
       started: run.created, ...(run.modifiedAt ? { lastActivity: run.modifiedAt } : {}),
       // Where it ran: in Adam's own process, on the provider routed for its role.
-      ranOn: models.routeFor(run.route ?? run.role) + ', in Adam\'s own process' + (models.stepsBy(run.route ?? run.role) === 'adam' ? ', each step run by Adam' : ''),
+      ranOn: models.routeFor(run.route ?? run.role) + ', in Adam\'s own process' + (models.routeFor(run.route ?? run.role) !== 'openai' && models.stepsBy(run.route ?? run.role) === 'adam' ? ', each step run by Adam' : ''),
       tools, toolCalls: tools.filter((tool) => tool.tool !== 'workspace.recent').length, output: tail(run.output, 1500),
       // The run's last recorded events, in order; agent.logs has the whole log.
       events: agents.logTail(runId, 'events', 15).map((entry) => entry.at.slice(11, 19) + ' ' + entry.text.slice(0, 300)),
