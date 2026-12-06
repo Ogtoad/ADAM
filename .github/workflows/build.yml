@@ -62,7 +62,7 @@ jobs:
         if: steps.built.outputs.cache-hit != 'true'
         run: node desktop/native/adam-realtime/build.cjs --target=${{ matrix.target }} --arch=${{ matrix.arch }}
         env:
-          CARGO_NET_GIT_FETCH_WITH_CLI: ${{ matrix.target == 'win32' && 'true' || '' }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: ${{ matrix.target == 'win32' && 'true' || 'false' }}
           # aws-lc's assembly for Windows, as its crate ships it, in place of an installed NASM.
           AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.target == 'win32' && '1' || '' }}
       # It loads in Node on the system it was built on, and answers.
