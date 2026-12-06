@@ -72,7 +72,7 @@ function sessionSummary(run, parent, commands = []) {
   return { resource: run.sessionUri, provider, title: run.prompt.trim().slice(0, 80),
     status: runStatus(run), createdAt: run.created, modifiedAt: run.modifiedAt || run.created,
     chats: [chatSummary(run)], defaultChat: run.chatUri,
-    _meta: { 'adam.control': run.role === 'call' ? { cancelHandoff: false, cancelTurn: false, steer: false } : { cancelHandoff: true, cancelTurn: true, steer: false },
+    _meta: { 'adam.control': run.role === 'call' ? { cancelHandoff: false, cancelTurn: false, steer: false } : { cancelHandoff: true, cancelTurn: true, steer: run.route === 'assistant' },
       'adam.role': run.role, 'adam.state': run.state, 'adam.activity': activityOf(run, commands),
       ...(run.parentRunId ? { 'adam.parentSession': parent?.sessionUri ?? `ahp-session:/${run.parentRunId}` } : {}),
       ...(run.origin ? { 'adam.origin': run.origin } : {}),
@@ -103,6 +103,8 @@ class ManagedAgents extends EventEmitter {
     this.launches = new Map();
     // The abort controller of each run whose provider call is under way.
     this.active = new Map();
+    // Runs that can be told more while they work: run id -> tell(text) (steer).
+    this.tells = new Map();
     // Set by the workspace: { grants(run), route(run), invoke(run, name, args),
     // complete(run, { system, prompt, signal, onText }), commands(run), settled(processId, signal) }:
     // the run's tools beyond workspace.recent, how its assignment is completed, the shell commands
@@ -314,7 +316,14 @@ class ManagedAgents extends EventEmitter {
         // A run cut off before its provider named a session has none: the one before it is used.
         let resume = null;
         for (let before = run.continues && this.get(run.continues), hops = 0; before && !resume && hops < 20; before = before.continues && this.get(before.continues), hops++) resume = before.providerSession ?? null;
-        providerCall = Promise.resolve().then(() => this.workerTools.complete(run, { system: instructions, prompt, signal, resume,
+        // A run that thinks for a call (the route 'assistant') can be told more while it works,
+        // where its provider takes that (steer), and what it writes before a step is told as it
+        // comes: a status line of its session.
+        const more = run.route === 'assistant' ? {
+          attach: (tell) => { if (tell) this.tells.set(id, tell); else this.tells.delete(id); },
+          status: (text) => this.status(id, text),
+        } : null;
+        providerCall = Promise.resolve().then(() => this.workerTools.complete(run, { system: instructions, prompt, signal, resume, ...(more ? { live: more } : {}),
           onSession: (session) => this.recordSession(id, session),
           onText: (chunk) => {
             if (signal.aborted || !chunk) return;
@@ -397,7 +406,29 @@ class ManagedAgents extends EventEmitter {
     } finally {
       clearTimeout(timer);
       this.active.delete(id);
+      this.tells.delete(id);
     }
+  }
+
+  // Tell a working run something more. It is taken in at the run's next step, without stopping
+  // what it is doing. False when the run is not working, or its provider cannot be told.
+  steer(runId, text) {
+    const tell = this.tells.get(runId);
+    const run = this.get(runId);
+    if (!tell || !run || terminalStates.has(run.state) || typeof text !== 'string' || !text.trim()) return false;
+    let taken = false;
+    try { taken = tell(text) === true; } catch {}
+    if (taken) this.log(runId, 'event', 'Told while it works: ' + text.replace(/\s+/g, ' ').slice(0, 2000));
+    return taken;
+  }
+
+  // What a run wrote before a step: in its log, and a part of its turn marked as a status line.
+  status(id, text) {
+    const run = this.get(id);
+    const line = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    if (!run || terminalStates.has(run.state) || !line) return;
+    this.log(id, 'status', line);
+    this.change(run, { type: 'chat/responsePart', turnId: run.turnId, part: { id: randomUUID(), kind: 'markdown', content: line }, _meta: { 'adam.kind': 'status' } });
   }
 
   // The provider thread or session a run's conversation is in ({ provider, model, id,

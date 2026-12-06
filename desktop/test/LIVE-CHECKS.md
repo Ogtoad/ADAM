@@ -210,7 +210,7 @@ Voice: the session stays **Codex (your ChatGPT account)**, and *Thinking* says t
 each request. Start a call and ask for something that needs the workspace ("write a page about
 kestrels"). The voice says it is on it, the call log shows `Helper is working · claude …`, then
 `Helper answered · …`, and the voice says the answer in its own words. Under Processes the run
-is on the route *Thinking in a call*. Speaking while it works cuts it off.
+is on the route *Thinking in a call*. Speaking while it works does not stop it.
 
 How it works: Codex starts a turn of its own thread for every handoff; Adam interrupts that
 turn as it starts (34 ms in the trial) and answers the request on the route instead. Tried for
@@ -220,15 +220,36 @@ request was handed over, Claude wrote the page, and the voice said so. A request
 call (not spoken) is not handed over: the voice only claims it was done. Not yet tried: the endpoint as the
 route.
 
-The helper follows the call: each handoff carries what was said on both sides since the helper
-last heard of it, so "do that with the second one" has its conversation. Settings, Voice,
-Thinking, **The helper follows the call and speaks up** goes further: say something wrong about
-the workspace without asking for anything ("my first page is still empty, I'm only thinking
-aloud"). The voice answers by itself; the log then shows `Helper adds · …` and the voice tells
-you what the helper found, or `Helper followed · nothing to add` and it stays quiet. Tried for
-real on 2026-12-05 with Claude Sonnet and recorded speech, both ways: a wrong claim about
-kestrels the voice corrected itself (nothing to add), and a wrong claim about the page, which
-Claude read and the voice then corrected ("Quick update: your first page isn't empty…").
+The helper follows the call as one conversation (since 2026-12-06; what is written below this
+paragraph about `Helper answered`, `Helper cut off` and the option *The helper follows the call
+and speaks up* describes the earlier design and is kept for what was learned). Everything said,
+by you and by the voice, is given to it: idle, that is a turn of it (`Helper reads the call`);
+working, it is handed to the run and taken in at its next step (`Helper told while it works ·
+n`), so you can go on speaking without stopping it. On Claude the run is a stream
+(`claude -p --input-format stream-json --output-format stream-json --replay-user-messages`);
+on another route what was said waits and is its next turn. It speaks only through `call.tell`,
+which publishes a `call.told` signal flagged to wake, and the call's listener hands that to the
+voice (`Helper tells you · …`). Its final message is a record (`Helper ended its turn · …`,
+or `Helper had nothing to add`); it is said only when the voice had handed the request over
+and the helper told nothing itself. What the voice hands over is an entry in the session the
+helper reads, not a separate start.
+
+To check: ask something the voice knows (the helper stays silent), then "write what you just
+told me onto my page"; while it works, add "and make it bold". The log should show the second
+remark as `Helper told while it works`, no `cut off`, and the voice saying what the helper
+tells it. Tried for real on 2026-12-06 with Claude Sonnet and recorded speech, twice: the
+capital question got `Helper had nothing to add`; the page request was handed over, the
+voice's "Sure, I'll add that" reached the working run mid-step, Claude wrote a status line,
+wrote the sentence and told the voice "Done. I added the sentence…" 5.8 s after the handoff,
+and the voice said it; in the second call Claude told "Starting now, code word Heron" 4.3 s
+after the handoff and the result 2 s later, and the voice said both in one answer. Seen in
+the first of them, and changed since: the voice answered a background note about the
+helper's reading aloud ("Okay, I'm quiet now"), which woke the helper again; the voice is no
+longer told what the helper read when it had nothing to add, and more than one thing from the
+voice without anything new from you does not wake the helper. Not tried for real: you
+speaking again while the helper works (only the voice's reply landed mid-run; the mechanism is
+the same, and a second message mid-run was tried with the Claude command by itself), a long
+call, and a route that cannot be told while it works.
 
 Tried further the same day, in longer calls with several recorded things said (`ADAM_RUN_MS`
 keeps the experiment listening for a fixed time):

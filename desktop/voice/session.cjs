@@ -27,9 +27,9 @@
 // lets through is what codex-backend.cjs passes when it starts the session.
 //
 // Adapters: codex (codex-backend.cjs; Codex opens the session on the ChatGPT account, and
-// thinking is the Codex thread paired with it or, with another provider on the route, a run
-// there for each handoff; the call is then an AHP session the voice and that run both follow:
-// call-session.cjs), realtime (realtime-backend.cjs; Adam opens it
+// thinking is the Codex thread paired with it or, with another provider on the route, a helper
+// there that follows the call; the call is then an AHP session the voice and the helper both
+// follow: call-session.cjs), realtime (realtime-backend.cjs; Adam opens it
 // with an API key and writes the session itself) and pipeline (pipeline-backend.cjs; no realtime
 // session: hearing, thinking and speaking are separate services and the loop is Adam's).
 const SESSIONS = [

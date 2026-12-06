@@ -54,10 +54,48 @@ function defaultClaudeRunner({ args, input = '', cwd, signal }) {
   });
 }
 
+// Runs the claude CLI as a stream: what it is told is written to it line by line while it works,
+// and what it does comes back message by message. A message written while it is working is
+// taken in at its next step (after the tool result it is waiting for), not at once; the CLI
+// says so by sending the message back (--replay-user-messages). Same process law as above.
+// Answers { send(message), end(), closed }: closed resolves with { code, stderr, stray } (stray:
+// what it printed that was not a message).
+function defaultClaudeStream({ args, cwd, signal, onMessage }) {
+  const env = { ...process.env };
+  delete env.CLAUDECODE;
+  const child = processes.launch('claude', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env, scope: true });
+  const stop = () => processes.killTree(child);
+  if (signal?.aborted) stop();
+  signal?.addEventListener('abort', stop, { once: true });
+  let buffer = '';
+  let stray = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk;
+    for (let at; (at = buffer.indexOf('\n')) >= 0; buffer = buffer.slice(at + 1)) {
+      const line = buffer.slice(0, at);
+      let message = null;
+      try { message = JSON.parse(line); } catch { stray = (stray + line + '\n').slice(-2000); }
+      if (message && typeof message === 'object') try { onMessage(message); } catch {}
+    }
+  });
+  child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000); });
+  child.stdin.on('error', () => {});
+  const closed = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code) => { signal?.removeEventListener('abort', stop); resolve({ code, stderr, stray: stray + buffer }); });
+  });
+  return {
+    send: (message) => { if (child.stdin.writable) child.stdin.write(JSON.stringify(message) + '\n'); },
+    end: () => { if (child.stdin.writable) child.stdin.end(); },
+    closed,
+  };
+}
+
 // stateDir: a folder for Claude's scratch working directory (the book's runtime folder). doc: where
 // the settings are kept (the book's "models" document); without one, models.json in stateDir.
 function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, codexClient = null,
-  claudeRunner = defaultClaudeRunner, openUrl = null, notify = () => {}, keyStore = null, cacheMetrics = null }) {
+  claudeRunner = defaultClaudeRunner, claudeStream = defaultClaudeStream, openUrl = null, notify = () => {}, keyStore = null, cacheMetrics = null }) {
   // keyStore { read(), write(value) }: where the endpoint's API key lives instead of this file
   // (the Secrets Wallet).
   const store = require('./librorum-file.cjs').documentOf({ doc, file: path.join(stateDir, 'models.json') });
@@ -290,7 +328,11 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // may use everything it offers, and still none of its own tools that act.
   // workspace: the user's folder. A run that works there gets Claude's own file and command
   // tools in it, under Claude's own permission rules; without one nothing of Claude's acts.
-  async function completeClaude({ system, prompt, model, signal, mcp, workspace, session = {} }) {
+  // live: { attach(tell), status(text) }. The completion then runs as a stream. tell(text), given
+  // through attach while it works (attach(null) when it has ended), hands the run something more
+  // while it is working: it is taken in at its next step and tell answers true, or false when
+  // the run has already ended. status(text): what it wrote before a step, as it works.
+  async function completeClaude({ system, prompt, model, signal, mcp, workspace, session = {}, live = null }) {
     fs.mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
     const allowed = [...(mcp ? ['mcp__adam'] : []), ...(workspace ? ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep'] : [])];
     // Not --bare: that mode reads only an API key and ignores the signed-in account, which is
@@ -306,9 +348,42 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       const id = resumeId ?? (session.keep ? crypto.randomUUID() : null);
       const persistence = resumeId ? ['--resume', resumeId] : id ? ['--session-id', id] : ['--no-session-persistence'];
       if (id) session.onId?.(id);
+      if (live) return { ...await streamed(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', ...persistence, ...common]), id };
       const out = await claudeRunner({ args: ['-p', '--output-format', 'json', ...persistence, ...common], input: prompt, cwd: workspace || claudeDir, signal });
       return { ...out, id };
     };
+    // The stream: the prompt is its first message. A message is waited on until the CLI sends it
+    // back, which is when it took it in; a result with one still waiting is not the end, because
+    // the CLI answers that message next, in a turn of its own.
+    const streamed = (args) => new Promise((resolve, reject) => {
+      let waiting = 0;
+      let result = null;
+      let held = '';
+      let over = false;
+      const user = (text) => ({ type: 'user', message: { role: 'user', content: text } });
+      const finish = () => { if (over) return; over = true; try { live.attach?.(null); } catch {} stream.end(); };
+      const stream = claudeStream({ args, cwd: workspace || claudeDir, signal, onMessage: (message) => {
+        if (message.type === 'user' && message.isReplay) waiting = Math.max(0, waiting - 1);
+        if (message.type === 'assistant') for (const part of message.message?.content ?? []) {
+          // What it writes before a step is a status line; what it writes last is the answer.
+          if (part.type === 'text' && part.text?.trim()) held = part.text.trim();
+          if (part.type === 'tool_use' && held) { try { live.status?.(held); } catch {} held = ''; }
+        }
+        if (message.type === 'result') {
+          result = result && !message.is_error && result.result && !message.result ? { ...message, result: result.result } : message;
+          held = '';
+          if (!waiting || message.is_error) finish();
+        }
+      } });
+      waiting++;
+      stream.send(user(prompt));
+      try { live.attach?.((text) => { if (over || typeof text !== 'string' || !text.trim()) return false; waiting++; stream.send(user(text.slice(0, LIMITS.prompt))); return true; }); } catch {}
+      stream.closed.then(({ code, stderr, stray }) => {
+        over = true;
+        try { live.attach?.(null); } catch {}
+        resolve({ stdout: result ? JSON.stringify(result) : stray, stderr, code: result && !result.is_error ? 0 : code });
+      }, reject);
+    });
     let resumeFailed;
     let { stdout, stderr = '', code = 0, id } = await attempt(session.id || null);
     // A session the CLI no longer has (removed, or never written because its run failed early)
@@ -457,7 +532,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // when everything the fingerprint covers is unchanged. onSession(session): told the session
   // as soon as it is known, so a run that fails midway can still be followed up.
   async function complete({ role = 'worker', provider, model, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
-    cacheKey, measure, keep = false, resume = null, onSession } = {}) {
+    cacheKey, measure, keep = false, resume = null, onSession, live = null } = {}) {
     if (typeof prompt !== 'string' || !prompt.trim()) throw Error('The prompt is missing');
     if (prompt.length > LIMITS.prompt) throw Error('The prompt is ' + prompt.length.toLocaleString('en-US') + ' characters; at most ' + LIMITS.prompt.toLocaleString('en-US') + ' are accepted');
     if (typeof system !== 'string' || system.length > LIMITS.system) throw Error('The system text is ' + (system?.length ?? 0).toLocaleString('en-US') + ' characters; at most ' + LIMITS.system.toLocaleString('en-US') + ' are accepted');
@@ -485,7 +560,9 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       const run = own ? (given) => completeOwnLoop({ kind, ...given, tools, callTool }) : { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
       const out = await run({ system, prompt, maxTokens: tokens, model: chosen, signal: controller.signal, session,
         ...(kind === 'openai' ? { cacheKey, ...(measure !== undefined ? { measure } : {}) } : {}),
-        ...(!usesTools || own ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }) });
+        ...(!usesTools || own ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }),
+        // Only Claude's own loop can be told more while it works; elsewhere the caller waits for the end.
+        ...(live && kind === 'claude' && !own ? { live } : {}) });
       const text = typeof out === 'string' || out == null ? out : out.text;
       const resumed = Boolean(continued && !out?.resumeFailed);
       measureSession(kind, chosen, resumed, started, out?.usage);

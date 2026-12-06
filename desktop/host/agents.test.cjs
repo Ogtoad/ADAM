@@ -440,7 +440,7 @@ test('a voice call is an AHP session that two clients follow at once: listed, or
     const order = (client) => client.received.filter((message) => message.method === 'action').map((message) => message.params.serverSeq);
     assert.deepEqual(order(one), order(two));
     // The helper's side of the subscription has what was said; the session says what it is doing.
-    assert.equal(session.lines(session.unread('helper')), 'Voice: Hello.\nUser: Write a page about kestrels\nVoice: All set.');
+    assert.equal(session.lines(session.unread('helper')), 'Voice: Hello.\nUser: Write a page about kestrels\nVoice handed this to you, and told the user you are on it: Write a page about kestrels\nVoice: All set.');
     // A snapshot for someone who comes late: the finished turn and the one under way.
     const chat = agents.snapshot(chatUri).state;
     assert.equal(chat.title, 'Conversation');

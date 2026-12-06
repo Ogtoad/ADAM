@@ -3,11 +3,11 @@
 // the helper side each subscribe to that stream and keep their own place in it, as any other
 // AHP client following the session would.
 //
-//   the helper's subscription  the call's chat: what the user and the voice said. It is given
-//                              these with its next turn, and a user's turn is where a helper
-//                              that follows the call starts reading (onUser).
+//   the helper's subscription  the call's chat: what the user and the voice said, and what the
+//                              voice handed over. It is given these as they come.
 //   the voice's subscription   the chat of each run that works for the call (told on the call's
-//                              session channel as a child): the tools the helper ran. The voice
+//                              session channel as a child): the tools the helper ran and the
+//                              status lines it wrote. The voice
 //                              is given these as context.
 //
 // Whose an action is stands in _meta['adam.by'] (user | voice | helper) and what it is in
@@ -36,7 +36,7 @@ function localHost() {
   }
 }
 
-function createCallSession({ host = localHost(), key, title = 'Voice call', now = Date.now, onUser = () => {} }) {
+function createCallSession({ host = localHost(), key, title = 'Voice call', now = Date.now, onStep = () => {} }) {
   const record = host.open({ id: key, title })
   const entries = []          // what the two subscriptions have read, in the stream's order
   const children = new Set()  // chat channels of the runs working for the call
@@ -57,16 +57,18 @@ function createCallSession({ host = localHost(), key, title = 'Voice call', now 
       // The helper's subscription: the call's own chat.
       const by = action._meta?.['adam.by']
       const kind = action._meta?.['adam.kind']
-      if (kind === 'said' && by === 'user') { const entry = read(serverSeq, 'user', 'said', action.message?.text, { voice: true, helper: false }); if (entry) onUser(entry) }
+      if (kind === 'said' && by === 'user') read(serverSeq, 'user', 'said', action.message?.text, { voice: true, helper: false })
       else if (kind === 'said' && by === 'voice') read(serverSeq, 'voice', 'said', action.part?.content, { voice: true, helper: false })
+      else if (kind === 'handoff') read(serverSeq, 'voice', 'handoff', action._meta?.['adam.asked'], { voice: true, helper: false })
       else if (kind === 'told') read(serverSeq, 'helper', 'told', action.part?.content ?? action.message?.text, { voice: true, helper: true })
       else if (kind === 'answer') read(serverSeq, 'helper', 'answer', action.result?.pastTenseMessage, { voice: true, helper: true })
     } else if (children.has(channel)) {
       // The voice's subscription: the chat of a run working for the call.
-      if (action.type === 'chat/toolCallStart') toolNames.set(action.toolCallId, action.displayName || action.toolName)
+      if (action.type === 'chat/responsePart' && action._meta?.['adam.kind'] === 'status') { if (read(serverSeq, 'helper', 'step', action.part?.content, { voice: false, helper: true })) onStep() }
+      else if (action.type === 'chat/toolCallStart') toolNames.set(action.toolCallId, action.displayName || action.toolName)
       else if (action.type === 'chat/toolCallComplete') {
         const tool = toolNames.get(action.toolCallId)
-        read(serverSeq, 'helper', 'step', action.result?.pastTenseMessage || (tool ? tool + (action.result?.success ? '' : ' failed') : ''), { voice: false, helper: true })
+        if (read(serverSeq, 'helper', 'step', action.result?.pastTenseMessage || (tool ? tool + (action.result?.success ? '' : ' failed') : ''), { voice: false, helper: true })) onStep()
       }
     }
   })
@@ -109,7 +111,7 @@ function createCallSession({ host = localHost(), key, title = 'Voice call', now 
     // What one side has not been given yet; given(reader, list) says it now has them.
     unread: reader => entries.filter(entry => !(reader === 'voice' ? entry.voiceHas : entry.helperHas)),
     given: (reader, list) => { for (const entry of list) entry[reader === 'voice' ? 'voiceHas' : 'helperHas'] = true },
-    lines: list => list.map(entry => WORDS[entry.by] + (entry.kind === 'step' ? ' did: ' : ': ') + entry.text).join('\n'),
+    lines: list => list.map(entry => WORDS[entry.by] + (entry.kind === 'step' ? ' did: ' : entry.kind === 'handoff' ? ' handed this to you, and told the user you are on it: ' : ': ') + entry.text).join('\n'),
     close() { off(); host.close(record.runId) },
   }
 }

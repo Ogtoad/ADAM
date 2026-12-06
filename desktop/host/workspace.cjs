@@ -264,6 +264,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     'canvas.updated',
     'worker.result.ready',
     'voice.state',
+    'call.told',
     'agent.changed',
   ];
   for (const type of facts)
@@ -803,13 +804,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // run's own session is kept (agents.cjs). Sessions are kept with the provider's client only
     // for a book without a password: a protected book's conversations must not be left readable
     // in Codex's or Claude Code's session store once it is locked, so its runs keep nothing there.
-    complete: (run, { system, prompt, signal, resume, onSession }) => {
+    complete: (run, { system, prompt, signal, resume, onSession, live }) => {
       const names = [...helperTools().filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
       const text = system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
         (models.stepsBy(run.route ?? run.role) === 'adam' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       let attachment;
-      return models.complete({ role: run.route ?? run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession,
+      return models.complete({ role: run.route ?? run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession, ...(live ? { live } : {}),
         tools: names.map((name) => cmds.handlers.get(name).descriptor),
         callTool: async (name, args) => held(name, await agents.broker({ attemptId: run.runId, ...throughBroker(name, args) }), 60000),
         workspace: settings.root,
@@ -1125,12 +1126,31 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // follows signals (a widget, a trigger, an outside client) can tell listening from hearing.
   const voiceStates = { call: ['none', 'connecting', 'live', 'muted'], input: ['silent', 'speech', 'recognising', 'recognised', 'routed'],
     output: ['silent', 'speaking'], work: ['idle', 'thinking', 'tool', 'waiting'], decision: ['work', 'replace', 'cancel', 'hold', 'presentation', 'conversation'] };
+  // What a helper hands to the voice is a signal of its own session's making, flagged to wake:
+  // the call listens for it (wake-listener.cjs) and is woken with it at once. The tool answers
+  // once the call has taken it.
+  const tellings = new Map();   // signal id -> how its tool call is answered
+  wakeListener.listen({ id: 'call', name: 'What a helper tells the call', types: ['call.told'], delayMs: 0,
+    wake(events) {
+      for (const { payload } of events) {
+        const speak = payload.speak === true;
+        const done = !voiceRelay ? Promise.resolve(false)
+          : Promise.resolve(voiceRelay.tell ? voiceRelay.tell({ text: payload.text, speak }) : speak ? voiceRelay.say(payload.text) : voiceRelay.note(payload.text)).then(() => true, () => false);
+        done.then((told) => { tellings.get(payload.id)?.(told); tellings.delete(payload.id); });
+      }
+    } });
   add('call.tell', { text: str, speak: { type: 'boolean' } }, ['text'], async (a) => {
     if (!voiceRelay) throw Error('There is no voice call now.');
     const speak = a.speak === true;
-    const told = await Promise.resolve(voiceRelay.tell ? voiceRelay.tell({ text: a.text, speak }) : speak ? voiceRelay.say(a.text) : voiceRelay.note(a.text)).then(() => true, () => false);
+    const id = require('node:crypto').randomUUID();
+    const told = await new Promise((resolve) => {
+      tellings.set(id, resolve);
+      setTimeout(() => { if (tellings.delete(id)) resolve(false); }, 10000).unref?.();
+      try { fact('call.told', { kind: 'call', id: 'voice' }, { id, text: String(a.text).slice(0, 4000), speak, wake: true }); }
+      catch { tellings.delete(id); resolve(false); }
+    });
     return { told, spoken: told && speak };
-  }, 'Tell the voice call something while you work for it. speak false (the default): context the voice should know and keeps to itself. speak true: something the voice should say to the user now, such as that the work will take a while, or a question only the user can answer. Fails when there is no call.');
+  }, 'Hand the voice call something. It wakes the voice with it. speak true: something the voice should say to the user now: your answer to what they asked, a correction, a question only the user can answer, or that the work will take a while. speak false (the default): context the voice should know and keeps to itself. On a call, this is the only way anything of yours is said aloud. Fails when there is no call.');
   add('voice.status', Object.fromEntries(Object.entries(voiceStates).map(([key, values]) => [key, { type: 'string', enum: values }])),
     ['call', 'input', 'output', 'work'], (state) => { fact('voice.state', { kind: 'panel', id: 'panel.voice' }, state); return { published: true }; });
   terminal.on('output', (event) =>

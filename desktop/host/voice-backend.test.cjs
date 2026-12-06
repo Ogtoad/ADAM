@@ -35,7 +35,7 @@ async function call(t, extra = {}) {
   if (saved) fs.writeFileSync(path.join(userData, 'voice-settings.json'), JSON.stringify(saved));
   let cancelled = 0, relay = null;
   const backend = createCodexBackend({
-    userData, bridged: true, manualHandoffs: true, resumeDelayMs: 0,
+    userData, bridged: true, manualHandoffs: true, followDelayMs: 0, stepBriefMs: 0,
     bind: (name, fn) => { handlers[name] = fn; },
     notify: (event) => { if (event.kind === 'mark') marks.push(event.label); },
     connect: () => { const server = new FakeCodex(); server.refuseResume = extra.refuseResume === true; servers.push(server); return server; },
@@ -92,181 +92,150 @@ test('the helper gets the role instructions and its reply to a handoff is spoken
   assert.equal(server.spoken().length, 3);
 });
 
-test('with the thinking route on another provider, a handoff is answered there and Codex\'s own turn is cut off', async (t) => {
+// What is said reaches the helper after a moment (followDelayMs), so a handoff and its transcript arrive together.
+const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 25)); for (let i = 0; i < 6; i++) await nextTick(); };
+
+test('with the thinking route on another provider the helper follows the call: each thing said is a turn of it, and only what it hands over is spoken', async (t) => {
   const asked = [];
-  let answer = { text: 'The page is written.', runId: 'run-1' };
+  let answer = { text: 'NOTHING', runId: 'run-1' };
   const { server, marks, handlers } = await call(t, {
-    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
+    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 5,
     think: async (turn) => { asked.push(turn); if (answer instanceof Error) throw answer; return answer; },
   });
-  server.notice('thread/realtime/itemAdded', { item: { type: 'handoff_request', handoff_id: 'h1', input_transcript: 'Write a page about kestrels' } });
-  server.notice('turn/started', { turn: { id: 't1' } });
-  assert.deepEqual(server.requests.find((r) => r.method === 'turn/interrupt').params, { threadId: 'thread-1', turnId: 't1' });
-  // The Codex turn's own end and words are not the answer.
-  server.notice('item/completed', { item: { type: 'agentMessage', text: 'Codex wrote this.' } });
-  server.notice('turn/completed', { turn: { id: 't1', status: 'interrupted' } });
-  await nextTick(); await nextTick();
-  assert.deepEqual(server.spoken(), ['The page is written.']);
-  assert.match(asked[0].request, /voice call[\s\S]*Handed to you now, to do and answer aloud: Write a page about kestrels$/);
-  assert.equal(asked[0].continues, undefined);
-  assert.ok(marks.includes('Helper is working · claude sonnet'));
-  // The next handoff continues the run before it and carries only what was asked; without a
-  // handed-over text, what the user was last heard to say is the request.
-  // The route's own answer, read aloud by the voice, is not told to it again; what else was
-  // said on both sides since goes with the next request.
-  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'The page is written.' });
-  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Nice weather today' });
-  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'It is.' });
-  server.notice('thread/realtime/transcript/done', { role: 'user', text: ' And one about owls ' });
-  server.notice('turn/started', { turn: { id: 't2' } });
-  await nextTick(); await nextTick();
-  assert.equal(asked[1].request, 'Said on the call since you last heard of it:\nUser: Nice weather today\nVoice: It is.\nUser: And one about owls\n\nHanded to you now, to do and answer aloud: And one about owls');
-  assert.equal(asked.length, 2, 'without the setting, the route is not run for an exchange the voice answered');
-  assert.equal(asked[1].continues, 'run-1');
-  // A failure is said aloud; the user speaking cuts a turn off, and nothing of it is spoken.
-  answer = new Error('no model');
-  server.notice('turn/started', { turn: { id: 't3' } });
-  await nextTick(); await nextTick();
-  assert.equal(server.spoken().at(-1), 'Sorry, I could not work that out just now.');
-  answer = { text: 'Too late.', runId: 'run-3' };
-  server.notice('turn/started', { turn: { id: 't4' } });
-  handlers['turn:observe']('call-1', { kind: 'user-start', turnId: 'u9', startMs: 5, at: 5 });
-  await nextTick(); await nextTick();
-  assert.equal(server.spoken().includes('Too late.'), false);
-});
-
-test('a helper that follows the call reads what the user says while the voice answers, and passes on what it has to add', async (t) => {
-  const asked = [];
-  let answer = { text: 'NOTHING.', runId: 'run-1' };
-  const { server, marks, handlers } = await call(t, {
-    saved: { helperFollows: true }, followDelayMs: 0,
-    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
-    think: async (turn) => { asked.push(turn); return answer; },
-  });
-  const notes = () => server.requests.filter((r) => r.method === 'thread/realtime/appendText' && /helper that shares this call with you says/.test(r.params.text)).map((r) => r.params.text);
-  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Hello.' });
-  await nextTick(); await nextTick();
-  assert.equal(asked.length, 0, 'nothing to follow until the user has said something');
-  // The helper starts on the user's turn, before the voice has answered it.
-  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'My page is empty, I think' });
-  await nextTick();
+  // What the user says starts a turn of the helper, with the call's opening the first time.
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Hello there' });
+  await settle();
   assert.equal(asked.length, 1);
-  assert.match(asked[0].request, /the voice is answering by itself[\s\S]*Voice: Hello\.\nUser: My page is empty, I think\n\nDo not change anything/);
-  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Got it.' });
-  await nextTick(); await nextTick();
-  assert.equal(asked.length, 1, 'the voice answering starts nothing');
-  assert.deepEqual(notes(), []);
-  assert.ok(marks.includes('Helper followed · nothing to add'));
-  // What it adds goes to the voice, which says it unless it already has.
-  answer = { text: 'The page has a heading.', runId: 'run-2' };
-  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Still empty, surely' });
-  await nextTick(); await nextTick();
-  assert.equal(asked[1].continues, 'run-1');
-  assert.match(asked[1].request, /:\nVoice: Got it\.\nUser: Still empty, surely\n/);
-  assert.match(notes()[0], /says: The page has a heading\.\nIf you have not already told the user this/);
-  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Quick update: the page has a heading.' });
-  await nextTick(); await nextTick();
+  assert.match(asked[0].request, /^You follow a voice call[\s\S]*call\.tell[\s\S]*Said on the call since you last heard of it:\nUser: Hello there$/);
+  assert.equal(asked[0].continues, undefined);
+  assert.deepEqual(server.spoken(), [], 'its final message is a record, not speech');
+  assert.ok(marks.includes('Helper had nothing to add'));
+  // So does what the voice says; the turn continues the one before, without the opening.
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Hi! What can I do?' });
+  await settle();
   assert.equal(asked.length, 2);
-  // The user speaking cuts it off; what it was given is given again with the next thing said.
-  let release;
-  answer = new Promise((resolve) => { release = resolve; });
-  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'One' });
-  await nextTick();
-  handlers['turn:observe']('call-1', { kind: 'user-start', turnId: 'u2', startMs: 5, at: 5 });
-  release({ text: 'Too late.', runId: 'run-3' });
-  await nextTick(); await nextTick();
-  assert.equal(notes().length, 1);
-  // A turn the voice hands over is the helper's to do, not to read beside.
-  answer = { text: 'Done.', runId: 'run-4' };
-  server.notice('thread/realtime/itemAdded', { item: { type: 'handoff_request', handoff_id: 'h1', input_transcript: 'Write it down' } });
-  server.notice('turn/started', { turn: { id: 't1' } });
-  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write it down' });
-  await nextTick(); await nextTick();
-  assert.equal(asked.length, 4);
-  assert.match(asked[3].request, /User: One[\s\S]*Handed to you now, to do and answer aloud: Write it down$/);
-});
-
-test('the call is an AHP session the voice and the helper both subscribe to: the voice is told what the helper did, and the helper can tell it more', async (t) => {
-  const host = localHost();
-  const stream = [];
-  host.on(({ channel, action }) => stream.push([channel.replace(/^ahp-/, ''), action.type.split('/')[1], action._meta?.['adam.by'], action._meta?.['adam.kind']].filter(Boolean).join(' ')));
-  let work = async () => ({ text: 'The page is written.', runId: 'run-1' });
-  const { server, marks, handlers, relay } = await call(t, {
-    sessions: () => host,
-    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
-    think: (turn) => work(turn),
-  });
-  const texts = () => server.requests.filter((r) => r.method === 'thread/realtime/appendText' && r.params.role === 'developer').map((r) => r.params.text);
-  const order = () => server.requests.filter((r) => /appendText|appendSpeech/.test(r.method)).map((r) => r.method.split('/').at(-1));
-  // The helper's run is told on the call's session as its child; its tool calls are its own
-  // session's actions, which the voice's subscription reads.
-  const step = (run, id, outcome) => {
-    host.emit('ahp-chat:/' + run, { type: 'chat/toolCallStart', toolCallId: id, displayName: 'canvas' });
-    host.emit('ahp-chat:/' + run, { type: 'chat/toolCallComplete', toolCallId: id, result: { success: true, pastTenseMessage: outcome } });
-  };
-  let first;
-  work = async (turn) => { first = turn; turn.onRun('r1'); step('r1', 'c1', 'Read page 1'); step('r1', 'c2', 'Wrote page 1'); return { text: 'The page is written.', runId: 'run-1' }; };
+  assert.equal(asked[1].request, 'Said on the call since you last heard of it:\nVoice: Hi! What can I do?');
+  assert.equal(asked[1].continues, 'run-1');
+  // More from the voice with nothing new from the user does not wake it again: it waits for the next thing said.
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Still here.' });
+  await settle();
+  assert.equal(asked.length, 2);
+  // A handoff: Codex's own turn is cut off as it starts, and the helper reads the handoff in
+  // the session. The user was told it is on it, so when it hands nothing over itself, its
+  // final message is said.
+  answer = { text: 'The page is written.', runId: 'run-2' };
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page' });
   server.notice('thread/realtime/itemAdded', { item: { type: 'handoff_request', handoff_id: 'h1', input_transcript: 'Write a page' } });
   server.notice('turn/started', { turn: { id: 't1' } });
-  await nextTick(); await nextTick(); await nextTick();
-  assert.match(first.request, /You share this call with the voice model[\s\S]*call\.tell[\s\S]*User: Write a page\n\nHanded to you now/);
-  // What it did reaches the voice as context it keeps to itself, before the answer is spoken.
-  assert.match(texts().at(-1), /^Context from the helper[\s\S]*Do not say anything now\.\nFor what was last handed to it, the helper did:\n- Read page 1\n- Wrote page 1$/);
-  assert.deepEqual(order().slice(-2), ['appendText', 'appendSpeech']);
+  await settle();
+  assert.ok(server.requests.some((r) => r.method === 'turn/interrupt' && r.params.turnId === 't1'));
+  assert.equal(asked.length, 3);
+  assert.equal(asked[2].request, 'Said on the call since you last heard of it:\nVoice: Still here.\nUser: Write a page\nVoice handed this to you, and told the user you are on it: Write a page');
   assert.deepEqual(server.spoken(), ['The page is written.']);
-  // The voice reading the answer aloud is not a new thing said.
-  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'All set, the page is written.' });
-  // The one ordered stream, as any client following the call would read it.
-  assert.deepEqual(stream, [
-    'chat:/call-call-1 turnStarted user said',
-    'chat:/call-call-1 toolCallStart voice handoff',
-    'session:/call-call-1 childAdded',
-    'chat:/r1 toolCallStart', 'chat:/r1 toolCallComplete', 'chat:/r1 toolCallStart', 'chat:/r1 toolCallComplete',
-    'chat:/call-call-1 toolCallComplete helper answer',
-  ]);
-  // While it works the helper tells the voice something: to keep, or to say now.
-  await relay().tell({ text: 'The door code is 4417.', speak: false });
-  assert.match(texts().at(-1), /Do not say anything now\.\nThe door code is 4417\.$/);
-  await relay().tell({ text: 'This will take a minute.', speak: true });
-  assert.match(texts().at(-1), /says: This will take a minute\.\nTell the user this now/);
-  assert.ok(marks.includes('Helper tells you · This will take a minute.'));
-  assert.deepEqual(stream.slice(-2), ['chat:/call-call-1 responsePart helper told', 'chat:/call-call-1 responsePart helper told']);
-  // Cut off by the user speaking, the voice is told how far the helper got.
-  let release;
-  work = (turn) => { turn.onRun('r2'); step('r2', 'c3', 'Read page 2'); return new Promise((resolve) => { release = resolve; }); };
+  // The voice saying it is not news to the helper.
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'The page is written.' });
+  await settle();
+  assert.equal(asked.length, 3);
+  // A failure is said only when the user is waiting for an answer.
+  answer = new Error('No model');
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Hm' });
+  await settle();
+  assert.equal(server.spoken().length, 1);
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'And another' });
   server.notice('turn/started', { turn: { id: 't2' } });
-  await nextTick(); await nextTick();
+  await settle();
+  assert.equal(server.spoken().at(-1), 'Sorry, I could not work that out just now.');
+  assert.ok(marks.some((label) => label.startsWith('Helper failed · No model')));
+  assert.equal(typeof handlers['turn:observe'], 'function');
+});
+
+test('what is said while the helper works is handed to its run, which is not cut off; a route that cannot take it is given it when the run ends', async (t) => {
+  const asked = [], steered = [];
+  let release, takes = true;
+  const { server, marks, handlers } = await call(t, {
+    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
+    steer: (runId, text) => { steered.push([runId, text]); return takes; },
+    think: (turn) => { asked.push(turn); turn.onRun('r' + asked.length); return new Promise((resolve) => { release = () => resolve({ text: 'NOTHING', runId: 'r' + asked.length }); }); },
+  });
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page about owls' });
+  await settle();
+  assert.equal(asked.length, 1);
+  // The user goes on speaking: the run is not stopped, and is told at its next step.
   handlers['turn:observe']('call-1', { kind: 'user-start', turnId: 'u2', startMs: 5, at: 5 });
-  assert.match(texts().at(-1), /The helper was cut off when the user spoke[\s\S]*Up to then it did:\n- Read page 2\nIt takes the request up again by itself once the user has finished speaking[\s\S]*nothing has been checked or done\.$/);
-  assert.equal(stream.at(-1), 'chat:/call-call-1 toolCallComplete helper failed');
-  release({ text: 'Too late.', runId: 'r2' });
-  await nextTick(); await nextTick();
-  assert.equal(server.spoken().includes('Too late.'), false);
-  // The voice does not hand it over again: once the user has finished, the helper takes the
-  // request up itself, continuing the run that was cut off, and its answer is spoken.
-  let resumed;
-  work = async (turn) => { resumed = turn; turn.onRun('r3'); return { text: 'Both are written.', runId: 'r3' }; };
-  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'and make it short' });
-  await nextTick(); await nextTick(); await nextTick();
-  assert.match(resumed.request, /User: and make it short\n\nHanded to you before, and cut off when the user went on speaking[\s\S]*: And another$/);
-  assert.equal(resumed.continues, 'r2');
-  assert.match(resumed.opening, /You share this call with the voice model/);
-  assert.ok(marks.includes('Helper takes the request up again'));
-  assert.equal(server.spoken().at(-1), 'Both are written.');
+  assert.equal(asked[0].signal.aborted, false);
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'and keep it short' });
+  await settle();
+  assert.deepEqual(steered, [['r1', 'Said on the call while you work:\nUser: and keep it short']]);
+  assert.ok(marks.includes('Helper told while it works · 1'));
+  assert.equal(asked.length, 1);
+  // A route that cannot be told: what was said waits, and is a turn of its own when the run ends.
+  takes = false;
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'with a picture' });
+  await settle();
+  assert.equal(asked.length, 1);
+  release();
+  await settle();
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1].request, 'Said on the call since you last heard of it:\nUser: with a picture');
+  assert.equal(asked[1].continues, 'r1');
+  release();
+  await settle();
+  assert.equal(asked.length, 2);
+});
+
+test('the call is an AHP session the voice and the helper both subscribe to: the voice is told what the helper does, and speaks what the helper hands it', async (t) => {
+  const host = localHost();
+  const stream = [];
+  host.on(({ channel, action }) => stream.push([channel.replace(/^ahp-/, ''), action.type.split('/')[1], action._meta?.['adam.by'], action._meta?.['adam.kind']].filter(Boolean).join(' ')));
+  let release, first;
+  const { server, marks, relay } = await call(t, {
+    sessions: () => host, followDelayMs: 5,
+    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
+    think: (turn) => { first ??= turn; turn.onRun('r1'); return new Promise((resolve) => { release = () => resolve({ text: 'Wrote page 1 about kestrels.', runId: 'r1' }); }); },
+  });
+  const texts = () => server.requests.filter((r) => r.method === 'thread/realtime/appendText' && r.params.role === 'developer').map((r) => r.params.text);
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page' });
+  server.notice('thread/realtime/itemAdded', { item: { type: 'handoff_request', handoff_id: 'h1', input_transcript: 'Write a page' } });
+  server.notice('turn/started', { turn: { id: 't1' } });
+  await settle();
+  assert.match(first.request, /User: Write a page\nVoice handed this to you/);
+  assert.deepEqual(stream.slice(0, 3), ['chat:/call-call-1 turnStarted user said', 'chat:/call-call-1 toolCallStart voice handoff', 'session:/call-call-1 childAdded']);
+  // The run is a child of the call's session: its status lines and tool calls are its own
+  // session's actions, which the voice's subscription reads.
+  host.emit('ahp-chat:/r1', { type: 'chat/responsePart', part: { content: 'Reading the page.' }, _meta: { 'adam.kind': 'status' } });
+  host.emit('ahp-chat:/r1', { type: 'chat/toolCallStart', toolCallId: 'c1', displayName: 'canvas' });
+  host.emit('ahp-chat:/r1', { type: 'chat/toolCallComplete', toolCallId: 'c1', result: { success: true, pastTenseMessage: 'Wrote page 1' } });
+  // The helper hands the voice something to keep, and then its answer to say.
+  await relay().tell({ text: 'The door code is 4417.', speak: false });
+  assert.match(texts().at(-1), /Do not say anything now\.\nThe door code is 4417\.$/);
+  await relay().tell({ text: 'The page about kestrels is written.', speak: true });
+  assert.match(texts().at(-1), /says: The page about kestrels is written\.\nTell the user this now/);
+  assert.ok(marks.includes('Helper tells you · The page about kestrels is written.'));
+  release();
+  await settle();
+  // What it did reaches the voice as context it keeps; its final message is not spoken again.
+  assert.match(texts().at(-1), /^Context from the helper[\s\S]*Do not say anything now\.\nThe helper did:\n- Reading the page\.\n- Wrote page 1$/);
+  assert.deepEqual(server.spoken(), []);
+  assert.equal(stream.at(-1), 'chat:/call-call-1 toolCallComplete helper answer');
 });
 
 test('a handoff reported before its transcript is still part of the user\'s turn in the session', async (t) => {
   const host = localHost();
+  const turns = [];
   const stream = [];
   host.on(({ action }) => stream.push([action.type.split('/')[1], action._meta?.['adam.kind'], action.message?.text].filter(Boolean).join(' ')));
-  const { server } = await call(t, { sessions: () => host, assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), think: async () => ({ text: 'Done.', runId: 'run-1' }) });
+  const { server } = await call(t, { sessions: () => host, assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), think: async (turn) => { turns.push(turn.request); return { text: 'Done.', runId: 'run-1' }; } });
   server.notice('thread/realtime/itemAdded', { item: { type: 'handoff_request', handoff_id: 'h1', input_transcript: 'Write a page, please' } });
   server.notice('turn/started', { turn: { id: 't1' } });
   server.notice('thread/realtime/transcript/done', { role: 'user', text: ' Write a page please.' });
   await nextTick(); await nextTick(); await nextTick();
   assert.deepEqual(stream, ['turnStarted said Write a page, please', 'toolCallStart handoff', 'toolCallComplete answer']);
+  // What the voice says after it is the helper's to read, though no transcript opened the turn.
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Done.' });
+  server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Anything else?' });
+  await settle();
+  assert.equal(turns.length, 2);
+  assert.match(turns[1], /Voice: Anything else\?$/);
 });
 
 test('a Codex thinking route keeps the turn with the Codex thread', async (t) => {

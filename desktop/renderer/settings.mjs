@@ -489,10 +489,8 @@ async function voicePane(context) {
   const instructionsField = labelled('Instructions for the thinking model', helperInstructions, 'Replaces the built-in ones. The tool guide is always added.');
   const thinkingHint = element('p', 'quiet settings-note');
   const thinkingGroup = element('section', 'settings-group');
-  const follows = checkbox('The helper follows the call and speaks up', saved.helperFollows);
-  follows.input.dataset.setting = 'helperFollows';
-  const followsHint = element('p', 'settings-hint', 'While the voice answers something by itself, the route reads what you said and may look things up; it changes nothing. What it has to add, the voice tells you, unless it has said it already. One run of the route for everything you say that is not handed over.');
-  thinkingGroup.append(element('h3', '', 'Thinking'), thinkingHint, thinkingField, routeLine, commandList('settings-actions', toModels()), effortField, instructionsField, follows.label, followsHint);
+  const followsHint = element('p', 'settings-hint', 'This model follows the call: it is given what you and the voice say as it is said, also while it works, and you can go on speaking without stopping it. It does what needs the workspace, and what it wants said it hands to the voice. Each thing said is a turn of it on the route.');
+  thinkingGroup.append(element('h3', '', 'Thinking'), thinkingHint, thinkingField, routeLine, commandList('settings-actions', toModels()), effortField, instructionsField, followsHint);
 
   // ----- speaking: the voice and the model that hears and speaks
   const voice = selectInput([['', defaultVoice ? 'Default (' + defaultVoice + ')' : 'Default'], ...voices.map(name => [name, name])], saved.voice ?? '');
@@ -599,7 +597,7 @@ async function voicePane(context) {
       : thinking.value === 'route' ? 'The speaking model hands each request to the route below, which has the helpers’ tools, and speaks what it answers. Any provider can think for the call this way; an answer takes longer.'
       : 'The speaking model answers and uses the workspace tools itself. Fastest; nothing else thinks for the call.';
     effortField.hidden = !codexOpens || other;
-    follows.label.hidden = followsHint.hidden = !other;
+    followsHint.hidden = !other;
     instructionsField.hidden = !codexOpens || other;
     voiceField.hidden = !codexOpens;
     ownVoiceField.hidden = !mine;
@@ -657,7 +655,7 @@ async function voicePane(context) {
       else delete next.delegationAckFiller;
       if (autoStart.input.checked) delete next.autoStart;
       else next.autoStart = false;
-      Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked, helperFollows: follows.input.checked,
+      Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked,
         includeStartupContext: startupContext.input.checked,
         backendReasoningStatus: reasoningStatus.input.checked, flushTranscriptTailOnSessionEnd: flushTail.input.checked });
       delete next.continuityEnabled;   // read by nothing; dropped from files that still carry it

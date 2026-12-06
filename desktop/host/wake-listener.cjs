@@ -5,7 +5,10 @@
 //
 //   listener: { id, name, types: ['session.tool', …], accepts?(event) -> boolean,
 //               from?(event) -> where it came from, instruction(events) -> what to do,
-//               inCall?: false when a voice call in progress is told some other way }
+//               inCall?: false when a voice call in progress is told some other way,
+//               delayMs?: its own gathering time (0: each signal is handed over at once),
+//               wake?(events): it is woken itself with the signals as they are, instead of
+//               the assistant being given an instruction }
 //
 // Flagged signals a listener accepts are gathered for a moment per listener and subject, so a
 // burst is one waking, and handed to `deliver` (triggers.cjs `signal`): with the workspace idle
@@ -22,6 +25,7 @@ function createWakeListener({ sources, user, scope, deliver, listeners = [], del
     held.delete(key);
     if (closed || !batch?.events.length) return;
     const { listener, events } = batch;
+    if (typeof listener.wake === 'function') { try { listener.wake(events); } catch {} return; }
     try {
       deliver({ id: listener.id, name: listener.name, from: listener.from?.(events[0]) ?? events[0].type, time: events[0].utcTime,
         instruction: listener.instruction(events),
@@ -38,7 +42,9 @@ function createWakeListener({ sources, user, scope, deliver, listeners = [], del
       const batch = held.get(key) ?? { listener, events: [], timer: null };
       held.set(key, batch);
       batch.events.push(event);
-      batch.timer ??= setTimeout(() => flush(key), delayMs);
+      const wait = listener.delayMs ?? delayMs;
+      if (wait <= 0) { flush(key); continue; }
+      batch.timer ??= setTimeout(() => flush(key), wait);
       batch.timer.unref?.();
     }
   }

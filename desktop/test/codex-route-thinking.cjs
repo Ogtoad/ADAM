@@ -2,12 +2,12 @@
 // It sets the Models route "Thinking in a call" to ADAM_THINK (provider:model, such as
 // claude:sonnet), makes one short real call on the signed-in ChatGPT account, puts a request to
 // the voice model as typed text, and prints what happened: whether the voice model handed off,
-// whether the route answered, and whether the answer was taken for speech.
+// whether the helper on the route told the voice something, and whether it was spoken.
 // Run it by hand: ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:<model>.
-// With "helperFollows": true in the state folder's voice-settings.json and a recording of
-// something the voice answers by itself, it shows whether the route read the exchange and what
-// the voice did with its note (ADAM_AFTER_MS: how long to listen after the helper is done;
-// ADAM_RUN_MS: listen for a fixed time instead, for a recording with several things said).
+// The helper on the route follows the call: with a recording of several things said, it shows
+// each turn of it, what it was told while it worked and what it handed to the voice
+// (ADAM_RUN_MS: listen for a fixed time; without it the experiment stops a while, ADAM_AFTER_MS,
+// after the helper's first turn has ended).
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function tryRouteThinking({ js, call, workspace }) {
   if (process.env.ADAM_RECORD) return recordSpeech({ js, workspace });
@@ -36,12 +36,12 @@ async function tryRouteThinking({ js, call, workspace }) {
   else for (let i = 0; i < 900; i++) {
     await pause(100);
     marks = await js('adamMarks');
-    if (marks.some((m) => / Helper (answered|failed|finished|followed|adds|could not)/.test(m)) && i > 50) { await pause(Number(process.env.ADAM_AFTER_MS || 8000)); marks = await js('adamMarks'); break; }
+    if (marks.some((m) => / Helper (ended its turn|had nothing|failed)/.test(m)) && i > 50) { await pause(Number(process.env.ADAM_AFTER_MS || 8000)); marks = await js('adamMarks'); break; }
   }
   for (const mark of marks) console.log('  · ' + mark);
   const runs = workspace.agents.list().map((run) => ({ route: run.route, model: run.model, state: run.state, output: String(run.output ?? '').slice(0, 200) }));
   console.log('RESULT route thinking on ' + provider + ' ' + model + ': handoff ' + marks.some((m) => m.endsWith('wire handoff_request')) +
-    ' · route answered ' + marks.some((m) => m.includes(' Helper answered')) + ' · spoken ' + marks.some((m) => m.includes(' Assistant transcript final')) + ' · runs ' + JSON.stringify(runs));
+    ' · helper told the voice ' + marks.some((m) => m.includes(' Helper tells you')) + ' · spoken ' + marks.some((m) => m.includes(' Assistant transcript final')) + ' · runs ' + JSON.stringify(runs));
   // The call as an AHP session: what a client following it (and the runs working for it) reads.
   const session = workspace.agents.list().find((run) => run.role === 'call' && run.state === 'running');
   if (session) {

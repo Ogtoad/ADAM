@@ -421,6 +421,7 @@ async function launch() {
     userData: stateDir,
     assistantRoute: () => books.workspace?.assistantRoute() ?? null,
     think: (turn) => thinkOnRoute(turn),
+    steer: (runId, text) => books.workspace?.agents.steer(runId, text) === true,
     sessions: callSessions,
     profile,
     workspaceRoot: settings.root,

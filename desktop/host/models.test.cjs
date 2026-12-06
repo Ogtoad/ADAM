@@ -474,3 +474,36 @@ test('a route can have Adam run the steps on Claude: the provider only writes te
   assert.deepEqual(models.read().routes.worker, { provider: 'claude', model: 'sonnet' });
   assert.throws(() => models.save({ routes: { worker: { provider: 'claude', model: '', loop: 'theirs' } } }), /who runs the steps/);
 });
+
+test('a Claude completion that can be told more runs as a stream: a message sent while it works is taken in at its next step, and a result is not the end while one is waiting', async () => {
+  const sent = [];
+  let onMessage, close, args;
+  const claudeStream = (given) => {
+    args = given.args; onMessage = given.onMessage;
+    return { send: (message) => sent.push(message.message.content), end: () => close({ code: 0, stderr: '', stray: '' }), closed: new Promise((resolve) => { close = resolve; }) };
+  };
+  const models = createModels({ stateDir: dir(), claudeStream, claudeRunner: async () => { throw new Error('not the print mode'); } });
+  models.save({ routes: { worker: { provider: 'claude', model: 'sonnet' } } });
+  let tell;
+  const status = [];
+  const tools = [{ name: 'canvas.read', description: 'Read', inputSchema: { type: 'object' } }];
+  const done = models.complete({ role: 'worker', prompt: 'Write a page', tools, mcpServer: () => ({ command: 'node', args: [] }), live: { attach: (fn) => { tell = fn; }, status: (text) => status.push(text) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  for (const flag of ['--input-format', '--replay-user-messages', '--verbose']) assert.ok(args.includes(flag), flag);
+  assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json');
+  assert.deepEqual(sent, ['Write a page']);
+  onMessage({ type: 'user', isReplay: true });
+  onMessage({ type: 'assistant', message: { content: [{ type: 'text', text: 'Reading the page.' }, { type: 'tool_use', name: 'x', input: {} }] } });
+  assert.deepEqual(status, ['Reading the page.']);
+  assert.equal(tell('Make it short'), true);
+  // The first result comes before the message was taken in: the CLI answers it next.
+  onMessage({ type: 'assistant', message: { content: [{ type: 'text', text: 'Written.' }] } });
+  onMessage({ type: 'result', is_error: false, result: 'Written.', session_id: 's1' });
+  assert.equal(tell, tell, 'still open');
+  onMessage({ type: 'user', isReplay: true });
+  onMessage({ type: 'result', is_error: false, result: 'Written, and short.', session_id: 's1' });
+  assert.equal((await done).text, 'Written, and short.');
+  assert.deepEqual(sent, ['Write a page', 'Make it short']);
+  assert.deepEqual(status, ['Reading the page.'], 'the answer is not a status line');
+  assert.equal(tell, null, 'nothing can be told once it has ended');
+});
