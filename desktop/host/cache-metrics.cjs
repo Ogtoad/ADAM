@@ -142,4 +142,4 @@ function registerCacheMetrics({ add, metrics }) {
   }, 'Read prompt-cache measurements per model route and request kind: requests, hit rate, cached share of input tokens, median latency, estimated input cost, and requests whose provider reported no cache counters. Counts only; read-only.');
 }
 
-module.exports = { createCacheMetrics, registerCacheMetrics, ROUTES, KINDS: KINDS_ };
+module.exports = { createCacheMetrics, registerCacheMetrics, KINDS: KINDS_ };

@@ -21,7 +21,7 @@ function roleInstructions(workspaceRoot) {
     'Every turn you take must end with a final message, and that message is spoken aloud to the user. Write it as speech: one to three short plain sentences, no Markdown, lists, ids, code or URLs. Never end a turn without one, and never leave the user with only a promise to answer.',
     'Answer questions of fact, explanation and follow-ups yourself, directly, from what you know and from the conversation so far. If the user says an earlier answer was unclear or missing, give the answer now.',
     'Anything longer than a few sentences, or anything the user asked to see, goes on the canvas with write_canvas; then say in a sentence what you put there.',
-    'Use dispatch_work only for long or multi-step work such as research, drafting a document or code changes. It returns at once and Adam speaks the result when it lands, so say that the work has started and do not invent its result. Do not dispatch what you can answer or do with your own tools. If it answers duplicate: true, that request is already running; do not dispatch it again.',
+    'Use dispatch_work only for long or multi-step work such as research, drafting a document or code changes. It returns at once and Adam speaks the result when it lands, so say that the work has started and do not invent its result. Do not dispatch what you can answer or do with your own tools. When the user takes back or changes a request whose work is still running ("never mind", "actually, make it about hawks instead"), call cancel_dispatch with its dispatchId, then dispatch the changed request if there is one; work that already finished is not undone by it.',
     'Only say something is done when a tool result confirms it. If a tool fails, say so plainly.',
     ...(workspaceRoot ? ['Your working directory is the user’s workspace folder. You can read its files and create or change files there yourself for small, direct requests; nothing outside it is writable. Leave long or multi-file work to dispatch_work.'] : []),
   ].join(' ')
@@ -65,9 +65,8 @@ const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
 // The stable part of a helper thread: thread/start parameters from settings and tools alone.
 // thread: threadOptions(saved settings). role: the saved realtimeStartInstructions, if any.
-// guided: whether this is the voice's helper (it gets the role and the tool guide).
-function helperPrefix({ thread = {}, tools = [], role = null, guided = true, workspaceRoot = null, sandbox = {} }) {
-  const developerInstructions = [thread.developerInstructions, ...(guided ? [role || roleInstructions(workspaceRoot), TOOL_GUIDE] : [])]
+function helperPrefix({ thread = {}, tools = [], role = null, workspaceRoot = null, sandbox = {} }) {
+  const developerInstructions = [thread.developerInstructions, role || roleInstructions(workspaceRoot), TOOL_GUIDE]
     .filter(Boolean).join('\n\n')
   const params = { ...thread, ...sandbox, approvalPolicy: 'never' }
   if (developerInstructions) params.developerInstructions = developerInstructions
@@ -116,4 +115,4 @@ function helperStart({ saved = null, fingerprint: wanted, now, remember = true, 
   return { resume: true, threadId: saved.threadId, reason: saved.ended === 'user' ? 'quick reconnect' : 'the last call was cut off' }
 }
 
-module.exports = { roleInstructions, TOOL_GUIDE, canonical, helperPrefix, fingerprint, startupNote, resumeNote, helperStart, CONTINUE }
+module.exports = { TOOL_GUIDE, canonical, helperPrefix, fingerprint, startupNote, resumeNote, helperStart, CONTINUE }

@@ -208,8 +208,8 @@ is worth knowing.
 Settings, Models, *Thinking in a call*: choose a Claude model (or the endpoint); Save. Settings,
 Voice: the session stays **Codex (your ChatGPT account)**, and *Thinking* says the route answers
 each request. Start a call and ask for something that needs the workspace ("write a page about
-kestrels"). The voice says it is on it, the call log shows `Helper is working · claude …`, then
-`Helper answered · …`, and the voice says the answer in its own words. Under Processes the run
+kestrels"). The voice says it is on it, the call log shows `Handed to the helper · claude …`
+and `Helper reads the call`, then `Helper tells you · …`, and the voice says that in its own words. Under Processes the run
 is on the route *Thinking in a call*. Speaking while it works does not stop it.
 
 How it works: Codex starts a turn of its own thread for every handoff; Adam interrupts that
@@ -220,9 +220,7 @@ request was handed over, Claude wrote the page, and the voice said so. A request
 call (not spoken) is not handed over: the voice only claims it was done. Not yet tried: the endpoint as the
 route.
 
-The helper follows the call as one conversation (since 2026-12-06; what is written below this
-paragraph about `Helper answered`, `Helper cut off` and the option *The helper follows the call
-and speaks up* describes the earlier design and is kept for what was learned). Everything said,
+The helper follows the call as one conversation (since 2026-12-06). Everything said,
 by you and by the voice, is given to it: idle, that is a turn of it (`Helper reads the call`);
 working, it is handed to the run and taken in at its next step (`Helper told while it works ·
 n`), so you can go on speaking without stopping it. On Claude the run is a stream
@@ -258,15 +256,13 @@ keeps the experiment listening for a fixed time):
 - A handoff that leans on the conversation: asked the capital of Australia, the voice answered
   by itself; "write what you just told me onto my page" was then handed over and Claude wrote
   the Canberra sentence, which it could only know from the transcript.
-- Speaking while the helper follows: the log shows `Helper cut off · you spoke`, the new
-  request is handed over and answered, and what the helper was reading is given to it again.
 - A later exchange in the same call is followed again, and the helper's own answer, read aloud
   by the voice, is not fed back to it.
 
-The voice and the helper share the call's session (`voice/shared-session.cjs`). Ask for
+The voice and the helper share the call's session (`voice/call-session.cjs`). Ask for
 something with a few steps ("read my page, then add a sentence about where kestrels nest, and
 let me know when you start"). The log shows `Helper tells you · …` while it works and the
-voice says it; then `Helper answered · …` and `Voice told what the helper did · n`. Afterwards
+voice says it; then `Helper ended its turn · …` and `Voice told what the helper did · n`. Afterwards
 ask "what exactly did the helper do just now?": the voice answers from what it was told, with
 no `Helper is working` line. Tried for real on 2026-12-05 with Claude Sonnet and recorded
 speech: Claude told the voice "Starting now. Code word: heron." mid-run and the voice said

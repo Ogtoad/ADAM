@@ -237,8 +237,6 @@ async function verifyHearing({ js, until }) {
   assert.equal(await input(), 'recognising');
   await stage('transcribed');
   assert.equal(await input(), 'recognised');
-  await js(`document.querySelector('.voice-control').voiceProbe.routed('work')`);
-  assert.equal(await input(), 'routed');
   await wait(async () => (await input()) === 'silent', 3000);
   await until((s) => s.mood === 'quiet', 3000);
   // A sound with no speech reported: the lids lift (mood sound), and it never becomes speech.
@@ -249,7 +247,7 @@ async function verifyHearing({ js, until }) {
   assert.equal(await input(), 'sound', 'a sound that lasts is still not speech once the service reports speech itself');
   await until((s) => s.mood === 'quiet', 3000);
   await wait(async () => (await input()) === 'silent', 2000);
-  console.log('PASS hearing: speech as the service reports it opens the eye wide; recognising, recognised and routed follow; a sound alone only lifts the lids');
+  console.log('PASS hearing: speech as the service reports it opens the eye wide; recognising and recognised follow; a sound alone only lifts the lids');
 }
 
 // Something pointed out to be talked about stays marked while the voice speaks, with a tick on

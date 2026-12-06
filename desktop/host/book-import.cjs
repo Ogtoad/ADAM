@@ -436,4 +436,4 @@ function createImporter({ host, timeoutMs = 10 * 60_000 }) {
   };
 }
 
-module.exports = { KINDS, survey, apply, createImporter, handle, NOT_IMPORTED };
+module.exports = { KINDS, survey, apply, createImporter, handle };

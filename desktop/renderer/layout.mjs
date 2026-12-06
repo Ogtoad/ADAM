@@ -46,7 +46,7 @@ export function draggedHeight(start, delta, { min = 60, max = 1600 } = {}) {
 
 // How tall a scripted frame is: its content's height, at least the height its spec asks for,
 // within what a frame may be.
-export const FRAME_HEIGHT = { min: 24, max: 4000 };
+const FRAME_HEIGHT = { min: 24, max: 4000 };
 export function frameHeight(content, asked) {
   const least = Number.isFinite(asked) ? asked : 0;
   return Math.max(FRAME_HEIGHT.min, Math.min(FRAME_HEIGHT.max, Math.max(least, Math.ceil(content))));
@@ -101,7 +101,7 @@ const LEAST_ROOM = 120;
 
 // The height left for a panel in its column: all of it, or, when the panel starts lower than the
 // end of what comes before it (it was moved below a float), what is left from where it starts.
-export function roomBelowFloat(panel, capacity) {
+function roomBelowFloat(panel, capacity) {
   // A panel over several columns is laid over them; its place in the text is the slot kept for it
   // in its first column (.panel-space), and that slot is what has room or not.
   const node = panel.parentElement?.classList?.contains('column') ? panel

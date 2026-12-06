@@ -78,7 +78,7 @@ SHELL=/bin/sh ADAM_STATE_DIR="$fixture/state" ADAM_WORKSPACE="$fixture/repo" \
 
 `--verify-workspace` dispatches helpers on a stand-in provider to check the run path (tool calls through the broker, cancellation, the record). Add `--verify-model` to also dispatch one assignment on the provider routed for helpers.
 
-Add `--verify-hardware` to capture a short microphone level and send a quiet tone to the selected output. To exercise the signed-in service, use a fresh state directory and replace `--verify-model` with `--verify-live-voice`. The check listens for a delegation request. Speak one after connecting, or use `ADAM_FAKE_MEDIA=1` with `ADAM_AUDIO_FIXTURE` pointing to a 48 kHz mono WAV containing a spoken work request with leading and trailing silence. `ADAM_VOICE_PROFILE` can identify an existing authenticated profile. The live check requires a real service response, a completed helper tool call, page carryover, and return audio on WebRTC.
+Add `--verify-hardware` to capture a short microphone level and send a quiet tone to the selected output. A real call is tried by hand: `test/LIVE-CHECKS.md`, and `ADAM_CHECK_ONLY=codex-route-thinking` (`test/codex-route-thinking.cjs`), which takes a recorded spoken request as the microphone (`ADAM_FAKE_MEDIA=1` with `ADAM_AUDIO_FIXTURE` pointing to a 48 kHz mono WAV). `ADAM_VOICE_PROFILE` can identify an existing authenticated profile.
 
 To measure prompt reuse at voice and helper startup on the signed-in route (a cold start, a quick reconnect, a restart after a call was cut off, and a later restart), copy a signed-in profile's `auth.json` into an empty folder and run `ADAM_MEASURE_PROFILE=<that folder> electron43 dev/measure-startup-cache.cjs` from `desktop/` (`--later-minutes N`, default 12, or `--skip-later`). It prints the cache metrics it recorded. The Codex app-server reports cached input tokens for the helper only; the realtime voice reports audio duration and no token counts, so for the voice it measures startup latency.
 
@@ -88,18 +88,4 @@ A call has two models. The **voice model** listens and speaks. It handles small 
 
 Long or multi-step work is the voice helper's decision: it calls `dispatch_work`, which starts a *dispatched helper*, a separate run in the background on the provider chosen in Settings › Models. The result is spoken when it lands. Adam sends text for speech as plain text; the voice model phrases it itself.
 
-The transcript router follows the finalized user turns on the ordered WebRTC data channel. It launches nothing while the helper has `dispatch_work`. It recognises a spoken cancellation such as “Never mind” or a correction such as “Actually, instead write about Neptune” and cancels the work dispatched from that call; the helper then handles the revised request. The English matching rules are deliberately bounded. The Processes panel shows actual local work.
-
-Use `desktop/test/voice-fixtures.sh` to synthesize the test utterances (it needs the Piper text-to-speech program: set `ADAM_PIPER` and `ADAM_PIPER_MODEL`, see [test/voice-readback/README.md](test/voice-readback/README.md)), then run `bash desktop/test/voice-paired.sh /absolute/path/to/adam /path/to/fixtures /new/evidence/directory` to verify two assignments, two ordinary questions and an inline cancellation. Each case uses an isolated app state and the real signed-in service.
-
-The realtime service generates the spoken readback. Adam submits the dispatched helper's result as quoted content with read-aloud instructions. The voice can paraphrase or add a follow-up. The exact result remains in the managed chat and run panel. The [remote audio check](test/voice-readback/README.md) records the incoming WebRTC track for a synthetic test call and compares its local transcription with the helper's answer.
-
-## Design in a browser
-
-The renderer can run under Vite with a mocked Electron bridge (`dev/mock-adam.mjs` supplies sample canvas, panel and source data). Nothing here touches the Electron build.
-
-```sh
-npm run dev --prefix desktop
-```
-
-Open http://localhost:5173/ (it redirects to `renderer/index.html`). Voice is unavailable in this mode.
+Taking a request back is the helper's decision too: when you say “never mind” or change what you asked for, it calls `cancel_dispatch` for the work still running and dispatches the changed request. Nothing in Adam matches phrases to decide that. The Processes panel shows actual local work.

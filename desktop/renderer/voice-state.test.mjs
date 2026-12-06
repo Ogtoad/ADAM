@@ -33,7 +33,7 @@ test('once the service reports speech, sound alone is only sound: a cough is let
   assert.equal(input(s), 'silent');
 });
 
-test('speech, then recognising, then recognised, then routed, then silent again', () => {
+test('speech, then recognising, then recognised, then silent again', () => {
   const s = live();
   s.level(.05, 100);
   assert.equal(input(s), 'sound');
@@ -51,12 +51,8 @@ test('speech, then recognising, then recognised, then routed, then silent again'
   assert.equal(input(s), 'recognised');
   s.wire('turn-done', 6450);
   assert.equal(input(s), 'recognised');
-  s.routed('work', 6500);
-  assert.deepEqual(s.snapshot(), { call: 'live', input: 'routed', output: 'silent', work: 'idle', decision: 'work' });
-  s.wire('turn-done', 6600);
-  assert.equal(input(s), 'routed', 'a late report does not undo the routing');
-  assert.equal(s.wake(), 6500 + T.settle);
-  s.advance(6500 + T.settle);
+  assert.equal(s.wake(), 6450 + T.settle);
+  s.advance(6450 + T.settle);
   assert.deepEqual(s.snapshot(), { call: 'live', input: 'silent', output: 'silent', work: 'idle' });
 });
 

@@ -92,4 +92,4 @@ async function unseal(sealed, password) {
 // Open with a key already derived (synchronous, so nothing can happen in between).
 const unsealWithKey = (sealed, key) => decrypt(parse(sealed), key);
 
-module.exports = { newKey, seal, unseal, unsealWithKey, isSealed, checkPassword, parse, DEFAULT_KDF, MAGIC };
+module.exports = { newKey, seal, unseal, unsealWithKey, isSealed, checkPassword, parse, DEFAULT_KDF };

@@ -434,4 +434,4 @@ class BooksHost {
   importer() { return (this.importing ??= require('./book-import.cjs').createImporter({ host: this })); }
 }
 
-module.exports = { BooksHost, USER, AGENT, HOLDS, OUTSIDE };
+module.exports = { BooksHost, USER, AGENT };

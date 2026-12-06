@@ -774,6 +774,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   add('permissions.set', { commands: obj }, ['commands'], (a) => permissions.set(a.commands), 'Change the workspace permissions. For the user only.');
   // Model settings for the renderer (keys never leave the host) and completions for workers.
   add('models.read', {}, [], () => models.read(), 'Read model provider settings and routes.');
+  add('models.thinking', {}, [], () => models.thinking(), 'Who thinks for a voice call on this machine: the route "Thinking in a call", or the provider that stands in for it when Codex with its default model cannot answer here.');
   add('models.status', {}, [], () => models.status(), 'Check which model providers are ready: sign-in state, CLI presence, key set.');
   add('models.list', { provider: str }, ['provider'], (a) => models.list(a.provider), 'List the models a provider offers.');
   add('models.test', { provider: str, model: str }, ['provider'], (a) => models.test(a), 'Run one tiny completion against a provider and report the result.', { timeoutMs: 240_000 });
@@ -846,7 +847,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // (or noted to the agent) when it lands, so the tool call itself returns at once.
   const dispatches = new Map();
   const dispatchAborts = new Map();
-  // A spoken "never mind" ends whatever this voice session has running.
+  // Ends whatever this voice session has running (the call ended).
   const cancelVoiceDispatches = () => {
     const running = [...dispatchAborts.values()];
     for (const controller of running) controller.abort();
@@ -911,6 +912,18 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     if (!entry) return null;
     return { dispatchId: entry.id, assignment: entry.assignment, runId, state: dispatchAborts.get(entry.id)?.signal.aborted ? 'cancelled' : entry.state };
   }
+  // The assistant takes dispatched work back when the user does ("never mind", a correction): it
+  // decides that from what was said, with this as its means.
+  add('voice.cancel', { dispatchId: { type: 'string', maxLength: 200 } }, [], ({ dispatchId }) => {
+    if (dispatchId !== undefined && !dispatches.has(dispatchId)) throw Error('No dispatch ' + dispatchId + '. Dispatch ids: ' + [...dispatches.keys()].slice(-5).join(', '));
+    const cancelled = [];
+    for (const [id, controller] of dispatchAborts) {
+      if (dispatchId !== undefined && id !== dispatchId) continue;
+      controller.abort();
+      cancelled.push(id);
+    }
+    return { cancelled, ...(cancelled.length ? {} : { note: dispatchId !== undefined ? 'That dispatch was not running any more (' + dispatches.get(dispatchId).state + ').' : 'Nothing dispatched was running.' }) };
+  }, 'Cancel work handed to a dispatched helper that is still running: the one with dispatchId, or all of it when none is given. Its helper stops; what it already changed stays.');
   add('voice.dispatches', {}, [], (_args, principal) => [...dispatches.values()].slice(-20).map((entry) => {
     const runs = agents.list().filter((run) => run.origin === entry.id);
     const helpers = [...runs, ...agents.list().filter((run) => runs.some((parent) => parent.runId === run.parentRunId))];
@@ -1394,7 +1407,6 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   await httpEndpoint();
   // Every MCP server that was live when Adam last ran is connected again, in the background.
   mcp.restore().catch(() => {});
-  const voiceHandoff = require('./voice-actions.cjs').voiceHandoff;
   // The window's own calls (from: { window: true }) are marked, so its saves are known as the
   // user's editing; any other call here is the host's.
   const fromWindow = { id: principal.id, window: true, get grants() { return principal.grants; } };
@@ -1403,8 +1415,6 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     agents,
     api,
     coordinate,
-    voiceHandoff: (text, id, signal, kind, beforeAdmission) =>
-      voiceHandoff(text, id, call, coordinate, signal, kind, beforeAdmission),
     // A call attaching is also when results that finished with nobody listening are handed over.
     // A call ending takes the shell processes it started with it, unless the user kept them.
     // Text put to the call as if the user had said it; false when there is no call to take it.
@@ -1440,6 +1450,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     cacheMetrics,
     // The route of the model that thinks for a voice call (models.cjs), for whoever opens the call.
     assistantRoute: () => models.route('assistant'),
+    // Who thinks for a call on this machine: the route, or what stands in for it (models.cjs, thinking).
+    thinkingRoute: (options) => models.thinking(options),
     // The endpoint of Settings, Models with its key, for a voice session Adam opens itself.
     endpointAccess: () => models.endpoint(),
     // What the user linked to the conversation's context, for the helper's instructions.

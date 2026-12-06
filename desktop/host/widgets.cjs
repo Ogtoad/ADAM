@@ -644,4 +644,4 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
   return { reconcile, SOURCE_ID };
 }
 
-module.exports = { normalizeSpec, validateWidget, cleanValues, cleanPatch, describeResponse, registerWidgetCommands, ELEMENT_KINDS, SOURCE_ID, RESPONDED };
+module.exports = { normalizeSpec, validateWidget, cleanValues, cleanPatch, describeResponse, registerWidgetCommands, SOURCE_ID, RESPONDED };

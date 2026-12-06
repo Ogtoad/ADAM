@@ -822,4 +822,4 @@ class ManagedAgents extends EventEmitter {
   }
 }
 
-module.exports = { ManagedAgents, ROOT, activityOf };
+module.exports = { ManagedAgents, ROOT };

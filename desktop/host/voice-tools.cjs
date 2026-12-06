@@ -12,6 +12,7 @@ const VOICE_COMMANDS = Object.freeze({
   retrieve_content: 'content.read',
   dispatch_work: 'voice.dispatch',
   dispatch_status: 'voice.dispatches',
+  cancel_dispatch: 'voice.cancel',
   show_widget: 'widget.create',
   set_widget: 'widget.set',
   update_widget: 'widget.replace',

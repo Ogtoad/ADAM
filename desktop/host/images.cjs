@@ -43,4 +43,4 @@ function imageSource(raw) {
 const validImage = (block) => typeof block.src === 'string' && block.src.length <= LIMITS.src && DATA.test(block.src) &&
   (block.alt === undefined || (typeof block.alt === 'string' && block.alt.length <= LIMITS.alt));
 
-module.exports = { LIMITS, imageSource, svgSource, normalizeSvg, validImage };
+module.exports = { LIMITS, imageSource, svgSource, validImage };

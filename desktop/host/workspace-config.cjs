@@ -246,4 +246,4 @@ function registerWorkspaceConfig({ add, config, themes = null }) {
   );
 }
 
-module.exports = { DEFAULTS, DEFAULT_KEYS, FONTS, SCROLL_ADJUSTS, DENSITIES, KEY_ACTIONS, LAYOUT_KEYS, VOICE_INPUTS, GLOBAL_TALKS, MAX_BINDINGS, sanitize, merge, createWorkspaceConfig, registerWorkspaceConfig };
+module.exports = { DEFAULTS, DEFAULT_KEYS, DENSITIES, KEY_ACTIONS, LAYOUT_KEYS, VOICE_INPUTS, GLOBAL_TALKS, MAX_BINDINGS, merge, createWorkspaceConfig, registerWorkspaceConfig };

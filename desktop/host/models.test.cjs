@@ -507,3 +507,42 @@ test('a Claude completion that can be told more runs as a stream: a message sent
   assert.deepEqual(status, ['Reading the page.'], 'the answer is not a status line');
   assert.equal(tell, null, 'nothing can be told once it has ended');
 });
+
+test('who thinks for a call: the route as chosen, or Claude and then the endpoint standing in for Codex with its default model when Codex cannot answer', async () => {
+  const signedIn = async ({ args }) => (args[0] === 'auth' ? { stdout: JSON.stringify({ loggedIn: true, email: 'u@example.test' }), code: 0 } : { stdout: JSON.stringify({ result: 'x' }), code: 0 });
+  const signedOutClaude = async () => ({ stdout: JSON.stringify({ loggedIn: false }), code: 0 });
+  const codexReady = () => ({ closed: false, initialize: async () => {}, request: async () => ({ account: { type: 'chatgpt' } }), close() {} });
+  const noCodex = () => { throw Object.assign(Error('spawn codex ENOENT'), { code: 'ENOENT' }); };
+  // Codex can answer: the route stands as it is.
+  const withCodex = createModels({ stateDir: dir(), codexClient: codexReady, claudeRunner: signedIn });
+  assert.deepEqual(await withCodex.thinking(), { provider: 'codex', model: '', automatic: false });
+  // Codex cannot: Claude stands in, for the route's readers too, and nothing of it is saved.
+  const stateDir = dir();
+  const withClaude = createModels({ stateDir, codexClient: noCodex, claudeRunner: signedIn });
+  const answer = await withClaude.thinking();
+  assert.deepEqual([answer.provider, answer.model, answer.automatic], ['claude', '', true]);
+  assert.match(answer.reason, /^Codex cannot think here \(/);
+  assert.deepEqual([withClaude.route('assistant'), withClaude.routeFor('assistant')], [{ provider: 'claude', model: '' }, 'claude']);
+  assert.equal(withClaude.read().routes.assistant.provider, 'codex', 'the book still says what it said');
+  assert.equal(withClaude.routeFor('worker'), 'codex', 'only the call\'s thinking is stood in for');
+  // A route somebody chose is taken at its word, and ends the standing in.
+  withClaude.save({ routes: { assistant: { provider: 'codex', model: 'gpt-x' } } });
+  assert.deepEqual(await withClaude.thinking(), { provider: 'codex', model: 'gpt-x', automatic: false });
+  assert.equal(withClaude.routeFor('assistant'), 'codex');
+  // Neither program: the endpoint, when it has a key and a route names a model for it.
+  const withKey = createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: signedOutClaude });
+  withKey.save({ providers: { openai: { apiKey: 'sk-test' } }, routes: { worker: { provider: 'openai', model: 'gpt-endpoint' } } });
+  const viaEndpoint = await withKey.thinking();
+  assert.deepEqual([viaEndpoint.provider, viaEndpoint.model, viaEndpoint.automatic], ['openai', 'gpt-endpoint', true]);
+  // Nobody.
+  const nobody = await createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: signedOutClaude }).thinking();
+  assert.deepEqual([nobody.provider, nobody.none, nobody.automatic], [null, true, true]);
+  assert.match(nobody.reason, /neither can Claude \(Not signed in\) nor the endpoint \(No API key set\)/);
+  // The answer is kept for a while: the providers are not asked for every call.
+  let asked = 0;
+  const counted = createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: async (run) => { asked++; return signedIn(run); } });
+  await counted.thinking({ now: 1000 }); await counted.thinking({ now: 2000 });
+  assert.equal(asked, 1);
+  await counted.thinking({ now: 1000 + 61000 });
+  assert.equal(asked, 2);
+});

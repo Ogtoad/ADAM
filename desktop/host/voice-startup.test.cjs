@@ -16,7 +16,6 @@ test('the stable prefix depends on settings and tools only, in a fixed order', (
   assert.deepEqual(one.dynamicTools.map((tool) => tool.name), ['a', 'b']);
   assert.match(one.developerInstructions, /^Be brief\.\n\nYou are the helper behind the voice/);
   assert.notEqual(fingerprint(helperPrefix({ thread: { model: 'other' }, tools })), fingerprint(helperPrefix({ thread: { model: 'gpt' }, tools })));
-  assert.equal(helperPrefix({ thread: {}, guided: false }).developerInstructions, undefined, 'not the voice helper: nothing added');
   assert.equal(helperPrefix({ thread: {}, role: 'Custom role.' }).developerInstructions.split('\n\n')[0], 'Custom role.');
   assert.equal(startupNote({ linked: 'L', recap: 'R', snapshot: 'S' }), 'R\n\nS\n\nL', 'always recap, workspace, links');
   assert.equal(startupNote({ snapshot: 'S' }), 'S');

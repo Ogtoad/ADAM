@@ -8,7 +8,7 @@
 // where it is and this block begins at the top of that column, or further on when the text has
 // already passed it. A block made by a click in an empty column carries it.
 
-export const MAX_COLUMN = 8;
+const MAX_COLUMN = 8;
 
 // The column a block asks to start in, or 0 when it follows the text before it.
 export function startColumn(block) {

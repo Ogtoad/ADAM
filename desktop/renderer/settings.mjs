@@ -409,6 +409,9 @@ async function voicePane(context) {
   if (saved.backendModel && routes.assistant && !routes.assistant.model && routes.assistant.provider === 'codex')
     routes = (await call('models.save', { routes: { assistant: { provider: 'codex', model: saved.backendModel } } }).catch(() => null))?.routes ?? routes;
   const assistant = routes.assistant ?? { provider: 'codex', model: '' };
+  // Who thinks on this machine, where that is not the route as written (Codex with its default
+  // model, and Codex cannot answer here): filled in when the providers have been asked.
+  let standIn = null;
   const providerName = { codex: 'Codex', claude: 'Claude', openai: 'the OpenAI-compatible endpoint' };
   const routeWords = route => (providerName[route.provider] ?? route.provider) + ' · ' + (route.model || 'its default model');
   const toModels = () => button('Change under Models', () => context.show?.('models'), 'h-button-quiet');
@@ -428,7 +431,11 @@ async function voicePane(context) {
   const speechServer = textInput(saved.speechBaseUrl, 'The endpoint under Models');
   speechServer.dataset.setting = 'speechBaseUrl';
   const speechField = labelled('Speech server', speechServer, 'Where hearing and speaking are done. Empty: the endpoint under Models, with its key. A local speech server that speaks the same API can be named instead, such as http://localhost:8000/v1; no key is sent to it.');
-  sessionGroup.append(element('h3', '', 'Session'), labelled('Who opens the call', session), sessionHint, speechField);
+  // Offered where Adam's own call module is there (a build that has it).
+  const embedded = checkbox('Make the call without the Codex program', saved.codexEmbedded,
+    'Adam opens the Codex call itself, on the same ChatGPT sign-in, and Codex need not be installed for it. The model under Models, “Thinking in a call”, thinks for the call. Being tried: switch it off if a call does not start.');
+  embedded.label.hidden = true;
+  sessionGroup.append(element('h3', '', 'Session'), labelled('Who opens the call', session), sessionHint, embedded.label, speechField);
   const own = () => session.value === 'realtime';
   const parts = () => session.value === 'pipeline';
 
@@ -590,7 +597,9 @@ async function voicePane(context) {
     // In a session Codex opens, a Codex route is the model paired with the call; any other
     // route answers each handoff in its place.
     const other = codexOpens && Boolean(assistant.provider) && assistant.provider !== 'codex';
-    routeLine.textContent = 'Runs on ' + routeWords(assistant) + '.';
+    routeLine.textContent = standIn?.none ? 'Nothing can think for a call on this machine yet: ' + standIn.reason + '. The voice can talk, but not do things in the workspace.'
+      : standIn ? 'Runs on ' + routeWords(standIn) + ', chosen by Adam: ' + standIn.reason + '.'
+      : 'Runs on ' + routeWords(assistant) + '.';
     thinkingHint.textContent = split ? 'Each turn goes to the route below as a run with the helpers’ tools, continuing the turn before. Any provider can think for the call.'
       : other ? 'The speaking model hands each request over, and Adam answers it on the route below as a run with the helpers’ tools; the voice speaks what it answers. Any provider can think for the call this way.'
       : !mine ? 'In a session Codex opens, the speaking model hands each request to the Codex model of the route below, paired with the call. It answers, uses the workspace tools and writes what is spoken.'
@@ -600,12 +609,15 @@ async function voicePane(context) {
     followsHint.hidden = !other;
     instructionsField.hidden = !codexOpens || other;
     voiceField.hidden = !codexOpens;
+    embedded.label.hidden = !codexOpens || read.codexEmbeddedAvailable !== true;
     ownVoiceField.hidden = !mine;
     ownModelField.hidden = !mine;
     advanced.hidden = !codexOpens;
   };
   for (const control of [session, thinking, turnDetection, partsTurn]) control.addEventListener('change', sync);
   sync();
+  // Asking starts the providers' own programs, so the pane does not wait for it.
+  call('models.thinking').then(found => { if (found?.automatic) { standIn = found; sync(); } }, () => {});
 
   // What the assistant has stored about this workspace, for the user to see and remove.
   const remembered = element('section', 'settings-group');
@@ -655,7 +667,7 @@ async function voicePane(context) {
       else delete next.delegationAckFiller;
       if (autoStart.input.checked) delete next.autoStart;
       else next.autoStart = false;
-      Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked,
+      Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked, codexEmbedded: embedded.input.checked,
         includeStartupContext: startupContext.input.checked,
         backendReasoningStatus: reasoningStatus.input.checked, flushTranscriptTailOnSessionEnd: flushTail.input.checked });
       delete next.continuityEnabled;   // read by nothing; dropped from files that still carry it

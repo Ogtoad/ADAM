@@ -305,7 +305,7 @@ export function lidAt(geometry, dx) {
   const shape = Math.sin(Math.PI * u) ** 1.2;
   return { upper: geometry.lift * shape, lower: geometry.lift * geometry.lower * shape };
 }
-export const pupilRadius = (open) => 1.6 + .7 * Math.max(0, Math.min(1, open));
+const pupilRadius = (open) => 1.6 + .7 * Math.max(0, Math.min(1, open));
 
 // Where the pupil should look for a point on the page: an offset in -1..1 on each axis, pointing
 // from the eye's centre (`from`, page px) towards `target`. Near things move it a little, far

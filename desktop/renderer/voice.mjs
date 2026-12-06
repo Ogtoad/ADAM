@@ -16,11 +16,11 @@ import { behaviourNow, hint, holdAction, onKeysChanged } from './keys.mjs';
 const GLOBAL_HOLD = { firstMs: 1200, repeatMs: 350 };
 export const SHOW_LEVELS = [['none', 'None'], ['essential', 'Essential'], ['status', 'Status'], ['debug', 'Debug']];
 const RANK = { none: -1, essential: 0, status: 1, debug: 2 };
-const PROGRESS = /^(Opening mic|Connecting|Listening|Speaking|Muted|Heard |Helper is working|Helper interrupted|Tool · |Speaking a result|Call ended|Signed in$)/;
+const PROGRESS = /^(Opening mic|Connecting|Listening|Speaking|Muted|Heard |Helper is working|Helper interrupted|Helper reads the call|Handed to the helper|Thinking on |Tool · |Speaking a result|Call ended|Signed in$)/;
 // Replies, errors and anything that needs the user are essential; progress is status; the rest
 // (transcript marks, notes to the voice, wire events) is diagnostic.
 export function lineLevel(text, tone = '') {
-  if (tone === 'warn' || /^Helper answered|without an answer|needs your answer|^Sign in /i.test(text)) return 'essential';
+  if (tone === 'warn' || /^Helper answered|^Helper tells you|^Helper failed|^Nothing thinks for this call|nothing thinks for this call$|without an answer|needs your answer|^Sign in /i.test(text)) return 'essential';
   return PROGRESS.test(text) ? 'status' : 'debug';
 }
 
@@ -79,7 +79,8 @@ export function voiceView(callbacks, config = {}) {
   const visible = line => RANK[line.level] <= RANK[show];
   // A reply is shown as what was said, set like a quotation; everything else is a quiet note.
   const row = line => {
-    const reply = /^Helper answered · (.+)$/.exec(line.text);
+    // (A helper on the Models route speaks through call.tell: "Helper tells you".)
+    const reply = /^Helper (?:answered|tells you) · (.+)$/.exec(line.text);
     const item = element('li', reply ? 'reply' : '', reply ? reply[1] : line.text);
     if (line.tone) item.dataset.tone = line.tone;
     return item;
@@ -158,7 +159,7 @@ export function voiceView(callbacks, config = {}) {
     line.call({ none: 'none', connecting: 'connecting', muted: 'muted' }[now.call] ?? (now.work !== 'idle' ? 'thinking' : 'listening'));
     if (now.input === 'recognised' && before.input !== 'recognised') line.nod();
     for (const key of ['call', 'input', 'output', 'work']) root.dataset['voice' + key[0].toUpperCase() + key.slice(1)] = now[key];
-    // Changes that come together (recognised, then routed) are told as one.
+    // Changes that come together are told as one.
     if (JSON.stringify(published(now)) !== told) telling ??= setTimeout(() => {
       telling = null;
       const next = published(vstate.snapshot());
@@ -391,9 +392,6 @@ export function voiceView(callbacks, config = {}) {
     }
     // A helper's turn starting and ending, said as such by the host (not read off the log's lines).
     if (event.kind === 'work') setWorking(event.working === true);
-    if (event.kind === 'routing') { vstate.routed(event.decision, performance.now()); reflect(); }
-    if (event.kind === 'routing') say({ work: 'Heard a request', replace: 'Heard a correction · cancelling earlier work', cancel: 'Heard a cancellation', hold: 'Heard a correction', presentation: 'Heard a request', conversation: 'Heard you' }[event.decision] ?? 'Heard you');
-    if (event.kind === 'speechRequest') say('Speaking a result');
     if (!track || !key) return;
     if (event.kind === 'answer') {
       try { await track.answer(event.sdp); } catch (err) { stop(err.message); }
@@ -444,9 +442,8 @@ export function voiceView(callbacks, config = {}) {
     audio(frame, next, heard = 0) { if (!track) waveform(frame, next ?? (frame ? 'Speaking' : 'Listening'), frame ? 'playback' : 'microphone', heard); },
     end() { if (!track) waveform(null, 'Idle'); },
     work: setWorking,
-    // What the service would report of the user's turn (voice-state.mjs STAGES), and a routing decision.
+    // What the service would report of the user's turn (voice-state.mjs STAGES).
     stage(name) { if (!track) heardStage(name); },
-    routed(decision) { if (!track) { vstate.routed(decision, performance.now()); reflect(); } },
     // A session signal as the host would send it (session.started, session.tool, session.ended).
     session(event) { hostEvent(event); },
     // The global talk key as the host would send it, for a card with no call: what it would do.

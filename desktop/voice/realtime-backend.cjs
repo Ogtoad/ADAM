@@ -28,7 +28,7 @@ function instructions({ prompt, thinking, note }) {
   ].join(' ')
   const how = thinking === 'route'
     ? 'You do not act in the workspace yourself. For anything that needs knowledge of the workspace, an action there, or careful thought, call ' + ASK + ' with the request in full, in the user’s own terms and with what was said before that it needs; say you are on it while it works, and speak its answer when it returns. Answer small talk and simple follow-ups yourself.'
-    : 'Use dispatch_work only for long or multi-step work such as research, drafting a document or code changes: it returns at once and its result is given to you later to speak, so say the work has started and do not invent its result. ' + TOOL_GUIDE
+    : 'Use dispatch_work only for long or multi-step work such as research, drafting a document or code changes: it returns at once and its result is given to you later to speak, so say the work has started and do not invent its result. When the user takes back or changes a request whose work is still running, call cancel_dispatch with its dispatchId, then dispatch the changed request if there is one. ' + TOOL_GUIDE
   return [role, how, note].filter(Boolean).join('\n\n').slice(0, 60000)
 }
 
@@ -199,4 +199,4 @@ function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImp
   return { stop, close: () => stop().then(() => undefined) }
 }
 
-module.exports = { createRealtimeBackend, instructions, functionTool, turnDetection, ASK }
+module.exports = { createRealtimeBackend, instructions, turnDetection, ASK }

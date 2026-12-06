@@ -41,6 +41,15 @@ Today the app has none: `nativeModules` in `build-info.json` is `[]`. If one is 
 - **Building for this platform.** Install scripts are held back during `npm ci`. The build then runs `npm rebuild <module>` with `npm_config_runtime=electron`, `npm_config_target=<pinned Electron>` and `npm_config_disturl=https://electronjs.org/headers`, so node-gyp compiles against Electron's ABI. This is the method in Electron's own guide, *Using native Node modules*, and it needs no extra package. It does need a C++ toolchain and Python on the build machine. GitHub's `windows-latest` and `ubuntu-latest` images have both.
 - **Building for another platform.** The build stops with the module's name unless the module ships a prebuilt binary for the target in `prebuilds/<platform>-x64/` (the prebuildify layout). `node-pty` 1.1.0 ships `prebuilds/win32-x64` but nothing for Linux. A Linux host can therefore package it for Windows, but Linux packages must compile it. CI builds each package on its own platform, so both cases are covered there.
 
+## The call module
+
+`native/adam-realtime` is Adam's own native code: a Rust crate that puts Codex's realtime call and sign-in behind N-API, so the Codex call can be made without the Codex program (`docs/plan-embed-codex-realtime.md`). It is not an npm dependency, so `nativeModules` does not list it; `build-info.json` records it as `callModule`, with its file and SHA-256, or says it was skipped.
+
+- **Built apart from the package.** `node desktop/native/adam-realtime/build.cjs` runs `cargo build --release` for this system and writes `native/adam-realtime/prebuilt/<target>-<arch>/adam-realtime.node`. It needs Rust (the crate's `rust-toolchain.toml` pins 1.95.0), a C compiler and, on Linux, perl and make, since OpenSSL is compiled in. A first build compiles about 720 crates. It is built only on its own system: there is no cross build.
+- **Taken prebuilt by the package build.** `packaging/build.cjs` copies that file to `resources/app/native/adam-realtime/` when it is there, or the file `ADAM_CALL_MODULE` names. Without one the package has no module: the setting for it is not offered, and the Codex call needs the Codex program as before. `ADAM_REQUIRE_CALL_MODULE=1` makes a missing module an error.
+- **N-API, so one file per system.** It does not depend on the Electron version and needs no rebuild when Electron moves.
+- **In CI** the `addon` job builds it for each package on that package's system and keeps the result until the crate's sources change. Linux is built on Ubuntu 22.04, so it loads with glibc 2.35 or later, and the Linux package must carry it. Windows and macOS are built too, but have not been built anywhere before: a failure there does not fail the run, and that package goes without the module.
+
 ## How Adam is packaged: the choice
 
 Four approaches were compared. The facts below come from each tool's own documentation and npm metadata, checked on 2026-11-30. Install counts were measured with `npm install --ignore-scripts` in an empty folder.

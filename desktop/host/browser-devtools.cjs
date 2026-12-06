@@ -102,14 +102,6 @@ const redactHeader = (name, value, options) => {
   const scheme = SCHEME.exec(String(value));
   return scheme ? scheme[1] + ' ' + MARK : MARK;
 };
-const redactValue = (name, value) => {
-  if (/^(authorization|proxy-authorization|cookie|set-cookie)$/i.test(name) || secretName(name)) {
-    // Keep the scheme (Bearer, Basic): it says how the API authenticates without the secret.
-    const scheme = SCHEME.exec(String(value));
-    return scheme ? scheme[1] + ' ' + MARK : MARK;
-  }
-  return scrub(String(value));
-};
 // A string that is itself JSON (a payload inside a payload) is redacted as JSON.
 const nestedJson = (text) => {
   if (!/^\s*[[{]/.test(text) || text.length > LIMITS.body) return undefined;
@@ -369,4 +361,4 @@ function entriesFromHar(archive) {
   }));
 }
 
-module.exports = { Recorder, LIMITS, MARK, redactJson, redactUrl, redactBody, redactValue, redactKnown, scrub, secretName, authLike, entriesFromHar, variants };
+module.exports = { Recorder, LIMITS, MARK, redactJson, redactUrl, redactBody, redactKnown, scrub, authLike, entriesFromHar, variants };

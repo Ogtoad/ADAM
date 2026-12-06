@@ -497,11 +497,16 @@ test('voice dispatch: cancelled while its helper\'s command waits, the call hear
   const { dispatchId } = await env.workspace.callAsVoice('voice.dispatch', { assignment: 'Run the slow thing', speakResult: false });
   await until(() => env.commandNotes().length === 1, 15000);
   const [waiting] = env.commandNotes();
-  assert.equal(env.workspace.cancelVoiceDispatches(), 1);
+  // Cancelled as the assistant does it: by its own tool, for that dispatch.
+  await assert.rejects(env.workspace.callAsVoice('voice.cancel', { dispatchId: 'voice-tool-unknown' }), /No dispatch voice-tool-unknown/);
+  assert.deepEqual(await env.workspace.callAsVoice('voice.cancel', { dispatchId }), { cancelled: [dispatchId] });
   const ended = await env.finished(waiting.runId);
   assert.equal(ended.state, 'cancelled');
   await until(() => env.workspace.call('shell.list', {}).then((list) => list.find((p) => p.processId === waiting.processId)?.state === 'declined'));
   await until(() => env.notes.some((note) => note.startsWith('ADAM_RESULT ') && note.includes(dispatchId)), 10000);
+  // Nothing is left to cancel: said, not an error.
+  assert.deepEqual(await env.workspace.callAsVoice('voice.cancel', {}), { cancelled: [], note: 'Nothing dispatched was running.' });
+  assert.match((await env.workspace.callAsVoice('voice.cancel', { dispatchId })).note, /not running any more \(cancelled\)/);
   await new Promise((r) => setTimeout(r, 400));
   assert.deepEqual(env.commandNotes().map((note) => note.state), ['awaiting-approval'], 'the withdrawal is not a note; the cancelled result says it');
   assert.match(env.notes.find((note) => note.startsWith('ADAM_RESULT ')), /Cancelled by the user/);

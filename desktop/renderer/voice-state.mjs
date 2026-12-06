@@ -7,7 +7,6 @@
 //              speech       the user is speaking (the service's voice detection says so)
 //              recognising  they stopped; what they said is being transcribed
 //              recognised   it has been transcribed
-//              routed       what was said has been taken as a request (`decision` says which kind)
 //   output   silent | speaking        the assistant's voice
 //   work     what the sessions working on what was asked are doing, the most pressing of them:
 //              idle | thinking | tool (one is calling a tool) | waiting (one waits for the user's approval)
@@ -30,17 +29,17 @@ export const TIMING = {
   sustain: 350,      // without speech events from the service: sound this long is speech
   speechHold: 700,   // ... and it ends this long after the last sound
   quiet: 650,        // the assistant's voice silent this long has stopped (gaps between words are shorter)
-  settle: 1200,      // how long `recognised` and `routed` stand before input is silent again
+  settle: 1200,      // how long `recognised` stands before input is silent again
   stall: 8000,       // transcription that never finishes is given up after this
   longest: 120000,   // speech with no end reported is given up after this
 };
 export const STAGES = ['speech-started', 'speech-stopped', 'transcribing', 'transcribed', 'turn-started', 'turn-done'];
 
-export const WORK = ['idle', 'thinking', 'tool', 'waiting'];
+const WORK = ['idle', 'thinking', 'tool', 'waiting'];
 
 export function voiceState({ timing = TIMING } = {}) {
   const T = timing;
-  let call = 'none', input = 'silent', output = 'silent', work = 'idle', decision = null;
+  let call = 'none', input = 'silent', output = 'silent', work = 'idle';
   let session = 'idle';    // what the sessions are doing (sessionWork below); outlives a call
   let reports = false;     // the service has reported speech in this call
   let byLevel = false;     // the present speech was taken from the level alone
@@ -50,7 +49,7 @@ export function voiceState({ timing = TIMING } = {}) {
     unsound: () => { if (input === 'sound') { input = 'silent'; soundFrom = null; } },
     unspeech: () => { if (input === 'speech' && byLevel) { input = 'silent'; byLevel = false; soundFrom = null; } },
     hush: () => { output = 'silent'; },
-    settle: () => { if (input === 'recognised' || input === 'routed') { input = 'silent'; decision = null; } },
+    settle: () => { if (input === 'recognised') input = 'silent'; },
     stall: () => { if (input === 'recognising' || input === 'speech') { input = 'silent'; byLevel = false; } },
   };
   function advance(t) {
@@ -63,7 +62,7 @@ export function voiceState({ timing = TIMING } = {}) {
     }
   }
   function reset() {
-    input = 'silent'; output = 'silent'; work = 'idle'; decision = null;
+    input = 'silent'; output = 'silent'; work = 'idle';
     reports = byLevel = false; soundFrom = null; soundAt = -Infinity;
     timers.clear();
   }
@@ -98,29 +97,20 @@ export function voiceState({ timing = TIMING } = {}) {
       if (stage === 'speech-started' || stage === 'turn-started') {
         // A turn that is created only once it is over does not start speech again.
         if (stage === 'turn-started' && !['silent', 'sound'].includes(input) && !byLevel) return;
-        input = 'speech'; byLevel = false; decision = null;
+        input = 'speech'; byLevel = false;
         for (const name of ['unsound', 'unspeech', 'settle']) timers.delete(name);
         timers.set('stall', t + T.longest);
       } else if (stage === 'speech-stopped' || stage === 'transcribing') {
         if (stage === 'transcribing' && input === 'speech' && !byLevel) return;   // words arriving while they still speak
-        if (['recognised', 'routed'].includes(input)) return;
+        if (input === 'recognised') return;
         input = 'recognising'; byLevel = false;
         timers.delete('unspeech');
         timers.set('stall', t + T.stall);
       } else {
-        if (input === 'routed') return;
         input = 'recognised'; byLevel = false;
         timers.delete('stall'); timers.delete('unspeech');
         timers.set('settle', t + T.settle);
       }
-    },
-    // What was said has been taken as: work | replace | cancel | hold | presentation | conversation.
-    routed(kind, t) {
-      advance(t);
-      if (call === 'none') return;
-      input = 'routed'; decision = typeof kind === 'string' ? kind : null; byLevel = false;
-      timers.delete('stall');
-      timers.set('settle', t + T.settle);
     },
     working(now, t) { advance(t); if (call !== 'none' || !now) work = now ? 'thinking' : 'idle'; },
     // What the sessions are doing now: idle | thinking | tool | waiting (sessionWork).
@@ -130,7 +120,7 @@ export function voiceState({ timing = TIMING } = {}) {
     // The microphone hears something now.
     loud(rms) { return rms >= T.level; },
     advance,
-    snapshot() { return { call, input, output, work: call === 'none' ? 'idle' : session !== 'idle' ? session : work, ...(input === 'routed' && decision ? { decision } : {}) }; },
+    snapshot() { return { call, input, output, work: call === 'none' ? 'idle' : session !== 'idle' ? session : work }; },
     wake() { return timers.size ? Math.min(...timers.values()) : null; },
   };
 }

@@ -23,7 +23,7 @@
 //   bound      LIMIT steps; the oldest go first. The stack lives in memory: a reload, another book,
 //              another chapter or a locked book clears it (scope).
 export const LIMIT = 100;
-export const PAUSE = 1200;
+const PAUSE = 1200;
 
 // JSON with keys sorted, so the same value always reads the same whatever order its keys were
 // written in (the host round-trips the document).
@@ -76,7 +76,7 @@ export function diff(before, after) {
     pageId: { before: before.pageId, after: after.pageId },
   };
 }
-export const isEmpty = change => !change.blocks.size && !change.pages.size && !change.panels.size;
+const isEmpty = change => !change.blocks.size && !change.pages.size && !change.panels.size;
 
 // A then B as one change: each thing from where A found it to where B left it.
 export function merge(first, second) {

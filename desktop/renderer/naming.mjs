@@ -4,7 +4,7 @@
 // the field shows rather than replaced, so a render that updates it meanwhile leaves the field be.
 import { element, notice } from './ui.mjs';
 
-export const cleanName = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+const cleanName = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 
 // node: the button to name in place. submit(name) does the work; when it fails the field stays,
 // with the error in the status line, so the name can be corrected.

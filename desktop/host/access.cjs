@@ -74,4 +74,4 @@ function registerAccess({ add, access }) {
   );
 }
 
-module.exports = { AGENTS, createAccess, registerAccess };
+module.exports = { createAccess, registerAccess };

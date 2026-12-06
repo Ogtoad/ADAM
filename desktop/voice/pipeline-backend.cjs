@@ -163,4 +163,4 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
   return { stop, close: () => stop().then(() => undefined) }
 }
 
-module.exports = { createPipelineBackend, SPOKEN }
+module.exports = { createPipelineBackend }

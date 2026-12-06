@@ -13,7 +13,7 @@ const WAIT = 120;     // ms of quiet typing before a search is sent
 const LIMIT = 50;     // results shown at once; the count says how many there are in all
 
 // Text split into plain and marked pieces wherever one of the words occurs, case ignored.
-export function markWords(text, words) {
+function markWords(text, words) {
   const wanted = [...new Set(words.map(word => word.toLowerCase()).filter(Boolean))];
   if (!wanted.length) return [{ text, mark: false }];
   const pattern = new RegExp(wanted.sort((a, b) => b.length - a.length).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');

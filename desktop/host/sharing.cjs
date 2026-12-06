@@ -329,4 +329,4 @@ function registerSharing({ add, sharing, shareable, connection }) {
   add('sharing.setHttp', { enabled: { type: 'boolean' }, port: { type: 'integer' } }, [], (a) => sharing.setHttp(a), 'Turn the loopback HTTP endpoint on or off. For the user only.');
 }
 
-module.exports = { createSharing, createExposure, registerSharing, registerSignals, normalize, within, DATA, DATA_TOOLS, IMPLIED };
+module.exports = { createSharing, createExposure, registerSharing, registerSignals, normalize, within, DATA, IMPLIED };

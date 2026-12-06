@@ -124,7 +124,6 @@ export function configureKeys({ keys, layoutKey, wheelTurnsPages, voiceInput } =
   for (const tell of changed) tell();
 }
 export const onKeysChanged = tell => { changed.add(tell); return () => changed.delete(tell); };
-export const keysNow = () => current;
 export const behaviourNow = () => behaviour;
 // The action a key event asks for, or null.
 export const actionOf = event => { const binding = bindingOf(event); return binding ? actionFor(current, binding) : null; };

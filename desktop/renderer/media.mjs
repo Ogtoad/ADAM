@@ -28,7 +28,7 @@ export function wireStage(event) {
 }
 
 // Sampled RMS, with a quiet hold to keep short dips inside words out of the log.
-export class Timing {
+class Timing {
   talking = false
   quietSince = null
   remoteActive = false
@@ -72,7 +72,7 @@ function meter(ctx, stream) {
 }
 
 // A usage report without anything but its counts, before it leaves the page.
-export function numbersOnly(value, depth = 0) {
+function numbersOnly(value, depth = 0) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
   if (!value || typeof value !== 'object' || depth > 3) return undefined
   const out = Array.isArray(value) ? [] : {}

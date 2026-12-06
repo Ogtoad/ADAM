@@ -34,7 +34,7 @@ function backend(t, extra = {}) {
   t.after(() => fs.rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const servers = [], handlers = {}, relays = [], events = [];
   const made = createCodexBackend({
-    userData, bridged: true, manualHandoffs: true,
+    userData,
     bind: (name, fn) => { handlers[name] = fn; },
     notify: (event) => events.push(event),
     connect: () => { const server = new FakeCodex(); extra.prepare?.(server, servers.length); servers.push(server); return server; },

@@ -141,4 +141,4 @@ function describe(report) {
     (report.failed.length ? (removed ? ' ' : '') + 'Could not remove ' + report.failed.map((entry) => LABELS[entry.provider] + ' ' + entry.id + ' (' + entry.owner + '): ' + entry.error).join('; ') + '.' : '');
 }
 
-module.exports = { collect, clear, createSessionPurge, describe, UUID, HELPER_DOC };
+module.exports = { collect, clear, createSessionPurge, describe, UUID };

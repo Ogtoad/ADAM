@@ -84,11 +84,11 @@ async function main() {
   function boot() {
     handlers = {};
     backend = createCodexBackend({
-      userData: path.join(scratch, 'state'), profile, bridged: true, manualHandoffs: true, workspaceTools, metrics,
+      userData: path.join(scratch, 'state'), profile, workspaceTools, metrics,
       memory: { record: (turn) => memory.record(turn), seed: (items, chars) => memory.seed(items, chars),
         briefing: (options) => memory.briefing({ ...options, snapshot: ['Folder: /home/ada/release', '2 pages; showing page 1 "Spring release"', 'Time now: ' + new Date().toISOString()] }),
         helperThread: () => memory.helperThread(), saveHelperThread: (record) => memory.saveHelperThread(record), protected: () => false },
-      callWorkspaceTool: async () => ({ ok: true }), dispatchVoice: async () => '', autoStart: false,
+      callWorkspaceTool: async () => ({ ok: true }), autoStart: false,
       bind: (name, fn) => { handlers[name] = fn; }, openExternal: () => {},
       notify: (event) => {
         if (event.kind === 'answer') window.webContents.send('answer', event.sdp);

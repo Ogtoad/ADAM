@@ -56,6 +56,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-session-update') { await require('./codex-session-update.cjs').tryCodexSessionUpdate({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-route-thinking') { await require('./codex-route-thinking.cjs').tryRouteThinking({ js, call, workspace }); return; }
+  // ADAM_CHECK_ONLY=codex-embedded: the setting for the Codex call made by Adam's own module (no call is made).
+  if (process.env.ADAM_CHECK_ONLY === 'codex-embedded') { await require('./codex-embedded-check.cjs').verifyCodexEmbedded({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'voice-session') { await require('./voice-session-check.cjs').verifyVoiceSession({ window, js, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }
@@ -337,19 +339,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     console.log('PASS real microphone and local output path', JSON.stringify(observation));
   }
   await require('./mcp-check.cjs').verifyMcp({ js, workspace, call, stateDir });
-  if (
-    process.argv.includes('--verify-live-voice') ||
-    process.argv.includes('--verify-voice-conversation') ||
-    process.argv.includes('--verify-voice-cancellation')
-  ) {
-    await verifyVoice({
-      js,
-      workspace,
-      call,
-      conversation: process.argv.includes('--verify-voice-conversation'),
-      cancellation: process.argv.includes('--verify-voice-cancellation'),
-    });
-  } else if (model) {
+  if (model) {
     let child;
     const observe = (run) => {
       if (run.role === 'worker') child = run;
@@ -907,148 +897,6 @@ async function verifyImport({ js, call, books, fill, dialogError, menuEntry, ope
   assert.deepEqual(fs.readdirSync(books.library.runtime.dir).filter((name) => name.startsWith('import-')), [], 'the import\'s runtime folder is gone');
   assert(books.library.entry(source.bookId).protected, 'the source is unchanged and still protected');
   console.log('PASS import from a protected book through the menu: wrong password refused, a page with its widget and a saved login imported, the temporary copy removed');
-}
-
-async function verifyVoice({ js, workspace, call, conversation, cancellation }) {
-  const beforeRunIds = new Set(workspace.agents.list().map((run) => run.runId));
-  const newRuns = () => workspace.agents.list().filter((run) => !beforeRunIds.has(run.runId));
-  const started = await js(`(async () => {
-    const card = document.querySelector('.voice-control');
-    const proof = globalThis.voiceProof = {kinds: [], routes: [], playbackTransitions: 0};
-    new MutationObserver(() => {
-      const playing = card.dataset.input === 'playback';
-      if (playing && !proof.playing) {
-        proof.playbackTransitions++;
-        if (proof.speechSubmitted) proof.resultPlayback = true;
-      }
-      proof.playing = playing;
-      if (playing && proof.userTranscript) proof.conversationPlayback = true;
-    }).observe(card, {attributes: true, attributeFilter: ['data-input']});
-    if (!await window.voice.account()) return false;
-    window.voice.onEvent(event => {
-      const label = event.label ?? '';
-      if (event.kind === 'answer') proof.answer = true;
-      if (event.kind === 'ended') proof.ended = label;
-      if (event.kind === 'wire') proof.kinds.push(event.type);
-      if (event.kind === 'routing') proof.routes.push({decision: event.decision, origin: event.origin, turnId: event.turnId});
-      if (label.startsWith('User transcript final')) proof.userTranscript = true;
-      if (label.startsWith('Assistant transcript final') && proof.userTranscript) {
-        proof.assistantTranscript = true;
-        if (proof.speechSubmitted && label.startsWith('Assistant transcript final · ')) {
-          (proof.postResultTranscripts ??= []).push(label.slice('Assistant transcript final · '.length));
-        }
-      }
-      if (label === 'Adam reply submitted for speech') proof.speechSubmitted = true;
-    });
-    // The card has no buttons; its actions are in its context menu.
-    card.querySelector('.voice-scope').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 8, clientY: 8}));
-    [...document.querySelectorAll('#context button')].find((item) => item.textContent === 'Start voice').click();
-    return true;
-  })()`);
-  assert(started, 'ChatGPT sign-in required');
-  async function voiceProof() {
-    const state = await js('voiceProof');
-    if (state.ended) throw Error(state.ended);
-    const message = await js('document.querySelector("#message").textContent');
-    if (/sign in|could not|denied|invalid|timed out/i.test(message)) throw Error(message);
-    return state;
-  }
-  try {
-    await wait(async () => {
-      const state = await voiceProof();
-      return state.answer && state.userTranscript;
-    }, 65000);
-    if (conversation || cancellation) {
-      await wait(async () => {
-        const state = await voiceProof();
-        if (cancellation) return state.routes.some((route) => route.decision === 'cancel');
-        return state.assistantTranscript && state.conversationPlayback;
-      }, 45000);
-      const until = Date.now() + 12000;
-      while (Date.now() < until) {
-        assert.deepEqual(
-          newRuns(),
-          [],
-          'A conversation or inline cancellation dispatched a model run',
-        );
-        const state = await voiceProof();
-        assert(
-          !state.speechSubmitted,
-          'A conversation or inline cancellation submitted a worker result',
-        );
-        await delay(100);
-      }
-      console.log(
-        cancellation
-          ? 'PASS authenticated inline cancellation left zero local runs'
-          : 'PASS authenticated ordinary conversation received reply audio with zero local runs',
-      );
-      return;
-    }
-    const worker = await wait(async () => {
-      await voiceProof();
-      return newRuns().find((run) => run.role === 'worker');
-    }, 120000);
-    console.log('PASS authenticated voice request dispatched a managed worker');
-    const panel = await wait(() =>
-      call('canvas.read', {}).then((doc) =>
-        doc.panels.find((item) => item.config?.runId === worker.runId),
-      ),
-    );
-    const before = await call('canvas.read', {});
-    await js('document.querySelector("[aria-label=\'New page\']").click()');
-    const next = await wait(() =>
-      call('canvas.read', {}).then((doc) => doc.pages.length > before.pages.length && doc),
-    );
-    assert.equal(
-      next.panels.find((item) => item.id === panel.id)?.placement.pageId,
-      next.pageId,
-      'Running panel must carry forward',
-    );
-    const completed = await wait(() => {
-      const run = workspace.agents.get(worker.runId);
-      if (['error', 'cancelled'].includes(run.state)) throw Error(run.error || run.state);
-      return run.state === 'complete' && run;
-    }, 120000);
-    assert(completed.output.trim());
-    const chat = workspace.agents.snapshot(completed.chatUri);
-    const turn = chat.state.turns.find((item) => item.id === completed.turnId);
-    assert(turn?.responseParts.some((part) => part.kind === 'toolCall' && part.toolCall.success));
-    assert(
-      turn.responseParts.some(
-        (part) => part.kind === 'markdown' && part.content === completed.output,
-      ),
-    );
-    await wait(async () => {
-      const state = await voiceProof();
-      return state.speechSubmitted && state.resultPlayback;
-    }, 45000);
-    // Playback activity can arrive before the final transcript notification.
-    for (
-      let elapsed = 0;
-      elapsed < 4000 && !(await voiceProof()).postResultTranscripts?.length;
-      elapsed += 200
-    ) {
-      await delay(200);
-    }
-    assert.equal(newRuns().length, 1, 'one run does the assignment');
-    console.log(
-      'PASS real model completed, AHP output and tool result observed, panel carried forward',
-      worker.runId,
-    );
-    console.log('PASS submitted model result for speech and observed subsequent WebRTC playback');
-    console.log(
-      'Voice lifecycle',
-      JSON.stringify({
-        workerId: worker.runId,
-        chatUri: worker.chatUri,
-        output: completed.output,
-      }),
-    );
-  } finally {
-    console.log('Voice observations', await js('JSON.stringify(voiceProof)'));
-    await js('window.voice.stop()');
-  }
 }
 
 module.exports = { verify };

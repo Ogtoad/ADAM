@@ -263,8 +263,8 @@ test('a package carries of desktop/test only the checks the packaged app runs, w
   const { packagedTestFiles } = require('./build.cjs');
   const files = packagedTestFiles();
   const app = path.join(__dirname, '..');
-  // The two checks main.cjs runs, and everything each kept file requires from desktop/test.
-  for (const entry of ['test/electron-check.cjs', 'test/voice-correction-check.cjs']) assert(files.includes(entry), entry);
+  // The check main.cjs runs, and everything each kept file requires from desktop/test.
+  assert(files.includes('test/electron-check.cjs'));
   for (const file of files.filter((name) => /\.(c|m)?js$/.test(name) && !name.includes('/fixtures/'))) {
     const text = fs.readFileSync(path.join(app, file), 'utf8');
     for (const [, , wanted] of text.matchAll(/require\(\s*(['"])(\.\/[^'"]+)\1\s*\)/g)) assert(files.includes('test/' + wanted.slice(2)), file + ' requires ' + wanted);
@@ -315,4 +315,34 @@ test('Linux: Adam registers itself at its first start, again when its folder mov
   // system Electron given a folder is not, whatever it says of itself.
   assert.equal(fileType.isPackaged({ appDir: '/opt/adam/resources/app', resourcesPath: '/opt/adam/resources' }), true);
   assert.equal(fileType.isPackaged({ appDir: '/src/desktop', resourcesPath: '/usr/lib/electron43/resources' }), false);
+});
+
+test('the call module is built with cargo for its own system, kept where the package build takes it, and its sources are not shipped', () => {
+  const callModule = require('../native/adam-realtime/build.cjs');
+  const { SKIP_DIRS } = require('./build.cjs');
+  assert(SKIP_DIRS.has('native') && SKIP_DIRS.has('docs'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-module-'));
+  try {
+    const ran = [];
+    const triple = callModule.TRIPLES['linux-x64'];
+    const run = (file, args, options) => {
+      ran.push([file, ...args]);
+      const out = path.join(options.env.CARGO_TARGET_DIR, triple, 'release');
+      fs.mkdirSync(out, { recursive: true });
+      fs.writeFileSync(path.join(out, callModule.library('linux')), 'built');
+      return { status: 0 };
+    };
+    const output = path.join(dir, 'out', 'adam-realtime.node');
+    const options = { target: 'linux', arch: 'x64', host: 'linux', hostArch: 'x64', env: { CARGO_TARGET_DIR: path.join(dir, 'target') }, run };
+    assert.equal(callModule.build(output, options), output);
+    assert.equal(fs.readFileSync(output, 'utf8'), 'built');
+    assert.deepEqual(ran, [['cargo', 'build', '--release', '--locked', '--target', 'x86_64-unknown-linux-gnu']]);
+    assert.throws(() => callModule.build(output, { ...options, target: 'win32' }), (error) => error.code === 'NO_COMPILER' && /build it on win32/.test(error.message));
+    assert.throws(() => callModule.build(output, { ...options, arch: 'arm64' }), (error) => error.code === 'NO_COMPILER');
+    assert.throws(() => callModule.build(output, { ...options, run: () => ({ error: { code: 'ENOENT' } }) }), (error) => error.code === 'NO_COMPILER' && /cargo could not be run/.test(error.message));
+    assert.throws(() => callModule.build(output, { ...options, run: () => ({ status: 101 }) }), /cargo build failed/);
+    assert.equal(callModule.library('win32'), 'adam_realtime.dll');
+    assert.equal(callModule.library('darwin'), 'libadam_realtime.dylib');
+    assert(callModule.prebuilt('darwin', 'arm64').endsWith(path.join('prebuilt', 'darwin-arm64', 'adam-realtime.node')));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

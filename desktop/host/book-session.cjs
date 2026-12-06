@@ -239,4 +239,4 @@ class BookSession {
   }
 }
 
-module.exports = { runtimeRoot, Runtime, BookSession, wipe, shred, replaceFile, sealBytes };
+module.exports = { runtimeRoot, Runtime, BookSession, wipe, shred, replaceFile };

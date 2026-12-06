@@ -1,0 +1,49 @@
+# Adam's own realtime voice client, built on Codex's crates (Apache-2.0) at one pinned commit of
+# openai/codex. It depends on codex-login, codex-model-provider and codex-api, and must never
+# depend on codex-core. See desktop/docs/plan-embed-codex-realtime.md.
+[package]
+name = "adam-realtime"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+codex-api = { git = "https://github.com/openai/codex", rev = "27fcd7cbedd7efd63fd704bd01a0cfe1d7b85a26" }
+codex-http-client = { git = "https://github.com/openai/codex", rev = "27fcd7cbedd7efd63fd704bd01a0cfe1d7b85a26" }
+codex-login = { git = "https://github.com/openai/codex", rev = "27fcd7cbedd7efd63fd704bd01a0cfe1d7b85a26" }
+codex-model-provider = { git = "https://github.com/openai/codex", rev = "27fcd7cbedd7efd63fd704bd01a0cfe1d7b85a26" }
+codex-prompts = { git = "https://github.com/openai/codex", rev = "27fcd7cbedd7efd63fd704bd01a0cfe1d7b85a26" }
+codex-model-provider-info = { git = "https://github.com/openai/codex", rev = "27fcd7cbedd7efd63fd704bd01a0cfe1d7b85a26" }
+codex-protocol = { git = "https://github.com/openai/codex", rev = "27fcd7cbedd7efd63fd704bd01a0cfe1d7b85a26" }
+http = "1"
+napi = { version = "2", default-features = false, features = ["napi8", "tokio_rt"] }
+napi-derive = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+# openssl-sys as Codex pins it refuses OpenSSL 4, so OpenSSL is built from source on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+openssl-sys = { version = "*", features = ["vendored"] }
+
+[build-dependencies]
+napi-build = "2"
+
+# The same forks Codex's own workspace patches in (codex-rs/Cargo.toml); a patch applies only from
+# the top-level manifest, so they are repeated here.
+[patch.crates-io]
+tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "02cb49fa827411e9279e3688d19ab9e82661b0e8" }
+tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "db4be399bc1b8b5de2edb46c7187834edabf7e30" }
+
+[patch."ssh://git@github.com/openai-oss-forks/tungstenite-rs.git"]
+tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "db4be399bc1b8b5de2edb46c7187834edabf7e30" }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

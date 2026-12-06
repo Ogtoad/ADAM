@@ -7,9 +7,9 @@
 // 100 pixels, a trackpad many small deltas and then a tail of inertia. Movement adds up to a
 // notch; after a turn the rest of that gesture is let go, and the next turn waits a moment, so
 // one swipe turns one page.
-export const NOTCH = 100;      // pixels of wheel movement that make one turn
-export const REST_MS = 350;    // after a turn, how long further movement is taken as the same gesture
-export const GAP_MS = 400;     // a pause this long starts a new gesture: what had added up is dropped
+const NOTCH = 100;      // pixels of wheel movement that make one turn
+const REST_MS = 350;    // after a turn, how long further movement is taken as the same gesture
+const GAP_MS = 400;     // a pause this long starts a new gesture: what had added up is dropped
 
 export function wheelTurner({ notch = NOTCH, restMs = REST_MS, gapMs = GAP_MS } = {}) {
   let sum = 0;

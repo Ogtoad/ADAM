@@ -19,7 +19,60 @@ permissions:
   contents: read
 
 jobs:
+  # The call module (desktop/native/adam-realtime, Rust: Codex's own realtime and sign-in code
+  # behind N-API), built for each package on its own system and handed to the build job. A full
+  # build takes a while, so what was built is kept for as long as its sources are unchanged.
+  # Linux must build. Windows and macOS have not been built anywhere yet: a failure there is
+  # reported without failing the run, and that package then goes without the module.
+  addon:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # An older C library than ubuntu-latest's, so the module loads on more systems.
+          - os: ubuntu-22.04
+            target: linux
+            arch: x64
+          - os: windows-latest
+            target: win32
+            arch: x64
+          - os: macos-latest
+            target: darwin
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.target != 'linux' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/cache@v6
+        id: built
+        with:
+          path: desktop/native/adam-realtime/prebuilt
+          key: addon-${{ matrix.target }}-${{ matrix.arch }}-${{ hashFiles('desktop/native/adam-realtime/Cargo.toml', 'desktop/native/adam-realtime/Cargo.lock', 'desktop/native/adam-realtime/rust-toolchain.toml', 'desktop/native/adam-realtime/build.rs', 'desktop/native/adam-realtime/build.cjs', 'desktop/native/adam-realtime/src/**') }}
+      # The Rust version is the crate's own (rust-toolchain.toml); rustup fetches it.
+      - name: Build the call module
+        if: steps.built.outputs.cache-hit != 'true'
+        run: node desktop/native/adam-realtime/build.cjs --target=${{ matrix.target }} --arch=${{ matrix.arch }}
+        env:
+          # aws-lc's assembly for Windows, as its crate ships it, in place of an installed NASM.
+          AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.target == 'win32' && '1' || '' }}
+      # It loads in Node on the system it was built on, and answers.
+      - name: Load the call module
+        shell: bash
+        run: |
+          node -e "const m = require(require('node:path').resolve(process.argv[1])); const v = JSON.parse(m.voices()); if (!v.v3.length) process.exit(1); console.log('PASS the call module loads and lists', v.v3.length, 'voices')" \
+            desktop/native/adam-realtime/prebuilt/${{ matrix.target }}-${{ matrix.arch }}/adam-realtime.node
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-${{ matrix.target }}-${{ matrix.arch }}
+          if-no-files-found: error
+          path: desktop/native/adam-realtime/prebuilt/
+
   build:
+    needs: addon
     strategy:
       fail-fast: false
       matrix:
@@ -73,9 +126,18 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      # The call module the addon job built for this target; where that failed there is none.
+      - uses: actions/download-artifact@v8
+        continue-on-error: ${{ matrix.target != 'linux' }}
+        with:
+          pattern: addon-${{ matrix.target }}-*
+          merge-multiple: true
+          path: desktop/native/adam-realtime/prebuilt
       - name: Build the package
         run: node desktop/packaging/build.cjs ${{ matrix.target }}
         env:
+          # The Linux package must carry the call module.
+          ADAM_REQUIRE_CALL_MODULE: ${{ matrix.target == 'linux' && '1' || '' }}
           # On Windows the build must produce the installer too.
           ADAM_REQUIRE_INSTALLER: ${{ matrix.target == 'win32' && '1' || '' }}
           # Each package is built on its own system here, so its process helper must compile.
@@ -97,6 +159,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           xvfb-run -a -s "-screen 0 1920x1200x24" node desktop/packaging/self-check.cjs --exe="$(ls -d work/dist/*-linux-x64)/adam"
+      # The call module as the package carries it, loaded by the package's own Electron.
+      - name: Load the packaged call module (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          package="$(ls -d work/dist/*-linux-x64)"
+          ELECTRON_RUN_AS_NODE=1 "$package/adam" -e "const m = require(process.argv[1]); if (!JSON.parse(m.voices()).v3.length) process.exit(1); console.log('PASS the packaged call module loads')" \
+            "$package/resources/app/native/adam-realtime/adam-realtime.node"
       # Windows: hosted runners log in to a desktop session, where the window opens. The script is the
       # one a tester runs (WINDOWS-CHECK.md), with the package's own executable as Node.
       # The runner's desktop is 1024x768, smaller than the window the check lays its pages out in.

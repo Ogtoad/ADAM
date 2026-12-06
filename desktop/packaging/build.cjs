@@ -28,6 +28,11 @@
 // Linux and macOS: runtime/posix/adam-posix, the process guard and terminal helper, is compiled here
 // (cc; for macOS on Linux, zig cc). Where it cannot be, the package runs them with Python instead
 // and says so; ADAM_REQUIRE_HELPER=1 makes that an error (a release build).
+// The call module (native/adam-realtime, Rust) is not compiled here: it is taken prebuilt for the
+// target from native/adam-realtime/prebuilt/<target>-<arch>/ (its own build.cjs writes it there;
+// in CI the addon job does), or from the file ADAM_CALL_MODULE names. Without one the package
+// has none and makes the Codex call with the Codex program only; ADAM_REQUIRE_CALL_MODULE=1
+// makes that an error.
 // macOS: Electron.app becomes Adam.app (mac.cjs): names, Info.plist, icon. A Mac signs it ad hoc;
 // ADAM_MAC_SIGN_COMMAND is the owner's own signing (RELEASE.md, macOS).
 // SOURCE_DATE_EPOCH sets the archive timestamp (default: the last commit's time).
@@ -44,9 +49,10 @@ const ROOT = path.resolve(APP, '..');
 // The processor each target is built for unless --arch says otherwise. A Mac is Apple Silicon.
 const ARCHES = { linux: 'x64', win32: 'x64', darwin: 'arm64' };
 // What of desktop/ is not shipped: development tools, unit tests, installed modules (installed
-// again for the target) and caches.
-const SKIP_DIRS = new Set(['node_modules', 'dev', '__pycache__', '.vite', 'dist']);
-const SKIP_FILES = [/\.test\.(c|m)?js$/, /^vite\.config\./, /\.pyc$/];
+// again for the target), caches, the developers' notes, and the source and build output of the
+// call module (its built file is put in place by the build, below).
+const SKIP_DIRS = new Set(['node_modules', 'dev', '__pycache__', 'dist', 'docs', 'native']);
+const SKIP_FILES = [/\.test\.(c|m)?js$/, /\.pyc$/];
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const fileHash = (file) => sha256(fs.readFileSync(file));
@@ -317,8 +323,22 @@ async function build(argv) {
         processHelper = { skipped: error.message, fallback: 'python3 (runtime/guard.py, runtime/terminal.py)' };
       }
     }
+    // The call module, where one was built for this target.
+    const callModuleBuild = require(path.join(APP, 'native', 'adam-realtime', 'build.cjs'));
+    const prebuiltModule = process.env.ADAM_CALL_MODULE || callModuleBuild.prebuilt(target, arch);
+    const moduleFile = path.join(appDir, 'native', 'adam-realtime', callModuleBuild.NAME);
+    let callModule;
+    if (fs.existsSync(prebuiltModule)) {
+      fs.mkdirSync(path.dirname(moduleFile), { recursive: true });
+      fs.copyFileSync(prebuiltModule, moduleFile);
+      callModule = { file: path.relative(dir, moduleFile).split(path.sep).join('/'), sha256: fileHash(moduleFile) };
+    } else {
+      if (process.env.ADAM_REQUIRE_CALL_MODULE === '1') throw Error('No call module for ' + target + '-' + arch + ': ' + prebuiltModule + ' is not there');
+      console.error('No call module for ' + target + '-' + arch + ': the package makes the Codex call with the Codex program only.');
+      callModule = { skipped: 'not built for ' + target + '-' + arch };
+    }
     // 3. Windows metadata and signature.
-    const windows = target === 'win32' ? { metadata: await stampWindows(dir, exe), signature: signWindows([exe, helper]),
+    const windows = target === 'win32' ? { metadata: await stampWindows(dir, exe), signature: signWindows([exe, helper, ...(callModule.file ? [moduleFile] : [])]),
       processHelper: { file: 'resources/app/runtime/win/adam-win.exe', sha256: fileHash(helper) } } : undefined;
     const signing = bundle ? mac.signing({ run: sh }) : null;
     const macos = bundle ? { bundle: path.basename(bundle), bundleId: release.bundleId, signature: signing.signature } : undefined;
@@ -327,7 +347,7 @@ async function build(argv) {
     // dirty: the app folder had changes not in that commit (a release is built from a clean checkout).
     const dirty = commit ? spawnSync('git', ['status', '--porcelain', '--', APP], { cwd: ROOT, encoding: 'utf8' }).stdout.trim() !== '' : null;
     const info = { product: release.productName, version: pkg.version, target: target + '-' + arch, commit, dirty, sourceDateEpoch: epoch,
-      electron, nativeModules: native, ...(processHelper ? { processHelper } : {}), ...(windows ? { windows } : {}), ...(macos ? { macos } : {}) };
+      electron, nativeModules: native, callModule, ...(processHelper ? { processHelper } : {}), ...(windows ? { windows } : {}), ...(macos ? { macos } : {}) };
     fs.writeFileSync(path.join(appDir, 'build-info.json'), JSON.stringify(info, null, 2) + '\n');
     // The bundle's signature seals every file in it, this one included: it comes last.
     if (bundle) signing.sign(bundle);
@@ -359,4 +379,4 @@ if (require.main === module)
     console.error(error.message);
     process.exitCode = 1;
   });
-module.exports = { nativePackages, packagedTestFiles, sourceEpoch, SKIP_DIRS, SKIP_FILES };
+module.exports = { nativePackages, packagedTestFiles, SKIP_DIRS };

@@ -157,4 +157,4 @@ function serve(url, readCanvas, libraries = null, theme = null) {
     headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store' } };
 }
 
-module.exports = { CSP, LIBRARY_BASE, frameDocument, serve, styleText, themeClasses, SCHEME: 'adam-widget' };
+module.exports = { CSP, frameDocument, serve, styleText, themeClasses, SCHEME: 'adam-widget' };

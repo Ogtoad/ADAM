@@ -259,4 +259,4 @@ class BookStore {
   }
 }
 
-module.exports = { BookStore, panelRow, panelOf, emptyPage };
+module.exports = { BookStore, panelOf };

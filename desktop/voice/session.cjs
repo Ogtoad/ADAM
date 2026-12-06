@@ -70,4 +70,4 @@ function createVoiceBackend({ bind, adapters, readSession, store = 'codex' }) {
   }
 }
 
-module.exports = { createVoiceBackend, SESSIONS, IDS }
+module.exports = { createVoiceBackend }

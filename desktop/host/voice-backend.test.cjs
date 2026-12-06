@@ -30,26 +30,24 @@ class FakeCodex extends EventEmitter {
 async function call(t, extra = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-voice-'));
   t.after(() => fs.rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
-  const servers = [], handlers = {}, marks = [], tools = [], dispatched = [];
+  const servers = [], handlers = {}, marks = [], tools = [];
   const { saved, ...options } = extra;
   if (saved) fs.writeFileSync(path.join(userData, 'voice-settings.json'), JSON.stringify(saved));
-  let cancelled = 0, relay = null;
+  let relay = null;
   const backend = createCodexBackend({
-    userData, bridged: true, manualHandoffs: true, followDelayMs: 0, stepBriefMs: 0,
+    userData, followDelayMs: 0, stepBriefMs: 0,
     bind: (name, fn) => { handlers[name] = fn; },
     notify: (event) => { if (event.kind === 'mark') marks.push(event.label); },
     connect: () => { const server = new FakeCodex(); server.refuseResume = extra.refuseResume === true; servers.push(server); return server; },
-    workspaceTools: [{ name: 'dispatch_work' }, { name: 'write_canvas' }],
+    workspaceTools: [{ name: 'dispatch_work' }, { name: 'cancel_dispatch' }, { name: 'write_canvas' }],
     callWorkspaceTool: async (name, args) => { tools.push({ name, args }); return { ok: true }; },
-    dispatchVoice: async (text) => { dispatched.push(text); return 'result'; },
-    cancelDispatches: () => ++cancelled,
     attachVoice: (value) => { relay = value; },
     ...options,
   });
   t.after(() => backend.close());
   await handlers.start('v=0\r\n', 'call-1');
   const server = servers.at(-1);
-  return { server, servers, handlers, marks, tools, dispatched, cancelled: () => cancelled, relay: () => relay };
+  return { server, servers, handlers, marks, tools, relay: () => relay };
 }
 
 test('the helper gets the role instructions and its reply to a handoff is spoken by the voice', async (t) => {
@@ -244,18 +242,20 @@ test('a Codex thinking route keeps the turn with the Codex thread', async (t) =>
   assert.equal(server.requests.some((r) => r.method === 'turn/interrupt'), false);
 });
 
-test('the helper alone dispatches work; a spoken cancellation ends it; results are spoken as plain text', async (t) => {
+test('the helper alone dispatches and cancels work, by its tools; results are spoken as plain text', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { server, handlers, dispatched, cancelled, relay, tools } = await call(t);
+  const { server, handlers, relay, tools } = await call(t);
   const say = (id, ms, text) => handlers['turn:observe']('call-1', { kind: 'user-final', turnId: id, startMs: ms, at: ms, text });
   say('a', 10, 'Write a report about bees.');
   t.mock.timers.tick(900);
   await nextTick();
-  assert.deepEqual(dispatched, [], 'the transcript router launches nothing');
   await server.onToolCall({ threadId: 'thread-1', tool: 'dispatch_work', arguments: { assignment: 'Write a report about bees.' } });
   assert.equal(tools.at(-1).name, 'dispatch_work');
+  // What the user says is no trigger: taking a request back is the helper's decision and tool call.
   say('b', 20, 'Never mind.');
-  assert.equal(cancelled(), 1);
+  assert.equal(tools.length, 1);
+  await server.onToolCall({ threadId: 'thread-1', tool: 'cancel_dispatch', arguments: {} });
+  assert.equal(tools.at(-1).name, 'cancel_dispatch');
   await relay().say('The report is on the canvas.');
   assert.deepEqual(server.spoken(), ['The report is on the canvas.']);
 });

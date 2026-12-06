@@ -298,7 +298,6 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
       await pause(1200);
       await js('__call.hear(2200)');
       await pause(2300);
-      say({ kind: 'routing', decision: 'work' });
       say({ kind: 'mark', label: 'Helper is working' });
       await pause(700);
       for (const item of ['- Run the full check on both packages', '- Write the release notes from the changes since 0.1.1', '- Tag `v0.2.0` and publish the checksums']) {

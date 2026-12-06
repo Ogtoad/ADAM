@@ -2,8 +2,8 @@ const { join } = require('node:path')
 const { readFileSync, writeFileSync, renameSync } = require('node:fs')
 const { DEFAULT_VOICE, REALTIME, PIPELINE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS } = require('./settings.cjs')
 const { Codex, loginURL, safeFailure } = require('./codex.cjs')
+const { EmbeddedCodex, available: embeddedAvailable } = require('./codex-embedded.cjs')
 
-const { VoiceRouting } = require('./routing.cjs')
 const { HandoffDesk } = require('./handoff.cjs')
 
 const { dynamicTools } = require('./turn-tools.cjs')
@@ -31,8 +31,10 @@ const SHARED = ['You follow a voice call between the user and a voice model that
   'When nothing needs doing or saying, do nothing and end with the single word ' + NOTHING + '. Do not repeat what the voice already said correctly.',
   'Before a step that takes a while, write one short line saying what you are doing; the voice is shown it. Your final message is a record for the session, not spoken.'].join('\n')
 const STOP_GRACE_MS = 1000
+// What the voice is told when it hands something over on a call that has nobody to think for it.
+const ALONE = 'Nothing on this machine can do work for this call yet, so what you handed over was not done. Tell the user that now, briefly, in your own words: you can talk, but to do things in the workspace a model must be chosen in Settings, under Models, Thinking in a call (Claude Code or Codex installed and signed in, or an endpoint with a key).'
 
-function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, steer = () => false, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
+function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, steer = () => false, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, workspaceTools = [], callWorkspaceTool, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), embedded = profile => new EmbeddedCodex(profile), canEmbed = embeddedAvailable, metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
   let call
   let recentTurns = []
   const signedIn = async server => (await server.request('account/read', { refreshToken: false })).account?.type === 'chatgpt'
@@ -192,7 +194,6 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     session.outsideTurn?.abort()
     clearTimeout(session.briefing)
     try { session.shared?.close() } catch {}
-    session.routing?.close()
     session.desk?.close()
     let asked = Promise.resolve()
     if (session.thread && !session.server.closed) {
@@ -213,12 +214,31 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
   // one it replaces is closed first, so no process of it is left.
   let account = null
   let shut = false
+  const settingsFile = join(userData, 'voice-settings.json')
+  function readSettings() {
+    try { return JSON.parse(readFileSync(settingsFile, 'utf8')) }
+    catch (error) {
+      if (error.code === 'ENOENT') return {}
+      throw new Error('Voice settings could not be read.')
+    }
+  }
+  // Who makes the call for Adam: the Codex program, started as an app-server (the default), or
+  // Adam's own module with the same sign-in and no Codex installed (codex-embedded.cjs), when
+  // the user chose that and the module is there.
+  const wantsEmbedded = () => {
+    // Asked for first: whether the module is there is answered by loading it.
+    let asked = false
+    if (process.env.ADAM_CODEX_EMBEDDED) asked = process.env.ADAM_CODEX_EMBEDDED !== '0'
+    else try { asked = readSettings().codexEmbedded === true } catch {}
+    return asked && canEmbed()
+  }
+  const open = () => (wantsEmbedded() ? embedded : connect)(profile)
   function accountServer() {
     // After close() nothing is started again: there would be no owner left to end it.
     if (shut) return Promise.reject(new Error('The voice backend is closed.'))
     if (!account || account.server.closed) {
       account?.server.close()
-      const server = connect(profile)
+      const server = open()
       const entry = account = { server, ready: null }
       entry.ready = server.initialize().then(() => server, error => {
         if (account === entry) account = null
@@ -235,14 +255,6 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
   accountServer().catch(() => {})
   // The helper works in the workspace folder and may write there; without one it only reads.
   const helperSandbox = workspaceRoot ? { cwd: workspaceRoot, sandbox: 'workspace-write' } : { sandbox: 'read-only' }
-  const settingsFile = join(userData, 'voice-settings.json')
-  function readSettings() {
-    try { return JSON.parse(readFileSync(settingsFile, 'utf8')) }
-    catch (error) {
-      if (error.code === 'ENOENT') return {}
-      throw new Error('Voice settings could not be read.')
-    }
-  }
   async function voiceCatalog() {
     const { voices } = await (await accountServer()).request('thread/realtime/listVoices')
     const list = voices.v3 ?? []
@@ -256,14 +268,17 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     // Without Codex (not installed, not reachable) the settings are still there to read and
     // change: its voices are then unknown, and say why.
     const catalog = await voiceCatalog().catch(error => ({ voices: [], catalogError: String(error?.message ?? error).slice(0, 300) }))
-    return { saved, autoStart: autoStart && saved.autoStart !== false, memoryLimits: MEMORY_LIMITS, realtime: REALTIME, pipeline: PIPELINE, ...catalog }
+    return { saved, autoStart: autoStart && saved.autoStart !== false, codexEmbeddedAvailable: canEmbed(), memoryLimits: MEMORY_LIMITS, realtime: REALTIME, pipeline: PIPELINE, ...catalog }
   })
   bind('settings:save', async settings => {
     // A Codex voice is checked against Codex's list when that can be read.
     const known = settings.voice ? await voiceCatalog().then(catalog => catalog.voices, () => [settings.voice]) : []
     const options = preferences(settings, known)
+    const before = wantsEmbedded()
     writeFileSync(settingsFile + '.tmp', JSON.stringify(options), { mode: 0o600 })
     renameSync(settingsFile + '.tmp', settingsFile)
+    // Who answers for the account changed with who makes the call: the next use starts the other.
+    if (wantsEmbedded() !== before) { account?.server.close(); account = null }
     if (options.memory === false) {
       recentTurns = []
       if (call) call.remember = false
@@ -274,11 +289,10 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     const result = await (await accountServer()).request('account/login/start', { type: 'chatgpt' })
     await openExternal(loginURL(result))
   })
-  if (bridged) bind('turn:observe', (key, event) => {
+  bind('turn:observe', (key, event) => {
     if (call && call.key === key) {
       voiceObserved(call, event)
       call.desk?.history.observe(event)
-      call.routing?.observe(event)
     }
   })
   // What the renderer saw on the voice's own channel. begin: the user started the call; ready:
@@ -305,10 +319,10 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
   bind('start', async (sdp, key) => {
     if (shut) throw new Error('The voice backend is closed.')
     if (call || typeof sdp !== 'string' || !sdp.startsWith('v=0') || sdp.length > 131072) throw new Error('Invalid or overlapping call.')
-    const server = connect(profile)
+    const server = open()
     const session = call = { server, key }
     session.started = now()
-    server.on('disconnect', () => { if (call === session) { finish(session, 'interrupted'); session.routing?.close(); notify({ kind: 'ended', label: 'Codex disconnected.' }) } })
+    server.on('disconnect', () => { if (call === session) { finish(session, 'interrupted'); notify({ kind: 'ended', label: 'Codex disconnected.' }) } })
     // Plain text on the speakable channel is what the voice model says; it phrases it itself.
     const speak = text => server.request('thread/realtime/appendSpeech', { threadId: session.thread, text: String(text).slice(0, 8192) })
     session.speak = speak
@@ -341,6 +355,13 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       // Thinking on another provider. Codex starts a turn of its own thread for every handoff;
       // that turn is cut off as it starts, and the helper on the Models route "Thinking in a
       // call" reads the handoff in the call's session instead (handedOver).
+      if (session.alone) {
+        if (method === 'turn/started') {
+          notify({ kind: 'mark', label: 'Handed over, and nothing thinks for this call', callKey: key })
+          session.note(ALONE).catch(() => {})
+        }
+        if (method.startsWith('turn/') || method.startsWith('item/')) return
+      }
       if (session.outside) {
         if (method === 'turn/started' && p.turn?.id) {
           server.request('turn/interrupt', { threadId: session.thread, turnId: p.turn.id }).catch(() => {})
@@ -350,30 +371,28 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       }
       // A handoff runs a turn of the helper. Handoffs are client-managed, so the helper's reply
       // reaches the voice only when it is appended here; without that the voice stays silent.
-      if (bridged && manualHandoffs) {
-        if (method === 'turn/started') {
-          session.helper = { text: '' }
-          notify({ kind: 'mark', label: 'Helper is working', callKey: key })
-          // The card's state follows this, not the wording of the line above.
-          notify({ kind: 'work', working: true, callKey: key })
-        }
-        if (method === 'item/completed' && p.item?.type === 'agentMessage' && typeof p.item.text === 'string' && p.item.text.trim() && session.helper)
-          session.helper.text = p.item.text.trim()
-        if (method === 'turn/completed' && session.helper) {
-          const reply = session.helper.text
-          session.helper = null
-          notify({ kind: 'work', working: false, callKey: key })
-          const status = p.turn?.status
-          // An interrupted turn was cut off by the user speaking; the next turn answers.
-          if (status === 'interrupted') return notify({ kind: 'mark', label: 'Helper interrupted', callKey: key })
-          const failed = status === 'failed'
-          if (reply) {
-            notify({ kind: 'mark', label: 'Helper answered · ' + reply.replace(/\s+/g, ' ').slice(0, 80), callKey: key })
-            speak(reply).catch(() => { if (call === session) notify({ kind: 'mark', label: 'Helper reply failed to reach the voice', callKey: key }) })
-          } else {
-            notify({ kind: 'mark', label: failed ? 'Helper failed without an answer' : 'Helper finished without an answer', callKey: key })
-            speak(failed ? 'Sorry, I could not work that out just now.' : 'That is done.').catch(() => {})
-          }
+      if (method === 'turn/started') {
+        session.helper = { text: '' }
+        notify({ kind: 'mark', label: 'Helper is working', callKey: key })
+        // The card's state follows this, not the wording of the line above.
+        notify({ kind: 'work', working: true, callKey: key })
+      }
+      if (method === 'item/completed' && p.item?.type === 'agentMessage' && typeof p.item.text === 'string' && p.item.text.trim() && session.helper)
+        session.helper.text = p.item.text.trim()
+      if (method === 'turn/completed' && session.helper) {
+        const reply = session.helper.text
+        session.helper = null
+        notify({ kind: 'work', working: false, callKey: key })
+        const status = p.turn?.status
+        // An interrupted turn was cut off by the user speaking; the next turn answers.
+        if (status === 'interrupted') return notify({ kind: 'mark', label: 'Helper interrupted', callKey: key })
+        const failed = status === 'failed'
+        if (reply) {
+          notify({ kind: 'mark', label: 'Helper answered · ' + reply.replace(/\s+/g, ' ').slice(0, 80), callKey: key })
+          speak(reply).catch(() => { if (call === session) notify({ kind: 'mark', label: 'Helper reply failed to reach the voice', callKey: key }) })
+        } else {
+          notify({ kind: 'mark', label: failed ? 'Helper failed without an answer' : 'Helper finished without an answer', callKey: key })
+          speak(failed ? 'Sorry, I could not work that out just now.' : 'That is done.').catch(() => {})
         }
       }
       if (method === 'thread/realtime/started' && session.greet) {
@@ -384,7 +403,6 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       if (method === 'thread/realtime/sdp') notify({ kind: 'answer', sdp: p.sdp })
       if (method === 'thread/realtime/error' || method === 'thread/realtime/closed') {
         finish(session, 'interrupted')
-        session.routing?.close()
         notify({ kind: 'ended', label: method.endsWith('error') ? safeFailure(p.message) : 'Codex ended the session.' })
       }
       if (method === 'thread/realtime/transcript/done') {
@@ -440,68 +458,59 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       // Codex model it hands requests to, holds the tools. The helper's role and tool guide are
       // part of its stable prefix (startup.cjs); the realtime start instructions carry only
       // what changes between calls.
-      const guided = bridged && manualHandoffs
-      if (guided) options.clientManagedHandoffs = true
+      options.clientManagedHandoffs = true
       if (session.remember) {
         Object.assign(session, memoryLimits(saved))
         const earlier = memory ? memory.seed(session.historyItems, session.historyChars) : recentTurns
-        if (earlier.length) options.initialItems = withRecentTurns(options.initialItems ?? [], earlier, session.historyItems, session.historyChars)
+        if (earlier.length) options.initialItems = withRecentTurns([], earlier, session.historyItems, session.historyChars)
       }
-      if (bridged) {
-        session.desk = new HandoffDesk(notify, options)
-        // The helper decides what to do with a request. The transcript router only keeps turn
-        // order and turns a spoken "never mind" into a cancellation, unless there is no helper
-        // dispatch tool, in which case it launches the work itself.
-        if (manualHandoffs) session.routing = new VoiceRouting({
-          callKey: key, dispatch: dispatchVoice, notify, speak,
-          ...(workspaceTools.some(tool => tool.name === dispatchTool) ? { routes: [], onCancel: () => cancelDispatches() } : {}),
-        })
-      }
+      session.desk = new HandoffDesk(notify, options)
       await server.initialize()
       if (!await signedIn(server)) throw new Error('Sign in with ChatGPT first.')
       const toolOptions = {}
-      if (bridged) {
-        toolOptions.dynamicTools = [...dynamicTools, ...workspaceTools]
-        server.onToolCall = params => {
-          // Answered as a failed tool call, not thrown, so the caller always gets a reason.
-          if (call !== session || !session.thread || params.threadId !== session.thread)
-            return { success: false, contentItems: [{ type: 'inputText', text: 'Tool ' + params.tool + ' was called outside the active voice call; nothing was done.' }] }
-          if (params.namespace == null && workspaceTools.some(tool => tool.name === params.tool)) {
-            // One spoken request, one run: the router may already have dispatched this turn.
-            const routed = params.tool === dispatchTool && session.routing?.claimTurn()
-            if (routed) {
-              notify({ kind: 'mark', label: 'Tool · ' + params.tool + ' · already dispatched', callKey: key })
-              return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify({ dispatchId: routed, state: 'running', duplicate: true,
-                note: 'Adam already dispatched this spoken request and will read the result aloud. Do not dispatch it again.' }) }] }
-            }
-            notify({ kind: 'mark', label: 'Tool · ' + params.tool, callKey: key })
-            // What the helper did is part of what it should remember, not only what was said.
-            if (session.remember && memory && !QUIET_TOOLS.test(params.tool))
-              memory.record({ call: key, role: 'action', text: params.tool + ' ' + JSON.stringify(params.arguments ?? {}).slice(0, 400) })
-            return Promise.resolve(callWorkspaceTool(params.tool, params.arguments)).then(value => ({
-              success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(value).slice(0,12000) }],
-            }), error => {
-              notify({ kind: 'mark', label: 'Tool failed · ' + params.tool + ' · ' + String(error?.message ?? error).slice(0, 120), callKey: key })
-              return { success: false, contentItems: [{ type: 'inputText', text: String(error?.message ?? 'Tool failed').slice(0, 2000) }] }
-            })
-          }
-          return session.desk.toolCall(params)
+      toolOptions.dynamicTools = [...dynamicTools, ...workspaceTools]
+      server.onToolCall = params => {
+        // Answered as a failed tool call, not thrown, so the caller always gets a reason.
+        if (call !== session || !session.thread || params.threadId !== session.thread)
+          return { success: false, contentItems: [{ type: 'inputText', text: 'Tool ' + params.tool + ' was called outside the active voice call; nothing was done.' }] }
+        if (params.namespace == null && workspaceTools.some(tool => tool.name === params.tool)) {
+          notify({ kind: 'mark', label: 'Tool · ' + params.tool, callKey: key })
+          // What the helper did is part of what it should remember, not only what was said.
+          if (session.remember && memory && !QUIET_TOOLS.test(params.tool))
+            memory.record({ call: key, role: 'action', text: params.tool + ' ' + JSON.stringify(params.arguments ?? {}).slice(0, 400) })
+          return Promise.resolve(callWorkspaceTool(params.tool, params.arguments)).then(value => ({
+            success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(value).slice(0,12000) }],
+          }), error => {
+            notify({ kind: 'mark', label: 'Tool failed · ' + params.tool + ' · ' + String(error?.message ?? error).slice(0, 120), callKey: key })
+            return { success: false, contentItems: [{ type: 'inputText', text: String(error?.message ?? 'Tool failed').slice(0, 2000) }] }
+          })
         }
+        return session.desk.toolCall(params)
       }
       // Which tools this call has, kept with the transcript so a later call can say what changed.
-      try { memory?.recordCall?.({ call: key, tools: (toolOptions.dynamicTools ?? []).map(tool => tool.name) }) } catch {}
+      try { memory?.recordCall?.({ call: key, tools: toolOptions.dynamicTools.map(tool => tool.name) }) } catch {}
       // The model that thinks for the call is the Models route "Thinking in a call" when that
       // names a Codex model; a model stored with the voice settings from before that route
       // existed is used otherwise.
-      const routed = assistantRoute()
+      // Who thinks: the route, or what stands in for it on this machine (host/models.cjs, thinking).
+      const routed = await assistantRoute()
       const thinking = routed?.provider === 'codex' && routed.model ? { ...saved, backendModel: routed.model } : saved
       // Another provider thinks for the call: the Codex thread stays only as what Codex pairs
       // the session with, and its turns are not run (handedOver).
-      if (guided && typeof think === 'function' && routed?.model && routed.provider && routed.provider !== 'codex')
-        session.outside = routed.provider + ' ' + routed.model
-      const prefix = helperPrefix({ thread: threadOptions(thinking), tools: toolOptions.dynamicTools ?? [], guided, workspaceRoot,
-        role: guided ? options.realtimeStartInstructions : null, sandbox: helperSandbox })
-      if (guided) delete options.realtimeStartInstructions
+      // Adam's own module has no Codex thread: whatever the route names thinks there.
+      const threadless = server.threads === false
+      // There a provider's default model will do; beside a Codex thread only a named model of another provider replaces it.
+      if (typeof think === 'function' && routed?.provider && (threadless ? true : routed.model && routed.provider !== 'codex'))
+        session.outside = routed.provider + ' ' + (routed.model || 'default model')
+      if (routed?.automatic && session.outside) notify({ kind: 'mark', label: 'Thinking on ' + session.outside + ' · ' + String(routed.reason ?? '').slice(0, 200), callKey: key })
+      // Nobody to think: the call has its voice alone, which says so when it hands something over.
+      if (threadless && !session.outside) {
+        session.alone = true
+        notify({ kind: 'mark', label: 'Nothing thinks for this call · ' + String(routed?.reason ?? 'no model under Models, Thinking in a call').slice(0, 300), callKey: key })
+      }
+      const prefix = helperPrefix({ thread: threadOptions(thinking), tools: toolOptions.dynamicTools, workspaceRoot,
+        role: options.realtimeStartInstructions, sandbox: helperSandbox })
+      delete options.realtimeStartInstructions
       // What the helper should already know, after the prefix: the recap of earlier calls, then
       // the workspace now, then the context links.
       const brief = session.remember && memory ? await memory.briefing({ turns: session.briefingTurns, chars: session.briefingChars }) : null
@@ -514,8 +523,11 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       if (session.outside) session.opening = [SHARED, startupNote({ recap, snapshot, linked })].filter(Boolean).join('\n\n')
       const print = fingerprint(prefix)
       const previous = memory?.helperThread?.() ?? null
-      let decision = helperStart({ saved: previous, fingerprint: print, now: now(), remember: session.remember && typeof memory?.saveHelperThread === 'function',
-        protectedBook: memory?.protected?.() === true })
+      // Without a Codex thread there is none to continue, and one kept from a call the Codex
+      // program made is left as it is.
+      let decision = threadless ? { resume: false, persist: false, discard: null, reason: 'the call is made without the Codex program' }
+        : helperStart({ saved: previous, fingerprint: print, now: now(), remember: session.remember && typeof memory?.saveHelperThread === 'function',
+          protectedBook: memory?.protected?.() === true })
       let thread
       if (decision.resume) {
         try {
@@ -539,7 +551,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
           memory?.saveHelperThread?.(null)
         }
         const note = startupNote({ recap, snapshot, linked })
-        if (note) options.realtimeStartInstructions = guided ? note : [options.realtimeStartInstructions, note].filter(Boolean).join('\n\n')
+        if (note) options.realtimeStartInstructions = note
         ;({ thread } = await server.request('thread/start', { ...prefix, ephemeral: !decision.persist }))
         if (decision.persist) {
           session.persisted = true
@@ -550,7 +562,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       }
       session.thread = thread.id
       session.helperModel = thread.model ?? prefix.model ?? 'default'
-      notify({ kind: 'mark', label: (session.resumed ? 'Helper thread resumed · ' : 'Helper thread new · ') + decision.reason, callKey: key })
+      notify({ kind: 'mark', label: (threadless ? 'No helper thread · ' : session.resumed ? 'Helper thread resumed · ' : 'Helper thread new · ') + decision.reason, callKey: key })
       await server.request('thread/realtime/start', { threadId: thread.id, outputModality: 'audio', ...options,
         version: 'v3', transport: { type: 'webrtc', sdp } })
       // The call was stopped while it was starting: its server is being closed, nothing is attached.

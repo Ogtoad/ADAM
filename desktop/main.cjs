@@ -365,7 +365,6 @@ async function launch() {
     app.quit();
     return { path: selected };
   });
-  bind('runtime', () => 'bridged');
   // The voice's tool names and the operations they call (host/voice-tools.cjs).
   const voiceCommands = { ...require('./host/voice-tools.cjs').VOICE_COMMANDS };
   // The voice's tools are the open workspace's; the list is refilled when a book opens, and a
@@ -419,7 +418,7 @@ async function launch() {
   };
   const codexVoice = (ownBind) => createCodexBackend({
     userData: stateDir,
-    assistantRoute: () => books.workspace?.assistantRoute() ?? null,
+    assistantRoute: () => books.workspace?.thinkingRoute() ?? null,
     think: (turn) => thinkOnRoute(turn),
     steer: (runId, text) => books.workspace?.agents.steer(runId, text) === true,
     sessions: callSessions,
@@ -445,11 +444,7 @@ async function launch() {
     autoStart: !process.argv.some((arg) => arg.startsWith('--verify-')),
     // A locked book has no workspace for a call to work in.
     bind: startsWithBook(ownBind),
-    dispatchVoice: (...args) => open().voiceHandoff(...args),
-    cancelDispatches: () => books.workspace?.cancelVoiceDispatches() ?? 0,
     attachVoice: (relay) => books.workspace?.attachVoice(relay),
-    bridged: true,
-    manualHandoffs: true,
     openExternal: (url) => shell.openExternal(url),
     notify: voiceNotify,
   });
@@ -529,10 +524,6 @@ async function launch() {
         stateDir,
         model: process.argv.includes('--verify-model'),
       });
-      if (process.argv.includes('--verify-voice-correction')) {
-        const { verifyCorrection } = require('./test/voice-correction-check.cjs');
-        await verifyCorrection({ window, workspace });
-      }
       console.log('PASS ' + (bundled ? 'packaged' : 'development') + ' workspace checks');
       app.quit();
     } catch (e) {

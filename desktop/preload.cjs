@@ -23,7 +23,6 @@ contextBridge.exposeInMainWorld('frame', {
 contextBridge.exposeInMainWorld('voice', {
   settings: () => ipcRenderer.invoke('settings:read'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
-  runtime: () => ipcRenderer.invoke('runtime'),
   account: () => ipcRenderer.invoke('account'),
   login: () => ipcRenderer.invoke('login'),
   observe: (key, event) => ipcRenderer.invoke('turn:observe', key, event),

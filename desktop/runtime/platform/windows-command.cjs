@@ -110,4 +110,4 @@ function shellLine(shell, command) {
   throw Object.assign(Error('Adam does not know how to run a command with the shell ' + shell + ' (it knows cmd, PowerShell and sh-like shells)'), { code: 'ADAM_UNKNOWN_SHELL' });
 }
 
-module.exports = { ESSENTIAL, mergeEnv, getEnv, withEssentials, resolve, isBatch, quote, batchArgument, commandLine, shellKind, shellLine };
+module.exports = { mergeEnv, getEnv, withEssentials, resolve, isBatch, quote, commandLine, shellLine };

@@ -538,4 +538,4 @@ function registerApis({ add, apis, recorderOf, recordingOf }) {
   add('program.remove', { id: str }, ['id'], ({ id }) => apis.removeProgram(id), 'Remove a program. For the user only.');
 }
 
-module.exports = { createApis, registerApis, observed, workflows, permissionsOf, shape, template, trafficOf, LIMITS };
+module.exports = { createApis, registerApis, observed, workflows, shape, template, trafficOf, LIMITS };

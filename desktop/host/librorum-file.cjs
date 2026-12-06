@@ -323,5 +323,5 @@ function copyTo(db, target) {
 
 function integrity(db) { return db.prepare('PRAGMA integrity_check').all().map((row) => Object.values(row)[0]); }
 
-module.exports = { APPLICATION_ID, FORMAT, MIGRATIONS, EXTENSION, SEALED_MAGIC, kindOf, openBook, openImage, imageOf, closeBook, inspect, meta, setMeta,
+module.exports = { APPLICATION_ID, FORMAT, EXTENSION, SEALED_MAGIC, kindOf, openBook, openImage, imageOf, closeBook, inspect, meta, setMeta,
   documents, fileDocument, documentOf, files, folderFiles, within, copyTo, integrity, sha256 };

@@ -26,7 +26,7 @@ export function indentItems(nodes, step, { model, findBlock, changeBlock, readRu
 // columns from the page menu. Its width comes from its content: each cell may take up to a
 // comfortable measure (CELL_MEASURE_EM, canvas.css), and a table that then needs more than a
 // column spans as many adjacent columns as it needs (render() in main.mjs, spanFor in layout.mjs).
-export const CELL_MEASURE_EM = 16;
+const CELL_MEASURE_EM = 16;
 const keyOf = block => JSON.stringify([block.rows, block.aligns ?? null]);
 const widthOf = rows => Math.max(1, ...rows.map(row => row.length));
 const textLength = runs => (runs ?? []).reduce((sum, run) => sum + run.text.length, 0);

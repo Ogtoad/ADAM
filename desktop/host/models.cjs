@@ -27,6 +27,8 @@ const CLAUDE_MODELS = [
   { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
 ];
 // A turn that uses tools takes longer.
+// How long the answer to who thinks for a call is kept before the providers are asked again.
+const THINKING_KEPT_MS = 60000;
 const LIMITS = { prompt: 64000, system: 48000, output: 16000, timeoutMs: 120000, toolTimeoutMs: 480000, toolCalls: 40, toolResult: 200000 };
 // How long Codex waits for one Adam tool call: longer than Adam takes to answer any call.
 const MCP_TOOL_TIMEOUT_SEC = 180;
@@ -178,11 +180,15 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return read();
   }
 
-  const routeFor = (role) => config.routes[ROLES.includes(role) ? role : 'worker'].provider;
-  const route = (role) => ({ ...config.routes[ROLES.includes(role) ? role : 'worker'] });
+  // A route as it is used now: the book's, or what stands in for it while the book's cannot
+  // answer on this machine (thinking, below). A stand-in is never saved.
+  const standIn = {};
+  const at = (role) => { const known = ROLES.includes(role) ? role : 'worker'; return standIn[known] ?? config.routes[known]; };
+  const routeFor = (role) => at(role).provider;
+  const route = (role) => ({ ...at(role) });
   // Who runs the steps between a run's tool calls on a route: Adam (the endpoint always; Codex
   // or Claude when the route says so), or the provider's own agent.
-  const stepsBy = (role) => { const found = config.routes[ROLES.includes(role) ? role : 'worker']; return found.provider === 'openai' || found.loop === 'own' ? 'adam' : 'provider'; };
+  const stepsBy = (role) => { const found = at(role); return found.provider === 'openai' || found.loop === 'own' ? 'adam' : 'provider'; };
   // The endpoint and its key, for the host's own use of it (a voice session Adam opens itself,
   // voice/realtime-backend.cjs). Never given to the page or an agent.
   const endpoint = () => ({ baseUrl: config.providers.openai.baseUrl, apiKey: config.providers.openai.apiKey });
@@ -536,7 +542,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     if (typeof prompt !== 'string' || !prompt.trim()) throw Error('The prompt is missing');
     if (prompt.length > LIMITS.prompt) throw Error('The prompt is ' + prompt.length.toLocaleString('en-US') + ' characters; at most ' + LIMITS.prompt.toLocaleString('en-US') + ' are accepted');
     if (typeof system !== 'string' || system.length > LIMITS.system) throw Error('The system text is ' + (system?.length ?? 0).toLocaleString('en-US') + ' characters; at most ' + LIMITS.system.toLocaleString('en-US') + ' are accepted');
-    const route = config.routes[ROLES.includes(role) ? role : 'worker'];
+    const route = at(role);
     const kind = KINDS.includes(provider) ? provider : route.provider;
     const chosen = str(model, 200) ? model : (route.provider === kind ? route.model : '');
     const tokens = Math.min(8192, Math.max(16, Number.isSafeInteger(maxTokens) ? maxTokens : 1024));
@@ -631,6 +637,35 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     }
   }
 
+  // Who thinks for a voice call (the route 'assistant') on this machine. A book that names
+  // another provider, or a Codex model, is taken at its word. Codex with its default model is
+  // also what a book says that never chose: where Codex cannot answer here (not installed, not
+  // signed in), Claude stands in when it can, then the endpoint when it has a key and some route
+  // names a model for it. Nobody: { none: true }, and a call has only its voice.
+  // Answers { provider, model, automatic, none?, reason? }; asked again within a while, the
+  // same (the check starts programs).
+  let thought = null;
+  async function thinking({ now = Date.now(), fresh = false } = {}) {
+    const stored = config.routes.assistant;
+    const key = JSON.stringify([stored, config.providers.openai.apiKey ? 1 : 0]);
+    if (!fresh && thought && thought.key === key && now - thought.at < THINKING_KEPT_MS) return { ...thought.answer };
+    delete standIn.assistant;
+    let answer = { provider: stored.provider, model: stored.model, automatic: false };
+    if (stored.provider === 'codex' && !stored.model) {
+      const ready = await status();
+      if (!ready.codex.ready) {
+        const endpointModel = Object.values(config.routes).find((found) => found.provider === 'openai' && found.model)?.model;
+        const reason = 'Codex cannot think here (' + ready.codex.detail + ')';
+        if (ready.claude.ready) standIn.assistant = { provider: 'claude', model: '' };
+        else if (ready.openai.ready && endpointModel) standIn.assistant = { provider: 'openai', model: endpointModel };
+        answer = standIn.assistant ? { ...standIn.assistant, automatic: true, reason }
+          : { provider: null, model: '', automatic: true, none: true, reason: reason + ', and neither can Claude (' + ready.claude.detail + ') nor the endpoint (' + (ready.openai.ready ? 'no route names a model for it' : ready.openai.detail) + ')' };
+      }
+    }
+    thought = { key, at: now, answer };
+    return { ...answer };
+  }
+
   // Codex signs in through the browser; Claude signs in from a terminal (the caller opens one).
   async function login(provider) {
     if (provider === 'claude') return { terminal: 'claude auth login' };
@@ -642,7 +677,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, route, stepsBy, endpoint, enabled, complete, status, list, test, login, close() { const done = codex?.close?.(); codex = null; return done; }, KINDS };
+  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, test, login, close() { const done = codex?.close?.(); codex = null; return done; }, KINDS };
 }
 
 module.exports = { createModels, KINDS, ROLES, DISPATCHED };
