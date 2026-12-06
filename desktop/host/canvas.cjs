@@ -41,6 +41,9 @@ function validate(canvas) {
       // A list item's level: 0 (top) to 4.
       if (block.level !== undefined && (!Number.isInteger(block.level) || block.level < 0 || block.level > 4))
         throw Error('Invalid list level');
+      // The column a block starts in, when it does not follow the text before it: 1 to 8.
+      if (block.column !== undefined && (!Number.isInteger(block.column) || block.column < 1 || block.column > 8))
+        throw Error('Invalid block column');
       if (block.kind === 'table' && !validTable(block, validRuns)) throw Error('Invalid table block');
       if (!validRuns(block.runs)) throw Error('Invalid rich text');
     }

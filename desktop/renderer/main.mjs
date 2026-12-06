@@ -22,6 +22,7 @@ import { renderFooter } from './chapters.mjs';
 import { installMoves } from './moves.mjs';
 import { History, apply as applyChange, capture, diff, pageOf } from './history.mjs';
 import { branches, levelOf, paintBranches } from './lists.mjs';
+import { caretHome, columnClick, startColumn } from './columns.mjs';
 import { estimateTableHeight, estimateTableWidth, indentItems, installTables, measureTable, newTable, renderTable, tableEntries } from './page-blocks.mjs';
 import { attachScrollbar, scrollbarOf } from './scrollbar.mjs';
 import { appendRun, colourOf, colourRuns, cursorOffset, inputEffect, isBlank, length, linkUrl, newBlock, offsetWhere, pasteLines, placeCursor, readRuns, renderMath, selectAcross, selectionFor, splitRuns, textColours, writeRuns } from './document.mjs';
@@ -460,9 +461,73 @@ function joinNext(node) {
   return nextNode?.isConnected ? joinPrevious(nextNode) : false;
 }
 
+// The page's blocks as they are laid out now, for columns.mjs: the column each is in and where.
+// A table laid over several columns is in the first of them, where its slot is.
+function laidBlocks() {
+  const slots = [...canvas.querySelectorAll('.panel-space')];
+  return activePage().blocks.map(block => {
+    const node = blocks.get(block.id);
+    const held = node?.parentElement === canvas ? slots.find(slot => slot.dataset.spaceFor === block.id) : node;
+    const box = node?.isConnected ? node.getBoundingClientRect() : { top: 0, bottom: 0 };
+    return { id: block.id, column: Number(held?.closest('.column')?.dataset.column) || 0, top: box.top, bottom: box.bottom,
+      text: Boolean(node?.isConnected) && !isIsland(block), blank: isBlank(block), start: startColumn(block) };
+  });
+}
+
+// A caret found outside every block goes to the end of the text of the column it is in, or of
+// the page when it is in no column (columns.mjs caretHome).
 function parkCaret() {
-  const last = [...canvas.querySelectorAll('.block:not([data-kind="table"])')].at(-1);
-  if (last) placeCursor(last, last.textContent.length);
+  const anchor = getSelection()?.anchorNode;
+  const column = (anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement)?.closest?.('.column');
+  const home = blocks.get(caretHome(laidBlocks(), Number(column?.dataset.column) || 0));
+  if (home) placeCursor(home, home.textContent.length);
+}
+
+// The column under the pointer: the one clicked, or the nearest across a gutter.
+function columnAt(event, node) {
+  return (node ?? event.target).closest?.('.column') ?? [...canvas.querySelectorAll(':scope > .column')].find(col => {
+    const r = col.getBoundingClientRect();
+    return event.clientX >= r.left - 12 && event.clientX <= r.right + 12;
+  }) ?? null;
+}
+
+// A plain click on the bare page, beside or below the text: the caret goes into the column that
+// was clicked (columns.mjs columnClick). Where the column has text, into the nearest of it; where
+// the text has not reached, a new block is made that starts in that column, so what is typed next
+// is there. Reading, a click beside text is only a click: writing starts in a column with none.
+function writeInColumn(event) {
+  if (!writable() || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  const selection = getSelection();
+  if (selection?.rangeCount && !selection.isCollapsed) return;
+  const column = Number(columnAt(event)?.dataset.column) || 0;
+  if (!column) return;
+  const laid = laidBlocks();
+  if (!editing && laid.some(block => block.column === column && !block.blank)) return;
+  const found = columnClick(laid, column, event.clientY);
+  if (found.caret) {
+    const node = blocks.get(found.caret);
+    if (!editing) startEditing(node);
+    if (!editing) return;
+    placeCursor(node, found.at === 'start' ? 0 : found.at === 'end' ? node.textContent.length : offsetAtPoint(node, { x: event.clientX, y: event.clientY }));
+    lastEdit = found.caret;
+    return;
+  }
+  const page = activePage();
+  const pageId = page.id;
+  const before = page.blocks[found.insert]?.id ?? null;
+  const next = { ...newBlock(), ...(found.start && { column: found.start }) };
+  const drop = new Set(found.drop);
+  const done = queueOperation(state => {
+    const target = state.pages.find(item => item.id === pageId);
+    if (!target) return false;
+    const index = before ? target.blocks.findIndex(block => block.id === before) : target.blocks.length;
+    if (index === -1) return false;
+    target.blocks.splice(index, 0, structuredClone(next));
+    // The empty blocks earlier clicks left in other columns go with it.
+    target.blocks = target.blocks.filter(block => !drop.has(block.id) || !isBlank(block));
+    return true;
+  }, true);
+  if (done) startEditing(blocks.get(next.id));
 }
 
 // Inputs inside panels fire their own input events; only edits to the host itself are block edits.
@@ -475,12 +540,23 @@ function onBeforeInput(event) {
   if (type === 'historyUndo' || type === 'historyRedo') { event.preventDefault(); undo(type === 'historyRedo'); return; }
   selectionMark = selectionNow();
   if (type === 'insertFromPaste') intend({ label: 'paste' });
-  const ends = selectionEnds();
-  if (!ends) { event.preventDefault(); parkCaret(); return; }
+  let ends = selectionEnds();
+  // A caret outside every block (in a bare column, or in the page itself) is first put into the
+  // text; what was typed is then written there, not dropped.
+  const parked = !ends && getSelection()?.isCollapsed === true;
+  if (!ends) { parkCaret(); if (parked) ends = selectionEnds(); }
+  if (!ends) { event.preventDefault(); return; }
   const text = type === 'insertFromPaste' ? event.dataTransfer?.getData('text/plain') ?? '' : event.data ?? '';
   // What this input means where blocks meet (document.mjs inputEffect): the browser would merge
   // or split the blocks' nodes, so it is done in the document instead, or not at all.
   const effect = inputEffect(type, MARKS.map(([, mark]) => mark));
+  if (parked && effect.across !== 'compose') {
+    // The browser would still write where the caret was: the text is put in at its new place.
+    event.preventDefault();
+    if (effect.across === 'replace') putText(ends.start, ends.startOffset, ends.endOffset, text);
+    else if (effect.across === 'split') splitBlock(ends.start, [ends.startOffset, ends.endOffset]);
+    return;
+  }
   if (ends.start !== ends.end) {
     // An input method cannot be stopped from here; it never begins over such a selection (onCompositionStart).
     if (effect.across === 'compose') return;
@@ -942,10 +1018,7 @@ function showMenu(x, y, sections) {
 // Where something added from the menu should land: the column under the pointer, below the
 // clicked block or at the pointer's height.
 function placeAt(event, node) {
-  const column = (node ?? event.target).closest?.('.column') ?? [...canvas.querySelectorAll(':scope > .column')].find(col => {
-    const r = col.getBoundingClientRect();
-    return event.clientX >= r.left - 12 && event.clientX <= r.right + 12;
-  });
+  const column = columnAt(event, node);
   if (!column) return undefined;
   const rect = column.getBoundingClientRect();
   const y = (node ? node.getBoundingClientRect().bottom : event.clientY) - rect.top + column.scrollTop;
@@ -1127,6 +1200,8 @@ function newPage({ focus = true, overflow = false, moveFrom, splitAt, follow = t
         oldPage.blocks[index] = { ...sourceBlock, logicalId, runs: head };
         page.blocks.unshift({ ...sourceBlock, logicalId, id: continuationId, runs: tail });
       }
+      // What runs over begins the new page at its top, whichever column it started in before.
+      if (page.blocks[0]) delete page.blocks[0].column;
     }
     if (!oldPage.blocks.length) oldPage.blocks.push({ ...blank, id: blank.id + '.previous' });
     // Straight after the page it continues, wherever that page is in the document.
@@ -1712,6 +1787,12 @@ function render(bookmark = rememberSelection()) {
     wantedNodes[ci].push(node);
     occupied += wanted + extra;
   };
+  // A block that says which column it starts in (columns.mjs) ends the text before it where it
+  // is: the columns up to its own are closed, with their panels, and it begins at the top of it.
+  const startIn = block => {
+    const wanted = Math.min(layoutColumns, startColumn(block)) - 1;
+    for (; ci < wanted; ci++, occupied = 0) settleRest();
+  };
   const blank = page.blocks.every(isBlank);
   // A blank page says how to begin; once the user is writing, the caret says where.
   const hint = !editing && blank ? 'Click to write' : '';
@@ -1739,6 +1820,7 @@ function render(bookmark = rememberSelection()) {
   page.blocks.forEach((block, index) => {
     const node = renderBlock(block, hint);
     paintBranches(node, branched[index]);
+    startIn(block);
     if (isTable(block)) placeWide(node, block, estimatedHeight(block, width));
     else place(node, estimatedHeight(block, width));
   });
@@ -2261,7 +2343,10 @@ async function boot() {
   const onPage = event => !event.target.closest('.panel');
   canvas.addEventListener('click', event => {
     if (event.target.closest('.block a')) event.preventDefault();
-    if (editing || !onPage(event) || event.detail > 1) return;
+    if (!onPage(event) || event.detail > 1) return;
+    // A click on the bare page (a column beside or below its text, a gutter) is a click in a column.
+    if (event.target === canvas || event.target.classList.contains('column')) { writeInColumn(event); return; }
+    if (editing) return;
     // A plain click only starts writing in an empty block; the page menu is on the right button.
     const node = blockOf(event.target);
     if (node && !islandNode(node) && !node.textContent) startEditing(node);

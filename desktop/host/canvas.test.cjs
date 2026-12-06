@@ -142,3 +142,16 @@ test('a panel id another chapter holds is not taken over by a save in this chapt
   assert.throws(() => canvas.save({ baseRevision: second.revision, canvas: { ...second, panels: [...second.panels, taken] } }), { code: 'PANEL_ID_TAKEN' });
   assert.equal(canvas.panels().find((item) => item.id === panel.id).config.title, 'Status', 'the first chapter\'s panel is as it was');
 });
+
+test('a block keeps the column it starts in, and anything but a column number is refused', () => {
+  const canvas = new Canvas(new DatabaseSync(':memory:'), { title: 'Notes' });
+  const doc = canvas.read();
+  doc.pages[0].blocks.push({ ...block('in-third', 'Written in the third column'), column: 3 });
+  const saved = canvas.save({ baseRevision: doc.revision, canvas: doc });
+  const after = canvas.read();
+  assert.equal(after.pages[0].blocks.at(-1).column, 3);
+  for (const column of [0, 9, 1.5, '2']) {
+    after.pages[0].blocks.at(-1).column = column;
+    assert.throws(() => canvas.save({ baseRevision: (saved.canvas ?? saved).revision, canvas: after }), /Invalid block column/);
+  }
+});
