@@ -35,7 +35,7 @@ async function call(t, extra = {}) {
   if (saved) fs.writeFileSync(path.join(userData, 'voice-settings.json'), JSON.stringify(saved));
   let cancelled = 0, relay = null;
   const backend = createCodexBackend({
-    userData, bridged: true, manualHandoffs: true,
+    userData, bridged: true, manualHandoffs: true, resumeDelayMs: 0,
     bind: (name, fn) => { handlers[name] = fn; },
     notify: (event) => { if (event.kind === 'mark') marks.push(event.label); },
     connect: () => { const server = new FakeCodex(); server.refuseResume = extra.refuseResume === true; servers.push(server); return server; },
@@ -239,11 +239,22 @@ test('the call is an AHP session the voice and the helper both subscribe to: the
   server.notice('turn/started', { turn: { id: 't2' } });
   await nextTick(); await nextTick();
   handlers['turn:observe']('call-1', { kind: 'user-start', turnId: 'u2', startMs: 5, at: 5 });
-  assert.match(texts().at(-1), /The helper was cut off when the user spoke[\s\S]*Up to then it did:\n- Read page 2$/);
+  assert.match(texts().at(-1), /The helper was cut off when the user spoke[\s\S]*Up to then it did:\n- Read page 2\nIt takes the request up again by itself once the user has finished speaking[\s\S]*nothing has been checked or done\.$/);
   assert.equal(stream.at(-1), 'chat:/call-call-1 toolCallComplete helper failed');
-  release({ text: 'Too late.', runId: 'run-2' });
+  release({ text: 'Too late.', runId: 'r2' });
   await nextTick(); await nextTick();
   assert.equal(server.spoken().includes('Too late.'), false);
+  // The voice does not hand it over again: once the user has finished, the helper takes the
+  // request up itself, continuing the run that was cut off, and its answer is spoken.
+  let resumed;
+  work = async (turn) => { resumed = turn; turn.onRun('r3'); return { text: 'Both are written.', runId: 'r3' }; };
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'and make it short' });
+  await nextTick(); await nextTick(); await nextTick();
+  assert.match(resumed.request, /User: and make it short\n\nHanded to you before, and cut off when the user went on speaking[\s\S]*: And another$/);
+  assert.equal(resumed.continues, 'r2');
+  assert.match(resumed.opening, /You share this call with the voice model/);
+  assert.ok(marks.includes('Helper takes the request up again'));
+  assert.equal(server.spoken().at(-1), 'Both are written.');
 });
 
 test('a handoff reported before its transcript is still part of the user\'s turn in the session', async (t) => {

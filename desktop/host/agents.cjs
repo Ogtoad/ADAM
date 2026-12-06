@@ -311,7 +311,9 @@ class ManagedAgents extends EventEmitter {
         let streamed = false;
         // A follow-up continues its task's provider session; the session is kept with the run as
         // soon as the provider names it.
-        const resume = run.continues ? this.get(run.continues)?.providerSession ?? null : null;
+        // A run cut off before its provider named a session has none: the one before it is used.
+        let resume = null;
+        for (let before = run.continues && this.get(run.continues), hops = 0; before && !resume && hops < 20; before = before.continues && this.get(before.continues), hops++) resume = before.providerSession ?? null;
         providerCall = Promise.resolve().then(() => this.workerTools.complete(run, { system: instructions, prompt, signal, resume,
           onSession: (session) => this.recordSession(id, session),
           onText: (chunk) => {

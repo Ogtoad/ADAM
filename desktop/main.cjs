@@ -389,15 +389,22 @@ async function launch() {
   // Thinking on the Models route "Thinking in a call": a run there with the helpers' tools,
   // continuing the run of the turn before so the route keeps the conversation.
   // onRun(runId): the run as soon as it exists, for a call that tells it on its own session.
-  const thinkOnRoute = async ({ request, id, signal, continues, onRun }) => {
+  const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun }) => {
     const book = open();
     const watch = (run) => { if (typeof run?.commandId === 'string' && run.commandId.startsWith('work-' + id)) try { onRun(run.runId); } catch {} };
     if (onRun) book.agents.on('added', watch);
     try {
-      const run = await book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant').catch((error) => {
-        // The turn before was cut off mid-run, so there is no finished run to continue: start afresh.
+      // A run cut off a moment ago may still be ending: it is waited for briefly, then continued.
+      const attempt = async (left) => book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant').catch(async (error) => {
+        if (!continues || left <= 0 || signal?.aborted || !/is still/.test(String(error?.message))) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return attempt(left - 1);
+      });
+      const run = await attempt(15).catch((error) => {
+        // The run before cannot be continued (still ending, or gone): start afresh, with the
+        // opening the new conversation has not read.
         if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
-        return book.coordinate(request, id + '-fresh', signal, undefined, undefined, 'assistant');
+        return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant');
       });
       return { text: run.output, runId: run.runId };
     } finally { if (onRun) book.agents.off('added', watch); }

@@ -21,12 +21,14 @@ const NOTHING = 'NOTHING'
 const SAME_TURN_MS = 5000
 const sameWords = (a, b) => { const [x, y] = [a, b].map(text => String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')); return Boolean(x && y) && (x.includes(y) || y.includes(x)) }
 // How the voice is given something to know and not to say (kept silent in a real call, and used when asked later).
+// The same utterance, as the transcript and the handoff each word it: not one short remark inside a longer one.
+const sameTurn = (a, b) => sameWords(a, b) && Math.min(String(a).length, String(b).length) * 2 > Math.max(String(a).length, String(b).length)
 const QUIET = 'Context from the helper that shares this call with you, for your knowledge only. Do not say anything now.'
 // What the route is told of the session it shares, on its first turn.
 const SHARED = 'You share this call with the voice model that speaks to the user. You are given what was said on the call, and the voice is given what you do. While you work you can tell the voice something with the tool call.tell: context it should know (speak false), or something it should say to the user now, such as that this will take a while (speak true). Your final answer is spoken by the voice.'
 const STOP_GRACE_MS = 1000
 
-function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, followDelayMs = 400, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
+function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, followDelayMs = 400, resumeDelayMs = 1500, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
   let call
   let recentTurns = []
   const signedIn = async server => (await server.request('account/read', { refreshToken: false })).account?.type === 'chatgpt'
@@ -60,12 +62,16 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     const live = () => call === session && !mine.signal.aborted
     const turn = session.outsideTurns = (session.outsideTurns ?? 0) + 1
     const heard = session.shared.unread('helper')
-    const request = [session.lastRun ? '' : session.opening, compose(session.shared.lines(heard))].filter(Boolean).join('\n\n')
+    // The opening is given until a run has finished with it; a run cut off may not have read it.
+    const request = [session.briefed ? '' : session.opening, compose(session.shared.lines(heard))].filter(Boolean).join('\n\n')
     notify({ kind: 'work', working: true, callKey: key })
     // The run is told on the call's session as its child, so the voice's subscription reads its steps.
-    const onRun = runId => { if (call === session) session.shared.link(runId) }
-    Promise.resolve().then(() => think({ request, id: 'voice-' + key + '-' + turn, signal: mine.signal, continues: session.lastRun, onRun })).then(answer => {
+    // The next turn continues this run, finished or cut off, so the route keeps one conversation.
+    const continues = session.lastRun
+    const onRun = runId => { if (call === session) { session.lastRun = runId; session.shared.link(runId) } }
+    Promise.resolve().then(() => think({ request, opening: session.opening, id: 'voice-' + key + '-' + turn, signal: mine.signal, continues, onRun })).then(answer => {
       if (answer?.runId) session.lastRun = answer.runId
+      session.briefed = true
       if (!live()) return
       session.shared.given('helper', heard)
       return done(String(answer?.text ?? '').trim())
@@ -80,7 +86,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     const did = steps.filter(entry => entry.kind === 'step').slice(-12).map(entry => '- ' + entry.text.slice(0, 160)).join('\n')
     if (!did && !cut) return Promise.resolve()
     notify({ kind: 'mark', label: 'Voice told what the helper did · ' + steps.length + (cut ? ' · cut off' : ''), callKey: session.key })
-    return session.note(QUIET + '\n' + (cut ? 'The helper was cut off when the user spoke, before it finished what was handed to it. ' + (did ? 'Up to then it did:\n' + did : 'It had not done anything yet.')
+    return session.note(QUIET + '\n' + (cut ? 'The helper was cut off when the user spoke, before it finished what was handed to it. ' + (did ? 'Up to then it did:\n' + did : 'It had not done anything yet.') + '\nIt takes the request up again by itself once the user has finished speaking, with what they added; you need not hand it over again. Until it answers, nothing has been checked or done.'
       : 'For what was last handed to it, the helper did:\n' + did)).catch(() => {})
   }
   // One handoff answered on the route. The request is what the voice model handed over, or
@@ -89,17 +95,21 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     const key = session.key
     const asked = session.asked || session.heard || ''
     session.asked = ''
+    const again = session.resuming === true
+    session.resuming = false
+    session.cut = null
     if (!asked) { notify({ kind: 'mark', label: 'Handoff without a request', callKey: key }); return }
     notify({ kind: 'mark', label: 'Helper is working · ' + session.outside, callKey: key })
     // Codex reports a handoff just before the transcript of what the user said. The turn is
     // told now, from the request, so that the handoff is part of it in the session's order.
-    if (now() - (session.userAt ?? -Infinity) > SAME_TURN_MS) {
+    if (now() - (session.userAt ?? -Infinity) > SAME_TURN_MS && !sameTurn(session.heard, asked)) {
       session.handing = true
       try { session.shared.said('user', asked) } finally { session.handing = false }
       session.toldUser = { text: asked, at: now() }
     }
+    session.cutAsked = asked
     session.shared.handedOver(asked, 'Helper · ' + session.outside)
-    routeTurn(session, 'handoff', heard => [heard ? 'Said on the call since you last heard of it:\n' + heard : '', 'Handed to you now, to do and answer aloud: ' + asked].filter(Boolean).join('\n\n'), async reply => {
+    routeTurn(session, 'handoff', heard => [heard ? 'Said on the call since you last heard of it:\n' + heard : '', (again ? 'Handed to you before, and cut off when the user went on speaking; take it up again with what they have said since, or, if they withdrew it, do nothing and say so: ' : 'Handed to you now, to do and answer aloud: ') + asked].filter(Boolean).join('\n\n'), async reply => {
       notify({ kind: 'mark', label: reply ? 'Helper answered · ' + reply.replace(/\s+/g, ' ').slice(0, 80) : 'Helper finished without an answer', callKey: key })
       session.shared.answered(reply || 'That is done.')
       await briefVoice(session)
@@ -110,6 +120,21 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       session.shared.answered('Failed: ' + String(error?.message ?? error).slice(0, 300), false)
       return speak('Sorry, I could not work that out just now.').catch(() => {})
     })
+  }
+  // The user spoke while a request was being worked on, which cut the helper off. The voice
+  // seldom hands the request over again, so once the user has finished speaking the helper takes
+  // it up itself, with what they added; a handoff in the meantime replaces this.
+  function resumeCut(session, speak) {
+    const cut = session.cut
+    const start = () => {
+      if (call !== session || session.cut !== cut || session.outsideKind === 'handoff' && session.outsideTurn) return
+      notify({ kind: 'mark', label: 'Helper takes the request up again', callKey: session.key })
+      session.asked = cut.asked
+      session.resuming = true
+      thinkOutside(session, speak)
+    }
+    if (resumeDelayMs > 0) setTimeout(start, resumeDelayMs).unref?.()
+    else start()
   }
   // A helper that follows the call (settings.helperFollows) reads each thing the user says that
   // was not handed over, while the voice answers it: it may look things up, changes nothing,
@@ -242,7 +267,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         call.outsideTurn.abort(); call.outsideTurn = null
         notify({ kind: 'mark', label: 'Helper cut off · you spoke', callKey: call.key })
         // The voice had said it was on it: it is told how far the helper got.
-        if (call.outsideKind === 'handoff') { call.shared.answered('Cut off when the user spoke.', false); briefVoice(call, true) }
+        if (call.outsideKind === 'handoff') { call.shared.answered('Cut off when the user spoke.', false); call.cut = { asked: call.cutAsked }; briefVoice(call, true) }
         else call.shared.given('voice', call.shared.unread('voice'))
       }
       call.desk?.history.observe(event)
@@ -372,6 +397,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
           else if (p.role === 'user' && session.toldUser && now() - session.toldUser.at < SAME_TURN_MS && sameWords(session.toldUser.text, p.text)) session.toldUser = null
           else { if (p.role === 'user') session.userAt = now(); session.shared.said(p.role === 'user' ? 'user' : 'voice', p.text) }
         }
+        if (p.role === 'user' && session.cut && typeof p.text === 'string' && p.text.trim()) resumeCut(session, speak)
         const label = p.role === 'user' ? 'User transcript final' : 'Assistant transcript final'
         notify({ kind: 'mark', label: session.showTranscripts && p.text ? label + ' · ' + p.text : label })
       }
