@@ -147,7 +147,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     const asked = session.asked || session.heard || ''
     session.asked = ''
     if (!asked) { notify({ kind: 'mark', label: 'Handoff without a request', callKey: key }); return }
-    notify({ kind: 'mark', label: 'Handed to the helper · ' + session.outside, callKey: key })
+    notify({ kind: 'mark', label: 'Handed to the helper · ' + session.outside + (session.showTranscripts ? ' · ' + asked.replace(/\s+/g, ' ').slice(0, 300) : ''), callKey: key })
     if (now() - (session.userAt ?? -Infinity) > SAME_TURN_MS && !sameTurn(session.heard, asked)) {
       session.shared.said('user', asked)
       session.toldUser = { text: asked, at: now() }
