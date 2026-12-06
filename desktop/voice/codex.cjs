@@ -14,9 +14,14 @@ class Codex extends EventEmitter {
     // Limit inherited configuration and credentials to this application's managed login.
     // What a program needs to start on this platform (platform.cjs baseEnv) and nothing else of the user's.
     const env = { ...require('../host/platform.cjs').current.baseEnv(process.env), CODEX_HOME: profile }
+    // For looking at what Codex sends and receives on a call (ADAM_CODEX_TRACE=<file>, by hand
+    // only): Codex's own wire trace of the realtime call, written to that file. It holds what
+    // was said on the call, so it is never on by default.
+    const trace = process.env.ADAM_CODEX_TRACE
+    if (trace) env.RUST_LOG = process.env.ADAM_CODEX_TRACE_LEVEL || 'codex_api::realtime_websocket::wire=trace,codex_api::endpoint::realtime_call=trace'
     this.child = processes.launch('codex', ['app-server', '--listen', 'stdio://', '-c',
       'cli_auth_credentials_store="file"', '-c', 'features.shell_tool=false'], {
-      cwd, env, stdio: ['pipe', 'pipe', 'ignore'], scope: true
+      cwd, env, stdio: ['pipe', 'pipe', trace ? require('node:fs').openSync(trace, 'a', 0o600) : 'ignore'], scope: true
     })
     this.pending = new Map()
     this.sequence = 0
