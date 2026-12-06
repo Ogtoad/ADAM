@@ -52,11 +52,17 @@ jobs:
         with:
           path: desktop/native/adam-realtime/prebuilt
           key: addon-${{ matrix.target }}-${{ matrix.arch }}-${{ hashFiles('desktop/native/adam-realtime/Cargo.toml', 'desktop/native/adam-realtime/Cargo.lock', 'desktop/native/adam-realtime/rust-toolchain.toml', 'desktop/native/adam-realtime/build.rs', 'desktop/native/adam-realtime/build.cjs', 'desktop/native/adam-realtime/src/**') }}
+      # Codex's repository holds paths longer than Windows takes by default, and cargo's own
+      # checkout of it stops there: git itself fetches it, with long paths allowed.
+      - name: Long paths for the checkout of Codex (Windows)
+        if: runner.os == 'Windows' && steps.built.outputs.cache-hit != 'true'
+        run: git config --global core.longpaths true
       # The Rust version is the crate's own (rust-toolchain.toml); rustup fetches it.
       - name: Build the call module
         if: steps.built.outputs.cache-hit != 'true'
         run: node desktop/native/adam-realtime/build.cjs --target=${{ matrix.target }} --arch=${{ matrix.arch }}
         env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: ${{ matrix.target == 'win32' && 'true' || '' }}
           # aws-lc's assembly for Windows, as its crate ships it, in place of an installed NASM.
           AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.target == 'win32' && '1' || '' }}
       # It loads in Node on the system it was built on, and answers.
