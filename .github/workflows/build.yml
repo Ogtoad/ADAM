@@ -170,7 +170,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           package="$(ls -d work/dist/*-linux-x64)"
-          ELECTRON_RUN_AS_NODE=1 "$package/adam" -e "const m = require(process.argv[1]); if (!JSON.parse(m.voices()).v3.length) process.exit(1); console.log('PASS the packaged call module loads')" \
+          ELECTRON_RUN_AS_NODE=1 "$package/adam" -e "const m = require(require('node:path').resolve(process.argv[1])); if (!JSON.parse(m.voices()).v3.length) process.exit(1); console.log('PASS the packaged call module loads')" \
             "$package/resources/app/native/adam-realtime/adam-realtime.node"
       # Windows: hosted runners log in to a desktop session, where the window opens. The script is the
       # one a tester runs (WINDOWS-CHECK.md), with the package's own executable as Node.
