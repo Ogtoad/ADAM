@@ -417,11 +417,12 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
     return next;
   }
 
-  // Workers may only touch widgets their own run (or its parent run) created, and a bounded number.
+  // Workers may only touch widgets their own run, its parent run or an earlier run of the same
+  // task created (principal.owns), and a bounded number.
   const worker = (principal) => principal?.kind === 'worker' ? principal : null;
   function assertOwner(panel, principal) {
     const w = worker(principal);
-    if (w && panel.config.runId !== w.runId && panel.config.runId !== w.parentRunId) throw Error('Widget belongs to another assignment');
+    if (w && panel.config.runId !== w.runId && panel.config.runId !== w.parentRunId && !w.owns?.(panel.config.runId)) throw Error('Widget belongs to another assignment');
   }
   add(
     'widget.create',

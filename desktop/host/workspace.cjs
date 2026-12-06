@@ -794,7 +794,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     settled: (processId, signal) => shell.settled(processId, signal),
     route: (run) => models.routeFor(run.route ?? run.role),
     invoke: (run, name, args) => cmds.call(name, args, {
-      id: run.runId, kind: 'worker', runId: run.runId, parentRunId: run.parentRunId, grants: new Set([...helperTools(), ...mcp.permittedFor('worker')]),
+      id: run.runId, kind: 'worker', runId: run.runId, parentRunId: run.parentRunId,
+      // What an earlier run of the same task made is this run's too (a follow-up, a next turn);
+      // the helper of a call acts for the user as the voice does, on any widget.
+      owns: (runId) => { if (run.route === 'assistant') return true; const other = runId && agents.get(runId); return Boolean(other) && (other.taskId ?? other.runId) === (run.taskId ?? run.runId); },
+      grants: new Set([...helperTools(), ...mcp.permittedFor('worker')]),
     }),
     // A helper's assignment is completed by the provider routed for its role, which calls the
     // run's tools itself: over MCP, on an attachment that exists for this completion and holds
