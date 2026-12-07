@@ -42,15 +42,25 @@ async function verifyFit({ window, call }) {
   const order = (await call('canvas.read', {})).pages.find((page) => page.id === pageId).blocks.map((block) => block.id);
   const pagesNow = async () => (await call('page.list', {})).map((page) => order.indexOf(page.blockId ?? page.first)).filter((index) => index >= 0).join();
   const settled = async () => { let last = ''; await wait(async () => { const now = JSON.stringify([await look(), await pagesNow()]); const same = now === last; last = now; if (!same) await pause(350); return same; }, 20000); return JSON.parse(last); };
-  const at = async (width, height) => { window.setContentSize(width, height); await wait(async () => (await js('innerWidth + "x" + innerHeight')) === width + 'x' + height); return settled(); };
+  // A window of a size, as far as the screen gives it (a small screen, as on a build machine,
+  // may not): `got` says whether it did, and what needs that size is left out when it did not.
+  let got = true;
+  const at = async (width, height) => {
+    window.setContentSize(width, height);
+    let last = '';
+    await wait(async () => { const now = await js('innerWidth + "x" + innerHeight'); const same = now === last; last = now; if (!same) await pause(300); return same; });
+    const [w, h] = last.split('x').map(Number);
+    if (Math.abs(w - width) > 2 || Math.abs(h - height) > 2) { got = false; console.log('NOTE the screen gives no window of ' + width + 'x' + height + ' (' + last + ')'); }
+    return settled();
+  };
 
   // The window chooses the pages across: a wide one shows two pages, an upright one a single page.
   await call('workspace.configure', { autoColumns: true, stretchLines: true });
   let [wide] = await at(1700, 1000);
-  assert.equal(wide.columns, 4, 'a wide window shows two pages side by side: ' + JSON.stringify(wide));
+  if (got) assert.equal(wide.columns, 4, 'a wide window shows two pages side by side: ' + JSON.stringify(wide));
   let [upright] = await at(1000, 1150);
-  assert.equal(upright.columns, 2, 'an upright window shows one page: ' + JSON.stringify(upright));
-  console.log('PASS the window chooses how many pages stand side by side: two in a wide window, one in an upright one');
+  if (got) assert.equal(upright.columns, 2, 'an upright window shows one page: ' + JSON.stringify(upright));
+  console.log((got ? 'PASS' : 'SKIPPED (no window of the sizes needed):') + ' the window chooses how many pages stand side by side: two in a wide window, one in an upright one');
 
   // One page across, in windows of three shapes: the line spacing follows the height, the page
   // fills the window both ways while the stretch has room, and no column runs over.
@@ -78,6 +88,8 @@ async function verifyFit({ window, call }) {
     if (process.env.ADAM_SHOTS) require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, 'fit-' + height + '.png'), (await contents.capturePage()).toPNG());
   }
   const stretches = seen.map((now) => now.stretch);
+  const sized = got;
+  if (sized) {
   assert(stretches[1] < stretches[0] && stretches[0] < stretches[2], 'a taller window stretches the lines more: ' + JSON.stringify(stretches));
   assert(seen[1].leading < seen[0].leading && seen[0].leading < seen[2].leading, 'the text\'s line height follows: ' + JSON.stringify(seen.map((now) => now.leading)));
   for (const now of seen) {
@@ -85,7 +97,9 @@ async function verifyFit({ window, call }) {
     assert(Math.abs(now.right - now.left - now.width) <= 3 && Math.abs(now.bottom - now.foot) <= 3, 'the page fills the window\'s width and height: ' + JSON.stringify(now));
   }
   assert(seen.some((now) => now.stretch > .9 && now.stretch < 1.14), 'one of the windows is within the stretch: ' + JSON.stringify(stretches));
-  console.log('PASS the line spacing is stretched to the window\'s height (' + stretches.join(', ') + ') and the page fills the window');
+  }
+  console.log((sized ? 'PASS' : 'SKIPPED (no window of the sizes needed):') + ' the line spacing is stretched to the window\'s height (' + stretches.join(', ') + ') and the page fills the window');
+  for (const now of seen) assert(now.stretch >= .9 && now.stretch <= 1.14, 'the stretch is within its range: ' + JSON.stringify(stretches));
   assert(seen[0].pages.split(',').length >= 2, 'the text takes more than one page');
   assert.equal(seen[1].pages, seen[0].pages, 'the same pages at a tighter line spacing: ' + JSON.stringify(seen));
   assert.equal(seen[2].pages, seen[0].pages, 'the same pages at a wider line spacing: ' + JSON.stringify(seen));
