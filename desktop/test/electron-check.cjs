@@ -585,7 +585,9 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
   await call('book.open', { bookId: opened });
   await wait(() => js('!!document.getElementById("chapter")'));
   const chapterLabel = () => js('document.getElementById("chapter")?.textContent');
-  const pageCount = () => js('document.querySelectorAll("#pages ol li").length - 1');
+  // The stored pages the strip shows: a page that takes several screens has a number for each,
+  // all carrying its id, and page.list counts it once.
+  const pageCount = () => js('new Set([...document.querySelectorAll("#pages ol button[data-page-id]")].map((node) => node.dataset.pageId)).size');
   const menuEntry = (label) => js(`(()=>{const item=[...document.querySelectorAll('#context button')].find(node=>node.firstChild?.textContent===${JSON.stringify(label)}); if(!item) return false; item.click(); return true})()`);
   // Opening another book reloads the window: the controls are there once it has loaded the book.
   // openMenu: the book's menu; openChapters: the chapter list.
