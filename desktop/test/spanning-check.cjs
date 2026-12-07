@@ -138,7 +138,22 @@ async function verifySpanning({ window, call }) {
   console.log('PASS dragged back, it is one column wide and in the flow again');
   // The checks after this one count on which pages stand side by side in the view (two to a
   // view of four columns): this one leaves an even number of pages behind, its own and a blank.
-  await call('page.new', {});
+  const blank = (await call('page.new', {})).pageId;
+  // A paragraph taller than a column is not cut off at the column's foot: it is set in two
+  // columns across its page, half in each. Shorter again, it is in one column.
+  await call('canvas.write', { pageId: blank, markdown: 'Tall. ' + line.repeat(64) });
+  await wait(async () => (await js(`document.getElementById('canvas').dataset.pageId`)) === blank);
+  const tallNow = () => js(`(()=>{ const n=[...document.querySelectorAll('#canvas .block')].find(x => x.textContent.startsWith('Tall. ')); if(!n) return null; const col=n.dataset.halved ? [...document.querySelectorAll('#canvas > .column')].filter(c => c.querySelector('.panel-space[data-space-for="'+n.dataset.blockId+'"]')) : [n.closest('.column')];
+    if (!col[0]) return null; const c=col.map(x=>x.getBoundingClientRect()); const range=document.createRange(); range.selectNodeContents(n); const parts=[...range.getClientRects()]; const mid = c.length > 1 ? (c[0].right + c[1].left) / 2 : Infinity;
+    return { id: n.dataset.blockId, halved: n.dataset.halved === 'true', columns: c.length, inLeft: parts.some(p => p.right <= mid), inRight: parts.some(p => p.left >= mid), lowest: Math.round(Math.max(...parts.map(p => p.bottom))), foot: Math.round(c[0].bottom), left: Math.round(n.getBoundingClientRect().left), right: Math.round(n.getBoundingClientRect().right), edges: [Math.round(c[0].left), Math.round(c.at(-1).right)] } })()`);
+  let rest = ''; await wait(async () => { const at = JSON.stringify(await tallNow()); const same = at === rest && at !== 'null'; rest = at; if (!same) await pause(300); return same; });
+  const halves = JSON.parse(rest);
+  assert(halves.halved && halves.columns === 2 && halves.inLeft && halves.inRight, 'it is set in both columns: ' + rest);
+  assert(Math.abs(halves.left - halves.edges[0]) <= 30 && Math.abs(halves.right - halves.edges[1]) <= 30, 'across the page: ' + rest);
+  assert(halves.lowest <= halves.foot + 1, 'none of it is past the foot of the page: ' + rest);
+  await call('canvas.write', { replace: halves.id, markdown: 'Short again.' });
+  await wait(async () => (await js(`document.querySelectorAll('#canvas .block[data-halved]').length`)) === 0);
+  console.log('PASS a paragraph taller than a column is set in two columns across its page, half in each, and none of it is cut off');
   await call('page.show', { pageId: before }).catch(() => {});
 }
 

@@ -37,4 +37,19 @@ function windowPages(doc, reported) {
 const pageOfBlock = (pages, blockId) => pages.find((item) => item.blocks.some((block) => block.id === blockId)) ?? null;
 const pageOfStored = (pages, pageId) => pages.find((item) => item.pageId === pageId) ?? null;
 
-module.exports = { windowPages, pageOfBlock, pageOfStored };
+// Where a panel made on the page showing comes when nobody said where: after the last block of
+// that page with something in it (its last block when none has), as a box in the text
+// (renderer/anchors.mjs: flow, rank), after the boxes that block already has. Nothing when the
+// page has no block.
+function boxAfterText(doc, reported) {
+  const shown = windowPages(doc, reported).find((item) => item.current);
+  const blocks = shown?.blocks ?? [];
+  const filled = (block) => block.kind === 'image' || block.kind === 'math' || block.kind === 'table' || (block.runs ?? []).some((run) => run.text);
+  const anchor = blocks.findLast(filled) ?? blocks.at(-1);
+  if (!anchor) return {};
+  const ranks = doc.panels.filter((panel) => panel.placement?.kind === 'page' && panel.placement.blockId === anchor.id && panel.placement.flow === 'after')
+    .map((panel) => panel.placement.rank ?? 0);
+  return { blockId: anchor.id, flow: 'after', rank: ranks.length ? Math.max(...ranks) + 1 : 0 };
+}
+
+module.exports = { windowPages, pageOfBlock, pageOfStored, boxAfterText };

@@ -1193,7 +1193,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const best = geometry && geometry.revision === doc.revision && geometry.columns?.length
         ? geometry.columns.reduce((a, b) => (b.available > a.available ? b : a)) : null;
       const top = best ? Math.min(0.95, Math.round((best.occupied / Math.max(1, geometry.height || 1)) * 1000) / 1000) : 0;
-      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column: best?.column ?? 2, top } });
+      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column: best?.column ?? 2, top,
+        ...require('./window-pages.cjs').boxAfterText(doc, geometry?.sheets) } });
       try { await call('canvas.save', { baseRevision: doc.revision, canvas: doc }); return panelId; }
       catch (error) { if (attempt >= 3 || !/conflict|revision/i.test(error.message)) throw error; }
     }

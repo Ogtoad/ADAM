@@ -17,6 +17,9 @@
 #canvas > .panel:not(.voice), #canvas > .block:not([data-wide]) { position: absolute; z-index: var(--layer-panel); margin: 0; }
 /* a block that spans its page keeps the room below it: its slots are as tall as it and that room */
 #canvas > .block[data-wide] { position: absolute; z-index: var(--layer-panel); margin-top: 0; margin-inline: 0; }
+/* a block of text taller than a column: in two columns across its page, half in each, set to the
+   same measure as the page's own columns */
+#canvas > .block[data-wide][data-halved] { column-count: 2; column-gap: calc(var(--gutter) + 2 * var(--column-padding, 0px)); column-fill: balance; }
 .panel-space { margin: 0 0 calc(1.1em * var(--stretch, 1)); pointer-events: none; }
 
 /* the resize handles: a quiet strip on one side edge and one along the bottom. They show, and

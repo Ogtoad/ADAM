@@ -181,7 +181,11 @@ export function installMoves(app) {
       const rect = box(column);
       const height = app.capacity() ?? rect.height;
       const offset = Math.max(0, Math.min(height, unscaled(point.y - rect.top) + column.scrollTop));
-      return { column, top: Math.min(.95, offset / height), y: point.y, mark: { node: column, at: offset, axis: 'y' } };
+      // On a page the panel becomes a box in the text: the line is where it will come, under
+      // the paragraph it is anchored to. A pinned panel stays at the height it is dropped at.
+      const pinned = app.panelById(source.panelId)?.placement.kind === 'workspace';
+      const place = pinned ? null : app.boxPlace(columns().indexOf(column) + 1, point.y, source.panelId);
+      return { column, top: Math.min(.95, offset / height), y: point.y, mark: place?.mark ?? { node: column, at: offset, axis: 'y' } };
     },
     drop: (source, drop) => { const panel = app.panelById(source.panelId); if (panel) app.dropPanel(panel, drop); },
   };

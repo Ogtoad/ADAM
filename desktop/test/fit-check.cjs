@@ -106,6 +106,21 @@ async function verifyFit({ window, call }) {
   await showing(shownBefore);
   console.log('PASS every page begins with the same block at every stretch: ' + seen[0].pages.split(',').length + ' pages');
 
+  // The text made larger is laid out before it is drawn: from one frame to the next the page goes
+  // from how it was to how it will stay, with no layout in between and no column running over.
+  const textSize = (await call('workspace.config', {})).fontSize;
+  await js(`window.__frames = []; window.__watch = true; (function frame() { if (!window.__watch) return; const c = document.getElementById('canvas');
+    window.__frames.push(JSON.stringify([...c.querySelectorAll(':scope > .column')].map(n => [[...n.children].map(x => x.dataset.blockId ?? x.dataset.panelId ?? '').join(), n.scrollHeight - n.clientHeight > 3]))); requestAnimationFrame(frame); })(); true`);
+  await pause(200);
+  await call('workspace.configure', { fontSize: textSize + 3 });
+  await pause(1200);
+  const frames = await js(`(() => { window.__watch = false; return window.__frames.filter((frame, index, all) => frame !== all[index - 1]); })()`);
+  assert(frames.length === 2, 'the page is seen as it was and as it stays, and nothing between: ' + frames.length + ' layouts ' + JSON.stringify(frames).slice(0, 600));
+  assert(!JSON.parse(frames[1]).some(([, over]) => over), 'no column runs over');
+  await call('workspace.configure', { fontSize: textSize });
+  await settled();
+  console.log('PASS text made larger is laid out before it is drawn: no layout from guessed heights is seen');
+
   // Turned off, the page is only scaled.
   await call('workspace.configure', { stretchLines: false });
   const [plain] = await settled();

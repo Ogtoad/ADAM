@@ -72,8 +72,11 @@ test('erase, pages and panels', async () => {
   const panel = f.doc().panels.find((p) => p.id === source.panelId);
   assert.equal(panel.kind, 'source');
   assert.deepEqual(panel.config.fields, ['label', 'runState', 'cleanup']);
-  // page.show took the reader to the page's first block, and a panel opened there is anchored to it.
-  assert.deepEqual(panel.placement, { kind: 'page', pageId: 'p1', blockId: f.doc().pages[0].blocks[0].id, column: 3, top: 0.1 }, 'placed in the roomiest column, with the text the reader is at');
+  // A panel opened with no place named is a box in the text: after the last block of the page
+  // showing that has something in it (the roomiest column is kept for an older Adam).
+  const shownBlocks = f.doc().pages[0].blocks;
+  const lastFilled = shownBlocks.findLast((block) => (block.runs ?? []).some((run) => run.text)) ?? shownBlocks.at(-1);
+  assert.deepEqual(panel.placement, { kind: 'page', pageId: 'p1', blockId: lastFilled.id, column: 3, top: 0.1, flow: 'after', rank: 0 }, 'after the text of the page showing');
   const browser = await f.call('panel.open', { url: 'https://example.com', column: 2, top: 0.5, pinned: true });
   assert.deepEqual(f.doc().panels.find((p) => p.id === browser.panelId).placement, { kind: 'workspace', column: 2, top: 0.5 });
   await assert.rejects(f.call('panel.open', {}), /either a sourceId or a url/);

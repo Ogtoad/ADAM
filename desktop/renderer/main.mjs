@@ -40,6 +40,8 @@ const arrivedPages = new Set();
 // Blocks put on a page that was not in view, to be marked as new when they are first shown.
 const arrivedBlocks = new Set();
 const heights = new Map();
+// The blocks of text taller than a column: each is set in two columns across its page (render).
+const halved = new Set();
 const estimates = new Map();
 const tableWidths = new Map();   // each table's natural width, as last measured
 let pendingReflow = false;
@@ -523,7 +525,7 @@ function laidBlocks(sheet = shown) {
     const box = node?.isConnected ? node.getBoundingClientRect() : { top: 0, bottom: 0 };
     return { id: block.id, column: Math.max(0, (Number(held?.closest('.column')?.dataset.column) || 0) - first), top: box.top, bottom: box.bottom,
       text: Boolean(node?.isConnected) && !isIsland(block), blank: isBlank(block), start: startColumn(block) ? pageColumn(startColumn(block)) : 0,
-      wide: spansPage(block) && node?.dataset.wide === 'true' };
+      wide: (spansPage(block) || halved.has(block.id)) && node?.dataset.wide === 'true' };
   });
 }
 
@@ -771,7 +773,8 @@ function crossSpan(event) {
   if (!selection?.rangeCount || !selection.isCollapsed || !node || islandNode(node)) return false;
   const match = findBlock(model, node.dataset.blockId);
   const other = match.page?.blocks[match.index + (down ? 1 : -1)];
-  if (!other || isIsland(other) || !(spansPage(match.block) || spansPage(other))) return false;
+  const across = block => spansPage(block) || halved.has(block.id);
+  if (!other || isIsland(other) || !(across(match.block) || across(other))) return false;
   const target = blocks.get(other.id);
   if (!target?.isConnected) return false;
   const k = scale();
@@ -1489,33 +1492,51 @@ function estimatedPanelHeight(panel, node) {
   return guess;
 }
 
-// A panel dropped on a page becomes a box in the text (anchors.mjs): anchored to the last
-// paragraph that starts at or above the drop, and after the boxes that paragraph already has
-// above or left of it. Where it was dropped decides that once; a pinned panel is the view's and
-// keeps its height in its column. `y`: the drop's height on the screen.
-function dropPanel(panel, { column, top, y }) {
-  const col = Number(column.dataset.column) || 1;
-  // A column of the view past the chapter's last page: there is no page there to drop on.
-  if (!spread[Math.floor((col - 1) / perPage())]) return;
-  const rounded = Math.round(top * 1000) / 1000;
-  const sheet = sheetAt(col);
-  const at = y ?? column.getBoundingClientRect().top + top * columnCapacity() * scale();
+// Where a panel put at a height (on the screen) of a column of the view comes as a box in the
+// text (anchors.mjs): anchored to the last paragraph that starts at or above the place, after
+// the boxes that paragraph already has above or left of it, and starting the column when the
+// text has not reached it. Also where a line is drawn to show that: under what it will come
+// after. Null in a column past the chapter's last page. `skip`: the panel being placed.
+function boxPlace(viewColumn, y, skip = null) {
+  const sheet = spread[Math.floor((Math.max(1, viewColumn) - 1) / perPage())];
+  if (!sheet) return null;
+  const col = pageColumn(viewColumn);
+  const first = sheet.slot * perPage();
   const laid = laidBlocks(sheet);
-  const anchor = anchorFor(laid, pageColumn(col), at);
-  // Dropped in a column the text has not reached, it starts that column, as a block does.
-  const starts = laid.some(block => block.column >= pageColumn(col)) ? {} : { starts: pageColumn(col) };
-  const first = (sheet?.slot ?? 0) * perPage();
-  const siblings = model.panels.filter(item => item.id !== panel.id && flows(item.placement) &&
+  const anchor = anchorFor(laid, col, y);
+  // In a column the text has not reached it starts that column, as a block does.
+  const starts = laid.some(block => block.column >= col) ? {} : { starts: col };
+  const siblings = model.panels.filter(item => item.id !== skip && flows(item.placement) &&
     (item.placement.blockId ?? null) === (anchor.blockId ?? null) && item.placement.flow === anchor.flow).map(item => {
     const node = mounted.get(item.id)?.node;
     const on = node?.isConnected ? (Number(node.dataset.start) || 0) - first : 0;
-    return { rank: item.placement.rank, column: on >= 1 && on <= perPage() ? on : 0, top: node?.isConnected ? node.getBoundingClientRect().top : 0 };
+    return { node, rank: item.placement.rank, column: on >= 1 && on <= perPage() ? on : 0, top: node?.isConnected ? node.getBoundingClientRect().top : 0 };
   });
-  const rank = rankAmong(siblings, pageColumn(col), at);
+  const rank = rankAmong(siblings, col, y);
+  const columns = [...canvas.querySelectorAll(':scope > .column')];
+  // What is laid over the columns has its place in them as a slot.
+  const inColumn = node => node?.parentElement === canvas
+    ? [...canvas.querySelectorAll(':scope > .column > .panel-space')].find(slot => slot.dataset.spaceFor === (node.dataset.blockId ?? node.dataset.panelId)) : node;
+  const before = siblings.filter(item => item.column && (item.rank ?? 0) < rank).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)).at(-1)?.node;
+  const under = starts.starts ? null : inColumn(before ?? (anchor.flow === 'after' ? blocks.get(anchor.blockId) : null));
+  const column = under?.closest('.column') ?? columns[first + (starts.starts ?? 1) - 1] ?? columns[first];
+  const mark = { node: column, axis: 'y', at: under?.isConnected ? Math.round(pageRect(under).bottom - pageRect(column).top + 3) : 2 };
+  return { placement: { pageId: sheet.pageId, column: col, ...anchor, rank, ...starts }, mark };
+}
+
+// A panel dropped on a page becomes a box in the text (boxPlace). Where it was dropped decides
+// that once; a pinned panel is the view's and keeps its height in its column. `y`: the drop's
+// height on the screen.
+function dropPanel(panel, { column, top, y }) {
+  const col = Number(column.dataset.column) || 1;
+  const rounded = Math.round(top * 1000) / 1000;
+  const place = boxPlace(col, y ?? column.getBoundingClientRect().top + top * columnCapacity() * scale(), panel.id);
+  // A column of the view past the chapter's last page: there is no page there to drop on.
+  if (!place) return;
   changePanel(panel.id, item => {
     if (item.placement.kind === 'workspace') return { ...item, placement: { ...item.placement, column: pageColumn(col), top: rounded } };
     const { blockId: _blockId, starts: _starts, ...rest } = item.placement;
-    return { ...item, placement: { ...rest, pageId: sheet.pageId, column: pageColumn(col), top: rounded, ...anchor, rank, ...starts } };
+    return { ...item, placement: { ...rest, top: rounded, ...place.placement } };
   });
 }
 
@@ -1624,11 +1645,18 @@ function updatePanelTools(panel, mount, definition) {
   controls.replaceChildren();
   // Dragged through the one drag mechanism (moves.mjs), as is the header with Ctrl held.
   const pinned = panel.placement.kind === 'workspace';
-  controls.append(button(pinned ? 'Unpin' : 'Pin', () => changePanel(panel.id, item => ({
-    ...item, placement: { ...item.placement, kind: pinned ? 'page' : 'workspace',
-      pageId: pinned ? renderedPage() : undefined, blockId: pinned ? shown?.first ?? undefined : undefined,
-      originPageId: pinned ? undefined : item.placement.pageId },
-  }))));
+  // Unpinned, it is a box in the text where it stands (boxPlace); pinned, it is the view's, at
+  // its height in its column, and no paragraph's.
+  controls.append(button(pinned ? 'Unpin' : 'Pin', () => {
+    const node = mounted.get(panel.id)?.node;
+    const place = pinned && node?.isConnected ? boxPlace(Number(node.dataset.start) || 1, node.getBoundingClientRect().top + 1, panel.id) : null;
+    changePanel(panel.id, item => {
+      const { flow: _flow, rank: _rank, starts: _starts, ...kept } = item.placement;
+      return { ...item, placement: { ...kept, kind: pinned ? 'page' : 'workspace',
+        pageId: pinned ? renderedPage() : undefined, blockId: pinned ? shown?.first ?? undefined : undefined,
+        originPageId: pinned ? undefined : item.placement.pageId, ...place?.placement } };
+    });
+  }));
   if (panel.config?.runId && !pinned) controls.append(button(panel.leaveBehind ? 'Carry' : 'Leave', () =>
     changePanel(panel.id, item => ({ ...item, leaveBehind: !item.leaveBehind }))));
   const close = button('×', () => savePanel(structuredClone(panelById(panel.id)), null));
@@ -1866,6 +1894,25 @@ function render(bookmark = rememberSelection()) {
   const capacity = columnCapacity();
   const available = Math.max(120, capacity - 10);
   const width = columnWidth();
+  // A block of text taller than a column does not fit one, and is not cut off at its foot: it is
+  // set in two columns across its page, half in each, as a block that spans the page is laid
+  // (layout.css data-halved). It is one column wide again when it would fit one with a line to
+  // spare. The height kept for it is of the way it is set: half, or twice, when that changes.
+  if (per > 1) {
+    for (const source of model.pages) for (const block of source.blocks) {
+      if (isIsland(block)) continue;
+      const known = heights.get(block.id);
+      if (!halved.has(block.id)) {
+        if (estimatedHeight(block, width) <= available) continue;
+        halved.add(block.id);
+        if (known) heights.set(block.id, known / 2);
+      } else if (known ? known * 2 < available - 40 : estimatedHeight(block, width) <= available) {
+        halved.delete(block.id);
+        if (known) heights.set(block.id, known * 2);
+      }
+    }
+    for (const id of halved) if (!blockIds.has(id)) halved.delete(id);
+  } else halved.clear();
   // The column elements are kept from one render to the next, so what is in them can stay put.
   const standing = [...canvas.querySelectorAll(':scope > .column')];
   for (let index = 0; index < layoutColumns; index++) {
@@ -2053,7 +2100,7 @@ function render(bookmark = rememberSelection()) {
       return node;
     };
     const heightOf = (index, across) => items[index].block ? estimatedHeight(items[index].block, across) : estimatedPanelHeight(items[index].panel, nodeFor(index));
-    const spans = index => per > 1 && (items[index].block ? spansPage(items[index].block) : spanOf(items[index].panel.placement, per) > 1);
+    const spans = index => per > 1 && (items[index].block ? spansPage(items[index].block) || halved.has(items[index].block.id) : spanOf(items[index].panel.placement, per) > 1);
     // One item into the columns, after the ones before it. False: the page is full before it.
     const put = index => {
       const { block, panel } = items[index];
@@ -2070,6 +2117,7 @@ function render(bookmark = rememberSelection()) {
       if (live && !isTable(block) && node.dataset.wide) {
         // It spanned the columns before: its column lays it out again.
         delete node.dataset.wide;
+        delete node.dataset.halved;
         for (const name of ['left', 'top', 'width']) node.style.removeProperty(name);
       }
       startIn(block);
@@ -2140,8 +2188,11 @@ function render(bookmark = rememberSelection()) {
         }
       } while (Math.max(...reach) > top);
       // It does not run under the voice widget: it starts below it.
+      // (Unless it would not fit the page from there and does from where the text ends: then it
+      // stays, and the widget stands over it until it is moved away.)
       if (voice && [...voice.holes.keys()].some(column => column >= base && column < base + per) &&
-        top < voice.holeTop + voice.holeHeight && top + wanted > voice.holeTop) top = voice.holeTop + voice.holeHeight;
+        top < voice.holeTop + voice.holeHeight && top + wanted > voice.holeTop &&
+        (voice.holeTop + voice.holeHeight + wanted <= available || top + wanted > available)) top = voice.holeTop + voice.holeHeight;
       if (index > from && top + wanted > available) { usual(); return false; }
       const slots = reach.map((reached, column) => {
         const slot = live ? spaceFor(id, base + column) : ghost;
@@ -2149,7 +2200,7 @@ function render(bookmark = rememberSelection()) {
         wantedNodes[column].push(slot);
         return slot;
       });
-      if (live && block) node.dataset.wide = 'true';
+      if (live && block) { node.dataset.wide = 'true'; if (halved.has(id)) node.dataset.halved = 'true'; else delete node.dataset.halved; }
       if (live && panel) placeHandle(node, base + 1, per, layoutColumns, per);
       wide.push({ panel: panel ?? { id, guess: wanted }, node, start: base, span: per, slots });
       floor = top + wanted;
@@ -2337,90 +2388,106 @@ function fitPage() {
 
 function scheduleMeasure() {
   if (!model || measurementFrame) return;
-  measurementFrame = requestAnimationFrame(() => {
-    measurementFrame = null;
-    // The window fits the page another way than it is laid out for: laid out again first.
-    if (fitPage()) { render(); return; }
-    const capacity = columnCapacity();
-    canvas.style.setProperty('--column-height', capacity + 'px');
-    metrics = { capacity };
-    const columns = [...canvas.querySelectorAll(':scope > .column')];
-    if (!columns.length) return;
-    // No panel is taller than its column: past it, it is capped and its body scrolls.
-    for (const mount of mounted.values()) if (mount.node.isConnected && capPanel(mount.node, capacity, ownRoom())) pendingReflow = true;
-    const own = ownRoom();
-    const boxes = [];
-    const ownHeight = node => node.classList.contains('panel') ? node.dataset.capped !== 'true' : ['image', 'math', 'table'].includes(node.dataset.kind);
-    const facts = columns.map((column, index) => {
-      const overflow = column.scrollHeight - column.clientHeight > 3;
-      column.dataset.overflow = String(overflow);
-      // In the page's own pixels, which is what the layout counts in.
-      const rect = pageRect(column);
-      const items = [];
-      for (const node of column.querySelectorAll(':scope > .block, :scope > .panel, :scope > .panel-space')) {
-        const id = node.dataset.blockId ?? node.dataset.panelId ?? node.dataset.spaceFor;
-        const slot = node.classList.contains('panel-space');
-        const sized = slot ? mounted.get(id)?.node ?? blocks.get(id) ?? node : node;
-        const box = slot ? { top: pageRect(node).top, height: pageRect(sized).height } : pageRect(node);
-        const style = getComputedStyle(sized);
-        let measured = box.height + (Number.parseFloat(style.marginBottom) || 0);
-        // What has a height of its own has room around it, `own` times that height (--box,
-        // canvas.css): counted so here whether that room is there yet or not, and given to it
-        // below. Laid over its slots it has no room of its own, and the slots get it.
-        if (own && ownHeight(sized)) {
-          if (slot) measured = box.height * (1 + own);
-          else { measured += own * (box.height - (Number.parseFloat(style.getPropertyValue('--box')) || 0)); boxes.push([sized, box.height]); }
-        }
-        if (estimates.has(id)) {
-          if (Math.abs(measured - estimates.get(id)) > 12) pendingReflow = true;
-          estimates.delete(id);
-        }
-        // What is on the sheet was laid out from the heights known then: a block that has grown
-        // or shrunk since (text written into it or taken out) may no longer end the sheet where
-        // it did, so the sheet is filled again. Not while a panel is being dragged to a size or
-        // a place: it has the size the drag gives it, and a redraw would take that away.
-        else if (Math.abs(measured - (heights.get(id) ?? measured)) > 1 && !document.body.classList.contains('resizing') && !document.body.classList.contains('dragging')) pendingReflow = true;
-        heights.set(id, measured);
-        items.push({ kind: blocks.has(id) ? 'block' : 'panel', id,
-          top: Math.round(box.top - rect.top + column.scrollTop), height: Math.round(box.height) });
+  measurementFrame = requestAnimationFrame(() => { measurementFrame = null; measurePage(); });
+}
+// The page as it is laid out is measured: what each column holds and how tall each thing really
+// is. True: something was not as tall as the layout took it to be, and the page was laid out again.
+function measurePage() {
+  // The window fits the page another way than it is laid out for: laid out again first.
+  if (fitPage()) { render(); return true; }
+  const capacity = columnCapacity();
+  canvas.style.setProperty('--column-height', capacity + 'px');
+  metrics = { capacity };
+  const columns = [...canvas.querySelectorAll(':scope > .column')];
+  if (!columns.length) return false;
+  // No panel is taller than its column: past it, it is capped and its body scrolls.
+  for (const mount of mounted.values()) if (mount.node.isConnected && capPanel(mount.node, capacity, ownRoom())) pendingReflow = true;
+  const own = ownRoom();
+  const boxes = [];
+  const ownHeight = node => node.classList.contains('panel') ? node.dataset.capped !== 'true' : ['image', 'math', 'table'].includes(node.dataset.kind);
+  const facts = columns.map((column, index) => {
+    const overflow = column.scrollHeight - column.clientHeight > 3;
+    column.dataset.overflow = String(overflow);
+    // In the page's own pixels, which is what the layout counts in.
+    const rect = pageRect(column);
+    const items = [];
+    for (const node of column.querySelectorAll(':scope > .block, :scope > .panel, :scope > .panel-space')) {
+      const id = node.dataset.blockId ?? node.dataset.panelId ?? node.dataset.spaceFor;
+      const slot = node.classList.contains('panel-space');
+      const sized = slot ? mounted.get(id)?.node ?? blocks.get(id) ?? node : node;
+      const box = slot ? { top: pageRect(node).top, height: pageRect(sized).height } : pageRect(node);
+      const style = getComputedStyle(sized);
+      let measured = box.height + (Number.parseFloat(style.marginBottom) || 0);
+      // What has a height of its own has room around it, `own` times that height (--box,
+      // canvas.css): counted so here whether that room is there yet or not, and given to it
+      // below. Laid over its slots it has no room of its own, and the slots get it.
+      if (own && ownHeight(sized)) {
+        if (slot) measured = box.height * (1 + own);
+        else { measured += own * (box.height - (Number.parseFloat(style.getPropertyValue('--box')) || 0)); boxes.push([sized, box.height]); }
       }
-      // The floating voice card takes room in the columns it reaches into (its wrap float there):
-      // that room is taken, so nothing new is placed under or against the card.
-      const wrap = column.querySelector(':scope > .voice-wrap:not([hidden])');
-      const float = wrap ? pageRect(wrap) : null;
-      if (float?.height) items.push({ kind: 'panel', id: voiceId, top: Math.round(float.top - rect.top + column.scrollTop), height: Math.round(float.height) });
-      // Columns stretch to full height, so occupancy comes from the last item's bottom edge.
-      const used = overflow ? column.scrollHeight : items.reduce((max, item) => Math.max(max, item.top + item.height), 0);
-      return { column: index + 1, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-        available: Math.max(0, capacity - used), occupied: used, overflow, items };
-    });
-    const layout = {
-      revision, pageId: renderedPage(), columns: facts, overflow: facts.some(value => value.overflow),
-      // The window's pages: every sheet of the chapter, by its stored page and first block.
-      sheets: sheets.map(sheet => ({ pageId: sheet.pageId, first: sheet.first })),
-      freeSpace: facts.reduce((sum, column) => sum + column.available, 0),
-      height: capacity, width: columnWidth() * columns.length,
-    };
-    for (const [node, height] of boxes) {
-      if (Math.abs((Number.parseFloat(node.style.getPropertyValue('--box')) || 0) - height) > .25) node.style.setProperty('--box', Math.round(height * 100) / 100 + 'px');
+      if (estimates.has(id)) {
+        if (Math.abs(measured - estimates.get(id)) > 12) pendingReflow = true;
+        estimates.delete(id);
+      }
+      // What is on the sheet was laid out from the heights known then: a block that has grown
+      // or shrunk since (text written into it or taken out) may no longer end the sheet where
+      // it did, so the sheet is filled again. Not while a panel is being dragged to a size or
+      // a place: it has the size the drag gives it, and a redraw would take that away.
+      else if (Math.abs(measured - (heights.get(id) ?? measured)) > 1 && !document.body.classList.contains('resizing') && !document.body.classList.contains('dragging')) pendingReflow = true;
+      heights.set(id, measured);
+      items.push({ kind: blocks.has(id) ? 'block' : 'panel', id,
+        top: Math.round(box.top - rect.top + column.scrollTop), height: Math.round(box.height) });
     }
-    // A table spans the columns its content asks for, measured now that it is on the page.
-    for (const node of canvas.querySelectorAll('.block[data-kind="table"]')) {
-      const natural = measureTable(node);
-      if (!natural) continue;
-      tableWidths.set(node.dataset.blockId, natural);
-      if (spanFor(natural, columnWidth(), Number.parseFloat(getComputedStyle(canvas).columnGap) || 20, columnCount()) !== Number(node.dataset.wants)) pendingReflow = true;
-    }
-    if (pendingReflow && !queue.length && !saving) {
-      pendingReflow = false;
-      render();
-      return;
-    }
-    if (!queue.length && !saving) {
-      call('canvas.measure', layout).catch(() => {});
-    }
-    geometry();
+    // The floating voice card takes room in the columns it reaches into (its wrap float there):
+    // that room is taken, so nothing new is placed under or against the card.
+    const wrap = column.querySelector(':scope > .voice-wrap:not([hidden])');
+    const float = wrap ? pageRect(wrap) : null;
+    if (float?.height) items.push({ kind: 'panel', id: voiceId, top: Math.round(float.top - rect.top + column.scrollTop), height: Math.round(float.height) });
+    // Columns stretch to full height, so occupancy comes from the last item's bottom edge.
+    const used = overflow ? column.scrollHeight : items.reduce((max, item) => Math.max(max, item.top + item.height), 0);
+    return { column: index + 1, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      available: Math.max(0, capacity - used), occupied: used, overflow, items };
   });
+  const layout = {
+    revision, pageId: renderedPage(), columns: facts, overflow: facts.some(value => value.overflow),
+    // The window's pages: every sheet of the chapter, by its stored page and first block.
+    sheets: sheets.map(sheet => ({ pageId: sheet.pageId, first: sheet.first })),
+    freeSpace: facts.reduce((sum, column) => sum + column.available, 0),
+    height: capacity, width: columnWidth() * columns.length,
+  };
+  for (const [node, height] of boxes) {
+    if (Math.abs((Number.parseFloat(node.style.getPropertyValue('--box')) || 0) - height) > .25) node.style.setProperty('--box', Math.round(height * 100) / 100 + 'px');
+  }
+  // A table spans the columns its content asks for, measured now that it is on the page.
+  for (const node of canvas.querySelectorAll('.block[data-kind="table"]')) {
+    const natural = measureTable(node);
+    if (!natural) continue;
+    tableWidths.set(node.dataset.blockId, natural);
+    if (spanFor(natural, columnWidth(), Number.parseFloat(getComputedStyle(canvas).columnGap) || 20, columnCount()) !== Number(node.dataset.wants)) pendingReflow = true;
+  }
+  if (pendingReflow && !queue.length && !saving) {
+    pendingReflow = false;
+    render();
+    return true;
+  }
+  if (!queue.length && !saving) {
+    call('canvas.measure', layout).catch(() => {});
+  }
+  geometry();
+  return false;
+}
+// The page is laid out, measured and laid out again until it holds, all before it is drawn: a
+// layout made from guessed heights (after the text's size or face changed) is never seen, only
+// the one that came of the measured ones.
+function settleNow() {
+  if (!model || model.locked) return;
+  for (let pass = 0; pass < 4; pass++) {
+    cancelAnimationFrame(wrapFrame);
+    wrapVoice();
+    cancelAnimationFrame(measurementFrame);
+    measurementFrame = null;
+    if (!measurePage()) break;
+  }
 }
 
 // `where` is a column number or a { column, top } place from the page menu. options: savePanel's
@@ -2442,7 +2509,13 @@ function addPanel(kind, config, id = key(), where, options) {
     const bottom = unscaled(edited.getBoundingClientRect().bottom - col.getBoundingClientRect().top) + col.scrollTop;
     at = { column: Number(col.dataset.column) || 1, top: Math.min(.9, bottom / (metrics?.capacity ?? col.clientHeight)) };
   }
-  return savePanel(null, { id, kind, config, placement: placement(renderedPage(), at.column, Math.round(at.top * 1000) / 1000) }, options);
+  // On the page it is a box in the text (boxPlace): after the block being written in, at the
+  // place the menu was opened at or the top of the column named, and otherwise after the page's text.
+  const node = [...canvas.querySelectorAll(':scope > .column')][at.column - 1];
+  const given = (where || edited?.isConnected) && node;
+  const place = given ? boxPlace(at.column, edited?.isConnected && !where ? edited.getBoundingClientRect().bottom - 1 : node.getBoundingClientRect().top + at.top * columnCapacity() * scale())
+    : shown ? boxPlace(shown.slot * perPage() + perPage(), Infinity) : null;
+  return savePanel(null, { id, kind, config, placement: { ...placement(renderedPage(), at.column, Math.round(at.top * 1000) / 1000), ...place?.placement } }, options);
 }
 
 function openProcesses(place) {
@@ -2520,6 +2593,7 @@ function applyConfig(next) {
   heights.clear();
   estimates.clear();
   render();
+  settleNow();
 }
 function paintConfig() {
   const style = document.documentElement.style;
@@ -2881,7 +2955,7 @@ async function boot() {
     sheetNext: () => shown?.next ?? null,
     // The page in view that owns a column of the view ({ pageId, next }), and that column's
     // number on its page.
-    sheetAt: column => spread[Math.floor((Math.max(1, column) - 1) / perPage())] ?? null, pageColumn,
+    sheetAt: column => spread[Math.floor((Math.max(1, column) - 1) / perPage())] ?? null, pageColumn, boxPlace,
     // The blocks a selection reaches over, when text is selected.
     selectedBlockIds: () => (getSelection()?.isCollapsed === false ? selectedBlocks().map(node => node.dataset.blockId).filter(Boolean) : []),
     capacity: () => metrics?.capacity,

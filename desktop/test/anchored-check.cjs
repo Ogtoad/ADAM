@@ -46,6 +46,7 @@ async function verifyAnchored({ window, call }) {
   const block = (id) => rect('#canvas .block[data-block-id="' + id + '"]');
   const head = (id) => rect('.panel[data-panel-id="' + id + '"] .panel-title');
   const panel = (id) => rect('.panel[data-panel-id="' + id + '"]');
+  let shownLine = null;
   async function ctrlDrag(from, to) {
     for (let attempt = 0; ; attempt++) {
       send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
@@ -57,6 +58,9 @@ async function verifyAnchored({ window, call }) {
         await pause(25);
       }
       const dragging = await js(`document.body.classList.contains('dragging')`);
+      // Where the line is drawn while the panel is held over the place: the column, and how far
+      // down it, on the screen.
+      shownLine = await js(`(()=>{ const c=document.querySelector('#canvas > .column[data-drop]'); if(!c) return null; const k=Number(document.getElementById('canvas').style.getPropertyValue('--page-scale'))||1; return { column: Number(c.dataset.column), y: c.getBoundingClientRect().top + Number.parseFloat(c.style.getPropertyValue('--drop-at')) * k } })()`);
       send({ type: 'mouseUp', x: to.x, y: to.y, button: 'left', clickCount: 1, modifiers: [MOD] });
       send({ type: 'keyUp', keyCode: MOD_KEY });
       await pause(80);
@@ -74,11 +78,13 @@ async function verifyAnchored({ window, call }) {
   // Dropped on a paragraph, it comes right after that paragraph.
   let at = await block(two);
   await ctrlDrag(await head(first), { x: at.x, y: at.y });
+  // While it is held there the line shows where it will come: under that paragraph, not at the pointer.
+  assert(shownLine && shownLine.column === base + 1 && Math.abs(shownLine.y - at.bottom) <= 8 && shownLine.y > at.y + 4, 'the line is under the paragraph it will come after: ' + JSON.stringify({ shownLine, at }));
   await wait(async () => { const p = await placed(first); return p?.blockId === two && p.flow === 'after'; });
   await wait(async () => after((await order())[base], two) === first);
   now = await settled();
   assert.equal(after(now[base], first), three, 'the text goes on under it: ' + JSON.stringify(now));
-  console.log('PASS a panel dropped on a paragraph is anchored to it and comes right after it in the text');
+  console.log('PASS a panel dropped on a paragraph is anchored to it and comes right after it in the text; the line shown while it is held is under that paragraph');
 
   // Text written above moves the paragraph, and the box with it.
   const top = (await panel(first)).top;
@@ -144,7 +150,15 @@ async function verifyAnchored({ window, call }) {
   await wait(async () => after((await order())[base], anchor) === first);
   console.log('PASS when its paragraph is taken away the box goes to the paragraph before');
 
-  for (const id of [first, second]) await call('panel.close', { panelId: id });
+  // A widget made with no place named is a box in the text too: after the page's text.
+  const made = (await call('widget.create', { title: 'Box three', panelId: 'panel.widget.boxthree', spec: { elements: [{ kind: 'html', html: '<p class="h-text">Box three</p>' }] } })).panelId;
+  const lastText = (await doc()).pages.find((page) => page.id === pageId).blocks.findLast((item) => item.runs.some((run) => run.text)).id;
+  await wait(async () => { const p = await placed(made); return p?.flow === 'after' && p.blockId === lastText; });
+  await wait(async () => { const all = (await order()).flat(); const from = all.indexOf(lastText); return from >= 0 && all[from + 1] === made; })
+    .catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ lastText, placed: await placed(made), order: await order() })); });
+  console.log('PASS a widget made with no place named comes after the page\'s text, as a box in it');
+
+  for (const id of [first, second, made]) await call('panel.close', { panelId: id });
   // Like the spanning check, this one leaves an even number of pages behind.
   await call('page.new', {});
   await call('page.show', { pageId: before }).catch(() => {});
