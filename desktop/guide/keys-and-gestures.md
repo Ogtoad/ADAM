@@ -40,6 +40,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 |---|---|
 | Move a paragraph or other block | Holds Ctrl and drags it to its new place, on this page or onto a page number in the footer (it goes to the end of what that page shows). |
 | Start a column with a block | Holds Ctrl and drags it into a column the text has not reached, or to the top of a column that another block starts (that block then follows it). Dragged away again, it leaves the column to the block after it. |
+| Begin a new page with a paragraph | Holds Ctrl and drags it into a column of the window that no page has reached yet (right of the chapter's last page): it becomes a new page after the last, in that column of it. |
 | Move a heading with its text | Holds Ctrl and drags the heading: everything under it comes along, up to the next heading of the same kind (a title takes its headings too). While Ctrl is held, pointing at the heading shows what will come. |
 | Move a list item with its nested items | Holds Ctrl and drags the item. |
 | Move several paragraphs at once | Selects across them, then holds Ctrl and drags one of them. |

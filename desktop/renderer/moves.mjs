@@ -66,6 +66,19 @@ export function installMoves(app) {
     if (!from.blocks.length) from.blocks.push(newBlock());
     return true;
   }, true);
+  // The blocks become a page of their own after the chapter's last (a drop in a column of the
+  // view that no page has reached), starting the column they were dropped in.
+  const moveToNewPage = (ids, column = 0) => {
+    const id = crypto.randomUUID();
+    return app.queueOperation(state => {
+      const from = state.pages.find(page => page.blocks.some(block => block.id === ids[0]));
+      const page = { id, blocks: [] };
+      if (!from || !relocate(from.blocks, page.blocks, ids, null, { column })) return false;
+      if (!from.blocks.length) from.blocks.push(newBlock());
+      state.pages.push(page);
+      return true;
+    }, true);
+  };
   // The blocks of the stored page a block is on (the view may show pages of several).
   const pageBlocks = id => app.model().pages.find(item => item.blocks.some(block => block.id === id))?.blocks ?? [];
   const nodeOf = id => canvas.querySelector('.block[data-block-id="' + CSS.escape(id) + '"]');
@@ -102,9 +115,10 @@ export function installMoves(app) {
     // number on its page (which is what a block's column mark counts in).
     const viewColumn = columns().indexOf(column) + 1;
     const sheet = app.sheetAt(viewColumn);
-    // A column of the view past the chapter's last page: there is no page there to drop on.
-    if (!sheet) return null;
     const number = app.pageColumn(viewColumn);
+    // A column of the view past the chapter's last page: what is dropped there begins a new page
+    // after the last, in that column of it.
+    if (!sheet) return { newPage: true, column: number > 1 ? number : 0, mark: { node: column, at: 2, axis: 'y' } };
     const page = app.model().pages.find(item => item.id === sheet.pageId);
     const order = page.blocks.map(block => block.id);
     const filled = columns().filter(item => item.querySelector(':scope > .block'));
@@ -150,10 +164,10 @@ export function installMoves(app) {
           const place = textPlace(point, source.ids);
           if (!place) return null;
           // Dropped where it already is: nothing to show or do.
-          if (staysPut(pageBlocks(source.id), source.ids, place.before, place.column)) return { mark: null, stay: true };
+          if (!place.newPage && staysPut(pageBlocks(source.id), source.ids, place.before, place.column)) return { mark: null, stay: true };
           return place;
         },
-        drop: (source, drop) => { if (!drop.stay) moveBlocks(source.ids, drop.pageId ?? app.renderedPage(), drop.before, drop.column); },
+        drop: (source, drop) => { if (drop.newPage) moveToNewPage(source.ids, drop.column); else if (!drop.stay) moveBlocks(source.ids, drop.pageId ?? app.renderedPage(), drop.before, drop.column); },
       },
     ],
   };
@@ -162,7 +176,8 @@ export function installMoves(app) {
   const panelTarget = {
     accept: (source, point) => {
       const column = columnAt(point);
-      if (!column) return null;
+      // (Not in a column past the chapter's last page: a panel is on a page, and there is none.)
+      if (!column || !app.sheetAt(columns().indexOf(column) + 1)) return null;
       const rect = box(column);
       const height = app.capacity() ?? rect.height;
       const offset = Math.max(0, Math.min(height, unscaled(point.y - rect.top) + column.scrollTop));
