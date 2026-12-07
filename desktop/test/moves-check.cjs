@@ -43,8 +43,13 @@ async function verifyMoves({ window, call }) {
   // drag is under way (a menu that opens on the way, a column that moved).
   async function ctrlDrag(from, to, { letGo = false, steps = 10, also = [] } = {}) {
     const held = [MOD, ...also];
+    // As a person does it: the key is held first, the outlines show and the region under the
+    // pointer is marked, and only then is the thing pressed.
     send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: held });
+    send({ type: 'mouseMove', x: from.x - 3, y: from.y, modifiers: held });
+    await wait(() => js(`document.body.classList.contains('layout-outlines')`));
     send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: held });
+    await pause(120);
     send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: held });
     await pause(60);
     let target = typeof to === 'function' ? await to() : to;
