@@ -88,8 +88,8 @@ Each step leaves the app working and is tried in the real app before the next.
 
 Built 2026-12-07. The window keeps the pages whose blocks changed (its own edits, and the
 difference of each revision that arrives) until they are seen to fit; only such a page is cut
-(`renderer/main.mjs` `written`, `noteWritten`, `handleOverflow`). The last column of a page that
-holds more than fits scrolls (`canvas.css`). Tried in the real app (`test/editing-check.cjs`): an
+(`renderer/main.mjs` `written`, `noteWritten`, `handleOverflow`). A column that holds more than
+fits scrolls, without a scrollbar that would narrow it (`canvas.css`). Tried in the real app (`test/editing-check.cjs`): an
 agent writing and the user typing past the end both continue on a new page; a pinned widget on
 full pages, each opened, cuts none. Known limit: the set is the window's memory, so a page an
 agent overfilled while no window showed it is not cut after a restart; it scrolls.

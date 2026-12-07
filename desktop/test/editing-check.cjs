@@ -119,19 +119,23 @@ async function verifyEditing({ window, call, clipboard }) {
   await call('widget.create', { title: 'Room taker', panelId: 'panel.widget.room', column: 1, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
   await wait(() => js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')`));
   await call('canvas.pin', { baseRevision: (await call('canvas.read', {})).revision, panelId: 'panel.widget.room' });
-  const last = `[...document.querySelectorAll('#canvas > .column')].at(-1)`;
-  await wait(() => js(`${last}.dataset.overflow === 'true' && getComputedStyle(${last}).overflowY === 'auto'`));
+  // What the page looks like, for a wait that times out: each column's overflow, and the pages.
+  const state = async () => JSON.stringify({ columns: await js(`[...document.querySelectorAll('#canvas > .column')].map(column => [column.dataset.overflow, getComputedStyle(column).overflowY, column.scrollHeight, column.clientHeight, column.querySelectorAll(':scope > .block').length])`), pages: await count(), was: pagesFull, shown: await js(`document.getElementById('canvas').dataset.pageId`) === full });
+  const until = (check) => wait(check).catch(async (error) => { throw Error(error.message + ' — ' + await state()); });
+  // Whichever column the text runs over in scrolls.
+  const over = `[...document.querySelectorAll('#canvas > .column')].filter(column => column.dataset.overflow === 'true')`;
+  await until(() => js(`${over}.length > 0 && ${over}.every(column => getComputedStyle(column).overflowY === 'auto')`));
   await pause(1500);
   // Every page of the chapter is opened with the widget pinned: none of them is cut.
   const total = (await call('canvas.read', {})).pages.length;
   for (let number = 1; number <= total; number++) { await call('page.show', { number }); await pause(700); }
   await showFull();
   assert.equal(await count(), pagesFull, 'no page was made');
-  assert.equal(await js(`${last}.dataset.overflow`), 'true', 'the page still holds all of its text');
+  assert.ok(await js(`${over}.length > 0`), 'the page still holds all of its text: ' + await state());
   await call('panel.close', { panelId: 'panel.widget.room' });
-  await wait(() => js(`!document.querySelector('.panel[data-panel-id="panel.widget.room"]') && ${last}.dataset.overflow === 'false'`));
+  await until(() => js(`!document.querySelector('.panel[data-panel-id="panel.widget.room"]') && ${over}.length === 0`));
   assert.equal(await count(), pagesFull);
-  console.log('PASS editing: a pinned widget that takes room on full pages cuts none of them; the last column scrolls, and the text fits again when the widget is gone');
+  console.log('PASS editing: a pinned widget that takes room on full pages cuts none of them; the column that runs over scrolls, and the text fits again when the widget is gone');
   // Typing past the end still continues on a new page.
   const lastLine = (await lines()).at(-1);
   await select(lastLine.slice(0, 12), lastLine.length, lastLine.slice(0, 12), lastLine.length);
