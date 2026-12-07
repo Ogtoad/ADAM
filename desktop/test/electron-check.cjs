@@ -61,6 +61,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'undo') { await require('./undo-check.cjs').verifyUndo({ window, call }); return; }
   // ADAM_CHECK_ONLY=layout: the layout containers alone (widths, heights, Ctrl+wheel, the outlines).
   if (process.env.ADAM_CHECK_ONLY === 'layout') { await require('./layout-check.cjs').verifyLayout({ window, call }); return; }
+  // ADAM_CHECK_ONLY=spanning: a block made as wide as its page, alone.
+  if (process.env.ADAM_CHECK_ONLY === 'spanning') { await require('./spanning-check.cjs').verifySpanning({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-session-update') { await require('./codex-session-update.cjs').tryCodexSessionUpdate({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-route-thinking') { await require('./codex-route-thinking.cjs').tryRouteThinking({ js, call, workspace }); return; }
@@ -122,6 +124,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
   await verifyThemes({ window, js, call });
   await require('./layout-check.cjs').verifyLayout({ window, call });
+  await require('./spanning-check.cjs').verifySpanning({ window, call });
   await require('./keys-check.cjs').verifyKeys({ window, call });
   if (process.env.ADAM_CHECK_SIZE) console.log('CONFIG ' + JSON.stringify(await call('workspace.config', {})));
   await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call });

@@ -286,7 +286,23 @@ the layout key held the pointer selects: the region it rests on is marked, and t
 that region (`renderer/outlines.mjs` `regionAt`, `ADJUSTERS` in `layout.mjs`): content is
 scaled, the room around content is resized, and no modifier or setting chooses between them.
 
-Not built: bands and spanning text boxes, stand-alone boxes, a paragraph taller than a column
+Also built 2026-12-07: bands and blocks that span the page. A block marked `span: 2`
+(`columns.mjs` `spansPage`; any block but a table, which is as wide as its content asks) ends
+the band of two columns above it and begins one beneath. `fill` lays the text of the band above
+out again so its columns end level (it tries the band's foot at each height the first column
+could end at, from an even split down, and takes the first that holds the text; with none, the
+text stays as it was), then puts the block under both at full width: a slot in each column and
+the block laid over them, as a wide panel is. Panels whose place is above the block go in above
+it, in each column; it starts below the voice widget, not under it; with no room left under the
+text it begins the next page. The mark is made by dragging the handle of the block the pointer
+rests on while the layout key is held (`renderer/spanning.mjs`) or from the page menu, and is
+undone like any change. The arrow keys cross it in the order of the text (`crossSpan`). Known
+gaps: a selection dragged from the text above a spanning block to the text below it goes by the
+page's own order of nodes, where the spanning block comes last; a drop beside a spanning block
+goes before or after the text in the columns, not next to it; the mark is a block's, not yet a
+section's; and a block is not yet made to span by dragging the block itself onto the gutter.
+
+Not built: stand-alone boxes, a paragraph taller than a column
 continuing in the next (it is clipped at the column's foot), laying out before showing so the
 second pass is not seen, the export rules, and the font size as the document's own setting (it
 is the workspace's, as before). A narrow window (680 px or less) still shows the old single

@@ -22,7 +22,8 @@ import { renderFooter } from './chapters.mjs';
 import { installMoves } from './moves.mjs';
 import { History, apply as applyChange, capture, diff, pageOf } from './history.mjs';
 import { branches, levelOf, paintBranches } from './lists.mjs';
-import { caretHome, columnClick, startColumn } from './columns.mjs';
+import { caretHome, columnClick, spansPage, startColumn } from './columns.mjs';
+import { installSpanning } from './spanning.mjs';
 import { estimateTableHeight, estimateTableWidth, indentItems, installTables, measureTable, newTable, renderTable, tableEntries } from './page-blocks.mjs';
 import { attachScrollbar, scrollbarOf } from './scrollbar.mjs';
 import { PER_PAGE, pageRect, pageSize, scale, setScale, unscaled } from './scale.mjs';
@@ -723,6 +724,61 @@ function setKind(nodes, kind) {
 function setAlign(nodes, align) {
   for (const node of nodes) { node.dataset.align = align; changeBlock(node, readRuns(node), { align }); }
 }
+// Whether blocks span both columns of their page (columns.mjs spansPage).
+function setSpan(ids, wide) {
+  const wanted = new Set(ids);
+  // Their heights were measured at the other width.
+  for (const id of wanted) heights.delete(id);
+  intend({ label: 'layout' });
+  queueOperation(state => {
+    let changed = false;
+    for (const page of state.pages) for (const block of page.blocks) {
+      if (!wanted.has(block.id) || isTable(block) || spansPage(block) === wide) continue;
+      if (wide) block.span = 2; else delete block.span;
+      changed = true;
+    }
+    return changed;
+  }, true);
+}
+const spanEntry = node => {
+  if (perPage() < 2 || node.dataset.kind === 'table') return [];
+  const wide = spansPage(findBlock(model, node.dataset.blockId).block);
+  return [{ label: wide ? 'Keep to one column' : 'Span both columns', run: () => setSpan([node.dataset.blockId], !wide) }];
+};
+// Up and down between a block that spans the page and the text above and below it. The
+// spanning block is laid over the columns, outside them, so the browser's own caret does not
+// find the way: from the last line of a block the caret goes into the next block of the text,
+// and from the first line into the one before, when either of the two spans the page.
+function crossSpan(event) {
+  const down = event.key === 'ArrowDown';
+  if (!editing || (!down && event.key !== 'ArrowUp') || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
+  const selection = getSelection();
+  const node = currentBlock();
+  if (!selection?.rangeCount || !selection.isCollapsed || !node || islandNode(node)) return false;
+  const match = findBlock(model, node.dataset.blockId);
+  const other = match.page?.blocks[match.index + (down ? 1 : -1)];
+  if (!other || isIsland(other) || !(spansPage(match.block) || spansPage(other))) return false;
+  const target = blocks.get(other.id);
+  if (!target?.isConnected) return false;
+  const k = scale();
+  const inner = item => {
+    const style = getComputedStyle(item);
+    const box = item.getBoundingClientRect();
+    const line = (Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.4 || 20) * k;
+    return { top: box.top + (Number.parseFloat(style.paddingTop) || 0) * k, bottom: box.bottom - (Number.parseFloat(style.paddingBottom) || 0) * k, left: box.left, line };
+  };
+  const here = inner(node);
+  const range = selection.getRangeAt(0);
+  const caret = range.getClientRects()[0] ?? null;
+  // No caret rectangle (an empty block): it is on the block's only line.
+  if (caret && (down ? here.bottom - caret.bottom > here.line * .6 : caret.top - here.top > here.line * .6)) return false;
+  if (!caret && here.bottom - here.top > here.line * 1.5) return false;
+  const there = inner(target);
+  event.preventDefault();
+  placeCursor(target, offsetAtPoint(target, { x: caret?.left ?? here.left, y: down ? there.top + there.line / 2 : there.bottom - there.line / 2 }));
+  lastEdit = other.id;
+  return true;
+}
 // Marks go through the browser's own editing command, which needs an editable host for a moment.
 function markSelection(command) {
   const nodes = selectedBlocks();
@@ -1160,6 +1216,7 @@ function openPageMenu(event, node) {
       ...(node.dataset.kind === 'table' ? tableEntries(node, event.target, { model: () => model, findBlock, queueOperation }) : []),
       { label: 'Insert below', run: () => insertBelow(node) },
       { row: ALIGNS.map(([label, align]) => ({ label, run: () => setAlign([node], align), current: node.dataset.align === align })) },
+      ...spanEntry(node),
       { label: 'Delete', run: () => removeBlock(node) },
     ]);
     sections.push([{ title: 'Add here' }, { row: adding }]);
@@ -1180,6 +1237,7 @@ function openPageMenu(event, node) {
       ...(editing && currentBlock() === node ? [{ row: MARKS.map(([label, command]) => ({ label, run: () => document.execCommand(command, false), current: document.queryCommandState(command) })) }] : []),
       { row: KINDS.map(([label, kind]) => ({ label, run: () => setKind([node], kind), current: node.dataset.kind === kind })) },
       { row: ALIGNS.map(([label, align]) => ({ label, run: () => setAlign([node], align), current: node.dataset.align === align })) },
+      ...spanEntry(node),
     ]);
     sections.push([
       { label: 'Copy text', run: () => copyText(node.textContent) },
@@ -1715,8 +1773,10 @@ function spaceFor(panelId, index) {
 // Lay each wide panel over its slots: as wide as its columns' content, at its slot's height.
 function layWide(wide, columnNodes) {
   for (const { panel, node, start, span, slots } of wide) {
-    const height = Math.max(0, estimatedPanelHeight(panel, node) - (Number.parseFloat(getComputedStyle(node).marginBottom) || 0));
-    for (const slot of slots) slot.style.height = height + 'px';
+    // A block that spans its page keeps the room below it in its slots, which have none of their own.
+    const own = node.dataset.wide === 'true';
+    const height = Math.max(0, estimatedPanelHeight(panel, node) - (own ? 0 : Number.parseFloat(getComputedStyle(node).marginBottom) || 0));
+    for (const slot of slots) { slot.style.height = height + 'px'; if (own) slot.style.marginBottom = '0'; }
     const first = columnNodes[start];
     const last = columnNodes[start + span - 1];
     const firstStyle = getComputedStyle(first);
@@ -1817,6 +1877,15 @@ function render(bookmark = rememberSelection()) {
     const wide = [];
     let ci = 0;
     let occupied = 0;
+    // A page is a stack of bands: two columns of text, then a block that spans both, then two
+    // columns again. `floor` is where the band being filled begins (under the last spanning
+    // block), `reach` how far down each column has got in it, and `limit` the foot the band is
+    // given while the text above a spanning block is spread evenly over the columns (null: the
+    // page's own foot). `strict`: nothing is forced into a column that cannot hold it.
+    let floor = 0;
+    let limit = null;
+    let strict = false;
+    const reach = Array.from({ length: per }, () => 0);
     const wrapVoice = wanted => {
       const hole = voice?.holes.get(base + ci);
       if (!hole || wrapped.has(ci) || occupied + wanted <= voice.holeTop || occupied >= voice.holeTop + voice.holeHeight) return 0;
@@ -1865,11 +1934,19 @@ function render(bookmark = rememberSelection()) {
       while (list.length && list[0].top * capacity < occupied + wanted) settle(list.shift());
     };
     const settleRest = () => { while (queued[ci].length) settle(queued[ci].shift()); };
+    // A column is done with: its panels go in. In a band that a spanning block ends, only the
+    // ones that belong above the band's foot; the rest are for the bands below.
+    const closeColumn = () => {
+      if (limit === null) settleRest();
+      else while (queued[ci].length && queued[ci][0].top * capacity < limit) settle(queued[ci].shift());
+      reach[ci] = occupied;
+    };
+    const nextColumn = () => { closeColumn(); ci++; occupied = floor; };
     // Would this column still hold its remaining panels if a block of this height went in now?
     // Panels slide up to sit right under the text when their own place is taken, so what matters
     // is the total: the text so far, this block, and every panel still to come in the column.
     const fitsWithPanels = wanted => occupied + wanted +
-      queued[ci].reduce((sum, item) => sum + estimatedPanelHeight(item.panel, item.node), 0) <= available;
+      queued[ci].reduce((sum, item) => sum + (limit === null || item.top * capacity < limit ? estimatedPanelHeight(item.panel, item.node) : 0), 0) <= (limit === null ? available : limit + .5);
     // The sheet is full when the next block would have to be forced into its last column beside
     // what is already there: that block begins the next sheet (`more`: the sheet has a block).
     const full = wanted => ci === per - 1 && (occupied > 0 || queued[ci].length) && !fitsWithPanels(wanted);
@@ -1880,9 +1957,7 @@ function render(bookmark = rememberSelection()) {
       // itself, past the bottom: widgets take real space in the layout. A block is only forced
       // into a column that has nothing else in it, so one taller than a column still lands.
       if ((occupied > 0 || queued[ci].length) && !fitsWithPanels(wanted + extra) && ci < per - 1) {
-        settleRest();
-        ci++;
-        occupied = 0;
+        nextColumn();
         extra = wrapVoice(wanted);
         settleDue(wanted + extra);
       }
@@ -1897,7 +1972,7 @@ function render(bookmark = rememberSelection()) {
       // (A mark past the page's columns, from when a page was as wide as the window, counts on
       // from the first again.)
       const wanted = startColumn(block) ? (startColumn(block) - 1) % per : -1;
-      for (; ci < wanted; ci++, occupied = 0) settleRest();
+      while (ci < wanted) nextColumn();
     };
     // A table wider than a column spans the adjacent columns it needs: it is laid over them like
     // a wide panel (settle, layWide), at the place in the text it has reached.
@@ -1910,7 +1985,7 @@ function render(bookmark = rememberSelection()) {
       let extra = wrapVoice(wanted);
       settleDue(wanted + extra);
       if ((occupied > 0 || queued[ci].length) && !fitsWithPanels(wanted + extra) && ci < per - 1) {
-        settleRest(); ci++; occupied = 0; extra = wrapVoice(wanted); settleDue(wanted + extra);
+        nextColumn(); extra = wrapVoice(wanted); settleDue(wanted + extra);
       }
       if (more && full(wanted + extra)) return false;
       // In the last column there is nothing to span: the table scrolls sideways in its column.
@@ -1921,17 +1996,115 @@ function render(bookmark = rememberSelection()) {
       return true;
     };
     const branched = live ? branches(source.blocks.map(levelOf)) : null;
-    let end = start;
-    for (let index = start; index < source.blocks.length; index++) {
-      const block = source.blocks[index];
-      const node = live ? renderBlock(block, hint) : ghost;
+    const nodeFor = index => {
+      const node = live ? renderBlock(source.blocks[index], hint) : ghost;
       if (live) paintBranches(node, branched[index]);
+      return node;
+    };
+    // One block into the columns, after the ones before it. False: the page is full before it.
+    const put = index => {
+      const block = source.blocks[index];
+      const node = nodeFor(index);
+      if (live && !isTable(block) && node.dataset.wide) {
+        // It spanned the columns before: its column lays it out again.
+        delete node.dataset.wide;
+        for (const name of ['left', 'top', 'width']) node.style.removeProperty(name);
+      }
       startIn(block);
       const wanted = estimatedHeight(block, width);
-      if (!(isTable(block) ? placeWide(node, block, wanted, index > start) : place(node, wanted, index > start))) break;
+      const more = strict || index > start;
+      return isTable(block) ? placeWide(node, block, wanted, more) : place(node, wanted, more);
+    };
+    // What laying a band out changes, to try it again another way.
+    const keep = () => ({ ci, occupied, queued: queued.map(list => [...list]), counts: wantedNodes.map(list => list.length),
+      wide: wide.length, wrapped: [...wrapped], reach: [...reach] });
+    const back = kept => {
+      ci = kept.ci; occupied = kept.occupied;
+      kept.queued.forEach((list, at) => { queued[at] = [...list]; });
+      wantedNodes.forEach((list, at) => { list.length = kept.counts[at]; });
+      wide.length = kept.wide;
+      wrapped.clear();
+      for (const column of kept.wrapped) wrapped.add(column);
+      kept.reach.forEach((value, at) => { reach[at] = value; });
+    };
+    // A block that spans the page's columns (spanning.mjs): the text of the band above it, from
+    // block `from` on and laid out as usual so far (`kept`: as things stood before it), is spread
+    // over the columns so that they end level, and the block goes under them at full width, with
+    // a slot kept for it in each column (laid over them by layWide, like a wide panel). The text
+    // after it begins a new band under it. False: there is no room for it under the text, which
+    // stays as it was, and the next page begins with it.
+    const pageWide = per * width + (per - 1) * gutterWidth;
+    const placeSpan = (index, from, kept) => {
+      const block = source.blocks[index];
+      const node = nodeFor(index);
+      const wanted = estimatedHeight(block, pageWide);
+      const usual = () => { back(kept); for (let at = from; at < index; at++) put(at); };
+      if (index > from) {
+        // The band's foot is tried at each height its first column could end at, from an even
+        // split down; the first that holds all of the text is the one.
+        const sums = [];
+        for (let at = from, sum = 0; at < index; at++) sums.push(sum += estimatedHeight(source.blocks[at], width));
+        const total = sums.at(-1);
+        let level = false;
+        for (const sum of sums) {
+          if (sum < total / 2 - .5 || floor + sum > available) continue;
+          back(kept);
+          limit = floor + sum;
+          strict = true;
+          let at = from;
+          while (at < index && put(at)) at++;
+          level = at === index;
+          if (level) break;
+          limit = null;
+          strict = false;
+        }
+        // (Not while `limit` stands: the panels below the band stay for the bands below.)
+        if (!level) usual();
+      }
+      if (limit === null) reach[ci] = occupied;
+      else closeColumn();
+      limit = null;
+      strict = false;
+      // Panels that belong above where the block will be go in above it, in each column.
+      let top;
+      do {
+        top = Math.max(...reach);
+        for (let column = 0; column < per; column++) {
+          ci = column;
+          occupied = reach[column];
+          while (queued[column].length && queued[column][0].top * capacity < top) settle(queued[column].shift());
+          reach[column] = occupied;
+        }
+      } while (Math.max(...reach) > top);
+      // It does not run under the voice widget: it starts below it.
+      if (voice && [...voice.holes.keys()].some(column => column >= base && column < base + per) &&
+        top < voice.holeTop + voice.holeHeight && top + wanted > voice.holeTop) top = voice.holeTop + voice.holeHeight;
+      if (index > start && top + wanted > available) { usual(); return false; }
+      const slots = reach.map((reached, column) => {
+        const slot = live ? spaceFor(block.id, base + column) : ghost;
+        slot.style.marginTop = top - reached > 0 ? (top - reached) + 'px' : '';
+        wantedNodes[column].push(slot);
+        return slot;
+      });
+      if (live) node.dataset.wide = 'true';
+      wide.push({ panel: { id: block.id, guess: wanted }, node, start: base, span: per, slots });
+      floor = top + wanted;
+      reach.fill(floor);
+      ci = 0;
+      occupied = floor;
+      return true;
+    };
+    let end = start;
+    let band = { from: start, kept: keep() };
+    for (let index = start; index < source.blocks.length; index++) {
+      const block = source.blocks[index];
+      if (per > 1 && spansPage(block)) {
+        if (!placeSpan(index, band.from, band.kept)) break;
+        band = { from: index + 1, kept: keep() };
+      } else if (!put(index)) break;
       end = index + 1;
     }
-    for (; ci < per; ci++, occupied = 0) settleRest();
+    for (; ci < per; ci++, occupied = floor) settleRest();
     return { end, wantedNodes, wide };
   };
   // The pages of a stored page: two columns after two columns, each as much as fits. A panel of
@@ -2532,6 +2705,7 @@ async function boot() {
   // as a key goes down (before the key changes anything).
   document.addEventListener('selectionchange', () => { selectionMark = selectionNow(); });
   canvas.addEventListener('pointerdown', () => history.seal());
+  canvas.addEventListener('keydown', crossSpan);
   document.addEventListener('keydown', event => {
     if (event.target === canvas) selectionMark = selectionNow();
     if (/^(Arrow|Home$|End$|Page)/.test(event.key)) history.seal();
@@ -2590,6 +2764,10 @@ async function boot() {
     // The blocks a selection reaches over, when text is selected.
     selectedBlockIds: () => (getSelection()?.isCollapsed === false ? selectedBlocks().map(node => node.dataset.blockId).filter(Boolean) : []),
     capacity: () => metrics?.capacity,
+  });
+  installSpanning({
+    canvas, perPage, isWide: id => spansPage(findBlock(model, id).block), setWide: setSpan,
+    selectedIds: () => (getSelection()?.isCollapsed === false ? selectedBlocks().map(node => node.dataset.blockId).filter(Boolean) : []),
   });
   installOutlines({
     canvas, config: () => config, panelOf: panelById,

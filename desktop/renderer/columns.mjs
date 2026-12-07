@@ -16,6 +16,13 @@ export function startColumn(block) {
   return Number.isInteger(column) && column >= 1 && column <= MAX_COLUMN ? column : 0;
 }
 
+// Whether a block spans both columns of its page (`span: 2`): the text before it ends above it,
+// level in both columns, and the text after it goes on in two columns beneath. A table is as
+// wide as its content asks, not as it is marked.
+export function spansPage(block) {
+  return block?.span === 2 && block.kind !== 'table';
+}
+
 // What a click at height y in a column means, from the page's blocks in order as they are laid
 // out: { id, column (the one it is in), top, bottom, text (it takes a caret), blank, start (the
 // column it asks to start in, or 0) }.

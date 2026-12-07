@@ -44,6 +44,8 @@ function validate(canvas) {
       // The column a block starts in, when it does not follow the text before it: 1 to 8.
       if (block.column !== undefined && (!Number.isInteger(block.column) || block.column < 1 || block.column > 8))
         throw Error('Invalid block column');
+      // A block that spans both columns of its page says so: 2.
+      if (block.span !== undefined && block.span !== 2) throw Error('Invalid block span');
       if (block.kind === 'table' && !validTable(block, validRuns)) throw Error('Invalid table block');
       if (!validRuns(block.runs)) throw Error('Invalid rich text');
     }
