@@ -41,14 +41,16 @@ export function installMoves(app) {
     return columns().find(column => { const r = box(column); return point.x >= r.left - 12 && point.x <= r.right + 12; }) ?? null;
   };
 
-  // A page number in the footer strip, other than the page the thing is on.
-  const pageNumber = (pageOf, move) => ({
+  // A page number in the footer strip, other than the one showing (where the thing is). A number
+  // is a sheet: a screenful of a stored page (main.mjs). start: the block it begins with; next:
+  // the block after its last (none: it ends its stored page).
+  const pageNumber = move => ({
     accept: (source, point) => {
       const node = under(point)?.closest?.('#pages ol button[data-page-id]');
-      if (!node || node === source.node || node.dataset.pageId === pageOf(source)) return null;
-      return { onto: node, pageId: node.dataset.pageId };
+      if (!node || node === source.node || node.getAttribute('aria-current') === 'page') return null;
+      return { onto: node, pageId: node.dataset.pageId, start: node.dataset.start ?? null, next: node.dataset.next ?? null };
     },
-    drop: (source, drop) => move(source, drop.pageId),
+    drop: (source, drop) => move(source, drop),
   });
 
   // ---------- blocks ----------
@@ -105,7 +107,7 @@ export function installMoves(app) {
       // A column the text has not reached: what is dropped starts it, before the text of the
       // columns after it. The line is drawn at the top of that column.
       const later = columns().slice(number).flatMap(blocksOf)[0];
-      return { before: later?.dataset.blockId ?? null, column: number, mark: { node: column, at: 2, axis: 'y' } };
+      return { before: later?.dataset.blockId ?? app.sheetNext(), column: number, mark: { node: column, at: 2, axis: 'y' } };
     }
     const rects = here.map(box);
     const index = insertionIndex(rects, point, 'y');
@@ -130,7 +132,8 @@ export function installMoves(app) {
     start: source => { showWith([]); for (const id of source.ids) { const node = nodeOf(id); if (node) node.dataset.dragging = 'true'; } },
     end: source => { for (const id of source.ids) delete nodeOf(id)?.dataset.dragging; },
     targets: [
-      pageNumber(() => app.renderedPage(), (source, pageId) => moveBlocks(source.ids, pageId, 'end')),
+      // To the end of what that page shows.
+      pageNumber((source, drop) => moveBlocks(source.ids, drop.pageId, drop.next ?? 'end')),
       {
         accept: (source, point) => {
           const place = textPlace(point, source.ids);
@@ -145,7 +148,6 @@ export function installMoves(app) {
   };
 
   // ---------- panels ----------
-  const placed = panel => panel.placement.kind === 'page' ? panel.placement.pageId : null;
   const panelTarget = {
     accept: (source, point) => {
       const column = columnAt(point);
@@ -168,9 +170,9 @@ export function installMoves(app) {
       return { node, panelId: node.dataset.panelId };
     },
     targets: [
-      pageNumber(source => placed(app.panelById(source.panelId) ?? { placement: {} }) ?? app.renderedPage(), (source, pageId) =>
+      pageNumber((source, drop) =>
         // To another page, at the same place on it; the view stays where it is.
-        app.changePanel(source.panelId, item => ({ ...item, placement: { ...item.placement, kind: 'page', pageId, originPageId: undefined } }), { show: false })),
+        app.changePanel(source.panelId, item => ({ ...item, placement: { ...item.placement, kind: 'page', pageId: drop.pageId, blockId: drop.start ?? undefined, originPageId: undefined } }), { show: false })),
       panelTarget,
     ],
   };
@@ -201,8 +203,12 @@ export function installMoves(app) {
           const buttons = pageButtons();
           const rects = buttons.map(box);
           const before = insertionIndex(rects, point, 'x');
-          // By its page, not its node: the strip is drawn again while a drag is under way.
-          const to = moveIndex(buttons.findIndex(node => node.dataset.pageId === source.pageId), before);
+          // By its page, not its node: the strip is drawn again while a drag is under way. A
+          // stored page with several sheets moves as one: a drop among its sheets is after it.
+          const stored = [...new Set(buttons.map(node => node.dataset.pageId))];
+          const lead = before < buttons.length && buttons[before - 1]?.dataset.pageId !== buttons[before].dataset.pageId;
+          const beforePage = before >= buttons.length ? stored.length : stored.indexOf(buttons[before].dataset.pageId) + (lead ? 0 : 1);
+          const to = moveIndex(stored.indexOf(source.pageId), beforePage);
           if (to === -1) return { stay: true };
           const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
           const x = before < rects.length ? rects[before].left - gap / 2 : rects.at(-1).right + gap / 2;

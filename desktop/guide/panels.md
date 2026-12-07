@@ -29,7 +29,7 @@ Widgets are opened with `widget.create` (`widgets`), commands with `shell.run` (
 
 Ask `canvas.overview` first: for the page showing it reports the free space per column and suggests a placement.
 
-A pinned panel stays visible across page turns. It takes room on every page; a page whose text no longer fits beside it is not cut into two: the column that runs over scrolls, and the text fits again when the panel is unpinned or closed. Only text written past the end of a page continues on a new page. A panel belonging to running work follows page turns with that work unless the user leaves it behind.
+A pinned panel stays visible across page turns. It takes room on every page, and the text makes room for it: what no longer fits goes on, on the next page in the strip. Nothing in the document is cut or changed by that, and the text is back where it was when the panel is unpinned or closed.
 
 ## Close and move
 

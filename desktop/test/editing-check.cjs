@@ -93,55 +93,74 @@ async function verifyEditing({ window, call, clipboard }) {
   console.log('PASS editing: a highlight that starts outside a block is reported with the blocks it covers');
 
   // ---------- a page that holds more than fits ----------
-  // Text written past the end of a page is continued on a new page; a page that runs over
-  // because a widget took room on it is left as it is, and its last column scrolls.
+  // Laying a page out never changes the document. Text that does not fit the window goes on, on
+  // the next sheet (a screenful of the page: one more number in the strip), whoever wrote it and
+  // whatever took the room; the stored page stays one page.
   const count = async () => (await call('canvas.read', {})).pages.length;
   const full = (await call('page.new', {})).pageId;
   await wait(async () => (await js(`document.getElementById('canvas').dataset.pageId`)) === full);
   const pagesBefore = await count();
+  // The numbers in the strip that are sheets of this page, and the one showing.
+  const sheets = () => js(`[...document.querySelectorAll('#pages ol button[data-page-id=${JSON.stringify(full)}]')].length`);
+  const sheetShown = () => js(`[...document.querySelectorAll('#pages ol button[data-page-id=${JSON.stringify(full)}]')].findIndex(node => node.getAttribute('aria-current') === 'page') + 1`);
+  const state = async () => JSON.stringify({ columns: await js(`[...document.querySelectorAll('#canvas > .column')].map(column => [column.dataset.overflow, column.scrollHeight, column.clientHeight, column.querySelectorAll(':scope > .block').length])`), pages: await count(), sheets: await sheets(), shown: await sheetShown() });
+  const until = (check) => wait(check).catch(async (error) => { throw Error(error.message + ' — ' + await state()); });
+  const noOverflow = `![...document.querySelectorAll('#canvas > .column')].some(column => column.dataset.overflow === 'true')`;
   let written = 0;
-  while ((await count()) === pagesBefore) {
-    assert.ok(written < 150, 'the page never ran over');
+  while ((await sheets()) < 2) {
+    assert.ok(written < 150, 'the page never ran over: ' + await state());
     await call('canvas.write', { markdown: 'Fill ' + (++written) + '. ' + 'The page fills its columns with this line. '.repeat(14), pageId: full });
     await pause(450);
   }
-  await pause(1500);
-  const pagesFull = await count();
-  const showFull = async () => {
-    await call('page.show', { number: (await call('canvas.read', {})).pages.findIndex((item) => item.id === full) + 1 });
-    await wait(async () => (await js(`document.getElementById('canvas').dataset.pageId`)) === full);
-    await pause(1000);
+  await pause(1200);
+  assert.equal(await count(), pagesBefore, 'no page was made');
+  // (The view follows what the agent wrote, to the sheet it is on, as it followed to a page.)
+  await until(() => js(noOverflow));
+  // Every block of the page is on exactly one sheet: nothing is out of reach or shown twice.
+  const reach = async () => {
+    const seen = [];
+    for (let n = 1; n <= await sheets(); n++) {
+      await js(`[...document.querySelectorAll('#pages ol button[data-page-id=${JSON.stringify(full)}]')][${n - 1}].click()`);
+      await until(async () => (await sheetShown()) === n);
+      await pause(350);
+      seen.push(...await js(`[...document.querySelectorAll('#canvas > .column > .block')].map(node => node.dataset.blockId)`));
+    }
+    return seen;
   };
-  await showFull();
-  assert.equal(await js(`[...document.querySelectorAll('#canvas > .column')].some(column => column.dataset.overflow === 'true')`), false, 'what was left on it fits');
-  console.log('PASS editing: text an agent writes past the end of a page continues on a new page (' + written + ' paragraphs, ' + (pagesFull - pagesBefore) + ' more)');
+  const ids = async () => (await call('canvas.read', {})).pages.find((item) => item.id === full).blocks.map((block) => block.id);
+  assert.deepEqual(await reach(), await ids(), 'the sheets hold the page\'s blocks, each once, in order');
+  console.log('PASS editing: text an agent writes past what fits goes on, on the next sheet; no page is made (' + written + ' paragraphs, ' + await sheets() + ' sheets)');
+  const sheetsFull = await sheets();
   const rows = Array.from({ length: 10 }, (_, n) => ['Row ' + (n + 1), String(n)]);
+  await js(`document.querySelector('#pages ol button[data-page-id=${JSON.stringify(full)}]').click()`);
+  await until(async () => (await sheetShown()) === 1);
   await call('widget.create', { title: 'Room taker', panelId: 'panel.widget.room', column: 1, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
   await wait(() => js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')`));
   await call('canvas.pin', { baseRevision: (await call('canvas.read', {})).revision, panelId: 'panel.widget.room' });
-  // What the page looks like, for a wait that times out: each column's overflow, and the pages.
-  const state = async () => JSON.stringify({ columns: await js(`[...document.querySelectorAll('#canvas > .column')].map(column => [column.dataset.overflow, getComputedStyle(column).overflowY, column.scrollHeight, column.clientHeight, column.querySelectorAll(':scope > .block').length])`), pages: await count(), was: pagesFull, shown: await js(`document.getElementById('canvas').dataset.pageId`) === full });
-  const until = (check) => wait(check).catch(async (error) => { throw Error(error.message + ' — ' + await state()); });
-  // Whichever column the text runs over in scrolls.
-  const over = `[...document.querySelectorAll('#canvas > .column')].filter(column => column.dataset.overflow === 'true')`;
-  await until(() => js(`${over}.length > 0 && ${over}.every(column => getComputedStyle(column).overflowY === 'auto')`));
   await pause(1500);
-  // Every page of the chapter is opened with the widget pinned: none of them is cut.
-  const total = (await call('canvas.read', {})).pages.length;
-  for (let number = 1; number <= total; number++) { await call('page.show', { number }); await pause(700); }
-  await showFull();
-  assert.equal(await count(), pagesFull, 'no page was made');
-  assert.ok(await js(`${over}.length > 0`), 'the page still holds all of its text: ' + await state());
+  // With the widget pinned, on every sheet: the text makes room and nothing is cut or lost.
+  assert.deepEqual(await reach(), await ids());
+  assert.equal(await js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')?.isConnected`), true, 'the pinned widget is on the last sheet too');
+  assert.equal(await count(), pagesBefore, 'no page was made');
+  assert.ok((await sheets()) >= sheetsFull, 'the text takes at least the sheets it took');
   await call('panel.close', { panelId: 'panel.widget.room' });
-  await until(() => js(`!document.querySelector('.panel[data-panel-id="panel.widget.room"]') && ${over}.length === 0`));
-  assert.equal(await count(), pagesFull);
-  console.log('PASS editing: a pinned widget that takes room on full pages cuts none of them; the column that runs over scrolls, and the text fits again when the widget is gone');
-  // Typing past the end still continues on a new page.
-  const lastLine = (await lines()).at(-1);
+  await until(async () => !(await js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')`)) && (await sheets()) === sheetsFull);
+  console.log('PASS editing: a pinned widget takes room on every sheet and no page is made; with it gone the text is back on the sheets it took');
+  // Typing past the end of a sheet: the caret goes on to the next one, and the view with it.
+  await js(`[...document.querySelectorAll('#pages ol button[data-page-id=${JSON.stringify(full)}]')][0].click()`);
+  await until(async () => (await sheetShown()) === 1);
+  await pause(400);
+  const lastLine = await js(`[...document.querySelectorAll('#canvas > .column > .block')].at(-1).textContent`);
+  // Turning to the sheet ended the writing: a double click on the block starts it again.
+  await js(`(() => { const node = [...document.querySelectorAll('#canvas > .column > .block')].at(-1); node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); document.querySelector('#canvas[contenteditable=true]')?.focus(); return true; })()`);
+  await until(() => js(`document.querySelector('#canvas').dataset.editing === 'true'`));
   await select(lastLine.slice(0, 12), lastLine.length, lastLine.slice(0, 12), lastLine.length);
-  type(' Typed on at the end of a full page, more than its last column has room for.'.repeat(4));
-  await wait(async () => (await count()) === pagesFull + 1);
-  console.log('PASS editing: typing past the end of a page continues on a new page');
+  const typed = ' Typed on at the end of a full sheet, more than its last column has room for.';
+  // More than the room the sheet has left, which is less than one of its paragraphs.
+  type(typed.repeat(14));
+  await until(async () => (await sheetShown()) === 2 && await js(`(() => { const s = getSelection(); const node = s.anchorNode?.parentElement?.closest('.block') ?? s.anchorNode; return !!node?.isConnected && node.textContent.endsWith(${JSON.stringify(typed)}); })()`));
+  assert.equal(await count(), pagesBefore, 'no page was made');
+  console.log('PASS editing: typing past the end of a sheet takes the caret, and the view, to the next sheet');
 
   // Writing ends and nothing is left selected or on the clipboard for the checks that follow.
   key('Escape');

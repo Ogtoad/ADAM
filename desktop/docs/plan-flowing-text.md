@@ -1,6 +1,6 @@
 # Plan: a chapter is one text, pages are computed
 
-Written 2026-12-07. Steps 1 and 2 are built, and the storage half of step 3; nothing else is.
+Written 2026-12-07. Steps 1 and 2 are built, the storage half of step 3, and the window's half of step 4; each says below what it did and what it left.
 
 ## Why
 
@@ -145,6 +145,28 @@ not changed yet: they change with step 4, when the window stops needing pages.
 - Undo (`renderer/history.mjs`) records blocks of the chapter.
 
 ### 4. Pages computed in the window
+
+Built 2026-12-07, on the cuts of step 3: the window shows a stored page (the text between two
+cuts) one screenful at a time. `render()` in `renderer/main.mjs` has one `fill`, run without
+nodes to find every screenful of the chapter (`sheets`) and with nodes for the one showing. The
+strip has a number for each, turning and the wheel go through them, the view is a block
+(`viewBlock`) and follows the block being written in. Nothing the layout does is saved:
+`handleOverflow`, the overflow path of `newPage` and the writing of `logicalId` are gone, and so
+is step 1's memory of written pages, which is no longer needed. A block that does not fit goes
+whole to the next screenful (decision 1). A panel is on the screenful of the block it is
+anchored to (`placement.blockId`, set when a panel is made, dropped or unpinned on a screenful;
+without one, the page's first). Tried in the real app: an agent's writing and the user's typing
+go on, on the next screenful, the caret and the view with them; a pinned widget on every
+screenful; every block reachable exactly once.
+
+Not done yet, and why. The cuts are still there, so are the halves of paragraphs that overflow
+split before: dropping the cuts (decision 2) makes agents' page numbers mean something else
+than the strip's, and widgets need their anchors first, so it goes with steps 5 and 6. Until
+then "New page" still makes a stored page (asked for on a screenful that is not its page's last,
+the text after it becomes a page of its own), pages are still reordered in the strip (a page
+with several screenfuls moves as one), and agents' `page` numbers count stored pages, which the
+strip's numbers no longer do once a page takes more than one screen. The chapter list still
+counts stored pages. The points below are the plan as first written.
 
 - `render` lays out from a starting block and stops when the last column is full; the next page
   starts at the next block, or earlier at a `break: 'page'`.
