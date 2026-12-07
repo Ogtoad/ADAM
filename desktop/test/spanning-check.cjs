@@ -34,14 +34,17 @@ async function verifySpanning({ window, call }) {
   assert.equal(ids.length, 6, 'the page has the six blocks written');
   const [title, one, two, across, four, five] = ids;
   const spanOf = async (id) => (await blocksOf()).find((block) => block.id === id)?.span;
-  // Where each block is: its box on the screen and the column it is in (0: laid over the columns).
+  // Where each block is: its box on the screen and the column of its page it is in (0: laid over
+  // the columns). The view may show the page beside another: `view` is the view's own column.
   const laid = () => js(`(()=>{ const out={}; for (const id of ${JSON.stringify(ids)}) { const n=document.querySelector('#canvas .block[data-block-id="'+id+'"]'); if(!n) continue; const r=n.getBoundingClientRect();
-    out[id]={ left:r.left, right:r.right, top:r.top, bottom:r.bottom, column: Number(n.parentElement.dataset.column)||0 } } return out })()`);
-  const columns = () => js(`[...document.querySelectorAll('#canvas > .column')].slice(0, 2).map(n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right } })`);
+    out[id]={ left:r.left, right:r.right, top:r.top, bottom:r.bottom, view: Number(n.parentElement.dataset.column)||0, column: n.parentElement.dataset.column ? (Number(n.parentElement.dataset.column) - 1) % 2 + 1 : 0 } } return out })()`);
+  let base = 0;   // the view's columns before the page's own
+  const columns = () => js(`[...document.querySelectorAll('#canvas > .column')].slice(${base}, ${base} + 2).map(n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right } })`);
   // The layout has settled when two looks at it are the same.
   const settled = async () => { let last = ''; await wait(async () => { const now = JSON.stringify(await laid()); const same = now === last; last = now; if (!same) await pause(300); return same; }); return JSON.parse(last); };
   const start = await settled();
   assert(ids.every((id) => start[id]?.column === 1), 'the text begins in the first column: ' + JSON.stringify(start));
+  base = start[title].view - 1;
 
   // With the layout key held, the block under the pointer has a handle on its outer edge.
   send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
@@ -133,6 +136,9 @@ async function verifySpanning({ window, call }) {
   now = await settled();
   assert(ids.every((id) => now[id].column === 1), 'the text is in the first column again: ' + JSON.stringify(now));
   console.log('PASS dragged back, it is one column wide and in the flow again');
+  // The checks after this one count on which pages stand side by side in the view (two to a
+  // view of four columns): this one leaves an even number of pages behind, its own and a blank.
+  await call('page.new', {});
   await call('page.show', { pageId: before }).catch(() => {});
 }
 
