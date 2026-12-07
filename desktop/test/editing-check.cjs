@@ -108,9 +108,11 @@ async function verifyEditing({ window, call, clipboard }) {
   const noOverflow = `![...document.querySelectorAll('#canvas > .column')].some(column => column.dataset.overflow === 'true')`;
   let written = 0;
   while ((await sheets()) < 2) {
-    assert.ok(written < 150, 'the page never ran over: ' + await state());
-    await call('canvas.write', { markdown: 'Fill ' + (++written) + '. ' + 'The page fills its columns with this line. '.repeat(14), pageId: full });
-    await pause(450);
+    assert.ok(written < 400, 'the page never ran over: ' + await state());
+    // Short paragraphs, so that a column holds several whatever the window's size: a block alone
+    // in a column stays there however long it gets, which is not what is tried here.
+    await call('canvas.write', { markdown: 'Fill ' + (++written) + '. ' + 'The page fills its columns with this line. '.repeat(5), pageId: full });
+    await pause(300);
   }
   await pause(1200);
   assert.equal(await count(), pagesBefore, 'no page was made');

@@ -1976,8 +1976,9 @@ function scheduleMeasure() {
         }
         // What is on the sheet was laid out from the heights known then: a block that has grown
         // or shrunk since (text written into it or taken out) may no longer end the sheet where
-        // it did, so the sheet is filled again.
-        else if (Math.abs(measured - (heights.get(id) ?? measured)) > 1) pendingReflow = true;
+        // it did, so the sheet is filled again. Not while a panel is being dragged to a size or
+        // a place: it has the size the drag gives it, and a redraw would take that away.
+        else if (Math.abs(measured - (heights.get(id) ?? measured)) > 1 && !document.body.classList.contains('resizing') && !document.body.classList.contains('dragging')) pendingReflow = true;
         heights.set(id, measured);
         items.push({ kind: blocks.has(id) ? 'block' : 'panel', id,
           top: Math.round(box.top - rect.top + column.scrollTop), height: Math.round(box.height) });
