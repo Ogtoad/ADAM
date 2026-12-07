@@ -123,10 +123,14 @@ async function verifyAnchored({ window, call }) {
   await wait(async () => (await order())[base].includes('slot:' + first));
   now = await settled();
   assert.equal((await placed(first)).flow, 'after', 'it is still a box in the text');
-  const wide = await panel(first);
+  const wide = await wait(async () => { const at = await panel(first); const left = await rect('#canvas > .column[data-column="' + (base + 1) + '"]'); return at && at.left <= left.left + 30 ? at : null; });
   const cols = [await rect('#canvas > .column[data-column="' + (base + 1) + '"]'), await rect('#canvas > .column[data-column="' + (base + 2) + '"]')];
   assert(wide.left <= cols[0].left + 30 && wide.right >= cols[1].right - 30, 'it is as wide as the page: ' + JSON.stringify({ wide, cols }));
-  assert((await block(two)).bottom <= wide.top + 1 && (await block(three)).top >= wide.bottom - 1, 'the text before it is above it and the rest beneath: ' + JSON.stringify(now));
+  // (Waited for: the page is laid out once from the heights it guessed and again from the ones
+  // it measured, and the order of the nodes is the same in both.)
+  const around = async () => ({ wide: await panel(first), two: await block(two), three: await block(three) });
+  await wait(async () => { const at = await around(); return at.two.bottom <= at.wide.top + 1 && at.three.top >= at.wide.bottom - 1; })
+    .catch(async () => { throw Error('the text before it is above it and the rest beneath: ' + JSON.stringify({ ...(await around()), now })); });
   await call('panel.arrange', { panelId: first, columnSpan: 1 });
   await wait(async () => after((await order())[base], two) === first);
   console.log('PASS a box two columns wide spans the page where its paragraph ends');

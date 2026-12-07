@@ -87,6 +87,9 @@ let fitted = { across: 0, r: 1, gap: 0 };
 const stretch = () => isNarrow() ? 1 : fitted.r;
 // The room kept in the text for the voice widget is stretched with the lines (voice-wrap.mjs
 // outlineOf): by the stretch over its least, so it is never less than the widget itself.
+// What has a height of its own cannot be made lower: it is as tall as it is at the tightest
+// stretch and gets room around it above that, this many times its height (canvas.css --room).
+const ownRoom = () => isNarrow() || config.stretchLines === false ? 0 : fitted.r / STRETCH.min - 1;
 const voiceStretch = () => isNarrow() || config.stretchLines === false ? 1 : fitted.r / STRETCH.min;
 const pagesAcross = () => isNarrow() ? 1 : (config.autoColumns !== false && fitted.across) || Math.max(1, Math.round(config.columns / PER_PAGE));
 const columnCount = () => perPage() * pagesAcross();
@@ -1815,7 +1818,8 @@ function layWide(wide, columnNodes) {
     node.style.marginTop = '';
     node.style.left = left + 'px';
     node.style.width = (right - left) + 'px';
-    node.style.top = (first.offsetTop + slots[0].offsetTop - first.scrollTop) + 'px';
+    // (In the middle of the room its slots keep for it, which under a stretch is more than its height.)
+    node.style.top = (first.offsetTop + slots[0].offsetTop - first.scrollTop + (own ? 0 : Math.max(0, (height - node.offsetHeight) / 2))) + 'px';
   }
   // A panel back in a single column is laid out by the column again.
   for (const mount of mounted.values()) {
@@ -2278,7 +2282,7 @@ function fitPage() {
   const style = canvas.style;
   if (isNarrow()) {
     setScale(1);
-    for (const name of ['transform', 'margin-right', 'margin-bottom', '--page-scale', '--stretch', '--page-gap']) style.removeProperty(name);
+    for (const name of ['transform', 'margin-right', 'margin-bottom', '--page-scale', '--stretch', '--room', '--page-gap']) style.removeProperty(name);
     return false;
   }
   // Not while something is dragged to a size or a place: it has what the drag gives it, and a
@@ -2313,6 +2317,7 @@ function fitPage() {
   }
   fitted = next;
   style.setProperty('--stretch', String(next.r));
+  style.setProperty('--room', String(Math.round(ownRoom() * 10000) / 10000));
   style.setProperty('--page-gap', next.gap + 'px');
   style.setProperty('--column-height', columnCapacity() + 'px');
   const width = fit.width - (fit.across - 1) * (fit.gap - next.gap);
@@ -2340,8 +2345,8 @@ function scheduleMeasure() {
     const columns = [...canvas.querySelectorAll(':scope > .column')];
     if (!columns.length) return;
     // No panel is taller than its column: past it, it is capped and its body scrolls.
-    for (const mount of mounted.values()) if (mount.node.isConnected && capPanel(mount.node, capacity, stretch())) pendingReflow = true;
-    const s = stretch();
+    for (const mount of mounted.values()) if (mount.node.isConnected && capPanel(mount.node, capacity, ownRoom())) pendingReflow = true;
+    const own = ownRoom();
     const boxes = [];
     const ownHeight = node => node.classList.contains('panel') ? node.dataset.capped !== 'true' : ['image', 'math', 'table'].includes(node.dataset.kind);
     const facts = columns.map((column, index) => {
@@ -2357,12 +2362,12 @@ function scheduleMeasure() {
         const box = slot ? { top: pageRect(node).top, height: pageRect(sized).height } : pageRect(node);
         const style = getComputedStyle(sized);
         let measured = box.height + (Number.parseFloat(style.marginBottom) || 0);
-        // What has a height of its own takes `s` times it, as room under it (--box, canvas.css):
-        // counted so here whether that room is there yet or not, and given to it below. Laid
-        // over its slots it has no room of its own, and the slots get it.
-        if (s !== 1 && ownHeight(sized)) {
-          if (slot) measured = box.height * s;
-          else { measured += (s - 1) * (box.height - (Number.parseFloat(style.getPropertyValue('--box')) || 0)); boxes.push([sized, box.height]); }
+        // What has a height of its own has room around it, `own` times that height (--box,
+        // canvas.css): counted so here whether that room is there yet or not, and given to it
+        // below. Laid over its slots it has no room of its own, and the slots get it.
+        if (own && ownHeight(sized)) {
+          if (slot) measured = box.height * (1 + own);
+          else { measured += own * (box.height - (Number.parseFloat(style.getPropertyValue('--box')) || 0)); boxes.push([sized, box.height]); }
         }
         if (estimates.has(id)) {
           if (Math.abs(measured - estimates.get(id)) > 12) pendingReflow = true;

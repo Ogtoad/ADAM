@@ -327,14 +327,14 @@ those within a tenth of it the most. The window's height is met by stretching th
 (`stretchLines`): `--stretch`, from 0.9 to 1.14, set on the canvas. Every height in a column is
 that many times its own, so a column holds the same at every stretch and is that many times as
 tall: text by its line height and the room around it (`canvas.css`), what has a height of its
-own (an image, a formula, a table, a panel) by room added under it from its height as measured
-(`--box`), and the room kept in the text for the voice widget (`voice-wrap.mjs` `outlineOf`).
+own (an image, a formula, a table, a panel) cannot be made lower, so it is as tall as it is at
+the tightest stretch and has room around it above that, from its height as measured (`--box`,
+`--room`; a ninth of its height at the spacing as set), and the room kept in the text for the voice widget (`voice-wrap.mjs` `outlineOf`).
 The fill counts in the column's pixels as before; the heights it keeps are scaled when the
 stretch changes. What the width has left over goes between pages, up to two gutters. Checked in
 the real app (`ADAM_CHECK_ONLY=fit`): every page begins with the same block at three stretches.
 Not exact: a line made taller than its line height by something in it (a tall formula in a
-sentence) does not stretch with the rest; the room under an image or a panel is all below it;
-and the voice widget's log changes the room kept for it as it comes and goes, as before.
+sentence) does not stretch with the rest; and the voice widget's log changes the room kept for it as it comes and goes, as before.
 
 Not built: a paragraph taller than a column
 continuing in the next (it is clipped at the column's foot), laying out before showing so the

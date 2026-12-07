@@ -139,8 +139,9 @@ button:disabled { cursor: default; opacity: .55; }
 /* ---------- blocks (rich text): sized by the workspace config through --text-* ---------- */
 /* --stretch (main.mjs fitPage, scale.mjs): the line spacing stretched so a page fills the window's
    height. Every height in a column is that many times its own: text by its line height and the
-   room around it, and what has a height of its own (an image, a formula, a table, a panel) by
-   room added under it, from its height as measured (--box). */
+   room around it. What has a height of its own (an image, a formula, a table, a panel) cannot
+   be made lower, so it is as tall as it is at the tightest stretch and has room added around it
+   above that: --room times its height as measured (--box), half above it and half below. */
 .block {
   --leading: calc(var(--text-leading) * var(--stretch, 1));
   margin: 0 0 calc(var(--block-gap) * var(--stretch, 1)); min-height: calc(1.5em * var(--stretch, 1));
@@ -185,9 +186,10 @@ button:disabled { cursor: default; opacity: .55; }
 #canvas[data-justify="true"] .block:is([data-kind="paragraph"], [data-kind="listItem"])[data-align="left"] { text-align: justify; }
 #canvas[data-hyphenate="false"] .block { hyphens: manual; -webkit-hyphens: manual; }
 /* an image block: scaled to the column, never taller than it, flowing with the text */
-.block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { margin-bottom: calc(var(--block-gap) * var(--stretch, 1) + (var(--stretch, 1) - 1) * var(--box, 0px)); }
+.block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { position: relative; top: calc(var(--room, 0) * var(--box, 0px) / 2); margin-bottom: calc(var(--block-gap) * var(--stretch, 1) + var(--room, 0) * var(--box, 0px)); }
+#canvas > .block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { position: absolute; }
 .block[data-kind="image"] { min-height: 0; line-height: 0; white-space: normal; user-select: none; }
-.block[data-kind="image"] img { display: block; max-width: 100%; max-height: calc(var(--column-height, 80vh) / var(--stretch, 1) - 24px); height: auto; object-fit: contain; }
+.block[data-kind="image"] img { display: block; max-width: 100%; max-height: calc(var(--column-height, 80vh) / var(--stretch, 1) / (1 + var(--room, 0)) - 24px); height: auto; object-fit: contain; }
 .block[data-kind="image"][data-align="center"] img { margin-inline: auto; }
 .block[data-kind="image"][data-align="right"] img { margin-inline-start: auto; }
 /* maths, typeset by KaTeX: inline as a unit in the line, displayed as a block of its own */
@@ -236,7 +238,7 @@ button:disabled { cursor: default; opacity: .55; }
 /* A panel is laid out beside the voice widget's wrap float only while a usable width is left
    there; with less it goes below the float. (With no least width it would take whatever is
    left, down to nothing.) */
-.panel { position: relative; display: flow-root; min-width: min(100%, var(--panel-min-width)); margin: 0 0 calc(1.1em * var(--stretch, 1) + (var(--stretch, 1) - 1) * var(--box, 0px)); font-variant-numeric: tabular-nums; }
+.panel { position: relative; display: flow-root; min-width: min(100%, var(--panel-min-width)); top: calc(var(--room, 0) * var(--box, 0px) / 2); margin: 0 0 calc(1.1em * var(--stretch, 1) + var(--room, 0) * var(--box, 0px)); font-variant-numeric: tabular-nums; }
 .panel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-tools { flex-shrink: 0; opacity: 0; transition: opacity var(--motion-fast); }
 .panel:is(:hover, :focus-within) .panel-tools, .panel[data-preview="true"] .panel-tools { opacity: 1; }

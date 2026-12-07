@@ -269,7 +269,15 @@ async function verifyMoves({ window, call }) {
   const panelMove = await ctrlDrag(await at(head), { x: third.x, y: third.top + 60 });
   assert.deepEqual(panelMove, { dragging: true, drop: true });
   await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.column === (other % 2 ? 1 : 2));
-  await wait(() => js(`document.querySelector('.panel[data-panel-id="${created.panelId}"]')?.closest('.column')?.dataset.column === '${other}'`));
+  // It is a box in the text now: right after the paragraph it was dropped at, in whichever
+  // column that paragraph is once the text has closed up where the panel was (or first in the
+  // column it was dropped in, when the text had not reached it).
+  await wait(async () => {
+    const placement = (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement;
+    if (placement?.flow !== 'after') return false;
+    return js(`(() => { const node = document.querySelector('.panel[data-panel-id="${created.panelId}"]'); let before = node?.previousElementSibling; while (before && !before.dataset.blockId && !before.dataset.panelId) before = before.previousElementSibling;
+      return before ? before.dataset.blockId === ${JSON.stringify(placement.blockId)} : node?.closest('.column')?.dataset.column === '${other}'; })()`);
+  });
   assert.equal(frameOf(), frame, 'the widget\'s frame was moved, not reloaded');
   assert.equal(await frame.executeJavaScript('document.querySelector("#out").textContent', true), started, 'its script did not start over');
   await ctrlDrag(await at(head), () => at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]')`));
