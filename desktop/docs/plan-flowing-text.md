@@ -331,7 +331,9 @@ own (an image, a formula, a table, a panel) cannot be made lower, so it is as ta
 the tightest stretch and has room around it above that, from its height as measured (`--box`,
 `--room`; a ninth of its height at the spacing as set), and the room kept in the text for the voice widget (`voice-wrap.mjs` `outlineOf`).
 The fill counts in the column's pixels as before; the heights it keeps are scaled when the
-stretch changes. What the width has left over goes between pages, up to two gutters. Checked in
+stretch changes. What the width has left over goes between pages, up to two gutters. The page
+stands in the middle of the window both ways: what the height has left over, with the stretch
+at its end or turned off, is above the page as below it. Checked in
 the real app (`ADAM_CHECK_ONLY=fit`): every page begins with the same block at three stretches.
 Not exact: a line made taller than its line height by something in it (a tall formula in a
 sentence) does not stretch with the rest; and the voice widget's log changes the room kept for it as it comes and goes, as before.

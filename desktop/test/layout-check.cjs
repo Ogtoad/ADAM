@@ -88,14 +88,23 @@ async function verifyLayout({ window, call }) {
   }
 
   // Ctrl held shows the outlines; Ctrl+wheel adjusts the container under the pointer and never zooms.
-  const head = await js(`(()=>{ const r=document.querySelector(${selector}).querySelector('.panel-head').getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + r.height / 2) } })()`);
+  const headAt = () => js(`(()=>{ const r=document.querySelector(${selector}).querySelector('.panel-head').getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + r.height / 2) } })()`);
+  let head = await headAt();
   const outlined = () => js(`document.body.classList.contains('layout-outlines')`);
   contents.focus();
   send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   await wait(outlined);
   send({ type: 'mouseMove', x: head.x, y: head.y, modifiers: [MOD] });
-  for (let i = 0; i < 3; i++) send({ type: 'mouseWheel', x: head.x, y: head.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: [MOD] });
-  await wait(() => call('canvas.read', {}).then((doc) => Number.isFinite(doc.panels.find((p) => p.id === panelId)?.placement.height)));
+  const heightSet = () => call('canvas.read', {}).then((doc) => Number.isFinite(doc.panels.find((p) => p.id === panelId)?.placement.height));
+  // (The page may still be settling where it stands in the window: the wheel is turned over the
+  // panel's head where it is now, and again there if it had moved from under the pointer.)
+  for (let attempt = 0; ; attempt++) {
+    for (let i = 0; i < 3; i++) send({ type: 'mouseWheel', x: head.x, y: head.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: [MOD] });
+    if (await wait(heightSet, 2500).catch(() => false)) break;
+    assert(attempt < 3, 'Ctrl+wheel over a panel sets its height');
+    head = await headAt();
+    send({ type: 'mouseMove', x: head.x, y: head.y, modifiers: [MOD] });
+  }
   assert.equal(contents.getZoomFactor(), 1, 'Ctrl+wheel does not zoom the page');
   send({ type: 'keyUp', keyCode: MOD_KEY });
   await wait(async () => !(await outlined()));

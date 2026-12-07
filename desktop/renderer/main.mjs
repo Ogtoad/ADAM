@@ -2325,7 +2325,9 @@ function fitPage() {
   setScale(k);
   // For what is drawn on the page but must keep its size on the screen (handles, outlines).
   style.setProperty('--page-scale', String(k));
-  style.transform = 'translateX(' + Math.max(0, Math.round((room.width - width * k) / 2)) + 'px) scale(' + k + ')';
+  // Centred both ways: what the window has left over is the same on either side of the page, and
+  // above it as below.
+  style.transform = 'translate(' + Math.max(0, Math.round((room.width - width * k) / 2)) + 'px, ' + Math.max(0, Math.floor((room.height - height * k) / 2)) + 'px) scale(' + k + ')';
   // The transform does not change the room the page takes in the window's own layout: the
   // margins take the difference back (or give it), so the footer sits under the page as drawn.
   style.marginRight = Math.round(width * (k - 1)) + 'px';

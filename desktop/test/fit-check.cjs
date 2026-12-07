@@ -34,7 +34,7 @@ async function verifyFit({ window, call }) {
   // How the page is drawn, once two looks at it are the same.
   const look = () => js(`(() => { const c = document.getElementById('canvas'); const r = c.getBoundingClientRect(); const strip = document.getElementById('strip')?.getBoundingClientRect();
     return { columns: Number(c.dataset.columns), stretch: Number(c.style.getPropertyValue('--stretch')), scale: Number(c.style.getPropertyValue('--page-scale')),
-      left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: innerWidth, foot: Math.round(strip?.top ?? innerHeight),
+      roomTop: c.offsetTop, left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: innerWidth, foot: Math.round(strip?.top ?? innerHeight),
       log: Math.round(c.querySelector(':scope > .voice .voice-log')?.getBoundingClientRect().height ?? 0),
       leading: Number.parseFloat(getComputedStyle(c.querySelector('.block[data-kind="paragraph"]')).lineHeight),
       overflow: [...c.querySelectorAll(':scope > .column')].filter(n => n.scrollHeight - n.clientHeight > 3).length } })()`);
@@ -110,7 +110,11 @@ async function verifyFit({ window, call }) {
   await call('workspace.configure', { stretchLines: false });
   const [plain] = await settled();
   assert.equal(plain.stretch, 1);
-  console.log('PASS with the stretch turned off the lines keep their spacing');
+  // What the window's height has left over is above the page as below it.
+  const above = plain.top - plain.roomTop;
+  const below = plain.foot - plain.bottom;
+  assert(Math.abs(above - below) <= 3, 'the page stands in the middle of the window\'s height: ' + JSON.stringify({ above, below, plain }));
+  console.log('PASS with the stretch turned off the lines keep their spacing, and the page stands in the middle of the height the window has (' + Math.round(above) + ' above, ' + Math.round(below) + ' below)');
 
   window.setContentSize(size[0], size[1]);
   await call('workspace.configure', { columns: was.columns, autoColumns: was.autoColumns !== false, stretchLines: was.stretchLines !== false });
