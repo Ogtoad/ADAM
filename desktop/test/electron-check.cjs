@@ -55,6 +55,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'voice-widget') { await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call }); return; }
   // ADAM_CHECK_ONLY=moves: the footer controls and Ctrl-dragging alone.
   if (process.env.ADAM_CHECK_ONLY === 'moves') { await require('./moves-check.cjs').verifyMoves({ window, call }); return; }
+  // ADAM_CHECK_ONLY=libraries: the widget libraries check alone.
+  if (process.env.ADAM_CHECK_ONLY === 'libraries') { await require('./libraries-check.cjs').verifyLibraries({ window, call, workspace, wait }); return; }
   // ADAM_CHECK_ONLY=undo: the undo check alone.
   if (process.env.ADAM_CHECK_ONLY === 'undo') { await require('./undo-check.cjs').verifyUndo({ window, call }); return; }
   // ADAM_CHECK_ONLY=layout: the layout containers alone (widths, heights, Ctrl+wheel, the outlines).
