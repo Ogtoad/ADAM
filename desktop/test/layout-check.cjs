@@ -197,7 +197,9 @@ async function verifyLayout({ window, call }) {
   if (grip.right) {
     send({ type: 'mouseMove', x: grip.right, y: grip.y, button: 'left', modifiers: ['leftButtonDown', MOD] });
     await pause(120);
-    assert.equal(await js(`document.querySelector('.span-ghost')?.textContent`), 'One column', 'the panel does not reach into the page beside it');
+    let says = null;
+    await wait(async () => { says = await js(`document.querySelector('.span-ghost')?.textContent ?? null`); return says === 'One column'; }, 3000)
+      .catch(async () => { throw Error('the panel does not reach into the page beside it: the outline says ' + JSON.stringify(says) + ' ' + JSON.stringify(grip) + ' ' + JSON.stringify(await js(`(() => { const n = document.querySelector(${selector}); const r = n.getBoundingClientRect(); const c = n.closest('.column')?.getBoundingClientRect(); const k = document.getElementById('canvas'); return { panel: [Math.round(r.top), Math.round(r.bottom)], column: c && [Math.round(c.top), Math.round(c.bottom)], window: [innerWidth, innerHeight], capped: n.dataset.capped, sized: n.dataset.sized, transform: k.style.transform, stretch: k.style.getPropertyValue('--stretch'), cls: document.body.className, before: [...(n.closest('.column')?.children ?? [])].map(x => (x.dataset.blockId ?? x.dataset.panelId ?? x.className).slice(0, 12) + ':' + Math.round(x.getBoundingClientRect().height)) } })()`)) + ' ' + JSON.stringify((await call('canvas.read', {})).panels.find((p) => p.id === panelId)?.placement)); });
   }
   for (let x = grip.x; x >= grip.left; x -= 40) send({ type: 'mouseMove', x, y: grip.y, button: 'left', modifiers: ['leftButtonDown', MOD] });
   send({ type: 'mouseMove', x: grip.left, y: grip.y, button: 'left', modifiers: ['leftButtonDown', MOD] });

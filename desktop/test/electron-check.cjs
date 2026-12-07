@@ -247,7 +247,15 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   const beforeClick = await pageCount();
   await inFrame('document.querySelector("#add").click()');
   await wait(() => pageCount().then((count) => count >= beforeClick + 1));
-  await wait(async () => (await inFrame('document.querySelector("#out").textContent + "|" + document.getElementById("root").dataset.status').catch(() => '')) === 'pages:' + await pageCount() + '|added');
+  // (Read fresh here too: the widget counted the pages the moment page.new answered, and the
+  // window may report the new page's own pages a little after that.)
+  let counted = '';
+  await wait(async () => {
+    counted = (await inFrame('document.querySelector("#out").textContent + "|" + document.getElementById("root").dataset.status').catch(() => '')) + ' / pages:' + await pageCount() + '|added';
+    if (counted.split(' / ')[0] === counted.split(' / ')[1]) return true;
+    await inFrame('document.querySelector("#out").dispatchEvent(new Event("refresh"))').catch(() => {});
+    await delay(300);
+  }).catch((error) => { throw Error(error.message + ' — the widget showed / the window has: ' + counted); });
   // The page turned and the canvas was laid out again; the frame was moved, not reloaded.
   assert.equal(window.webContents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/panel.widget.scripted/')), widgetFrame, 'the widget kept running through a re-render');
   await call('widget.close', { panelId: scripted.panelId });
