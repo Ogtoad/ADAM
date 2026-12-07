@@ -19,11 +19,15 @@ function edges(column) {
   return { left, right };
 }
 
-// Which side the handle is on: the right edge, unless the panel already reaches the last column.
-export function placeHandle(node, start, span, columns) {
+// Which side the handle is on: the right edge, unless the panel already reaches the last column
+// of its page. start: the panel's first column in the view; per: the columns of a page (a panel
+// is never wider than its page, so its page's columns are the room it has).
+export function placeHandle(node, start, span, columns, per = columns) {
   node.dataset.start = String(start);
   node.dataset.span = String(span);
-  node.dataset.handle = start + span - 1 >= columns && columns > 1 ? 'start' : 'end';
+  node.dataset.per = String(per);
+  const onPage = ((start - 1) % per) + 1;
+  node.dataset.handle = onPage + span - 1 >= per && per > 1 ? 'start' : 'end';
 }
 
 export function attachResize(node, { canvas, onResize }) {
@@ -48,7 +52,10 @@ export function attachResize(node, { canvas, onResize }) {
     const pitch = second.left - first.left;
     // The edge that stays put while the other one is dragged.
     const anchor = side === 'end' ? edges(columns[start - 1]).left : edges(columns[start + span - 2]).right;
-    const room = side === 'end' ? columns.length - start + 1 : start + span - 1;
+    // The room is the panel's own page: from its column to the page's last, or back to its first.
+    const per = Math.max(1, Number(node.dataset.per) || columns.length);
+    const onPage = ((start - 1) % per) + 1;
+    const room = side === 'end' ? per - onPage + 1 : onPage + span - 1;
     const max = Math.min(MAX_SPAN, room);
     const ghost = document.createElement('div');
     ghost.className = 'span-ghost';
@@ -91,7 +98,8 @@ export function attachResize(node, { canvas, onResize }) {
       delete node.dataset.resizing;
       document.body.classList.remove('resizing');
       if (ev.type !== 'pointerup' || next === span) return;
-      onResize({ column: resizedStart(start, span, next, side), columnSpan: next });
+      // Kept as the column on its page, which is what a placement counts in.
+      onResize({ column: resizedStart(onPage, span, next, side), columnSpan: next });
     };
     // On the document, not the handle: a re-render while dragging may move the panel and
     // release the pointer capture.

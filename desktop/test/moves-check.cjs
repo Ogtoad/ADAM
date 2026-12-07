@@ -262,11 +262,14 @@ async function verifyMoves({ window, call }) {
   const started = await wait(() => frame.executeJavaScript('document.querySelector("#out")?.textContent', true).then((value) => value?.startsWith('started') && value).catch(() => null));
   await settled();
   const head = `() => document.querySelector('.panel[data-panel-id="${created.panelId}"] .panel-title')`;
-  const third = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
+  // To the other column of its page: a placement's column counts on the page, 1 and 2.
+  const panelAt = Number(await js(`document.querySelector('.panel[data-panel-id="${created.panelId}"]').closest('.column').dataset.column`));
+  const other = panelAt % 2 ? panelAt + 1 : panelAt - 1;
+  const third = await at(`() => document.querySelector('#canvas > .column[data-column="${other}"]')`);
   const panelMove = await ctrlDrag(await at(head), { x: third.x, y: third.top + 60 });
   assert.deepEqual(panelMove, { dragging: true, drop: true });
-  await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.column === 3);
-  await wait(() => js(`document.querySelector('.panel[data-panel-id="${created.panelId}"]')?.closest('.column')?.dataset.column === '3'`));
+  await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.column === (other % 2 ? 1 : 2));
+  await wait(() => js(`document.querySelector('.panel[data-panel-id="${created.panelId}"]')?.closest('.column')?.dataset.column === '${other}'`));
   assert.equal(frameOf(), frame, 'the widget\'s frame was moved, not reloaded');
   assert.equal(await frame.executeJavaScript('document.querySelector("#out").textContent', true), started, 'its script did not start over');
   await ctrlDrag(await at(head), () => at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]')`));

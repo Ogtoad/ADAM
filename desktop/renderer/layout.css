@@ -21,27 +21,30 @@
    take the pointer, only while Ctrl is held (the layout outlines) or one of them is being dragged */
 .span-handle, .height-handle { pointer-events: none; }
 body.layout-outlines :is(.span-handle, .height-handle), .panel[data-resizing="true"] > :is(.span-handle, .height-handle) { pointer-events: auto; }
-.span-handle { position: absolute; top: 0; bottom: 0; right: -3px; width: 8px; cursor: ew-resize; touch-action: none; }
-.panel[data-handle="start"] > .span-handle { right: auto; left: -3px; }
-.span-handle::after { content: ""; position: absolute; top: 30%; bottom: 30%; left: 3px; width: 3px; border-radius: var(--radius-round); background: var(--dim); opacity: 0; transition: opacity var(--motion-fast); }
+/* The page is drawn at a scale (--page-scale, main.mjs fitPage): what is grabbed or read on it
+   keeps its size on the screen, so a handle is as easy to hit on a page drawn small. */
+#canvas { --on-screen: calc(1 / var(--page-scale, 1)); }
+.span-handle { position: absolute; top: 0; bottom: 0; right: calc(-3px * var(--on-screen)); width: calc(8px * var(--on-screen)); cursor: ew-resize; touch-action: none; }
+.panel[data-handle="start"] > .span-handle { right: auto; left: calc(-3px * var(--on-screen)); }
+.span-handle::after { content: ""; position: absolute; top: 30%; bottom: 30%; left: calc(3px * var(--on-screen)); width: calc(3px * var(--on-screen)); border-radius: var(--radius-round); background: var(--dim); opacity: 0; transition: opacity var(--motion-fast); }
 body.layout-outlines .panel > .span-handle::after, .panel[data-resizing="true"] > .span-handle::after { opacity: 1; }
 #canvas[data-columns="1"] .span-handle { display: none; }
 /* the height handle: the same quiet strip along the bottom edge; while dragging it says the height */
-.height-handle { position: absolute; left: 0; right: 0; bottom: -4px; height: 8px; cursor: ns-resize; touch-action: none; }
-.height-handle::after { content: ""; position: absolute; left: 35%; right: 35%; top: 3px; height: 3px; border-radius: var(--radius-round); background: var(--dim); opacity: 0; transition: opacity var(--motion-fast); }
+.height-handle { position: absolute; left: 0; right: 0; bottom: calc(-4px * var(--on-screen)); height: calc(8px * var(--on-screen)); cursor: ns-resize; touch-action: none; }
+.height-handle::after { content: ""; position: absolute; left: 35%; right: 35%; top: calc(3px * var(--on-screen)); height: calc(3px * var(--on-screen)); border-radius: var(--radius-round); background: var(--dim); opacity: 0; transition: opacity var(--motion-fast); }
 body.layout-outlines .panel > .height-handle::after, .panel[data-resizing="true"] > .height-handle::after { opacity: 1; }
-.height-handle[data-height]::before { content: attr(data-height); position: absolute; right: 0; bottom: 8px; padding: 0 var(--space-3); font: var(--size-label)/1.6 var(--sans); color: var(--ink-soft); background: var(--paper); border: var(--rule); border-radius: var(--radius-s); }
-.span-ghost { position: absolute; z-index: var(--layer-ghost); pointer-events: none; border: 1px dashed var(--quiet); border-radius: var(--radius-s); background: var(--veil); }
+.height-handle[data-height]::before { content: attr(data-height); position: absolute; right: 0; bottom: calc(8px * var(--on-screen)); transform: scale(var(--on-screen)); transform-origin: right bottom; padding: 0 var(--space-3); font: var(--size-label)/1.6 var(--sans); color: var(--ink-soft); background: var(--paper); border: var(--rule); border-radius: var(--radius-s); }
+.span-ghost { position: absolute; z-index: var(--layer-ghost); pointer-events: none; border: calc(1px * var(--on-screen)) dashed var(--quiet); border-radius: var(--radius-s); background: var(--veil); }
 .span-ghost[data-changed="true"] { border-style: solid; border-color: var(--ink-soft); }
-.span-ghost span { position: absolute; right: var(--space-4); bottom: var(--space-3); }
+.span-ghost span { position: absolute; right: var(--space-4); bottom: var(--space-3); transform: scale(var(--on-screen)); transform-origin: right bottom; }
 body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none; }
 body.resizing-height, body.resizing-height * { cursor: ns-resize !important; }
 
 /* Ctrl held: the containers show */
-body.layout-outlines #canvas { box-shadow: inset 0 0 0 1px var(--line-strong); }
-body.layout-outlines .column { box-shadow: inset 0 0 0 1px var(--line), inset 0 0 0 var(--column-padding, 0) var(--veil); }
-body.layout-outlines .panel:not(.voice) { outline: 1px solid var(--line-strong); outline-offset: 3px; border-radius: var(--radius-xs); }
-body.layout-outlines .panel-space { box-shadow: inset 0 0 0 1px var(--hairline); }
+body.layout-outlines #canvas { box-shadow: inset 0 0 0 calc(1px * var(--on-screen)) var(--line-strong); }
+body.layout-outlines .column { box-shadow: inset 0 0 0 calc(1px * var(--on-screen)) var(--line), inset 0 0 0 var(--column-padding, 0) var(--veil); }
+body.layout-outlines .panel:not(.voice) { outline: calc(1px * var(--on-screen)) solid var(--line-strong); outline-offset: calc(3px * var(--on-screen)); border-radius: var(--radius-xs); }
+body.layout-outlines .panel-space { box-shadow: inset 0 0 0 calc(1px * var(--on-screen)) var(--hairline); }
 body.layout-outlines [data-layout-target="true"] { box-shadow: inset 0 0 0 1px var(--dim) !important; }
 body.layout-outlines .panel[data-layout-target="true"] { outline-color: var(--quiet); box-shadow: none !important; }
 /* …and what can be Ctrl-dragged shows it can be grabbed (drag.mjs, moves.mjs) */
@@ -51,5 +54,5 @@ body.layout-outlines #canvas .block:hover { background: var(--veil-faint); borde
 body.layout-outlines #canvas .block[data-move-with="true"] { background: var(--veil-faint); border-radius: var(--radius-xs); }
 body.layout-outlines #canvas[data-layout-target="true"] { box-shadow: inset 0 0 0 1px var(--dim), inset 0 0 0 9999px var(--veil-faint) !important; }
 .layout-guides { position: absolute; inset: 0; pointer-events: none; z-index: var(--layer-guides); }
-.layout-guides i { position: absolute; top: 14px; bottom: 10px; width: 1px; background: var(--line-strong); }
+.layout-guides i { position: absolute; top: 14px; bottom: 10px; width: calc(1px * var(--on-screen)); background: var(--line-strong); }
 .layout-readout { position: fixed; z-index: var(--layer-readout); pointer-events: none; padding: 3px var(--space-4); border-radius: var(--radius-s); background: var(--overlay); border: var(--rule); color: var(--ink-soft); font: var(--size-label)/var(--leading-ui) var(--ui-font); font-variant-numeric: tabular-nums; white-space: pre; }

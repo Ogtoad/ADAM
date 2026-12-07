@@ -68,6 +68,9 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
   };
 
   const containerAt = element => {
+    // The page is drawn at a scale and does not fill the window: the room around it is the
+    // page's too, as its margins were when it did.
+    if (element === document.body || element === document.documentElement) return { kind: 'page', node: canvas };
     if (!element?.closest || !canvas.contains(element)) return null;
     const panel = element.closest('.panel:not(.voice)');
     if (panel) return panelOf(panel.dataset.panelId) ? { kind: 'panel', node: panel, panelId: panel.dataset.panelId } : null;

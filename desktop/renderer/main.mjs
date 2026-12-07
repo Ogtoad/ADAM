@@ -35,6 +35,8 @@ const mounted = new Map();
 const blocks = new Map();
 // Pages that got something new from somebody else while another page was showing (see announce).
 const arrivedPages = new Set();
+// Blocks put on a page that was not in view, to be marked as new when they are first shown.
+const arrivedBlocks = new Set();
 const heights = new Map();
 const estimates = new Map();
 const tableWidths = new Map();   // each table's natural width, as last measured
@@ -1417,6 +1419,8 @@ function estimatedPanelHeight(panel, node) {
 
 function dropPanel(panel, { column, top }) {
   const col = Number(column.dataset.column) || 1;
+  // A column of the view past the chapter's last page: there is no page there to drop on.
+  if (!spread[Math.floor((col - 1) / perPage())]) return;
   const rounded = Math.round(top * 1000) / 1000;
   changePanel(panel.id, item => ({
     ...item,
@@ -1804,7 +1808,7 @@ function render(bookmark = rememberSelection()) {
       // A panel wider than one column starts far enough left to fit (see layout.mjs).
       const span = spanOf(panel.placement, per);
       const column = per === 1 ? 0 : startOf(panelColumn(panel), span, per) - 1;
-      if (live) placeHandle(node, base + column + 1, span, layoutColumns);
+      if (live) placeHandle(node, base + column + 1, span, layoutColumns, per);
       queued[column].push({ panel, node, top: panelTop(panel), span });
     }
     for (const list of queued) list.sort((a, b) => a.top - b.top);
@@ -1995,6 +1999,12 @@ function render(bookmark = rememberSelection()) {
   setModal(modal);
   renderPages();
   restoreSelection(bookmark);
+  // What arrived while its page was not in view is marked now that it is.
+  for (const id of arrivedBlocks) {
+    const node = blocks.get(id);
+    if (node?.isConnected) { arrivedBlocks.delete(id); markArrived(node); }
+    else if (!blockIds.has(id)) arrivedBlocks.delete(id);
+  }
   // The place the reader is at is kept with the chapter, as a block: the one the sheet showing
   // begins with, written when the view has gone to another sheet than the one it names.
   if (writable() && page.id === model.pageId && sheetOf(page.id, model.blockId ?? null) !== shown) {
@@ -2023,8 +2033,13 @@ function geometry() {
 // window's single column is not a fixed page and is not scaled.
 function fitPage() {
   const style = canvas.style;
-  if (isNarrow()) { setScale(1); for (const name of ['transform', 'margin-right', 'margin-bottom']) style.removeProperty(name); return; }
-  const width = canvas.offsetWidth, height = canvas.offsetHeight;
+  if (isNarrow()) { setScale(1); for (const name of ['transform', 'margin-right', 'margin-bottom', '--page-scale']) style.removeProperty(name); return; }
+  // The page's own size: its columns and its padding, not the room the window gives it. (Taken
+  // from the room, the scale fed itself: the margins below change the room, and with every
+  // pass the page was drawn a little smaller.)
+  const padding = getComputedStyle(canvas);
+  const width = canvas.offsetWidth;
+  const height = columnCapacity() + (Number.parseFloat(padding.paddingTop) || 0) + (Number.parseFloat(padding.paddingBottom) || 0);
   if (!width || !height) return;
   const top = canvas.offsetTop;
   const foot = get('strip')?.offsetHeight ?? 0;
@@ -2032,6 +2047,8 @@ function fitPage() {
   const factor = Math.min(room.width / width, room.height / height) * Math.min(1, (config.pageWidth ?? 100) / 100);
   setScale(Math.round(factor * 1000) / 1000);
   const k = scale();
+  // For what is drawn on the page but must keep its size on the screen (handles, outlines).
+  style.setProperty('--page-scale', String(k));
   style.transform = 'translateX(' + Math.max(0, Math.round((room.width - width * k) / 2)) + 'px) scale(' + k + ')';
   // The transform does not change the room the page takes in the window's own layout: the
   // margins take the difference back (or give it), so the footer sits under the page as drawn.
@@ -2262,8 +2279,13 @@ async function announce({ revision: at, by, added, changed }) {
   for (const id of added?.blocks ?? []) {
     const found = findBlock(model, id);
     if (!found.page || isBlank(found.block)) continue;   // gone again already, or only an empty line
-    if (found.page.id === here) fresh.push(blocks.get(id));
-    else { arrivedPages.add(found.page.id); elsewhere = true; }
+    // On a page that is in view it is marked now. On one that is not (another page of the
+    // window's, of this stored page or another) it is marked when that page is shown.
+    if (blocks.get(id)?.isConnected) fresh.push(blocks.get(id));
+    else {
+      arrivedBlocks.add(id);
+      if (found.page.id !== here) { arrivedPages.add(found.page.id); elsewhere = true; }
+    }
   }
   for (const id of added?.panels ?? []) {
     const panel = panelById(id);

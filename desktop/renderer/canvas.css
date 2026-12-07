@@ -114,7 +114,7 @@ button:disabled { cursor: default; opacity: .55; }
 /* The fixed page: two columns of the document's own size to a page, as many pages across as the
    window shows, laid out at that size and drawn at the scale that fits (main.mjs fitPage). */
 #canvas[data-fixed="true"] { width: max-content; max-width: none !important; grid-template-columns: repeat(var(--columns), var(--column-width)); min-height: 0;
-  justify-self: start; transform-origin: 0 0; }
+  justify-self: start; align-self: start; transform-origin: 0 0; }
 #canvas[data-fixed="true"] > .column { height: var(--column-height); }
 /* Its spacing follows the text, not the window: a gutter that grew with the window would make
    the page another size in another window. Pages side by side stand a gutter further apart. */
