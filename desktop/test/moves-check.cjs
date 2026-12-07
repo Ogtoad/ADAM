@@ -41,8 +41,8 @@ async function verifyMoves({ window, call }) {
   const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
   // Press with Ctrl held, move there in steps, release; `to` may be a function, measured once the
   // drag is under way (a menu that opens on the way, a column that moved).
-  async function ctrlDrag(from, to, { letGo = false, steps = 10 } = {}) {
-    const held = [MOD];
+  async function ctrlDrag(from, to, { letGo = false, steps = 10, also = [] } = {}) {
+    const held = [MOD, ...also];
     send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: held });
     send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: held });
     send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: held });
@@ -176,6 +176,82 @@ async function verifyMoves({ window, call }) {
   assert.equal((await doc()).pageId, pageOne, 'the view stays on its page');
   console.log('PASS Ctrl-dragging a block onto a page number moves it to that page');
 
+  // ---------- what comes with a block: a heading's part, nested list items, a selection; Alt: alone ----------
+  await call('page.new', {});
+  await call('canvas.write', { markdown: '## Alpha\n\nalpha one\n\nalpha two\n\n## Beta\n\nbeta one\n\n- item a\n  - item a1\n- item b' });
+  await settled();
+  const pageThree = (await doc()).pageId;
+  const lines = async () => (await doc()).pages.find((page) => page.id === pageThree).blocks.map(text).filter(Boolean);
+  const blockOf = (start) => `() => [...document.querySelectorAll('#canvas .block')].find(node => node.textContent.trim() === ${JSON.stringify(start)})`;
+  const below = async (start) => { const spot = await at(blockOf(start)); return { x: spot.x, y: spot.bottom - 2 }; };
+  const above = async (start) => { const spot = await at(blockOf(start)); return { x: spot.x, y: spot.top + 2 }; };
+  assert.deepEqual(await lines(), ['Alpha', 'alpha one', 'alpha two', 'Beta', 'beta one', 'item a', 'item a1', 'item b']);
+  // With Ctrl held, pointing at a heading shows its part; with Alt too, nothing more than itself.
+  const shownWith = () => js(`[...document.querySelectorAll('#canvas .block[data-move-with]')].map(node => node.textContent.trim())`);
+  const alpha = await at(blockOf('Alpha'));
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+  send({ type: 'mouseMove', x: alpha.x, y: alpha.y, modifiers: [MOD] });
+  send({ type: 'mouseMove', x: alpha.x + 1, y: alpha.y, modifiers: [MOD] });
+  await wait(async () => (await shownWith()).length === 3);
+  assert.deepEqual(await shownWith(), ['Alpha', 'alpha one', 'alpha two']);
+  send({ type: 'mouseMove', x: alpha.x, y: alpha.y, modifiers: [MOD, 'alt'] });
+  await wait(async () => (await shownWith()).length === 0);
+  send({ type: 'keyUp', keyCode: MOD_KEY });
+  // A heading takes its part of the text with it: Alpha to the end.
+  const section = await ctrlDrag(alpha, await below('item b'));
+  assert.deepEqual(section, { dragging: true, drop: true });
+  await wait(async () => (await lines()).join() === 'Beta,beta one,item a,item a1,item b,Alpha,alpha one,alpha two');
+  await settled();
+  assert.equal(await js(`!!document.querySelector('[data-dragging], [data-move-with]')`), false, 'nothing is left dimmed or marked');
+  // Alt: the heading alone. Beta goes to the end, its text stays.
+  await ctrlDrag(await at(blockOf('Beta')), await below('alpha two'), { also: ['alt'] });
+  await wait(async () => (await lines()).join() === 'beta one,item a,item a1,item b,Alpha,alpha one,alpha two,Beta');
+  await settled();
+  // A list item takes the items nested under it: item a goes after item b.
+  await ctrlDrag(await at(blockOf('item a')), await below('item b'));
+  await wait(async () => (await lines()).join() === 'beta one,item b,item a,item a1,Alpha,alpha one,alpha two,Beta');
+  await settled();
+  // One of several selected blocks takes the selection: the two alpha paragraphs to the top.
+  await js(`(() => { const find = ${blockOf('alpha one')}, last = ${blockOf('alpha two')}; const range = document.createRange(); range.setStart(find().firstChild ?? find(), 0); range.setEnd(last(), last().childNodes.length); const s = getSelection(); s.removeAllRanges(); s.addRange(range); })()`);
+  await ctrlDrag(await at(blockOf('alpha two')), await above('beta one'));
+  await wait(async () => (await lines()).join() === 'alpha one,alpha two,beta one,item b,item a,item a1,Alpha,Beta');
+  await settled();
+  console.log('PASS Ctrl-dragging a heading moves its part of the text, a list item its nested items, a selected block the selection; Alt moves the block alone; pointing shows what would come');
+
+  // ---------- columns: one the text has not reached, and one that a block starts ----------
+  // The page's text is all in the first column. What each block starts (its column mark), and
+  // the column it is shown in.
+  const starts = async () => (await doc()).pages.find((page) => page.id === pageThree).blocks.filter(text).map((block) => text(block) + (block.column ? ':' + block.column : '')).join();
+  const shownIn = (start) => js(`(${blockOf(start)})()?.closest('.column')?.dataset.column`);
+  const emptyColumn = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
+  assert.equal(await js(`document.querySelectorAll('#canvas > .column[data-column="3"] > .block').length`), 0, 'the third column is empty');
+  // Into the empty column: the block starts it.
+  await ctrlDrag(await at(blockOf('Beta')), { x: emptyColumn.x, y: emptyColumn.top + 60 });
+  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item b,item a,item a1,Alpha,Beta:3');
+  await settled();
+  assert.equal(await shownIn('Beta'), '3');
+  // At the top of the column that block starts: the dropped block starts it, the other follows.
+  await ctrlDrag(await at(blockOf('item b')), await above('Beta'));
+  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item a,item a1,Alpha,item b:3,Beta');
+  await settled();
+  assert.deepEqual([await shownIn('item b'), await shownIn('Beta')], ['3', '3']);
+  // Dragged back to the end of the first column, it no longer starts a column; the block that
+  // followed it keeps the column.
+  await ctrlDrag(await at(blockOf('item b')), await below('Alpha'));
+  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item a,item a1,Alpha,item b,Beta:3');
+  await settled();
+  assert.deepEqual([await shownIn('item b'), await shownIn('Beta')], ['1', '3']);
+  // Dropped onto itself, a block that starts a column changes nothing.
+  const kept = (await doc()).revision;
+  const beta = await at(blockOf('Beta'));
+  await ctrlDrag(beta, { x: beta.x + 30, y: beta.bottom - 2 });
+  await pause(500);
+  assert.equal((await doc()).revision, kept, 'nothing was saved');
+  console.log('PASS a block Ctrl-dragged into an empty column starts it; one dropped above it takes the column over; dragged away it leaves the column to the block after it');
+  await call('page.show', { number: 1 });
+  await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.dataset.pageId === ${JSON.stringify(pageOne)}`));
+  await settled();
+
   // ---------- a panel by its header, to another column and onto a page number ----------
   const created = await call('widget.create', { title: 'Drag frame', panelId: 'panel.widget.dragcheck', column: 1, top: 0.6, spec: { elements: [{ kind: 'html',
     html: '<p id="out" class="h-text">running</p>', script: 'root.querySelector("#out").textContent = "started " + Math.random();' }] } });
@@ -199,7 +275,7 @@ async function verifyMoves({ window, call }) {
   // ---------- pages reordered in the strip ----------
   await ctrlDrag(await at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageOne)}]')`),
     () => at(`() => { const b = document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]'); return { getBoundingClientRect: () => { const r = b.getBoundingClientRect(); return { x: r.right - 2, y: r.y, width: 2, height: r.height, top: r.top, bottom: r.bottom, left: r.right - 2, right: r.right }; } }; }`));
-  await wait(async () => JSON.stringify((await doc()).pages.map((page) => page.id)) === JSON.stringify([pageTwo, pageOne]));
+  await wait(async () => JSON.stringify((await doc()).pages.map((page) => page.id)) === JSON.stringify([pageTwo, pageOne, pageThree]));
   await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.textContent === '2'`));
   console.log('PASS Ctrl-dragging a page number reorders the chapter\'s pages; the page showing keeps showing');
 
@@ -207,7 +283,7 @@ async function verifyMoves({ window, call }) {
   window.reload();
   await wait(() => js(`!!document.querySelector('#pages ol button[data-page-id]') && document.getElementById('chapter').textContent === 'Drag checks'`).catch(() => false));
   const reread = await doc();
-  assert.deepEqual(reread.pages.map((page) => page.id), [pageTwo, pageOne]);
+  assert.deepEqual(reread.pages.map((page) => page.id), [pageTwo, pageOne, pageThree]);
   assert.ok(reread.pages[0].blocks.map(text).some((line) => line.startsWith('Drag para 2.')));
   assert.equal(reread.panels.find((panel) => panel.id === created.panelId).placement.pageId, pageTwo);
   assert.deepEqual((await titles())[0], 'Drag checks');

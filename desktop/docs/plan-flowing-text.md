@@ -1,0 +1,177 @@
+# Plan: a chapter is one text, pages are computed
+
+Written 2026-12-07. Steps 1 and 2 are built; nothing else is.
+
+## Why
+
+A page is a stored thing today: a row with its own ID holding a list of blocks, and its number
+is its position in the chapter. How much fits on a page depends on the number of columns, the
+window, the font and spacing settings, and the widgets on it. So a stored page is only right for
+the view that cut it. Three problems come from that one fact:
+
+1. **Looking at a page can change the document.** When the last column runs over, the window
+   cuts the text that does not fit out of the page and writes it into a new page after it
+   (`renderer/main.mjs` `handleOverflow`, `newPage({ overflow })`). A paragraph across the edge
+   is split into two blocks that share a `logicalId` and are never joined again. This happens
+   for typing, where it is wanted, and equally when the only cause is a pinned widget, a smaller
+   window, a larger font or fewer columns.
+2. **A pinned widget scatters pages.** A pinned widget (placement kind `workspace`) is drawn on
+   every page and takes real room in its column. Each page that was full runs over the first
+   time it is viewed after the pin, and gets split. Unpinning does not undo it.
+3. **Page numbers are used as addresses.** Widgets are placed by page ID, the book's position is
+   a page ID, commands take page numbers, and the voice says "page twenty-three". None of these
+   is stable under the two points above.
+
+A smaller, related fault: a block can be pinned to start a column (`column` on the block,
+`renderer/columns.mjs`). Ctrl-dragging does not know about that mark, so a drop at the top of a
+pinned column lands in the column before it, and a pinned block dragged elsewhere jumps back to
+its column.
+
+## The structure to build towards
+
+- **A chapter is one text**: its blocks in order. Headings are its structure, as in Markdown
+  (`renderer/move-set.mjs` already reads it that way).
+- **Layout never edits the document.** A page is what fits this window with these settings,
+  worked out when it is shown and never saved. Two windows may show different pages of the same
+  chapter.
+- **Marks on blocks say where the text must break.** `column: N` (exists): this block starts
+  column N. `break: 'page'` (new): this block starts a page. These are the only stored layout
+  facts in the text, and they belong to a block, so they move with it.
+- **Stable addresses are blocks.** The place the reader is at is a block. A widget on the text is
+  anchored to a block and is shown on whichever page that block falls on, at its column and
+  height there. A pinned widget belongs to the view, not to any page.
+- **A page number is a reading aid.** It is where something is for this window now. It can be
+  shown and spoken, and it is never stored or used to find anything.
+
+## What rests on stored pages today
+
+| Area | Where | What it uses |
+|---|---|---|
+| Storage | `host/book-store.cjs` (`page` table: `chapter_id`, `position`, `blocks`), `host/LIBRORUM-FORMAT.md` | one row per page |
+| Document shape | `host/canvas.cjs`, `host/canvas-diff.cjs` | `pages[]`, `pageId` (current page) |
+| Overflow | `renderer/main.mjs` `handleOverflow`, `newPage`, `logicalId` | writes pages |
+| Layout | `renderer/main.mjs` `render`, `scheduleMeasure` | lays out one stored page |
+| Widgets | `placement.pageId`, `originPageId`, `host/layout.cjs`, `host/panel-layout.cjs`, `host/widgets.cjs` | page ID + column + top |
+| Position | `book.chapter_id`, `chapter.page_id`, `viewPageId` in the window | page ID |
+| Page strip | `renderer/chapters.mjs`, `renderer/moves.mjs` (reorder pages, drop onto a number) | page IDs |
+| Undo | `renderer/history.mjs` | blocks per page |
+| Commands | `page.new`, `page.show`, `page.read`, `page.list`, `page.move`, `canvas.turnPage`, `canvas.goto { page }`, `canvas.overview { page }`, `canvas.write { pageId }` | page number or ID |
+| Outside clients | `host/sharing.cjs` resources `adam://canvas/pages/<pageId>` | page ID |
+| Files | `host/export.cjs`, `host/book-import.cjs` | pages |
+| Voice | tool guides in `voice/startup.cjs`; what it says | page numbers |
+
+## Decisions to settle before step 3
+
+1. **A paragraph at the edge of a page.** Recommended: blocks are never split by layout; a block
+   that does not fit goes whole to the next page, and one taller than a whole page scrolls in its
+   column. Showing one paragraph in two halves on two pages, editable in both, is a large piece
+   of work and can come later without changing the stored format.
+2. **Old page boundaries when a book is converted.** They cannot all be told apart: a split
+   paragraph shows it was an overflow, a whole block carried over does not. Recommended: join
+   every `logicalId` pair, keep a boundary as `break: 'page'` only where the next page begins
+   with a title (`heading1`), and let everything else flow.
+3. **Where a widget on the text sits.** Recommended: anchored to a block, shown on that block's
+   page at the widget's own column and height (what it has now, minus the page ID). Conversion
+   anchors each widget to the first block of the page it was on.
+4. **What agents and outside clients address.** They have no window, so no pages. Recommended:
+   chapter, heading and block. `page` arguments stay only where they mean "the window's page N
+   right now" (`page.show`, `canvas.goto`), answered by the window.
+5. **Page numbers before everything is measured.** Pages are counted from the chapter's start
+   with estimated heights, corrected as blocks are measured. A number can shift by one while a
+   long chapter settles. Recommended: accept that; explicit breaks limit how far a shift carries.
+
+## Steps
+
+Each step leaves the app working and is tried in the real app before the next.
+
+### 1. Layout stops writing pages on its own (interim, on today's storage)
+
+Built 2026-12-07. The window keeps the pages whose blocks changed (its own edits, and the
+difference of each revision that arrives) until they are seen to fit; only such a page is cut
+(`renderer/main.mjs` `written`, `noteWritten`, `handleOverflow`). The last column of a page that
+holds more than fits scrolls (`canvas.css`). Tried in the real app (`test/editing-check.cjs`): an
+agent writing and the user typing past the end both continue on a new page; a pinned widget on
+full pages, each opened, cuts none. Known limit: the set is the window's memory, so a page an
+agent overfilled while no window showed it is not cut after a restart; it scrolls.
+
+The first half of "layout never edits the document". The overflow split stays only where text
+was just written on that page: the user typing or pasting there, or an agent's write to it. A
+page that runs over for any other reason (a pinned widget, a widget resized or moved, the window,
+the settings, a page merely opened) lets its last column scroll and is left as it is.
+
+- In `handleOverflow`: go on only when the change that led to this layout was a text change on
+  this page, known from what was changed (the operation, or the diff of the revision that
+  arrived), never from wording or timing.
+- Check in the real app: pin a tall widget, visit a full page, nothing is written and the page
+  count holds; unpin, it fits again; typing past the end still continues on a new page.
+
+### 2. Column pins follow the block (on today's storage, in the final form)
+
+Built 2026-12-07 (`relocate` and `staysPut` in `renderer/move-set.mjs`, the place in
+`renderer/moves.mjs` `textPlace`), with unit tests and the real-app move check. One rule was
+added to the list below: a set that held a column start in its middle leaves the last of its
+starts to the block after it, and takes none along.
+
+The rules live in `renderer/move-set.mjs`, which works on a list of blocks and knows nothing of
+pages, so they carry over unchanged to step 3.
+
+- A drop at the top of a column whose first block is pinned: the dropped block takes the pin and
+  the old first block follows it. The column pointed at decides between this and "the end of the
+  column before".
+- A pinned block dragged away loses its pin; the block that followed it inherits the pin, so the
+  rest of that column stays where it is.
+- A drop into an empty column pins the block to that column, as a click there does for writing.
+- A drop at the top of a column the text only flowed into makes no pin.
+- Unit tests for each rule; the real-app move check gets the pinned and the empty column.
+
+### 3. The chapter's text as one list
+
+- Document shape: `chapters[].blocks`, with `break` and `column` marks; no `pages`. The position
+  is `{ chapterId, blockId }`.
+- Book format: a new version in `LIBRORUM-FORMAT.md`; the store converts a book when it is
+  opened (decision 2), keeping the old rows until the conversion has been read back.
+- `host/canvas.cjs` validation, `canvas-diff.cjs`, `canvas-write.cjs` (writes go after a block
+  or at the end of a chapter), import and export.
+- Undo (`renderer/history.mjs`) records blocks of the chapter.
+
+### 4. Pages computed in the window
+
+- `render` lays out from a starting block and stops when the last column is full; the next page
+  starts at the next block, or earlier at a `break: 'page'`.
+- Page starts for the chapter are counted from heights kept per block and layout settings
+  (measured where known, estimated otherwise).
+- The page strip shows computed pages; turning pages moves the starting block. Reordering pages
+  goes away: sections are moved by dragging their heading. A block or widget can still be
+  dropped onto a page number, meaning "to the end of what that page shows".
+- `handleOverflow`, the overflow path of `newPage`, and `logicalId` are removed. "New page"
+  becomes a `break: 'page'` on a new empty block.
+
+### 5. Widgets
+
+- A widget on the text: `placement { kind: 'block', blockId, column, top, ... }`; conversion per
+  decision 3. Deleting the anchor block moves the anchor to the block before it.
+- A pinned widget is the view's: drawn on every computed page, taking room there. With pages
+  computed, pinning and unpinning change nothing in the text, which closes problem 2 for good.
+- Moving a widget to another page (drag onto a page number) re-anchors it to that page's first
+  block.
+
+### 6. Commands, the voice and outside clients
+
+- `page.list`, `page.read`, `page.move`, `page.new`, `canvas.turnPage`: replaced by chapter,
+  heading and block forms, or answered by the window where they mean its current pages
+  (decision 4). Resources become `adam://canvas/chapters/<id>` and sections under them.
+- `canvas.overview` gives the outline (headings with their block IDs) and, from the window, the
+  range of blocks on screen and its page number.
+- Voice guides: refer to headings and blocks; a page number is only said as where something is
+  for the user now.
+
+### 7. Clean up
+
+Remove what steps 3 to 6 made dead, update `guide/` and the README, and note the format change
+in `RELEASE.md`.
+
+## Not in this plan
+
+- Telling the voice about canvas edits and selections as they happen. It caused most of the
+  confusion on 2026-12-07 and is worth doing, but it does not depend on this structure.
+- One paragraph shown across two pages (decision 1).

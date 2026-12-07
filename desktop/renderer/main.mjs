@@ -101,12 +101,23 @@ const findBlock = (state, id) => {
 // the same thing take that along (history.mjs absorb). 'history' for undo and redo themselves.
 // A locked book shows a placeholder, not a document: nothing is changed in it.
 const writable = () => Boolean(model) && !model.locked;
+// The pages whose text was changed (here, or by an agent) and that have not been seen to fit
+// since. Only such a page is continued on a new one when it runs over (handleOverflow): a page
+// that runs over because of the window, the settings or a widget is left as it is. Known from
+// what changed in the document, block by block.
+const written = new Set();
+function noteWritten(before, after = capture(model)) {
+  const change = diff(before, after);
+  for (const entry of change.blocks.values()) for (const side of [entry.before, entry.after]) if (side) written.add(side.page);
+  return change;
+}
 function queueOperation(operation, redraw = false, record = true) {
   if (!writable()) return false;
-  const before = record === 'history' ? null : capture(model);
+  const before = capture(model);
   if (!operation(model)) return false;
+  const change = noteWritten(before);
   if (record === true) remember(before);
-  else if (before) history.absorb(diff(before, capture(model)));
+  else if (record !== 'history') history.absorb(change);
   queue.push(operation);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flush, 220);
@@ -211,9 +222,11 @@ async function flush() {
       const current = await call('canvas.read');
       const pending = [...operations, ...queue];
       const bookmark = rememberSelection();
+      const before = capture(model);
       revision = current.revision;
       model = current;
       queue = pending.filter(operation => operation(model));
+      noteWritten(before);
       if (queue.length < pending.length) notice('A concurrent edit changed the same target. Right-click the page to copy your version.', 0);
       if (queue.length < pending.length) clipboardBlock = JSON.stringify(snapshot, null, 2);
       render(bookmark);
@@ -245,7 +258,9 @@ async function settleRefused(pending, snapshot, firstError) {
     notice('Changes are not being saved: ' + readError.message, 0);
     return;
   }
+  const before = model && capture(model);
   model = result.document;
+  if (before) noteWritten(before);
   revision = model.revision;
   newestRevision = Math.max(newestRevision, revision);
   if (viewPageId && !pageById(viewPageId)) viewPageId = null;
@@ -268,6 +283,7 @@ async function syncCanvas() {
       // The workspace's current page was changed from outside (an agent, a jump to a search
       // result): go there, rather than stay on a page that was only being looked at.
       if (model && next.pageId !== model.pageId) viewPageId = null;
+      if (model) noteWritten(capture(model), capture(next));
       model = next;
       revision = next.revision;
       render(bookmark);
@@ -632,14 +648,17 @@ function reportSelection() {
     const ends = selectionEnds();
     const s = getSelection();
     let report = { pageId: renderedPage(), blocks: [], text: '' };
-    if (ends && s && !s.isCollapsed) {
-      const nodes = selectedBlocks();
-      report.blocks = nodes.map((node, index) => ({
+    if (s?.rangeCount && !s.isCollapsed) {
+      // What the highlight covers of each block it reaches. An end of it may lie outside every
+      // block (a drag begun beside a paragraph, in the bare column): the block is then taken
+      // from its first character, or to its last.
+      const range = s.getRangeAt(0);
+      report.blocks = [...canvas.querySelectorAll('.block[data-block-id]')].filter(node => range.intersectsNode(node)).map(node => ({
         id: node.dataset.blockId,
-        start: index === 0 ? ends.startOffset : 0,
-        end: index === nodes.length - 1 ? ends.endOffset : node.textContent.length,
-      }));
-      report.text = s.toString().slice(0, 16000);
+        start: node.contains(range.startContainer) ? cursorOffset(range.startContainer, range.startOffset, node) : 0,
+        end: node.contains(range.endContainer) ? cursorOffset(range.endContainer, range.endOffset, node) : node.textContent.length,
+      })).filter((block, index, all) => block.end > block.start || all.length === 1);
+      if (report.blocks.length) report.text = s.toString().slice(0, 16000);
     } else if (ends) {
       report.blocks = [{ id: ends.start.dataset.blockId, start: ends.startOffset, end: ends.endOffset }];
     }
@@ -1921,8 +1940,9 @@ function scheduleMeasure() {
       call('canvas.measure', layout).then(result => {
         const sameView = layout.revision === revision && layout.pageId === renderedPage();
         if (!result.authority || !sameView || queue.length || saving) return;
-        // Whatever made the page too long (typing, an agent writing, a widget growing), what does
-        // not fit goes to a page of its own rather than scrolling out of sight.
+        // A page whose text was just written and is too long for it: what does not fit goes to
+        // a page of its own. A page that fits has taken what was written on it.
+        if (!layout.overflow) written.delete(layout.pageId);
         if (!layout.overflow || pageFrame) return;
         pageFrame = requestAnimationFrame(() => {
           pageFrame = null;
@@ -1949,6 +1969,10 @@ function handleOverflow(columns) {
     if (overflowing.length > 1) return;
   }
   layoutChanges = 0;
+  // Laying a page out never changes the document by itself: a page that runs over for another
+  // reason than its text being written (a pinned widget, a widget grown or moved onto it, the
+  // window, the settings, or only being opened) keeps its text and its last column scrolls.
+  if (!written.has(renderedPage())) return;
   const lowerEdge = first.getBoundingClientRect().bottom + first.scrollTop;
   // A table spanning columns is in its first column as its slot.
   const shifted = [...first.querySelectorAll(':scope > .block, :scope > .panel-space')].find(node => (node.dataset.blockId || blocks.has(node.dataset.spaceFor)) && node.getBoundingClientRect().bottom + first.scrollTop > lowerEdge + 1);
@@ -2428,6 +2452,8 @@ async function boot() {
   installTables({ canvas, model: () => model, findBlock, queueOperation, readRuns, writeRuns });
   installMoves({
     canvas, model: () => model, renderedPage, queueOperation, changePanel, dropPanel, panelById, isNarrow, closeMenu,
+    // The blocks a selection reaches over, when text is selected.
+    selectedBlockIds: () => (getSelection()?.isCollapsed === false ? selectedBlocks().map(node => node.dataset.blockId).filter(Boolean) : []),
     capacity: () => metrics?.capacity,
   });
   installOutlines({

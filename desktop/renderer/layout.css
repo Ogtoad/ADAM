@@ -47,6 +47,8 @@ body.layout-outlines .panel[data-layout-target="true"] { outline-color: var(--qu
 /* …and what can be Ctrl-dragged shows it can be grabbed (drag.mjs, moves.mjs) */
 body.layout-outlines :is(#canvas .block, .panel:not(.voice) > .panel-head, #pages ol button[data-page-id], .menu [data-entry^="chapter:"]:not([data-entry="chapter:new"])) { cursor: grab; }
 body.layout-outlines #canvas .block:hover { background: var(--veil-faint); border-radius: var(--radius-xs); }
+/* …with what would come with it: a heading's part of the text, the items under a list item, the selection (move-set.mjs) */
+body.layout-outlines #canvas .block[data-move-with="true"] { background: var(--veil-faint); border-radius: var(--radius-xs); }
 body.layout-outlines #canvas[data-layout-target="true"] { box-shadow: inset 0 0 0 1px var(--dim), inset 0 0 0 9999px var(--veil-faint) !important; }
 .layout-guides { position: absolute; inset: 0; pointer-events: none; z-index: var(--layer-guides); }
 .layout-guides i { position: absolute; top: 14px; bottom: 10px; width: 1px; background: var(--line-strong); }

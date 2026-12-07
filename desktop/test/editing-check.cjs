@@ -80,6 +80,65 @@ async function verifyEditing({ window, call, clipboard }) {
   assert.deepEqual((await lines()).slice(2, 4), ['Gamma onetwo', 'three third paragraph'], 'joined once, and the joined block is gone');
   console.log('PASS editing: Ctrl+Backspace at the start of a block joins it to the one before');
 
+  // A highlight begun outside every block (a drag from the bare column beside the text) is
+  // still reported, as what it covers of each block it reaches.
+  const [firstLine, secondLine] = await lines();
+  await js(`(()=>{ const blocks=[...document.querySelectorAll('#canvas .block')].filter(node => node.textContent); const range=document.createRange()
+    range.setStart(blocks[0].closest('.column'), 0); range.setEnd(document.createTreeWalker(blocks[1], NodeFilter.SHOW_TEXT).nextNode(), 1)
+    getSelection().removeAllRanges(); getSelection().addRange(range); return true })()`);
+  const reported = await wait(async () => { const now = await call('canvas.selection', {}); return now && !now.collapsed && now; });
+  assert.deepEqual(reported.blocks.map((block) => [block.start, block.end]), [[0, firstLine.length], [0, 1]], 'the first block whole, the second to where the highlight ends');
+  assert.equal(reported.blocks[0].text, firstLine);
+  assert.ok(secondLine.startsWith(reported.blocks[1].text));
+  console.log('PASS editing: a highlight that starts outside a block is reported with the blocks it covers');
+
+  // ---------- a page that holds more than fits ----------
+  // Text written past the end of a page is continued on a new page; a page that runs over
+  // because a widget took room on it is left as it is, and its last column scrolls.
+  const count = async () => (await call('canvas.read', {})).pages.length;
+  const full = (await call('page.new', {})).pageId;
+  await wait(async () => (await js(`document.getElementById('canvas').dataset.pageId`)) === full);
+  const pagesBefore = await count();
+  let written = 0;
+  while ((await count()) === pagesBefore) {
+    assert.ok(written < 150, 'the page never ran over');
+    await call('canvas.write', { markdown: 'Fill ' + (++written) + '. ' + 'The page fills its columns with this line. '.repeat(14), pageId: full });
+    await pause(450);
+  }
+  await pause(1500);
+  const pagesFull = await count();
+  const showFull = async () => {
+    await call('page.show', { number: (await call('canvas.read', {})).pages.findIndex((item) => item.id === full) + 1 });
+    await wait(async () => (await js(`document.getElementById('canvas').dataset.pageId`)) === full);
+    await pause(1000);
+  };
+  await showFull();
+  assert.equal(await js(`[...document.querySelectorAll('#canvas > .column')].some(column => column.dataset.overflow === 'true')`), false, 'what was left on it fits');
+  console.log('PASS editing: text an agent writes past the end of a page continues on a new page (' + written + ' paragraphs, ' + (pagesFull - pagesBefore) + ' more)');
+  const rows = Array.from({ length: 10 }, (_, n) => ['Row ' + (n + 1), String(n)]);
+  await call('widget.create', { title: 'Room taker', panelId: 'panel.widget.room', column: 1, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
+  await wait(() => js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')`));
+  await call('canvas.pin', { baseRevision: (await call('canvas.read', {})).revision, panelId: 'panel.widget.room' });
+  const last = `[...document.querySelectorAll('#canvas > .column')].at(-1)`;
+  await wait(() => js(`${last}.dataset.overflow === 'true' && getComputedStyle(${last}).overflowY === 'auto'`));
+  await pause(1500);
+  // Every page of the chapter is opened with the widget pinned: none of them is cut.
+  const total = (await call('canvas.read', {})).pages.length;
+  for (let number = 1; number <= total; number++) { await call('page.show', { number }); await pause(700); }
+  await showFull();
+  assert.equal(await count(), pagesFull, 'no page was made');
+  assert.equal(await js(`${last}.dataset.overflow`), 'true', 'the page still holds all of its text');
+  await call('panel.close', { panelId: 'panel.widget.room' });
+  await wait(() => js(`!document.querySelector('.panel[data-panel-id="panel.widget.room"]') && ${last}.dataset.overflow === 'false'`));
+  assert.equal(await count(), pagesFull);
+  console.log('PASS editing: a pinned widget that takes room on full pages cuts none of them; the last column scrolls, and the text fits again when the widget is gone');
+  // Typing past the end still continues on a new page.
+  const lastLine = (await lines()).at(-1);
+  await select(lastLine.slice(0, 12), lastLine.length, lastLine.slice(0, 12), lastLine.length);
+  type(' Typed on at the end of a full page, more than its last column has room for.'.repeat(4));
+  await wait(async () => (await count()) === pagesFull + 1);
+  console.log('PASS editing: typing past the end of a page continues on a new page');
+
   // Writing ends and nothing is left selected or on the clipboard for the checks that follow.
   key('Escape');
   await wait(() => js(`document.querySelector('#canvas').dataset.editing !== 'true'`));
