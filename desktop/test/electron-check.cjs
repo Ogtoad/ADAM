@@ -219,8 +219,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   const widgetFrame = await wait(() => window.webContents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/panel.widget.scripted/')));
   const inFrame = (source) => widgetFrame.executeJavaScript(source, true);
   // The page count is read fresh: the renderer may still be flowing the long text written above
-  // onto more pages when the widget first asks.
-  const pageCount = () => call('canvas.read', {}).then((doc) => doc.pages.length);
+  // onto more pages when the widget first asks. It is page.list's, as the widget's own is: the
+  // pages the window shows, which a long stored page has several of.
+  const pageCount = () => call('page.list', {}).then((pages) => pages.length);
   await wait(async () => {
     if ((await inFrame('document.querySelector("#out").textContent').catch(() => '')) === 'pages:' + await pageCount()) return true;
     await inFrame('document.querySelector("#out").dispatchEvent(new Event("refresh"))').catch(() => {});
