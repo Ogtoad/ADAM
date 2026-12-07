@@ -2,8 +2,9 @@
 // chapter and per widget:
 //
 //   book     the one row: id, title, revision, the chapter showing
-//   chapter  id, position, title, the page showing in it, blocks (the chapter's text: one list of
-//            rich-text blocks, as JSON) and cuts (where that list is cut into pages)
+//   chapter  id, position, title, the page showing in it and the block the reader is at
+//            (block_id), blocks (the chapter's text: one list of rich-text blocks, as JSON) and
+//            cuts (where that list is cut into pages)
 //   widget   every panel on the canvas: kind, the page it sits on (none when pinned to the
 //            workspace), position, placement, definition (a widget's spec), settings (the rest of
 //            its config), state (a widget's live values, kept here when it changes) and extra
@@ -11,9 +12,8 @@
 //
 // A chapter is one text (docs/plan-flowing-text.md). Its pages are not rows: `cuts` lists them in
 // order, each { id, at } with `at` the number of blocks before the page begins, and pages() cuts
-// the text there. Everything above this file still asks for pages and gets them from the cuts, so
-// the cuts are what is left of stored pages; they go when the window works its pages out itself
-// (step 4 of the plan), and text() is what remains.
+// the text there. Since format 3 a cut is a page break that was asked for (a new page, or a
+// title that began a page): what fits a window is worked out by the window and stored nowhere.
 //
 // The revision belongs to the whole book: every change to any row bumps it, so a writer holding an
 // older view of any chapter is refused (optimistic concurrency, as the single canvas body had).
@@ -23,7 +23,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS book (id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL,
     chapter_id TEXT NOT NULL, created TEXT NOT NULL, modified TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, page_id TEXT NOT NULL,
-    blocks TEXT NOT NULL DEFAULT '[]', cuts TEXT NOT NULL DEFAULT '[]');
+    blocks TEXT NOT NULL DEFAULT '[]', cuts TEXT NOT NULL DEFAULT '[]', block_id TEXT);
   CREATE TABLE IF NOT EXISTS widget (id TEXT PRIMARY KEY, kind TEXT NOT NULL, page_id TEXT, position INTEGER NOT NULL,
     placement TEXT NOT NULL, definition TEXT, settings TEXT NOT NULL, state TEXT, extra TEXT);
   CREATE INDEX IF NOT EXISTS widget_by_page ON widget(page_id);
@@ -81,6 +81,31 @@ function toText(db) {
   db.exec('DROP INDEX IF EXISTS page_by_chapter; DROP TABLE page;');
 }
 
+// Format 3: the cuts that the page-by-page layout made go, and the text flows (chapter-flow.cjs
+// has the rules). A panel that was on a page is anchored to the block that page began with, and
+// the chapter remembers the block the reader was at.
+function toFlow(db) {
+  const { flow } = require('./chapter-flow.cjs');
+  const columns = new Set(db.prepare('PRAGMA table_info(chapter)').all().map((column) => column.name));
+  if (!columns.has('block_id')) db.exec('ALTER TABLE chapter ADD COLUMN block_id TEXT');
+  const widgets = db.prepare('SELECT id, page_id, placement FROM widget WHERE page_id IS NOT NULL').all();
+  const place = db.prepare('UPDATE widget SET page_id = ?, placement = ? WHERE id = ?');
+  const write = db.prepare('UPDATE chapter SET blocks = ?, cuts = ?, page_id = ?, block_id = ? WHERE id = ?');
+  for (const row of db.prepare('SELECT id, page_id, blocks, cuts FROM chapter').all()) {
+    const pages = pagesOf({ blocks: JSON.parse(row.blocks), cuts: JSON.parse(row.cuts) });
+    if (!pages.length) continue;
+    const ids = new Set(pages.map((page) => page.id));
+    const mine = widgets.filter((widget) => ids.has(widget.page_id)).map((widget) => ({ ...widget, placement: JSON.parse(widget.placement) }));
+    const result = flow(pages, { panels: mine.map((widget) => ({ id: widget.id, pageId: widget.page_id, blockId: widget.placement.blockId })), pageId: ids.has(row.page_id) ? row.page_id : pages[0].id });
+    const text = textOf(result.pages);
+    write.run(JSON.stringify(text.blocks), JSON.stringify(text.cuts), result.pageId, result.blockId, row.id);
+    for (const moved of result.panels) {
+      const widget = mine.find((item) => item.id === moved.id);
+      place.run(moved.pageId, JSON.stringify({ ...widget.placement, pageId: moved.pageId, ...(moved.blockId ? { blockId: moved.blockId } : {}) }), moved.id);
+    }
+  }
+}
+
 class BookStore {
   // db: an open DatabaseSync holding (or about to hold) one book. readOnly: another book read for
   // an import or a check; its schema is not touched.
@@ -90,6 +115,7 @@ class BookStore {
   }
   static schema() { return SCHEMA; }
   static toText(db) { toText(db); }
+  static toFlow(db) { toFlow(db); }
   exists() { return Boolean(this.db.prepare('SELECT 1 FROM book').get()); }
   // Fill an empty store: the given chapters (each a title and pages), or one blank chapter.
   init({ id, title, revision = 0, chapters, chapterIndex = 0, panels = [] }) {
@@ -129,7 +155,7 @@ class BookStore {
   }
   book() { return this.db.prepare('SELECT id, title, revision, chapter_id AS chapterId FROM book').get(); }
   chapters() {
-    return this.db.prepare(`SELECT c.id, c.title, c.page_id AS pageId, json_array_length(c.cuts) AS pages
+    return this.db.prepare(`SELECT c.id, c.title, c.page_id AS pageId, c.block_id AS blockId, json_array_length(c.cuts) AS pages
       FROM chapter c ORDER BY c.position`).all().map((row, index) => ({ ...row, number: index + 1 }));
   }
   chapter(ref) {
@@ -174,7 +200,7 @@ class BookStore {
     this.db.prepare('UPDATE book SET revision = ?, modified = ?').run(revision, now());
   }
   // Replace the chapter's pages and the panels shown with it by the given ones.
-  writeChapter(chapterId, pages, pageId, panels) {
+  writeChapter(chapterId, pages, pageId, panels, blockId = null) {
     const before = this.text(chapterId).cuts.map((cut) => cut.id);
     const owners = this.pageIds();
     for (const page of pages) {
@@ -182,7 +208,7 @@ class BookStore {
       if (owner && owner !== chapterId) throw Error('Page ' + page.id + ' belongs to another chapter. Use page.move to move a page.');
     }
     this.writeText(chapterId, pages);
-    this.db.prepare('UPDATE chapter SET page_id = ? WHERE id = ?').run(pageId, chapterId);
+    this.db.prepare('UPDATE chapter SET page_id = ?, block_id = ? WHERE id = ?').run(pageId, blockId, chapterId);
     const shown = new Set(this.panels(new Set(before)).map((row) => row.id));
     this.writePanels(panels, shown);
   }

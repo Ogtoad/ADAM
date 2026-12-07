@@ -98,15 +98,31 @@ test('format 2: a chapter\'s page rows become its one text, cut where the pages 
   const two = [line('b2', 'two', { logicalId: 'b' }), line('c', 'last')];
   // Written out of order, with an empty page between: the order is the pages' positions.
   formatOne(file, [['p2', 'c1', 2, JSON.stringify(two)], ['p1', 'c1', 0, JSON.stringify(one)], ['pe', 'c1', 1, '[]'], ['p3', 'c2', 0, JSON.stringify([line('d', 'other chapter')])]]);
-  const db = bookFile.openBook(file);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
-  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('page', 'page_by_chapter')").get(), undefined, 'the page rows are gone');
-  const store = new BookStore(db);
+  // The step by itself (opening the book would go on to format 3).
+  const raw = new DatabaseSync(file);
+  BookStore.toText(raw);
+  assert.equal(raw.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('page', 'page_by_chapter')").get(), undefined, 'the page rows are gone');
+  const store = new BookStore(raw, { readOnly: true });
   assert.deepEqual(store.text('c1'), { blocks: [...one, ...two], cuts: [{ id: 'p1', at: 0 }, { id: 'pe', at: 2 }, { id: 'p2', at: 2 }] }, 'nothing joined or dropped');
   assert.deepEqual(store.pages('c1'), [{ id: 'p1', blocks: one }, { id: 'pe', blocks: [] }, { id: 'p2', blocks: two }]);
-  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.pageId, chapter.pages]), [['c1', 'p2', 3], ['c2', 'p3', 1]]);
+  assert.deepEqual(raw.prepare('SELECT id, page_id, json_array_length(cuts) AS pages FROM chapter ORDER BY position').all().map((row) => [row.id, row.page_id, row.pages]), [['c1', 'p2', 3], ['c2', 'p3', 1]]);
+  raw.close();
+});
+
+test('format 3: the cuts layout made go; split paragraphs are whole, a widget keeps its text, the reader their place', () => {
+  const file = path.join(temp(), 'flow.librorum');
+  const one = [line('a', 'first'), line('b', 'a paragraph cut in ', { logicalId: 'b' })];
+  const two = [line('b2', 'two', { logicalId: 'b' }), line('c', 'last')];
+  formatOne(file, [['p1', 'c1', 0, JSON.stringify(one)], ['pe', 'c1', 1, '[]'], ['p2', 'c1', 2, JSON.stringify(two)], ['p3', 'c2', 0, JSON.stringify([line('d', 'other chapter')])]]);
+  const db = bookFile.openBook(file);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  const store = new BookStore(db);
+  assert.deepEqual(store.pages('c1'), [{ id: 'p1', blocks: [line('a', 'first'), line('b', 'a paragraph cut in two'), line('c', 'last')] }]);
+  assert.deepEqual(store.pages('c2'), [{ id: 'p3', blocks: [line('d', 'other chapter')] }]);
+  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.pageId, chapter.blockId, chapter.pages]), [['c1', 'p1', 'b', 1], ['c2', 'p3', 'd', 1]], 'the reader was on the page that began in that paragraph');
   const view = store.view();
-  assert.deepEqual([view.book.revision, view.pages.length, view.panels.map((panel) => panel.placement.pageId)], [7, 3, ['p2']], 'the revision and the widget are as they were');
+  assert.deepEqual([view.book.revision, view.panels.map((panel) => panel.placement)], [7, [{ kind: 'page', pageId: 'p1', column: 1, top: 0, blockId: 'b' }]]);
+  assert.equal(db.prepare("SELECT page_id FROM widget WHERE id = 'w'").get().page_id, 'p1');
   bookFile.closeBook(db);
 });
 

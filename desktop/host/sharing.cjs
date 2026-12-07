@@ -231,7 +231,7 @@ function createExposure({ sharing, commands, pages, sourcesList, sessions, owner
   function resources(client) {
     const scope = scopeOf(client);
     const list = [];
-    if (scope.canvas) for (const page of pages()) list.push({ uri: 'adam://canvas/pages/' + page.pageId, name: 'Page ' + page.number + (page.title ? ': ' + page.title : ''), mimeType: 'application/json' });
+    if (scope.canvas) for (const page of pages().filter((item, index, all) => all.findIndex((other) => other.pageId === item.pageId) === index)) list.push({ uri: 'adam://canvas/pages/' + page.pageId, name: 'Page ' + page.number + (page.title ? ': ' + page.title : ''), mimeType: 'application/json' });
     for (const source of sourcesList()) if (sourceAllowed(scope, source.id))
       list.push({ uri: 'adam://sources/' + source.id, name: 'Source ' + source.id, mimeType: 'application/json', ...(scope.signals ? { description: 'Subscribe for updates when it changes.' } : {}) });
     if (scope.sessions) {

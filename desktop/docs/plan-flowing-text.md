@@ -178,6 +178,35 @@ counts stored pages. The points below are the plan as first written.
 - `handleOverflow`, the overflow path of `newPage`, and `logicalId` are removed. "New page"
   becomes a `break: 'page'` on a new empty block.
 
+### 5 and 6, as built (2026-12-07)
+
+What was built differs from the points below in one thing, on purpose: the document keeps its
+shape (`pages`, `pageId`), and a stored page now means the text between two page breaks. That is
+the same information as a `break: 'page'` mark on a block, without rewriting every command, test
+and client that reads the document; re-encoding it is left to step 7, if it is still wanted.
+
+- **Book format 3** (`host/chapter-flow.cjs`, `BookStore.toFlow`): decision 2. The cuts layout
+  made are dropped, split paragraphs are whole again, a cut stays only before a title, and each
+  widget is anchored to the block its old page began with. Tried on copies of the real books:
+  25 pages became 7, the text the same, 10 of 10 widgets anchored.
+- **Widgets are anchored to blocks** (`placement.blockId`). The window shows a widget on the page
+  that holds its block; the host anchors a widget it makes to the block the reader is at; a save
+  moves the anchor to the block before when its block is gone, and the widget to its block's
+  stored page when the block has moved (`host/canvas.cjs` save).
+- **The reader's place is a block** (`blockId` beside `pageId`, `chapter.block_id`), written by
+  the window when the view goes to another page and followed by it when a command changes it.
+- **A page number is the window's** (`host/window-pages.cjs`, decision 4). The window reports its
+  pages with its measurements; `page.list`, `page.read`, `page.show`, `page.move`, `canvas.goto`,
+  `canvas.overview`, `canvas.search`, `canvas.move`, the selection and the voice's workspace
+  summary all count in them, so a number means the same page in the footer, to the voice and to
+  an agent. Every page comes with the block it begins with, which is the address to keep.
+  `canvas.write` with no place named writes at the end of what the page showing shows.
+
+Left: other chapters are counted in stored pages (no window has laid them out), in
+`chapter.list`, the chapter list and search hits there; resources for outside clients are still
+`adam://canvas/pages/<pageId>`, one per stored page; undo does not restore the reader's block;
+a block that arrives on another page of the stored page showing is not marked in the strip.
+
 ### 5. Widgets
 
 - A widget on the text: `placement { kind: 'block', blockId, column, top, ... }`; conversion per

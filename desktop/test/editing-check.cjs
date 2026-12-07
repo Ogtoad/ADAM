@@ -104,7 +104,7 @@ async function verifyEditing({ window, call, clipboard }) {
   const sheets = () => js(`[...document.querySelectorAll('#pages ol button[data-page-id=${JSON.stringify(full)}]')].length`);
   const sheetShown = () => js(`[...document.querySelectorAll('#pages ol button[data-page-id=${JSON.stringify(full)}]')].findIndex(node => node.getAttribute('aria-current') === 'page') + 1`);
   const state = async () => JSON.stringify({ columns: await js(`[...document.querySelectorAll('#canvas > .column')].map(column => [column.dataset.overflow, column.scrollHeight, column.clientHeight, column.querySelectorAll(':scope > .block').length])`), pages: await count(), sheets: await sheets(), shown: await sheetShown() });
-  const until = (check) => wait(check).catch(async (error) => { throw Error(error.message + ' — ' + await state()); });
+  const until = (check) => wait(check).catch(async (error) => { throw Error(error.message + ' — ' + await state() + ' ' + await js(`JSON.stringify({ sheet: document.getElementById('canvas').dataset.sheet, editing: document.getElementById('canvas').dataset.editing, first: [...document.querySelectorAll('#canvas > .column > .block')].map(n => n.textContent.slice(0, 9) + '/' + n.textContent.length), caret: getSelection().anchorNode?.parentElement?.closest('.block')?.textContent.slice(0, 9) ?? null, strip: [...document.querySelectorAll('#pages ol button[data-page-id]')].map(n => n.textContent + (n.getAttribute('aria-current') ? '*' : '')) })`) + ' blockId=' + (await call('canvas.read', {})).blockId); });
   const noOverflow = `![...document.querySelectorAll('#canvas > .column')].some(column => column.dataset.overflow === 'true')`;
   let written = 0;
   while ((await sheets()) < 2) {
@@ -136,6 +136,10 @@ async function verifyEditing({ window, call, clipboard }) {
   const rows = Array.from({ length: 10 }, (_, n) => ['Row ' + (n + 1), String(n)]);
   await js(`document.querySelector('#pages ol button[data-page-id=${JSON.stringify(full)}]').click()`);
   await until(async () => (await sheetShown()) === 1);
+  // The host has the reader's place once the window has saved it: a widget made now is anchored
+  // to the block the page showing begins with, and so is on it.
+  const firstShown = await js(`document.querySelector('#canvas > .column > .block').dataset.blockId`);
+  await until(async () => (await call('canvas.read', {})).blockId === firstShown);
   await call('widget.create', { title: 'Room taker', panelId: 'panel.widget.room', column: 1, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
   await wait(() => js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')`));
   await call('canvas.pin', { baseRevision: (await call('canvas.read', {})).revision, panelId: 'panel.widget.room' });

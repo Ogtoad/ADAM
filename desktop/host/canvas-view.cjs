@@ -4,24 +4,30 @@
 
 const { runsMarkdown, formatted, cutRuns } = require('./canvas-write.cjs');
 const { tablePlain } = require('./tables.cjs');
+const { windowPages, pageOfBlock } = require('./window-pages.cjs');
 const plain = (block) => (block.kind === 'image' ? '[image] ' + (block.alt ?? '') : block.kind === 'table' ? tablePlain(block) : (block.runs ?? []).map((run) => run.text).join(''));
 const preview = (text, max = 240) => (text.length > max ? text.slice(0, max - 1) + '…' : text);
 
 // options narrow what comes back: page (a number) or pageId for one page, kinds to keep only
 // some block kinds (for instance the headings), preview for how much of each block's text.
+// The pages are the window's (window-pages.cjs), numbered as its footer numbers them: `id` is
+// the stored page a page is part of (several may share it), `blockId` the block it begins with.
 function overviewOf(doc, geometry, selection, viewId, options = {}) {
-  const only = options.pageId ?? (Number.isInteger(options.page) ? doc.pages[options.page - 1]?.id : undefined);
-  if ((options.pageId !== undefined || options.page !== undefined) && !doc.pages.some((page) => page.id === only))
-    throw Error('canvas.overview: unknown page ' + (options.pageId ?? options.page) + '. The document has ' + doc.pages.length + ' pages.');
+  const sheets = windowPages(doc, geometry?.sheets);
+  const wanted = Number.isInteger(options.page) ? sheets[options.page - 1] : undefined;
+  if ((options.pageId !== undefined && !doc.pages.some((page) => page.id === options.pageId)) || (options.page !== undefined && !wanted))
+    throw Error('canvas.overview: unknown page ' + (options.pageId ?? options.page) + '. The chapter showing has ' + sheets.length + ' pages.');
+  const anchoredOn = (panel, sheet) => sheet.page.blocks.some((block) => block.id === panel.placement.blockId) ? sheet.blocks.some((block) => block.id === panel.placement.blockId) : sheet.start === 0;
   const kinds = Array.isArray(options.kinds) && options.kinds.length ? new Set(options.kinds) : null;
   const length = Number.isInteger(options.preview) ? Math.max(0, Math.min(options.preview, 2000)) : 240;
   const fresh = geometry && geometry.revision === doc.revision && geometry.pageId === doc.pageId;
   const currentPage = doc.pages.find((p) => p.id === doc.pageId);
-  const pages = doc.pages.map((page, index) => ({ page, index })).filter(({ page }) => !only || page.id === only).map(({ page, index }) => ({
-    id: page.id,
-    number: index + 1,
-    current: page.id === doc.pageId,
-    blocks: page.blocks.map((block, position) => ({ block, position })).filter(({ block }) => !kinds || kinds.has(block.kind)).map(({ block, position }) => {
+  const pages = sheets.filter((sheet) => (wanted ? sheet === wanted : options.pageId === undefined || sheet.pageId === options.pageId)).map((sheet) => ({
+    id: sheet.pageId,
+    number: sheet.number,
+    ...(sheet.blockId ? { blockId: sheet.blockId } : {}),
+    current: sheet.current,
+    blocks: sheet.blocks.map((block, index) => ({ block, position: sheet.start + index })).filter(({ block }) => !kinds || kinds.has(block.kind)).map(({ block, position }) => {
       const text = plain(block);
       // Formatted text (marks, links, colour) also comes as the inline Markdown canvas.write takes, cut to the same preview.
       const markdown = length && !['image', 'math', 'code', 'table'].includes(block.kind) && formatted(block.runs)
@@ -29,7 +35,7 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
       return { id: block.id, position: position + 1, kind: block.kind, align: block.align, ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}), length: text.length, ...(length ? { text: preview(text, length) } : {}), ...(markdown ? { markdown } : {}) };
     }),
     panels: doc.panels
-      .filter((panel) => panel.placement.kind === 'workspace' || panel.placement.pageId === page.id)
+      .filter((panel) => panel.placement.kind === 'workspace' || (panel.placement.pageId === sheet.pageId && anchoredOn(panel, sheet)))
       .map((panel) => panelSummary(panel)),
   }));
   const columns = fresh
@@ -62,7 +68,7 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
       // Where a new panel would fit best right now: the column with the most free space, just below its content.
       suggestedPlacement: roomiest ? { column: roomiest.column, top: Math.round((roomiest.occupied / Math.max(1, roomiest.height)) * 1000) / 1000 } : null,
     },
-    selection: selectionOf(doc, selection),
+    selection: selectionOf(doc, selection, geometry?.sheets),
   };
 }
 
@@ -78,7 +84,7 @@ function panelSummary(panel) {
   };
 }
 
-function selectionOf(doc, selection) {
+function selectionOf(doc, selection, sheets) {
   if (!selection) return null;
   const page = doc.pages.find((p) => p.id === selection.pageId);
   if (!page) return null;
@@ -96,7 +102,7 @@ function selectionOf(doc, selection) {
   const collapsed = blocks.length === 1 && blocks[0].start === blocks[0].end;
   return {
     pageId: selection.pageId,
-    pageNumber: doc.pages.indexOf(page) + 1,
+    pageNumber: (pageOfBlock(windowPages(doc, sheets), blocks[0].id) ?? { number: doc.pages.indexOf(page) + 1 }).number,
     collapsed,
     text: collapsed ? '' : selection.text || blocks.map((b) => b.text).join('\n'),
     blocks,
@@ -119,7 +125,7 @@ function registerCanvasView({ add, canvas, geometry, viewId }) {
     },
     'Record the current selection in the document view.',
   );
-  add('canvas.selection', {}, [], () => selectionOf(canvas.read(), selection),
+  add('canvas.selection', {}, [], () => selectionOf(canvas.read(), selection, geometry()?.sheets),
     'What the user currently has selected in the document: the page, the blocks with character ranges, and the selected text. Null when nothing is selected. A collapsed selection is just the caret position.');
   add('canvas.overview', { page: { type: 'integer' }, pageId: { type: 'string' }, kinds: { type: 'array' }, preview: { type: 'integer' } }, [],
     (options) => overviewOf(canvas.read(), geometry(), selection, viewId, options),

@@ -5,7 +5,7 @@ Text goes onto a page as Markdown; blocks can then be replaced, erased or moved 
 
 `canvas.write { markdown, pageId?, after?, before?, replace?, align? }`
 
-By default the text is appended to the page showing. Give `after` or `before` (a block id) to insert there, `replace` (a block id) to swap out one block, `pageId` for another page, `align` (`left`, `center`, `right`) for the alignment. It returns the ids of the new blocks.
+By default the text goes to the end of what the page showing shows (where the text goes on after that page, just before the next page's first block). Give `after` or `before` (a block id) to insert there, `replace` (a block id) to swap out one block, `pageId` for another page, `align` (`left`, `center`, `right`) for the alignment. It returns the ids of the new blocks.
 
 The Markdown it takes:
 

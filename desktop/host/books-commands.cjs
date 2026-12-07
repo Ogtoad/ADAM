@@ -14,7 +14,8 @@
 // here) for the user's window only, as chapter.delete. Agents can erase text and close panels, but
 // no agent tool deletes a page, and deleting a chapter deletes every page and widget in it at once
 // and stops the processes shown there (endProcesses), which may be the user's own terminals.
-function registerBookCommands({ add, canvas, books = null, endProcesses = async () => [] }) {
+const { windowPages } = require('./window-pages.cjs');
+function registerBookCommands({ add, canvas, books = null, endProcesses = async () => [], geometry = () => null }) {
   const str = { type: 'string' }, int = { type: 'integer' }, bool = { type: 'boolean' };
   const chapterOf = (a, what) => {
     const chapterId = a.chapterId ?? canvas.chapters()[(a.number ?? 0) - 1]?.chapterId ?? (a.number === undefined ? canvas.read().chapterId : undefined);
@@ -38,8 +39,11 @@ function registerBookCommands({ add, canvas, books = null, endProcesses = async 
   }, 'Turn to a chapter of the open book, by chapterId or number. Its pages then fill the footer and the page tools work in it.');
   add('page.move', { pageId: str, page: int, chapterId: str, chapter: int, position: int, show: bool, baseRevision: int }, [], (a) => {
     const doc = canvas.read();
-    const pageId = a.pageId ?? (a.page !== undefined ? doc.pages[a.page - 1]?.id : doc.pageId);
-    if (!pageId) throw Error('Unknown page ' + a.page + '. The chapter showing has ' + doc.pages.length + ' pages; use page.list.');
+    // A stored page moves: the text between two page breaks. By number, the one the window's
+    // page of that number is part of.
+    const pages = windowPages(doc, geometry()?.sheets);
+    const pageId = a.pageId ?? (a.page !== undefined ? pages[a.page - 1]?.pageId : doc.pageId);
+    if (!pageId) throw Error('Unknown page ' + a.page + '. The chapter showing has ' + pages.length + ' pages; use page.list.');
     // With no chapter given the page stays in its own chapter and moves to position there.
     const own = a.chapterId === undefined && a.chapter === undefined;
     if (own && a.position === undefined) throw Error('page.move: give the destination as chapterId or chapter (its number), or a position to reorder the page within its chapter. Use chapter.list.');

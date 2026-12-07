@@ -275,6 +275,9 @@ async function syncCanvas() {
       // The workspace's current page was changed from outside (an agent, a jump to a search
       // result): go there, rather than stay on a page that was only being looked at.
       if (model && next.pageId !== model.pageId) viewPageId = null;
+      // The place was changed from outside too (an agent showed a page of the window's): the
+      // sheet that holds that block is shown.
+      if (model && (next.pageId !== model.pageId || (next.blockId ?? null) !== (model.blockId ?? null))) { viewBlock = next.blockId ?? null; lastEdit = null; }
       model = next;
       revision = next.revision;
       render(bookmark);
@@ -1251,6 +1254,7 @@ function jump(pageId, bookmark = null, brought = false, at = null) {
   const turned = queueOperation(state => {
     if (state.pageId !== previous || !state.pages.some(page => page.id === pageId)) return false;
     state.pageId = pageId;
+    state.blockId = at;
     return true;
   }, false, !brought);
   // A book that cannot be written to (locked): the page is shown in this window only.
@@ -1931,6 +1935,12 @@ function render(bookmark = rememberSelection()) {
   setModal(modal);
   renderPages();
   restoreSelection(bookmark);
+  // The place the reader is at is kept with the chapter, as a block: the one the sheet showing
+  // begins with, written when the view has gone to another sheet than the one it names.
+  if (writable() && page.id === model.pageId && sheetOf(page.id, model.blockId ?? null) !== shown) {
+    const at = shown.first;
+    queueOperation(state => { if (state.pageId !== page.id) return false; state.blockId = at; return true; }, false, false);
+  }
   scheduleMeasure();
   scheduleWrap();
 }
@@ -1994,6 +2004,8 @@ function scheduleMeasure() {
     });
     const layout = {
       revision, pageId: renderedPage(), columns: facts, overflow: facts.some(value => value.overflow),
+      // The window's pages: every sheet of the chapter, by its stored page and first block.
+      sheets: sheets.map(sheet => ({ pageId: sheet.pageId, first: sheet.first })),
       freeSpace: facts.reduce((sum, column) => sum + column.available, 0),
       height: capacity, width: columnWidth() * columns.length,
     };
@@ -2494,6 +2506,8 @@ async function boot() {
   window.addEventListener('resize', () => { scheduleMeasure(); geometry(); });
   document.addEventListener('scroll', geometry, true);
   model = await call('canvas.read');
+  // Where the reader was: the block the chapter remembers.
+  viewBlock = model.blockId ?? null;
   revision = model.revision;
   try { config = { ...config, ...await call('workspace.config') }; } catch {}
   paintConfig();

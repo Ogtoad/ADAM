@@ -677,7 +677,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     if (processIds.length) stopped.push(...await shell.end(processIds, reason).catch(() => []));
     return stopped;
   };
-  const bookCommands = require('./books-commands.cjs').registerBookCommands({ add, canvas, books, endProcesses });
+  const bookCommands = require('./books-commands.cjs').registerBookCommands({ add, canvas, books, endProcesses, geometry: () => geometry });
   require('./export.cjs').registerExport({ add, canvas, choose: exporter.choose, printToPDF: exporter.printToPDF });
   const watching = require('./source-watch.cjs').registerSourceWatch({ add, sources, user, scope, voice });
   // Triggers wake the assistant from approved connectors: connections and enabled programs.
@@ -705,13 +705,15 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const workspaceSnapshot = () => {
     const doc = canvas.read();
     const title = (page) => (page.blocks.find((block) => block.runs?.some((run) => run.text))?.runs.map((run) => run.text).join('') ?? '').slice(0, 80);
-    const current = doc.pages.findIndex((page) => page.id === doc.pageId);
+    // Pages as the user's window shows and numbers them now.
+    const pages = require('./window-pages.cjs').windowPages(doc, geometry?.sheets);
+    const current = Math.max(0, pages.findIndex((page) => page.current));
     const linked = connections.list().map((item) => item.id + ' (' + (item.sourceId ?? item.status) + ')');
     return [
       'Folder: ' + settings.root,
       ...(['Book "' + doc.book.title + '", chapter ' + (doc.chapters.findIndex((chapter) => chapter.current) + 1) + ' of ' + doc.chapters.length + ' "' + (doc.chapters.find((chapter) => chapter.current)?.title ?? '') + '"']),
-      doc.pages.length + (doc.pages.length === 1 ? ' page' : ' pages') + '; showing page ' + (current + 1) + (title(doc.pages[current]) ? ' "' + title(doc.pages[current]) + '"' : ''),
-      ...(doc.pages.length > 1 ? ['Pages: ' + doc.pages.map((page, index) => (index + 1) + ' "' + (title(page) || 'empty') + '"').join(', ').slice(0, 600)] : []),
+      pages.length + (pages.length === 1 ? ' page' : ' pages') + ' in the window; showing page ' + (current + 1) + (title(pages[current]) ? ' "' + title(pages[current]) + '"' : ''),
+      ...(pages.length > 1 ? ['Pages: ' + pages.map((page, index) => (index + 1) + ' "' + (title(page) || 'empty') + '"').join(', ').slice(0, 600)] : []),
       ...(linked.length ? ['Connections: ' + linked.join(', ')] : []),
       'Time now: ' + new Date().toISOString(),
     ];
@@ -955,6 +957,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       freeSpace: { type: 'number' },
       height: { type: 'number' },
       width: { type: 'number' },
+      // The window's pages (window-pages.cjs): each one's stored page and first block.
+      sheets: { type: 'array' },
     },
     ['revision', 'pageId'],
     (args) => {
@@ -1071,7 +1075,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
             fields: ['label', 'runState', 'activity', 'cleanup'],
             onClick: { operationId: 'openRun', argsFromFields: { runId: 'id' } },
           },
-          placement: { kind: 'page', pageId: doc.pageId, column: 1, top: 0 },
+          placement: { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column: 1, top: 0 },
         },
       });
     return {
@@ -1189,7 +1193,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const best = geometry && geometry.revision === doc.revision && geometry.columns?.length
         ? geometry.columns.reduce((a, b) => (b.available > a.available ? b : a)) : null;
       const top = best ? Math.min(0.95, Math.round((best.occupied / Math.max(1, geometry.height || 1)) * 1000) / 1000) : 0;
-      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', pageId: doc.pageId, column: best?.column ?? 2, top } });
+      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column: best?.column ?? 2, top } });
       try { await call('canvas.save', { baseRevision: doc.revision, canvas: doc }); return panelId; }
       catch (error) { if (attempt >= 3 || !/conflict|revision/i.test(error.message)) throw error; }
     }

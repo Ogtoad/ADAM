@@ -37,6 +37,7 @@ const MIGRATIONS = [
       hash TEXT NOT NULL, modified TEXT NOT NULL);
     ${BookStore.schema()}`) },
   { version: 2, what: 'each chapter as one text', up: (db) => BookStore.toText(db) },
+  { version: 3, what: 'flowing text: the page cuts that layout made are dropped', up: (db) => BookStore.toFlow(db) },
 ];
 const FORMAT = MIGRATIONS.at(-1).version;
 
