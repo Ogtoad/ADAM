@@ -24,6 +24,7 @@ import { History, apply as applyChange, capture, diff, pageOf } from './history.
 import { branches, levelOf, paintBranches } from './lists.mjs';
 import { caretHome, columnClick, spansPage, startColumn } from './columns.mjs';
 import { installSpanning } from './spanning.mjs';
+import { anchorFor, flowItems, flows, rankAmong } from './anchors.mjs';
 import { estimateTableHeight, estimateTableWidth, indentItems, installTables, measureTable, newTable, renderTable, tableEntries } from './page-blocks.mjs';
 import { attachScrollbar, scrollbarOf } from './scrollbar.mjs';
 import { PER_PAGE, pageRect, pageSize, scale, setScale, unscaled } from './scale.mjs';
@@ -509,7 +510,8 @@ function laidBlocks(sheet = shown) {
     const held = node?.parentElement === canvas ? slots.find(slot => slot.dataset.spaceFor === block.id) : node;
     const box = node?.isConnected ? node.getBoundingClientRect() : { top: 0, bottom: 0 };
     return { id: block.id, column: Math.max(0, (Number(held?.closest('.column')?.dataset.column) || 0) - first), top: box.top, bottom: box.bottom,
-      text: Boolean(node?.isConnected) && !isIsland(block), blank: isBlank(block), start: startColumn(block) ? pageColumn(startColumn(block)) : 0 };
+      text: Boolean(node?.isConnected) && !isIsland(block), blank: isBlank(block), start: startColumn(block) ? pageColumn(startColumn(block)) : 0,
+      wide: spansPage(block) && node?.dataset.wide === 'true' };
   });
 }
 
@@ -1475,17 +1477,34 @@ function estimatedPanelHeight(panel, node) {
   return guess;
 }
 
-function dropPanel(panel, { column, top }) {
+// A panel dropped on a page becomes a box in the text (anchors.mjs): anchored to the last
+// paragraph that starts at or above the drop, and after the boxes that paragraph already has
+// above or left of it. Where it was dropped decides that once; a pinned panel is the view's and
+// keeps its height in its column. `y`: the drop's height on the screen.
+function dropPanel(panel, { column, top, y }) {
   const col = Number(column.dataset.column) || 1;
   // A column of the view past the chapter's last page: there is no page there to drop on.
   if (!spread[Math.floor((col - 1) / perPage())]) return;
   const rounded = Math.round(top * 1000) / 1000;
-  changePanel(panel.id, item => ({
-    ...item,
-    placement: item.placement.kind === 'workspace'
-      ? { ...item.placement, column: pageColumn(col), top: rounded }
-      : { ...item.placement, pageId: sheetAt(col).pageId, blockId: sheetAt(col).first ?? undefined, column: pageColumn(col), top: rounded },
-  }));
+  const sheet = sheetAt(col);
+  const at = y ?? column.getBoundingClientRect().top + top * columnCapacity() * scale();
+  const laid = laidBlocks(sheet);
+  const anchor = anchorFor(laid, pageColumn(col), at);
+  // Dropped in a column the text has not reached, it starts that column, as a block does.
+  const starts = laid.some(block => block.column >= pageColumn(col)) ? {} : { starts: pageColumn(col) };
+  const first = (sheet?.slot ?? 0) * perPage();
+  const siblings = model.panels.filter(item => item.id !== panel.id && flows(item.placement) &&
+    (item.placement.blockId ?? null) === (anchor.blockId ?? null) && item.placement.flow === anchor.flow).map(item => {
+    const node = mounted.get(item.id)?.node;
+    const on = node?.isConnected ? (Number(node.dataset.start) || 0) - first : 0;
+    return { rank: item.placement.rank, column: on >= 1 && on <= perPage() ? on : 0, top: node?.isConnected ? node.getBoundingClientRect().top : 0 };
+  });
+  const rank = rankAmong(siblings, pageColumn(col), at);
+  changePanel(panel.id, item => {
+    if (item.placement.kind === 'workspace') return { ...item, placement: { ...item.placement, column: pageColumn(col), top: rounded } };
+    const { blockId: _blockId, starts: _starts, ...rest } = item.placement;
+    return { ...item, placement: { ...rest, pageId: sheet.pageId, column: pageColumn(col), top: rounded, ...anchor, rank, ...starts } };
+  });
 }
 
 function panelHooks(panel) {
@@ -1853,14 +1872,25 @@ function render(bookmark = rememberSelection()) {
   // Returns what goes in each of its columns and `end`, the block the next page begins with.
   // live: the nodes are made and placed; otherwise it only counts, with the same heights, so
   // the pages it finds are the ones a live fill would show.
+  // The boxes in the text (anchors.mjs) belong to the stored page their paragraph is on. Every
+  // stored page as the fill goes through it: its blocks, with the boxes anchored to each.
+  const blockHome = new Map(model.pages.flatMap(item => item.blocks.map(block => [block.id, item.id])));
+  const inText = panel => panel !== voicePanel && flows(panel.placement) && Boolean(definitions[panel.kind]?.validate(panel.config));
+  const flowing = new Map();
+  const itemsOf = source => {
+    if (!flowing.has(source.id)) flowing.set(source.id, flowItems(source.blocks, model.panels.filter(panel =>
+      inText(panel) && (blockHome.get(panel.placement.blockId) ?? panel.placement.pageId) === source.id)));
+    return flowing.get(source.id);
+  };
   const ghost = { style: { removeProperty() {}, setProperty() {}, getPropertyValue: () => '' }, dataset: {} };
-  const fill = (source, start, own, live, slot = 0) => {
+  const fill = (source, from, own, live, slot = 0) => {
     const base = slot * per;
+    const items = itemsOf(source);
     const hint = live ? hintFor(source) : '';
     const queued = Array.from({ length: per }, () => []);
     for (const panel of model.panels) {
       const p = panel.placement;
-      if (panel === voicePanel) continue;
+      if (panel === voicePanel || inText(panel)) continue;
       if (p.kind !== 'workspace' && !(p.pageId === source.id && own.has(panel.id))) continue;
       const node = live ? getPanel(panel) : mounted.get(panel.id)?.node ?? ghost;
       if (!node) continue;
@@ -1996,15 +2026,30 @@ function render(bookmark = rememberSelection()) {
       return true;
     };
     const branched = live ? branches(source.blocks.map(levelOf)) : null;
+    // `index` here and below counts the page's items (flowItems): its blocks in order, with the
+    // boxes anchored to each.
     const nodeFor = index => {
-      const node = live ? renderBlock(source.blocks[index], hint) : ghost;
-      if (live) paintBranches(node, branched[index]);
+      const { block, panel, index: own } = items[index];
+      if (panel) return live ? getPanel(panel) : mounted.get(panel.id)?.node ?? ghost;
+      const node = live ? renderBlock(block, hint) : ghost;
+      if (live) paintBranches(node, branched[own]);
       return node;
     };
-    // One block into the columns, after the ones before it. False: the page is full before it.
+    const heightOf = (index, across) => items[index].block ? estimatedHeight(items[index].block, across) : estimatedPanelHeight(items[index].panel, nodeFor(index));
+    const spans = index => per > 1 && (items[index].block ? spansPage(items[index].block) : spanOf(items[index].panel.placement, per) > 1);
+    // One item into the columns, after the ones before it. False: the page is full before it.
     const put = index => {
-      const block = source.blocks[index];
+      const { block, panel } = items[index];
       const node = nodeFor(index);
+      if (panel) {
+        // A box in the text: where the text has got to, as tall as it is.
+        node.style.marginTop = '';
+        const wanted = Number.isInteger(panel.placement.starts) ? (panel.placement.starts - 1) % per : -1;
+        while (ci < wanted) nextColumn();
+        if (!place(node, heightOf(index), strict || index > from)) return false;
+        if (live) placeHandle(node, base + ci + 1, 1, layoutColumns, per);
+        return true;
+      }
       if (live && !isTable(block) && node.dataset.wide) {
         // It spanned the columns before: its column lays it out again.
         delete node.dataset.wide;
@@ -2012,7 +2057,7 @@ function render(bookmark = rememberSelection()) {
       }
       startIn(block);
       const wanted = estimatedHeight(block, width);
-      const more = strict || index > start;
+      const more = strict || index > from;
       return isTable(block) ? placeWide(node, block, wanted, more) : place(node, wanted, more);
     };
     // What laying a band out changes, to try it again another way.
@@ -2034,16 +2079,17 @@ function render(bookmark = rememberSelection()) {
     // after it begins a new band under it. False: there is no room for it under the text, which
     // stays as it was, and the next page begins with it.
     const pageWide = per * width + (per - 1) * gutterWidth;
-    const placeSpan = (index, from, kept) => {
-      const block = source.blocks[index];
+    const placeSpan = (index, since, kept) => {
+      const { block, panel } = items[index];
+      const id = (block ?? panel).id;
       const node = nodeFor(index);
-      const wanted = estimatedHeight(block, pageWide);
-      const usual = () => { back(kept); for (let at = from; at < index; at++) put(at); };
-      if (index > from) {
+      const wanted = heightOf(index, pageWide);
+      const usual = () => { back(kept); for (let at = since; at < index; at++) put(at); };
+      if (index > since) {
         // The band's foot is tried at each height its first column could end at, from an even
         // split down; the first that holds all of the text is the one.
         const sums = [];
-        for (let at = from, sum = 0; at < index; at++) sums.push(sum += estimatedHeight(source.blocks[at], width));
+        for (let at = since, sum = 0; at < index; at++) sums.push(sum += heightOf(at, width));
         const total = sums.at(-1);
         let level = false;
         for (const sum of sums) {
@@ -2051,7 +2097,7 @@ function render(bookmark = rememberSelection()) {
           back(kept);
           limit = floor + sum;
           strict = true;
-          let at = from;
+          let at = since;
           while (at < index && put(at)) at++;
           level = at === index;
           if (level) break;
@@ -2079,33 +2125,35 @@ function render(bookmark = rememberSelection()) {
       // It does not run under the voice widget: it starts below it.
       if (voice && [...voice.holes.keys()].some(column => column >= base && column < base + per) &&
         top < voice.holeTop + voice.holeHeight && top + wanted > voice.holeTop) top = voice.holeTop + voice.holeHeight;
-      if (index > start && top + wanted > available) { usual(); return false; }
+      if (index > from && top + wanted > available) { usual(); return false; }
       const slots = reach.map((reached, column) => {
-        const slot = live ? spaceFor(block.id, base + column) : ghost;
+        const slot = live ? spaceFor(id, base + column) : ghost;
         slot.style.marginTop = top - reached > 0 ? (top - reached) + 'px' : '';
         wantedNodes[column].push(slot);
         return slot;
       });
-      if (live) node.dataset.wide = 'true';
-      wide.push({ panel: { id: block.id, guess: wanted }, node, start: base, span: per, slots });
+      if (live && block) node.dataset.wide = 'true';
+      if (live && panel) placeHandle(node, base + 1, per, layoutColumns, per);
+      wide.push({ panel: panel ?? { id, guess: wanted }, node, start: base, span: per, slots });
       floor = top + wanted;
       reach.fill(floor);
       ci = 0;
       occupied = floor;
       return true;
     };
-    let end = start;
-    let band = { from: start, kept: keep() };
-    for (let index = start; index < source.blocks.length; index++) {
-      const block = source.blocks[index];
-      if (per > 1 && spansPage(block)) {
+    let to = from;
+    let band = { from, kept: keep() };
+    for (let index = from; index < items.length; index++) {
+      if (spans(index)) {
         if (!placeSpan(index, band.from, band.kept)) break;
         band = { from: index + 1, kept: keep() };
       } else if (!put(index)) break;
-      end = index + 1;
+      to = index + 1;
     }
     for (; ci < per; ci++, occupied = floor) settleRest();
-    return { end, wantedNodes, wide };
+    // `to`: the item the next page begins with; `end`: the block it begins with, or that follows
+    // the boxes it begins with.
+    return { to, end: items[to]?.index ?? source.blocks.length, wantedNodes, wide };
   };
   // The pages of a stored page: two columns after two columns, each as much as fits. A panel of
   // the stored page is on the page that holds the block it is anchored to (placement.blockId;
@@ -2113,25 +2161,30 @@ function render(bookmark = rememberSelection()) {
   // stays on the page that took it. `from`: how many pages of the chapter come before, which
   // says where in the view each one stands.
   const sheetsOf = (source, from) => {
-    const anchored = model.panels.filter(panel => panel !== voicePanel && panel.placement.kind === 'page' && panel.placement.pageId === source.id)
+    const items = itemsOf(source);
+    const anchored = model.panels.filter(panel => panel !== voicePanel && !inText(panel) && panel.placement.kind === 'page' && panel.placement.pageId === source.id)
       .map(panel => ({ id: panel.id, at: Math.max(0, source.blocks.findIndex(block => block.id === panel.placement.blockId)) }));
     const taken = new Set();
     const out = [];
-    let start = 0;
+    // A page begins with an item: a block, or a box that did not fit under its paragraph on the
+    // page before (`at`); `start` and `end` are the blocks it holds.
+    let at = 0;
     do {
       const own = new Set();
       const slot = (from + out.length) % across;
-      let end;
+      let end, to;
       for (;;) {
-        end = fill(source, start, own, false, slot).end;
+        ({ end, to } = fill(source, at, own, false, slot));
         const more = anchored.filter(item => !taken.has(item.id) && !own.has(item.id) && (item.at < end || !source.blocks.length));
         if (!more.length) break;
         for (const item of more) own.add(item.id);
       }
       for (const id of own) taken.add(id);
-      out.push({ pageId: source.id, source, slot, start, end, first: source.blocks[start]?.id ?? null, next: source.blocks[end]?.id ?? null, panels: own });
-      start = end;
-    } while (start < source.blocks.length);
+      for (const item of items.slice(at, to)) if (item.panel) own.add(item.panel.id);
+      const start = items[at]?.index ?? 0;
+      out.push({ pageId: source.id, source, slot, at, start, end, first: source.blocks[start]?.id ?? null, next: source.blocks[end]?.id ?? null, panels: own });
+      at = to;
+    } while (at < items.length);
     return out;
   };
   sheets = [];
@@ -2149,7 +2202,7 @@ function render(bookmark = rememberSelection()) {
   const wantedNodes = columnNodes.map(() => []);
   const wide = [];
   for (const sheet of spread) {
-    const filled = fill(sheet.source, sheet.start, sheet.panels, true, sheet.slot);
+    const filled = fill(sheet.source, sheet.at, sheet.panels, true, sheet.slot);
     filled.wantedNodes.forEach((list, index) => { wantedNodes[sheet.slot * per + index] = list; });
     wide.push(...filled.wide);
   }

@@ -302,7 +302,24 @@ page's own order of nodes, where the spanning block comes last; a drop beside a 
 goes before or after the text in the columns, not next to it; the mark is a block's, not yet a
 section's; and a block is not yet made to span by dragging the block itself onto the gutter.
 
-Not built: stand-alone boxes, a paragraph taller than a column
+Also built 2026-12-07: stand-alone boxes anchored to a paragraph (`renderer/anchors.mjs`). A
+panel dropped on a page gets `flow: 'after'` and the block it is anchored to in its placement:
+the last paragraph, in the order of the text, that starts at or above the drop (a band that
+begins below the drop comes after it; dropped above the first paragraph of the page it is
+`'before'` that one). `rank` is its turn among the boxes of the same paragraph, from where it
+was dropped among them, and `starts` the column it begins when it was dropped in one the text
+had not reached. `fill` goes through a page's items (`flowItems`: each block with its boxes) and
+lays a box where the text has got to, as it does a block; one that is two columns wide ends the
+band above it and spans the page, as a spanning block does; one that does not fit under its
+paragraph begins the next page. The host moves the anchor to the block before when its block is
+gone, and `panel.arrange` with a column or a height makes the panel one placed by those again.
+Known gaps: only a drop makes a box (a panel an agent or the menu makes, or one unpinned, is
+still placed at a height in a column, as every panel made before this is until it is dropped
+again); the line shown while dragging is where the pointer is, not where the box will come;
+dropped on a page number it comes after that page's first block; and a box belongs to its
+paragraph, not yet to a section.
+
+Not built: a paragraph taller than a column
 continuing in the next (it is clipped at the column's foot), laying out before showing so the
 second pass is not seen, the export rules, and the font size as the document's own setting (it
 is the workspace's, as before). A narrow window (680 px or less) still shows the old single

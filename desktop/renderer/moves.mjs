@@ -166,7 +166,7 @@ export function installMoves(app) {
       const rect = box(column);
       const height = app.capacity() ?? rect.height;
       const offset = Math.max(0, Math.min(height, unscaled(point.y - rect.top) + column.scrollTop));
-      return { column, top: Math.min(.95, offset / height), mark: { node: column, at: offset, axis: 'y' } };
+      return { column, top: Math.min(.95, offset / height), y: point.y, mark: { node: column, at: offset, axis: 'y' } };
     },
     drop: (source, drop) => { const panel = app.panelById(source.panelId); if (panel) app.dropPanel(panel, drop); },
   };

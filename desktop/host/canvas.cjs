@@ -141,6 +141,9 @@ class Canvas {
         }
         panel.placement = { ...placement, blockId: anchor, pageId: anchor ? home.get(anchor) : placement.pageId };
         if (!anchor) delete panel.placement.blockId;
+        // A box in the text (renderer/anchors.mjs) that stood before the block that is gone
+        // comes after the one it is anchored to now, which is the same place in the text.
+        else if (anchor !== placement.blockId && placement.flow === 'before') panel.placement.flow = 'after';
       }
       store.writeChapter(book.chapterId, canvas.pages, canvas.pageId, canvas.panels, canvas.blockId ?? null);
       store.bump(result.revision);

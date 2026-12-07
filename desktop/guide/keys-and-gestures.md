@@ -44,7 +44,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | Move a list item with its nested items | Holds Ctrl and drags the item. |
 | Move several paragraphs at once | Selects across them, then holds Ctrl and drags one of them. |
 | Move only the heading or item itself | Holds Alt as well as Ctrl while dragging it. |
-| Move a panel | Holds Ctrl and drags its header. A copy follows the pointer until the drop. |
+| Move a panel | Holds Ctrl and drags its header. A copy follows the pointer until the drop. Dropped on a page it becomes a box in the text: it comes right after the last paragraph that starts at or above the drop, and stays with that paragraph when the text moves. Dropped in a column the text has not reached, it starts that column. A pinned panel keeps the height it was dropped at. |
 | Reorder pages | Holds Ctrl and drags a page number in the footer. |
 | Reorder chapters | Opens the chapter list, holds Ctrl and drags a chapter. |
 | Make a panel wider or narrower | Holds Ctrl and drags its side edge (a strip shows there while Ctrl is held); the width snaps to whole columns, from one up to all of them. |

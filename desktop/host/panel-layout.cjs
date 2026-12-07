@@ -33,6 +33,9 @@ function arrangePlacement(placement, patch) {
     if (patch[key] === null && key !== 'column') delete next[key];
     else next[key] = patch[key];
   }
+  // A place asked for by column and height is that place: the panel is no longer a box in the
+  // text after a paragraph (renderer/anchors.mjs).
+  if (patch.column != null || patch.top != null) { delete next.flow; delete next.rank; delete next.starts; }
   if (next.column !== undefined && (!Number.isInteger(next.column) || next.column < 1 || next.column > 8))
     throw Error('column must be a whole number from 1 to 8');
   if (next.top !== undefined && !inRange(next.top, [0, 1])) throw Error('top must be a number from 0 to 1');
