@@ -317,7 +317,8 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
     html: '<div id="tall" style="height:320px">content taller than the height asked for</div>', script: 'adam.resize();' }] } });
   const fitPanel = `document.querySelector('.panel[data-panel-id="${fit.panelId}"]')`;
   const fitFrame = await wait(() => contents.mainFrame.framesInSubtree.find((item) => item.url.startsWith('adam-widget://frame/' + fit.panelId + '/')));
-  const frameBox = () => js(`Math.round(${fitPanel}.querySelector('iframe.widget-html').getBoundingClientRect().height)`);
+  // In the page's own pixels (offsetHeight), which is what the content's 320 is in: the page is drawn at a scale.
+  const frameBox = () => js(`${fitPanel}.querySelector('iframe.widget-html').offsetHeight`);
   const inner = () => fitFrame.executeJavaScript('({ content: document.documentElement.scrollHeight, shown: document.documentElement.clientHeight })', true);
   const bodyScrolls = () => js(`(() => { const body = ${fitPanel}.querySelector(':scope > .panel-body'); return body.scrollHeight > body.clientHeight + 2; })()`);
   // The spec asks for 100px and the content is 320px: the frame takes the content's height.
