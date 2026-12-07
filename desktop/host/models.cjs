@@ -431,20 +431,64 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // that it could not act. So the caller's tools reach it as an MCP server of the thread.
   // workspace: the user's folder. A run that works there has it as its working directory and
   // may write in it, inside Codex's own sandbox, as the voice's helper does.
-  async function completeCodex({ system, prompt, model, signal, mcp, workspace, session = {} }) {
+  // A run that thinks for a voice call comes again within seconds, and a new app-server spends
+  // about two of them getting ready before its first turn (measured: its own tool servers,
+  // configuration and connection, each time). Such a run (warm) is given one app-server that is
+  // kept between its turns: started outside any run's scope, closed when a turn on it is
+  // stopped or fails, when the call ends (cool), or after WARM_MS without a turn. A command a
+  // turn left running there lives until then, as on a call's own Codex thread.
+  const WARM_MS = 10 * 60_000;
+  let warm = null;   // { server, busy, timer }
+  async function warmCodex() {
+    if (warm?.server.closed) warm = null;
+    if (warm?.busy) return null;
+    if (warm) { clearTimeout(warm.timer); warm.busy = true; return warm; }
+    const entry = warm = { server: detached(() => codexClient()), busy: true, timer: null };
+    try { await entry.server.initialize(); } catch (error) { if (warm === entry) warm = null; await entry.server.close(); throw error; }
+    return entry;
+  }
+  // The turn on it is over. keep false: it was stopped or failed, and what it started goes with it.
+  async function releaseCodex(entry, keep) {
+    entry.busy = false;
+    if (!keep || warm !== entry || entry.server.closed) { if (warm === entry) warm = null; await entry.server.close(); return; }
+    entry.timer = setTimeout(() => { if (warm === entry && !entry.busy) cool(); }, WARM_MS);
+    entry.timer.unref?.();
+  }
+  function cool() {
+    const entry = warm;
+    warm = null;
+    if (!entry) return undefined;
+    clearTimeout(entry.timer);
+    return entry.server.close();
+  }
+  // Before the first turn of a call that Codex thinks for: the app-server is started now.
+  function prewarm() {
+    if (!codexClient || at('assistant').provider !== 'codex') return;
+    Promise.resolve().then(warmCodex).then((entry) => entry && releaseCodex(entry, true)).catch(() => {});
+  }
+  async function completeCodex({ system, prompt, model, signal, mcp, workspace, session = {}, live = null, warm: wantsWarm = false }) {
     // A run that works in the folder has a shell, and the commands it runs are children of the
     // app-server: it gets an app-server of its own, started in the run's scope, which ends with
     // the completion and takes them along (the process law, processes.cjs). A kept thread is
     // on disk in the Codex profile, so a later app-server resumes it all the same.
     if (workspace) {
       if (!codexClient) throw Error('Codex is not available');
+      const kept = wantsWarm ? await warmCodex() : null;
+      if (kept) {
+        let ok = false;
+        try { const out = await codexTurn(kept.server, { system, prompt, model, signal, mcp, workspace, session, live }); ok = true; return out; }
+        finally { await releaseCodex(kept, ok && !signal?.aborted); }
+      }
       const own = codexClient();
-      try { await own.initialize(); return await codexTurn(own, { system, prompt, model, signal, mcp, workspace, session }); }
+      try { await own.initialize(); return await codexTurn(own, { system, prompt, model, signal, mcp, workspace, session, live }); }
       finally { await own.close(); }
     }
-    return codexTurn(await codexServer(), { system, prompt, model, signal, mcp, workspace, session });
+    return codexTurn(await codexServer(), { system, prompt, model, signal, mcp, workspace, session, live });
   }
-  async function codexTurn(server, { system, prompt, model, signal, mcp, workspace, session = {} }) {
+  // live: { attach(tell) }. tell(text), given to the caller while the turn runs, puts more to
+  // the running turn (turn/steer): Codex takes it in at its next step and goes on, as Claude
+  // does with a message on its stream.
+  async function codexTurn(server, { system, prompt, model, signal, mcp, workspace, session = {}, live = null }) {
     const settings = {
       ...(workspace ? { cwd: workspace, sandbox: 'workspace-write' } : { sandbox: 'read-only' }), approvalPolicy: 'never',
       ...(model ? { model } : {}), ...(system ? { developerInstructions: system } : {}),
@@ -486,14 +530,17 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const usages = [];
     return new Promise((resolve, reject) => {
       let settled = false;
+      let turnId = null;
       const finish = (fn, value) => {
         if (settled) return; settled = true; server.off('notice', onNotice); signal?.removeEventListener('abort', onAbort);
+        try { live?.attach?.(null); } catch {}
         // Nothing of this completion keeps the thread loaded: its tool server ends with it.
         server.request('thread/unsubscribe', { threadId }).catch(() => {});
         fn(value);
       };
       const onNotice = (method, p) => {
         if (p?.threadId !== threadId) return;
+        if (method === 'turn/started' && p.turn?.id) turnId = p.turn.id;
         if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.last) usages.push({ turnId: p.turnId, last: p.tokenUsage.last });
         if (method === 'item/completed' && p.item?.type === 'agentMessage' && typeof p.item.text === 'string') messages.push(p.item.text);
         if (method === 'turn/completed') {
@@ -511,8 +558,39 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       const onAbort = () => { server.request('turn/interrupt', { threadId }).catch(() => {}); finish(reject, signal.reason ?? Error('Aborted')); };
       server.on('notice', onNotice);
       signal?.addEventListener('abort', onAbort, { once: true });
-      server.request('turn/start', { threadId, input: [{ type: 'text', text: prompt }] }).catch((error) => finish(reject, error));
+      server.request('turn/start', { threadId, input: [{ type: 'text', text: prompt }] }).then((started) => { turnId ??= started?.turn?.id ?? null; }, (error) => finish(reject, error));
+      // Taken when the turn is known and running; a steer the server refuses (the turn just
+      // ended) is only not taken in, which the caller cannot tell from here.
+      try { live?.attach?.((text) => {
+        if (settled || !turnId || typeof text !== 'string' || !text.trim()) return false;
+        server.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: text.slice(0, LIMITS.prompt) }] }).catch(() => {});
+        return true;
+      }); } catch {}
     });
+  }
+
+  // Codex is given a run's tools as a namespace it must look up before it can call one (a step
+  // of its own, about two seconds). For a run where that matters, the few it mostly needs are
+  // declared in its instructions, as Codex itself would declare them: tools [{ name,
+  // description, inputSchema }], names the ones to declare.
+  const tsType = (schema) => {
+    if (!schema || typeof schema !== 'object') return 'unknown';
+    if (Array.isArray(schema.enum)) return schema.enum.map((value) => JSON.stringify(value)).join(' | ');
+    if (schema.type === 'array') return 'Array<' + tsType(schema.items) + '>';
+    if (schema.type === 'integer' || schema.type === 'number') return 'number';
+    if (schema.type === 'string' || schema.type === 'boolean') return schema.type;
+    if (schema.type === 'object' && schema.properties) {
+      const required = new Set(schema.required ?? []);
+      return '{ ' + Object.keys(schema.properties).sort().map((key) => key + (required.has(key) ? '' : '?') + ': ' + tsType(schema.properties[key]) + ';').join(' ') + ' }';
+    }
+    return schema.type === 'object' ? 'object' : 'unknown';
+  };
+  function codexToolNotes(tools, names) {
+    const declared = names.map((name) => tools.find((tool) => tool.name === name)).filter(Boolean).map((tool) =>
+      '- tools.mcp__adam__' + tool.name.replace(/[^A-Za-z0-9]/g, '_') + '(args: ' + tsType(tool.inputSchema ?? { type: 'object' }) + ') · ' + String(tool.description ?? '').replace(/\s+/g, ' ').slice(0, 400));
+    if (!declared.length) return '';
+    return '\nYour Adam tools are the namespace mcp__adam. Where you call tools from a script (exec), each is tools.mcp__adam__<its name with every dot written as an underscore>, takes one object and returns its result. These are declared here so that you call them without looking them up; look up only a tool that is not listed:\n' + declared.join('\n') +
+      '\nOne script can make several calls in order, so a write and what follows from it are one step: const written = await tools.mcp__adam__canvas_write({ markdown }); if (!written.isError) await tools.mcp__adam__call_tell({ speak: true, text }); text(written);';
   }
 
   // What a follow-up must share with the completion it continues for the provider's session (and
@@ -538,7 +616,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // when everything the fingerprint covers is unchanged. onSession(session): told the session
   // as soon as it is known, so a run that fails midway can still be followed up.
   async function complete({ role = 'worker', provider, model, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
-    cacheKey, measure, keep = false, resume = null, onSession, live = null } = {}) {
+    cacheKey, measure, keep = false, resume = null, onSession, live = null, warm: wantsWarm = false } = {}) {
     if (typeof prompt !== 'string' || !prompt.trim()) throw Error('The prompt is missing');
     if (prompt.length > LIMITS.prompt) throw Error('The prompt is ' + prompt.length.toLocaleString('en-US') + ' characters; at most ' + LIMITS.prompt.toLocaleString('en-US') + ' are accepted');
     if (typeof system !== 'string' || system.length > LIMITS.system) throw Error('The system text is ' + (system?.length ?? 0).toLocaleString('en-US') + ' characters; at most ' + LIMITS.system.toLocaleString('en-US') + ' are accepted');
@@ -568,7 +646,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         ...(kind === 'openai' ? { cacheKey, ...(measure !== undefined ? { measure } : {}) } : {}),
         ...(!usesTools || own ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }),
         // Only Claude's own loop can be told more while it works; elsewhere the caller waits for the end.
-        ...(live && kind === 'claude' && !own ? { live } : {}) });
+        ...(live && (kind === 'claude' || kind === 'codex') && !own ? { live } : {}),
+        ...(wantsWarm && kind === 'codex' && !own ? { warm: true } : {}) });
       const text = typeof out === 'string' || out == null ? out : out.text;
       const resumed = Boolean(continued && !out?.resumeFailed);
       measureSession(kind, chosen, resumed, started, out?.usage);
@@ -677,7 +756,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, test, login, close() { const done = codex?.close?.(); codex = null; return done; }, KINDS };
+  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, test, login, prewarm, cool, codexToolNotes,
+    close() { const done = [codex?.close?.(), cool()]; codex = null; return Promise.all(done).then(() => undefined); }, KINDS };
 }
 
 module.exports = { createModels, KINDS, ROLES, DISPATCHED };

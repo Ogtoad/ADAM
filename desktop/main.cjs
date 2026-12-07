@@ -378,6 +378,7 @@ async function launch() {
   const voiceMemory = {
     record: (turn) => books.workspace?.voiceMemory.record(turn),
     recordCall: (entry) => books.workspace?.voiceMemory.recordCall?.(entry),
+    event: (entry) => books.workspace?.voiceMemory.event?.(entry),
     briefing: (options) => books.workspace ? books.workspace.voiceMemory.briefing(options) : null,
   };
   const readVoiceSession = () => {
@@ -420,7 +421,6 @@ async function launch() {
     userData: stateDir,
     assistantRoute: () => books.workspace?.thinkingRoute() ?? null,
     think: (turn) => thinkOnRoute(turn),
-    steer: (runId, text) => books.workspace?.agents.steer(runId, text) === true,
     sessions: callSessions,
     profile,
     workspaceRoot: settings.root,
@@ -432,6 +432,7 @@ async function launch() {
     observeCommand: (event) => books.workspace?.observeVoiceCommand(event),
     memory: {
       record: (turn) => books.workspace?.voiceMemory.record(turn),
+      event: (entry) => books.workspace?.voiceMemory.event?.(entry),
       seed: (items, chars) => books.workspace ? books.workspace.voiceMemory.seed(items, chars) : [],
       briefing: (options) => books.workspace ? books.workspace.voiceMemory.briefing(options) : null,
       helperThread: () => books.workspace?.voiceMemory.helperThread() ?? null,

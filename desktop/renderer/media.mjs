@@ -98,6 +98,11 @@ export class AudioCall {
       const at = performance.now()
       // The kinds of event this session has sent, and its last error, for whoever asks what it speaks.
       if (typeof event?.type === 'string') { (this.seen ??= new Set()).add(event.type); if (event.type === 'error') { this.errors = (this.errors ?? 0) + 1; this.lastError = String(event.error?.message ?? event.message ?? '').slice(0, 300) } if (event.type === 'session.updated') this.updates = (this.updates ?? 0) + 1 }
+      // Every event of the channel by its type, for the call's record (codex-backend.cjs keep):
+      // this side is not parsed by Codex, so a type nobody handles shows here too. Not the audio,
+      // nor the pieces of a transcript.
+      if (typeof event?.type === 'string' && !/audio\.delta$|^turn\.delta$|transcript\.added$|transcript\.delta$|transcription\.delta$/.test(event.type))
+        observe?.({ kind: 'wire', type: event.type.slice(0, 120), at, id: String(event.item?.id ?? event.turn?.id ?? event.response?.id ?? '').slice(0, 80), role: String(event.turn?.role ?? event.item?.role ?? '').slice(0, 20) })
       const reported = wireStage(event)
       if (reported) stage?.(reported)
       // The voice session is up; and what it reports of its usage, as numbers only.

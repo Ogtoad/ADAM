@@ -332,7 +332,12 @@ All three, from one piece of code:
 - `codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs` — v3
   session_json.
 - `codex-api/.../protocol.rs` — outbound msgs: `session.context.append`,
-  `delegation.context.append`, `session.update`, `session.close`.
+  `delegation.context.append`, `session.update`, `session.close`. On v3 over WebRTC
+  `session.update` is never sent: the session is configured by the request that opens
+  the call, and the sideband skips the update for an existing call
+  (`methods.rs` `connect_webrtc_sideband_once`). Only the websocket-only transport
+  sends it, once, as its opening. The v3 session has no `tools`; v2 lists the
+  delegation there as an ordinary function tool (`methods_v2.rs`).
 - `core/src/realtime_conversation.rs` — headers, `build_realtime_session_config`,
   `DEFAULT_FRAMELESS_REALTIME_MODEL = gpt-live-1-codex`.
 

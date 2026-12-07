@@ -430,11 +430,11 @@ async function voicePane(context) {
   const speechServer = textInput(saved.speechBaseUrl, 'The endpoint under Models');
   speechServer.dataset.setting = 'speechBaseUrl';
   const speechField = labelled('Speech server', speechServer, 'Where hearing and speaking are done. Empty: the endpoint under Models, with its key. A local speech server that speaks the same API can be named instead, such as http://localhost:8000/v1; no key is sent to it.');
-  // Offered where Adam's own call module is there (a build that has it).
-  const embedded = checkbox('Make the call without the Codex program', saved.codexEmbedded,
-    'Adam opens the Codex call itself, on the same ChatGPT sign-in, and Codex need not be installed for it. The model under Models, “Thinking in a call”, thinks for the call. Being tried: switch it off if a call does not start.');
-  embedded.label.hidden = true;
-  sessionGroup.append(element('h3', '', 'Session'), labelled('Who opens the call', session), sessionHint, embedded.label, speechField);
+  // Who carries the voice connection is not a choice: Adam's own module where the build has
+  // it, the Codex program where it has not, which is said. Who thinks is chosen under Models.
+  const programOnly = element('p', 'quiet settings-note', 'This build has no call module of Adam’s own, so the Codex program carries the voice connection and has to be installed for a call. It does not choose who thinks: that is under Models.');
+  programOnly.hidden = true;
+  sessionGroup.append(element('h3', '', 'Session'), labelled('Who opens the call', session), sessionHint, programOnly, speechField);
   const own = () => session.value === 'realtime';
   const parts = () => session.value === 'pipeline';
 
@@ -495,12 +495,12 @@ async function voicePane(context) {
   const instructionsField = labelled('Instructions for the thinking model', helperInstructions, 'Replaces the built-in ones. The tool guide is always added.');
   const thinkingHint = element('p', 'quiet settings-note');
   const thinkingGroup = element('section', 'settings-group');
-  const followsHint = element('p', 'settings-hint', 'This model follows the call: it is given what you and the voice say as it is said, also while it works, and you can go on speaking without stopping it. It does what needs the workspace, and what it wants said it hands to the voice. Each thing said is a turn of it on the route.');
+  const followsHint = element('p', 'settings-hint', 'This model follows the call: everything you and the voice say is its to read, in turns. What you say while it works is its next turn, so you can go on speaking without stopping it. Quick things it does itself; longer work it hands to a worker, on the route for dispatched helpers, and stays free. What it wants said it hands to the voice.');
   thinkingGroup.append(element('h3', '', 'Thinking'), thinkingHint, thinkingField, routeLine, commandList('settings-actions', toModels()), effortField, instructionsField, followsHint);
 
   // ----- speaking: the voice and the model that hears and speaks
   const voice = selectInput([['', defaultVoice ? 'Default (' + defaultVoice + ')' : 'Default'], ...voices.map(name => [name, name])], saved.voice ?? '');
-  const voiceField = labelled('Voice', voice, catalogError ? 'Codex’s voices could not be read: ' + catalogError : '');
+  const voiceField = labelled('Voice', voice, catalogError ? 'The voices could not be read: ' + catalogError : '');
   const ownVoice = selectInput(picked(realtime?.voices ?? [], saved.realtimeVoice || realtime?.defaultVoice), saved.realtimeVoice || realtime?.defaultVoice || '');
   ownVoice.dataset.setting = 'realtimeVoice';
   const ownVoiceField = labelled('Voice', ownVoice);
@@ -512,7 +512,13 @@ async function voicePane(context) {
   const speakingPair = element('div', 'settings-pair');
   const partsVoiceField = labelled('Voice', speakingVoice.holder);
   const partsModelField = labelled('Speech model', speakingModel.holder);
-  speakingPair.append(voiceField, ownVoiceField, ownModelField, partsVoiceField, partsModelField);
+  // On the ChatGPT sign-in: the speaking model by name, and whether it says a line while the work is done.
+  const model = textInput(saved.model, 'Default');
+  const signInModelField = labelled('Speaking model', model, 'The service offers no list of these, so it is typed; leave it empty for the default.');
+  const filler = selectInput([['', 'Default'], ['on', 'On'], ['off', 'Off']],
+    saved.delegationAckFiller === true ? 'on' : saved.delegationAckFiller === false ? 'off' : '');
+  const fillerField = labelled('Filler line while the thinking model works', filler);
+  speakingPair.append(voiceField, signInModelField, fillerField, ownVoiceField, ownModelField, partsVoiceField, partsModelField);
   const speaking = element('section', 'settings-group');
   speaking.append(element('h3', '', 'Speaking'), speakingPair, labelled('What the speaking model is told about itself', prompt), greeting.label);
 
@@ -550,23 +556,19 @@ async function voicePane(context) {
   const memoryGroup = element('section', 'settings-group');
   memoryGroup.append(element('h3', '', 'Memory across calls'), continuity.label, history);
 
-  // ----- Codex's own options: what only a session Codex opens has
-  const model = textInput(saved.model, 'Realtime default');
+  // ----- the Codex program's own options: what only a call it makes has (its paired thread)
   const endInstructions = textArea(saved.realtimeEndInstructions);
   const baseInstructions = textArea(saved.baseInstructions);
   const developerInstructions = textArea(saved.developerInstructions);
   const handoff = selectInput([['', 'Default'], ['thinking', 'Thinking'], ['commentary', 'Commentary'], ['bemTags', 'Channel tags']], saved.codexResponseHandoffMode ?? '');
-  const filler = selectInput([['', 'Default'], ['on', 'On'], ['off', 'Off']],
-    saved.delegationAckFiller === true ? 'on' : saved.delegationAckFiller === false ? 'off' : '');
   const startupContext = checkbox('Include startup context', saved.includeStartupContext);
   const reasoningStatus = checkbox('Report the thinking model’s reasoning status', saved.backendReasoningStatus);
   const flushTail = checkbox('Flush the transcript tail when a call ends', saved.flushTranscriptTailOnSessionEnd);
   const advancedPair = element('div', 'settings-pair');
-  advancedPair.append(labelled('Handoff mode', handoff), labelled('Filler line while the thinking model works', filler));
+  advancedPair.append(labelled('Handoff mode', handoff));
   const advanced = element('details', 'settings-group settings-advanced');
-  advanced.append(element('summary', '', 'Codex options'),
-    element('p', 'quiet settings-note', 'What only a session Codex opens has. Codex writes that session; these are the parts it lets through.'),
-    labelled('Speaking model', model, 'Codex offers no list of these, so it is typed; leave it empty for the default.'),
+  advanced.append(element('summary', '', 'The Codex program’s own thread'),
+    element('p', 'quiet settings-note', 'Only where nothing under Models can think for a call: the Codex program’s own thread answers it then, and these are its options.'),
     labelled('Instructions at call end', endInstructions),
     labelled('Base instructions of the thinking model', baseInstructions),
     labelled('Developer instructions of the thinking model', developerInstructions),
@@ -585,33 +587,38 @@ async function voicePane(context) {
     partsModelField.hidden = !split;
     turnHint.textContent = split ? (partsTurn.value === 'none' ? 'A turn is what you say while the microphone is open. Use it with “Only while the talk key is held” above: letting go hands the turn over, and pressing again interrupts the answer.'
         : 'Adam listens for you to start and to pause, on this machine. Speaking while the answer is read interrupts it; in a noisy room, prefer the talk key.')
-      : !mine ? 'Codex decides when a turn ends: its session does not let that be chosen.'
+      : !mine ? 'The service decides when a turn ends on this sign-in: its session does not let that be chosen.'
       : turnDetection.value === 'none' ? 'A turn is what you say while the microphone is open. Use it with “Only while the talk key is held” above: letting go hands the turn over, and pressing again interrupts the answer.'
       : 'Speaking while the assistant talks interrupts it.';
     const byRoute = !mine || thinking.value === 'route';
     const codexOpens = !mine && !split;
+    // The Codex program carries the voice connection: the build has no module of Adam's own.
+    const viaProgram = codexOpens && read.codexEmbeddedAvailable !== true;
+    // Its own thread thinks only where no route can (nothing under Models that works).
+    const paired = viaProgram && !assistant.provider && (!standIn || Boolean(standIn.none));
     thinkingField.hidden = !mine;
     routeLine.hidden = !byRoute;
     routeLine.nextElementSibling.hidden = !byRoute;
-    // In a session Codex opens, a Codex route is the model paired with the call; any other
-    // route answers each handoff in its place.
-    const other = codexOpens && Boolean(assistant.provider) && assistant.provider !== 'codex';
+    // The route thinks for the call, whichever provider it names.
+    const other = codexOpens && !paired;
     routeLine.textContent = standIn?.none ? 'Nothing can think for a call on this machine yet: ' + standIn.reason + '. The voice can talk, but not do things in the workspace.'
       : standIn ? 'Runs on ' + routeWords(standIn) + ', chosen by Adam: ' + standIn.reason + '.'
       : 'Runs on ' + routeWords(assistant) + '.';
     thinkingHint.textContent = split ? 'Each turn goes to the route below as a run with the helpers’ tools, continuing the turn before. Any provider can think for the call.'
-      : other ? 'The speaking model hands each request over, and Adam answers it on the route below as a run with the helpers’ tools; the voice speaks what it answers. Any provider can think for the call this way.'
-      : !mine ? 'In a session Codex opens, the speaking model hands each request to the Codex model of the route below, paired with the call. It answers, uses the workspace tools and writes what is spoken.'
+      : other ? 'The speaking model only talks. The model of the route below does the work, with the helpers’ tools, and the voice speaks what it answers. Any provider can think for the call.'
+      : !mine ? 'No model under Models can think for a call yet, so the Codex program’s own thread answers it. Choose a model under Models, “Thinking in a call”.'
       : thinking.value === 'route' ? 'The speaking model hands each request to the route below, which has the helpers’ tools, and speaks what it answers. Any provider can think for the call this way; an answer takes longer.'
       : 'The speaking model answers and uses the workspace tools itself. Fastest; nothing else thinks for the call.';
-    effortField.hidden = !codexOpens || other;
+    effortField.hidden = !paired;
     followsHint.hidden = !other;
-    instructionsField.hidden = !codexOpens || other;
+    instructionsField.hidden = !paired;
     voiceField.hidden = !codexOpens;
-    embedded.label.hidden = !codexOpens || read.codexEmbeddedAvailable !== true;
+    programOnly.hidden = !codexOpens || read.codexEmbeddedAvailable === true;
+    signInModelField.hidden = !codexOpens;
+    fillerField.hidden = !codexOpens;
     ownVoiceField.hidden = !mine;
     ownModelField.hidden = !mine;
-    advanced.hidden = !codexOpens;
+    advanced.hidden = !paired;
   };
   for (const control of [session, thinking, turnDetection, partsTurn]) control.addEventListener('change', sync);
   sync();
@@ -666,7 +673,7 @@ async function voicePane(context) {
       else delete next.delegationAckFiller;
       if (autoStart.input.checked) delete next.autoStart;
       else next.autoStart = false;
-      Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked, codexEmbedded: embedded.input.checked,
+      Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked, 
         includeStartupContext: startupContext.input.checked,
         backendReasoningStatus: reasoningStatus.input.checked, flushTranscriptTailOnSessionEnd: flushTail.input.checked });
       delete next.continuityEnabled;   // read by nothing; dropped from files that still carry it

@@ -97,10 +97,10 @@ function preferences(input, voices) {
   if (input.autoStart === false) result.autoStart = false
   // Memory across calls is on unless switched off.
   if (input.memory === false) result.memory = false
-  // The Codex call made by Adam's own module instead of the Codex program (codex-embedded.cjs).
-  for (const key of ['showTranscripts', 'greetingEnabled', 'codexEmbedded']) {
+  for (const key of ['showTranscripts', 'greetingEnabled']) {
     if (input[key] === true) result[key] = true
   }
+
   // The session Adam opens itself: stored only where it differs from the default.
   if (input.session !== undefined && input.session !== '' && !SESSION_IDS.includes(input.session)) throw new Error('Unknown session: ' + input.session)
   if (['realtime', 'pipeline'].includes(input.session)) result.session = input.session

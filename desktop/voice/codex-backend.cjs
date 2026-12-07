@@ -24,17 +24,46 @@ const sameWords = (a, b) => { const [x, y] = [a, b].map(text => String(text).toL
 const sameTurn = (a, b) => sameWords(a, b) && Math.min(String(a).length, String(b).length) * 2 > Math.max(String(a).length, String(b).length)
 const QUIET = 'Context from the helper that shares this call with you, for your knowledge only. Do not say anything now.'
 // What the route is told of the call it follows, on its first turn.
-const SHARED = ['You follow a voice call between the user and a voice model that speaks with them. You are given everything said on the call as it is said, also while you are working: take it into account from then on.',
-  'The voice answers small talk and simple questions by itself. You do what needs the workspace, and you watch for what the voice gets wrong or cannot know.',
-  'Nothing you write is said aloud. To have something said, call the tool call.tell with speak true: the voice is woken with it and says it in its own words. Keep it to one to three short plain sentences, with no Markdown, lists, ids, code or URLs; anything longer, or anything the user asked to see, goes on the page, and you tell in a sentence what you put there. With speak false it is context the voice keeps to itself.',
-  'When the voice handed something to you, the user was told you are on it and waits for an answer aloud: do it, and tell the result with call.tell. Only say something is done when a tool result confirms it.',
-  'When nothing needs doing or saying, do nothing and end with the single word ' + NOTHING + '. Do not repeat what the voice already said correctly.',
-  'Before a step that takes a while, write one short line saying what you are doing; the voice is shown it. Your final message is a record for the session, not spoken.'].join('\n')
+const SHARED = ['You are the helper of a voice call between the user and a voice model that speaks with them. You manage the work of the call: you do none of it yourself. The voice can only talk, and you have no tools for the workspace: every piece of work is done by a worker you dispatch.',
+  'You work in turns, and each turn starts afresh: you remember nothing yourself. You are given what you need each time: the call so far, the workers and what each is doing, what your earlier turns did, and what is new for this turn. A turn begins with something the user said, something the voice handed to you, or a worker ending. A turn is one step: decide, call your tools, end. Another turn of you may be at work at the same moment on something that arrived just before; you are told what it was given, and that part is its to do.',
+  'A request for work: dispatch it at once with voice.dispatch, in your first step, without asking or looking anything up first. Write the assignment so that a worker who has not heard the call can do it: what is wanted and where, in the user\'s own terms, with what you know from the call and from the page you are shown. Ask the worker to end with one or two plain sentences on what it did: that is read to the user when it ends. Requests that do not need each other get a worker each, dispatched in the same step.',
+  'You manage the workers, whichever turn of you started them. A change to what a running worker is making (a correction, a detail, where to put it): tell that worker with voice.steer; it goes on with what it has, knowing the change. Something more or beside it is a new worker of its own. Stop a worker (voice.cancel) only when the user took the request back: stopping throws away what it was doing. A change to work that has ended is a follow-up, dispatched with continues; continues names the same task only, never a different request. Work that needs what a running worker will produce: wait; a turn of you begins when that worker ends, and dispatch it then.',
+  'Not everything said was handed to you: the voice answers small talk and simple questions itself, and sometimes it answers what it should have handed over. Act on what changes or adds to the work (a correction, a new request), whether or not it was handed to you.',
+  'Nothing you write is said aloud. To have something said, call the tool call.tell with speak true: the voice is woken with it and says it in its own words, one to three short plain sentences, with no Markdown, lists, ids, code or URLs. Use it sparingly: the voice already told the user you are on it, and a worker\'s result is read to them when it ends. Tell when a request cannot be done, when the voice said something wrong that matters, or to answer a question you can answer from what you were given. With speak false it is context the voice keeps to itself.',
+  'When nothing in a turn is for you to do or say (small talk, an acknowledgement, a false start or half a sentence, a worker ending with nothing to follow), call call.pass, with a few words on why, and end your turn: that confirms you read it. That holds for what the voice handed to you as well. Do not ask the user to finish or repeat something: the voice talks with them.',
+  'The page in view is given to you with each turn, as it is then, so that your assignments can name what is there. Your final message is a record for the session, not spoken: one line.'].join('\n')
+// What the voice of a call Adam opens itself on the ChatGPT sign-in is told (the session's
+// instructions), unless the user wrote their own. It can only talk and delegate. The words
+// "backend" and "delegate" are the service's own for the handoff: told in other words (a
+// "helper" it "hands over" to), the voice answered a request itself and delegated nothing
+// (tried with the recorded call).
+const VOICE = ['## Who you are',
+  'You are the voice of Adam, a workspace on the user\'s own computer: a paged document they read and write, with panels, widgets and helpers. Be brief, clear and warm.',
+  '## How the work is done',
+  'You are the conversational surface of one system. The backend does all the work in the workspace and produces what the user sees there. You cannot see or change the workspace yourself.',
+  '* For any action or task, always use the backend: whatever the user asks to have done, written, changed, looked up or shown, delegate it to the backend at once. If it is unclear whether the backend would help, use it.',
+  '* Never refuse a request and never claim you cannot do something: delegate it. The backend judges whether it can be done.',
+  '* Work under way stays steerable. When the user corrects it, adds to it, or sets a constraint, delegate that to the backend immediately too.',
+  '* Respond directly only to small talk and questions that are clearly self-contained.',
+  '* Never say that something was done, or where it is, unless the backend told you so. Treat what the backend says as authoritative.',
+  '## What the backend sends you',
+  'Messages from the backend reach you as text in the conversation. When one says to tell the user something, say it in your own words, in a sentence or two. When one is marked as context for your knowledge only, keep it to yourself and say nothing.',
+  '## How you speak',
+  'Speak as one assistant: never mention a backend, a helper or tools; present the work as yours. When the request is clear, proceed: do not repeat it back, announce a plan or narrate. Do not read out lists, tables, code, ids or links: what is long is on the page.'].join('\n')
+// Turns of the helper that may run at once.
+const HELPERS = 3
+// How much a turn is given: the latest of the call, its earlier turns' records, the workers.
+const RECENT = 30
+const RECORDS = 12
+const WORKERS = 12
+// What a turn is given may be this long in all: a turn of a call's helper is refused beyond
+// 48,000 bytes (agents.cjs MAX_CALL_TURN_BYTES), and the context links are added to it after this.
+const TURN_BYTES = 40000
 const STOP_GRACE_MS = 1000
 // What the voice is told when it hands something over on a call that has nobody to think for it.
 const ALONE = 'Nothing on this machine can do work for this call yet, so what you handed over was not done. Tell the user that now, briefly, in your own words: you can talk, but to do things in the workspace a model must be chosen in Settings, under Models, Thinking in a call (Claude Code or Codex installed and signed in, or an endpoint with a key).'
 
-function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, steer = () => false, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, workspaceTools = [], callWorkspaceTool, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), embedded = profile => new EmbeddedCodex(profile), canEmbed = embeddedAvailable, metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
+function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, workspaceTools = [], callWorkspaceTool, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), embedded = profile => new EmbeddedCodex(profile), canEmbed = embeddedAvailable, metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
   let call
   let recentTurns = []
   const signedIn = async server => (await server.request('account/read', { refreshToken: false })).account?.type === 'chatgpt'
@@ -54,73 +83,158 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     if (session.voiceAudioMs != null && !session.voiceCounted)
       sample({ route: 'realtime', model: session.voiceModel, kind: 'control', countersMissing: true, audioDurationMs: session.voiceAudioMs })
   }
-  // Thinking on the Models route, for a call whose thinking is not a Codex model. The helper
-  // there is one conversation that follows the call. The call is an AHP session both sides
-  // subscribe to (call-session.cjs): the helper is given everything said on it, by the user and
-  // by the voice, and the voice is given what the helper does. Nothing starts the helper but
-  // what it is given: idle, that begins a turn of it (a run continuing the one before); working,
-  // it is handed to the run, which takes it in at its next step (steer) and goes on, so the
-  // user speaking does not cut it off. Where the route cannot be told more while it works, it
-  // is given the rest when the run ends. What the helper wants said it hands to the voice
-  // itself (call.tell, a signal that wakes the voice); its final message is only its record.
-  function feed(session, wake = true) {
+  // Thinking on the Models route. The call is an AHP session both sides subscribe to
+  // (call-session.cjs): everything said on it, by the user and by the voice, every handoff and
+  // every worker's end is the helper's to read, and the voice is given what the helper does.
+  // The helper does none of the work: it hands each request to a worker (voice.dispatch) and
+  // manages the workers.
+  // A turn of the helper begins with what the user said, what the voice handed over, or a
+  // worker ending. The user's own words start one, not only the handoff: the voice does not
+  // hand over everything it should, and the handoff carries nothing the transcript has not.
+  // Until the voice has handed something over once, what is said is the voice's to answer.
+  // The helper has no conversation of its own to keep. What it knows is the call's, and Adam
+  // holds it: what was said, the workers and their state, what its earlier turns did, and what
+  // other turns of it are on right now. Every turn is a session of its own given all of that
+  // (turnContext), and nothing of it is kept with the provider. So a turn can start while
+  // another is still running, and knows what that one knows: nothing waits behind a busy
+  // helper, nothing has to be merged afterwards, and no session is left over. That is the same
+  // for every provider. At most HELPERS turns run at once; what arrives beyond that is the
+  // next turn when one ends.
+  // What the helper wants said it hands to the voice itself (call.tell, a signal that wakes
+  // the voice); its final message is only its record.
+  const turnsOf = session => (session.helperTurns ??= new Map())
+  const turnOfRun = (session, runId) => [...turnsOf(session).values()].find(record => record.runId === runId) ?? (turnsOf(session).size === 1 ? [...turnsOf(session).values()][0] : null)
+  function feed(session) {
     if (call !== session || !session.outside) return
+    const turns = turnsOf(session)
+    if (turns.size >= HELPERS) return
     const heard = session.shared.unread('helper')
-    if (!heard.length) return
+    if (!heard.some(handoff) && !(session.outsideTurns && heard.some(entry => entry.by === 'user' || entry.kind === 'result'))) return
     const key = session.key
-    if (session.outsideTurn) {
-      if (session.runId && steer(session.runId, 'Said on the call while you work:\n' + session.shared.lines(heard))) {
-        session.shared.given('helper', heard)
-        notify({ kind: 'mark', label: 'Helper told while it works · ' + heard.length, callKey: key })
-      }
-      return
-    }
-    if (!wake) return
     session.shared.given('helper', heard)
-    const mine = session.outsideTurn = new AbortController()
+    const mine = new AbortController()
     const live = () => call === session && !mine.signal.aborted
     const turn = session.outsideTurns = (session.outsideTurns ?? 0) + 1
-    // The opening is given until a run has finished with it.
-    const request = [session.briefed ? '' : session.opening, 'Said on the call since you last heard of it:\n' + session.shared.lines(heard)].filter(Boolean).join('\n\n')
+    const beside = [...turns.values()]
+    const record = { turn, given: session.shared.lines(heard), owed: heard.some(handoff), passed: false, runId: null,
+      turnIds: heard.map(entry => entry.turnId).filter(Boolean),
+      said: heard.filter(entry => entry.by === 'user' && entry.kind === 'said').map(entry => entry.text) }
+    turns.set(mine, record)
     notify({ kind: 'work', working: true, callKey: key })
-    notify({ kind: 'mark', label: 'Helper reads the call · ' + session.outside, callKey: key })
-    const continues = session.lastRun
+    notify({ kind: 'mark', label: 'Helper reads the call · ' + session.outside + (beside.length ? ' · beside ' + beside.length + ' turn' + (beside.length > 1 ? 's' : '') + ' of it at work' : ''), callKey: key })
+    keep(session, 'adam', 'helper turn', 'turn ' + turn + (record.owed ? ' · handed over' : ' · not handed over') + (beside.length ? ' · beside turn ' + beside.map(other => other.turn).join(', ') : ''))
     // The run is told on the call's session as its child, so the voice's subscription reads its steps.
-    const onRun = runId => { if (call === session) { session.lastRun = session.runId = runId; session.shared.link(runId); feed(session, false) } }
-    Promise.resolve().then(() => think({ request, opening: session.opening, id: 'voice-' + key + '-' + turn, signal: mine.signal, continues, onRun })).then(async answer => {
-      if (answer?.runId) session.lastRun = answer.runId
-      session.briefed = true
-      if (!live()) return
-      const reply = String(answer?.text ?? '').trim()
-      const nothing = !reply || reply.replace(/[^a-z]/gi, '').toUpperCase() === NOTHING
-      notify({ kind: 'mark', label: nothing ? 'Helper had nothing to add' : 'Helper ended its turn · ' + reply.replace(/\s+/g, ' ').slice(0, 80), callKey: key })
-      // What it read to find nothing to add is not news to the voice, which would answer the note aloud.
-      if (nothing && !session.owed) session.shared.given('voice', session.shared.unread('voice'))
-      else await briefVoice(session, true)
-      // The user was told the helper is on it, and it said nothing aloud: its record is said.
-      if (session.owed && !nothing) {
-        session.owed = false
-        session.shared.answered(reply)
-        session.echo = true
-        return session.speak(reply)
-      }
-      session.shared.answered(nothing ? 'Nothing to add.' : reply)
-    }).catch(error => {
-      if (!live()) return
-      notify({ kind: 'mark', label: 'Helper failed · ' + String(error?.message ?? error).slice(0, 160), callKey: key })
-      session.shared.answered('Failed: ' + String(error?.message ?? error).slice(0, 300), false)
-      if (!session.owed) return
+    const onRun = runId => { record.runId = runId; if (call === session) session.shared.link(runId) }
+    turnContext(session, heard, beside).then(request => think({ request, opening: '', id: 'voice-' + key + '-' + turn, signal: mine.signal, onRun }))
+      .then(answer => { if (live()) return ended(session, answer, record) })
+      .catch(error => { if (live()) return failed(session, error, record) })
+      .finally(() => {
+        turns.delete(mine)
+        if (call !== session) return
+        if (!turns.size) notify({ kind: 'work', working: false, callKey: key })
+        // What arrived while as many turns as may run at once were running.
+        feed(session)
+      })
+  }
+  // All a turn of the helper is given: who it is, the call, the workers, its earlier turns, the
+  // turns beside it, what is new for it, and the page.
+  async function turnContext(session, heard, beside) {
+    const working = await workers()
+    // A long talk before the first handoff is all new to the first turn: the latest of it is given.
+    let latest = heard
+    while (latest.length > 1 && Buffer.byteLength(session.shared.lines(latest)) > TURN_BYTES / 3) latest = latest.slice(1)
+    const fresh = 'New for you in this turn' + (latest.length < heard.length ? ' (the latest of it; ' + (heard.length - latest.length) + ' earlier things said are left out)' : '') + ':\n' + session.shared.lines(latest)
+    const others = beside.length ? 'Other turns of you are at work right now, each on what it was given. That part is theirs; do not do it again:\n' + beside.map(other => '- turn ' + other.turn + ' was given: ' + other.given.replace(/\n/g, ' / ').slice(0, 600)).join('\n') : ''
+    // A run's request has a size it may not pass (agents.cjs: an assignment), and a turn that
+    // passes it fails outright. What is new, the workers and the other turns are always given;
+    // the call so far and the earlier turns are given as far back as there is room, and the
+    // page in as much detail as is left.
+    const build = (said, records, page) => [session.opening,
+      said.length ? 'The call before this turn, latest last:\n' + session.shared.lines(said) : '',
+      records.length ? 'What your earlier turns did:\n' + records.join('\n') : '',
+      working, others, fresh, page].filter(Boolean).join('\n\n')
+    let said = session.shared.recent(RECENT).filter(entry => !heard.includes(entry))
+    let records = (session.records ?? []).slice(-RECORDS)
+    while (Buffer.byteLength(build(said, records, '')) > TURN_BYTES && (said.length || records.length)) {
+      if (said.length >= records.length) said = said.slice(1)
+      else records = records.slice(1)
+    }
+    const page = await pageNow(TURN_BYTES - Buffer.byteLength(build(said, records, '')) - 2)
+    return build(said, records, page)
+  }
+  // The workers of the call and what each is doing, as voice.dispatches answers.
+  async function workers() {
+    try {
+      const list = await callWorkspaceTool('dispatch_status', {})
+      if (!Array.isArray(list) || !list.length) return ''
+      const short = (text, most) => String(text ?? '').replace(/\s+/g, ' ').slice(0, most)
+      return 'The workers of this call, oldest first (voice.dispatches answers the same, as it is then):\n' + list.slice(-WORKERS).map(entry =>
+        '- ' + entry.id + ' · ' + entry.state + (entry.state === 'running' && entry.sessions?.length ? ' · ' + short(entry.sessions.at(-1).activity, 80) : '') +
+        '\n  assignment: ' + short(entry.assignment, 400) +
+        (entry.output ? '\n  result: ' + short(entry.output, 300) : '') + (entry.error ? '\n  failed: ' + short(entry.error, 200) : '')).join('\n')
+    } catch { return '' }
+  }
+  const handoff = entry => entry.kind === 'handoff'
+  // The call's events, kept with the book (voice-memory.cjs event) so that what the session sent
+  // and what Adam did with it can be read afterwards: whether a handoff came at all, on which
+  // channel, and when. Audio and the pieces of a transcript are not kept.
+  function keep(session, source, type, detail = '') {
+    if (!session.remember || !type) return
+    try { memory?.event?.({ call: session.key, source, type, detail }) } catch {}
+  }
+  function logged(session, source, method, p) {
+    if (/outputAudio|transcript\/delta$/.test(method)) return
+    const item = p?.item
+    const detail = method.endsWith('transcript/done') ? p.role + ' · ' + String(p.text ?? '').length + ' chars'
+      : item ? [item.type, item.handoff_id ?? item.id, item.input_transcript ?? item.input].filter(Boolean).join(' · ')
+      : p?.turn ? [p.turn.id, p.turn.status].filter(Boolean).join(' · ') : String(p?.message ?? p?.reason ?? '')
+    keep(session, source, method, detail)
+  }
+  // The page in view as it is now, for a turn, so that the helper's assignments can name what
+  // is there: in as much detail as there is room for, and not at all when even its outline is
+  // too long.
+  async function pageNow(room) {
+    for (const preview of [800, 240, 60, 0]) {
+      try {
+        const seen = await callWorkspaceTool('workspace_layout', { preview })
+        const pages = (seen?.pages ?? []).filter(page => page.current)
+        if (!pages.length) return ''
+        const text = 'The page in view as it is now, as canvas.overview answers for it' + (preview < 800 ? ' (each block cut to ' + preview + ' characters)' : '') + ':\n' +
+          JSON.stringify({ revision: seen.revision, pageId: seen.pageId, pagesInChapter: seen.pages.length, pages, ...(seen.selection ? { selection: seen.selection } : {}) })
+        if (Buffer.byteLength(text) <= room) return text
+      } catch { return '' }
+    }
+    return ''
+  }
+  // A helper's turn ended with this answer.
+  async function ended(session, answer, record) {
+    const key = session.key
+    const reply = String(answer?.text ?? '').trim()
+    // It passed (call.pass), or wrote nothing. The word alone is still read as that.
+    const nothing = record.passed || !reply || reply.replace(/[^a-z]/gi, '').toUpperCase() === NOTHING
+    notify({ kind: 'mark', label: nothing ? 'Helper had nothing to add' : 'Helper ended its turn · ' + reply.replace(/\s+/g, ' ').slice(0, 80), callKey: key })
+    // What its later turns are told of this one.
+    ;(session.records ??= []).push('- turn ' + record.turn + (record.passed ? ' passed' : '') + ': ' + (reply.replace(/\s+/g, ' ').slice(0, 300) || 'nothing'))
+    const owed = record.owed && session.owed
+    // What it read to find nothing to add is not news to the voice, which would answer the note aloud.
+    if (nothing && !owed) session.shared.given('voice', session.shared.unread('voice'))
+    else await briefVoice(session, true)
+    // The user was told the helper is on it, and it said nothing aloud: its record is said.
+    if (owed && !nothing) {
       session.owed = false
-      return session.speak('Sorry, I could not work that out just now.').catch(() => {})
-    }).finally(() => {
-      if (session.outsideTurn !== mine) return
-      session.outsideTurn = null
-      session.runId = null
-      if (call !== session) return
-      notify({ kind: 'work', working: false, callKey: key })
-      // What was said while it worked and it could not be told.
-      feed(session)
-    })
+      session.shared.answered(reply)
+      session.echo = true
+      return session.speak(reply)
+    }
+    session.shared.answered(nothing ? 'Nothing to add.' : reply)
+  }
+  function failed(session, error, record) {
+    keep(session, 'adam', 'helper turn failed', 'turn ' + record.turn + ' · ' + String(error?.message ?? error))
+    notify({ kind: 'mark', label: 'Helper failed · ' + String(error?.message ?? error).slice(0, 160), callKey: session.key })
+    session.shared.answered('Failed: ' + String(error?.message ?? error).slice(0, 300), false)
+    if (!(record.owed && session.owed)) return
+    session.owed = false
+    return session.speak('Sorry, I could not work that out just now.').catch(() => {})
   }
   // What the helper did that the voice has not been told, given to it as context it keeps to
   // itself: while the helper works (at most every few seconds) and when its turn ends.
@@ -137,8 +251,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
   }
   function helperStepped(session) {
     // Only while the user waits for the helper: then the voice may be asked how it is going.
-    if (call !== session || !session.outsideTurn || !session.owed || session.briefing || stepBriefMs <= 0) return
-    session.briefing = setTimeout(() => { session.briefing = null; if (call === session && session.outsideTurn) briefVoice(session) }, stepBriefMs)
+    if (call !== session || !turnsOf(session).size || !session.owed || session.briefing || stepBriefMs <= 0) return
+    session.briefing = setTimeout(() => { session.briefing = null; if (call === session && turnsOf(session).size) briefVoice(session) }, stepBriefMs)
     session.briefing.unref?.()
   }
   // The voice model handed something to its helper and told the user so. Codex reports that
@@ -148,28 +262,64 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     const key = session.key
     const asked = session.asked || session.heard || ''
     session.asked = ''
+    keep(session, 'adam', asked ? 'handoff taken' : 'handoff without a request', (turnsOf(session).size ? 'helper at work' : 'helper idle') + ' · ' + asked)
     if (!asked) { notify({ kind: 'mark', label: 'Handoff without a request', callKey: key }); return }
+    // The handoff of words a turn of the helper is already on (the transcript came first, and
+    // the handoff a second after it): it is that turn's, now one the user waits on. It starts
+    // no turn of its own: one thing said is one turn.
+    const turnId = session.desk?.history.delegations.get(session.askedId) ?? null
+    session.askedId = null
+    const on = [...turnsOf(session).values()].find(record => !record.owed && (turnId ? record.turnIds.includes(turnId) : record.said.some(text => sameTurn(text, asked))))
+    if (on) {
+      on.owed = true
+      session.owed = true
+      session.spoken = true
+      notify({ kind: 'mark', label: 'Handed to the helper · it is on it already (turn ' + on.turn + ')', callKey: key })
+      keep(session, 'adam', 'handoff joined', 'turn ' + on.turn + ' · ' + asked)
+      return
+    }
     notify({ kind: 'mark', label: 'Handed to the helper · ' + session.outside + (session.showTranscripts ? ' · ' + asked.replace(/\s+/g, ' ').slice(0, 300) : ''), callKey: key })
-    if (now() - (session.userAt ?? -Infinity) > SAME_TURN_MS && !sameTurn(session.heard, asked)) {
+    // The handoff usually comes before the turn it hands over has ended: the turn is told now,
+    // from the request, under its id, so that its end adds nothing. Where the id is not known
+    // (the page has not said yet which turn was handed over), by its words.
+    const seen = (session.userTurns ??= new Map())
+    if (turnId ? !seen.has(turnId) : now() - (session.userAt ?? -Infinity) > SAME_TURN_MS && !sameTurn(session.heard, asked)) {
       session.shared.said('user', asked)
-      session.toldUser = { text: asked, at: now() }
+      const entry = session.shared.unread('helper').findLast(one => one.by === 'user' && one.kind === 'said') ?? null
+      if (turnId) { if (entry) entry.turnId = turnId; seen.set(turnId, entry) }
+      else session.toldUser = { text: asked, at: now(), entry }
     }
     // The user has spoken, whether or not the transcript of it has come yet.
     session.spoken = true
-    session.voiceWakes = 1
     session.owed = true
     session.shared.handedOver(asked, 'Helper · ' + session.outside)
     feed(session)
   }
   // Something was said on the call. A moment is left for what comes with it (a handoff comes
   // just before or after its transcript), so that it reaches the helper together.
-  // What the user says always wakes an idle helper. What the voice says wakes it once for each
-  // thing the user said (its answer, for the helper to check); more than that waits for the next
-  // thing said, so the voice and the helper do not set each other off.
-  function saidOnCall(session, by) {
+  // A turn of the user ended, as the session itself says (turn.done with its id): it is in the
+  // helper's inbox once, under that id. A handoff names the turn it hands over, so the two are
+  // one thing however far apart they arrive, and in either order.
+  function userTurn(session, turnId, text) {
+    if (call !== session || !session.outside || typeof text !== 'string' || !text.trim()) return
+    const seen = (session.userTurns ??= new Map())
+    if (seen.has(turnId)) return
+    // Its handoff came first and told it already (handedOver), by its id or by its words.
+    if (session.toldUser && now() - session.toldUser.at < SAME_TURN_MS && sameWords(session.toldUser.text, text)) { seen.set(turnId, session.toldUser.entry ?? null); if (session.toldUser.entry) session.toldUser.entry.turnId = turnId; session.toldUser = null; return }
+    session.userAt = now()
+    session.spoken = true
+    session.shared.said('user', text)
+    const entry = session.shared.unread('helper').findLast(one => one.by === 'user' && one.kind === 'said') ?? null
+    if (entry) entry.turnId = turnId
+    seen.set(turnId, entry)
+    if (seen.size > 256) seen.delete(seen.keys().next().value)
+    saidOnCall(session)
+  }
+  // Something was said on the call: it is in the helper's inbox. A moment is left for what
+  // comes with it (a handoff comes just before or after its transcript), so that the two are
+  // one turn of the helper.
+  function saidOnCall(session) {
     if (!session.outside) return
-    if (by === 'user') session.voiceWakes = 1
-    else if (!session.outsideTurn) { if (!session.voiceWakes) return; session.voiceWakes = 0 }
     if (followDelayMs > 0) setTimeout(() => feed(session), followDelayMs).unref?.()
     else feed(session)
   }
@@ -191,7 +341,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     if (!session) return Promise.resolve()
     finish(session, ended)
     attachVoice(null)
-    session.outsideTurn?.abort()
+    for (const one of session.helperTurns?.keys() ?? []) one.abort()
     clearTimeout(session.briefing)
     try { session.shared?.close() } catch {}
     session.desk?.close()
@@ -222,15 +372,16 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       throw new Error('Voice settings could not be read.')
     }
   }
-  // Who makes the call for Adam: the Codex program, started as an app-server (the default), or
-  // Adam's own module with the same sign-in and no Codex installed (codex-embedded.cjs), when
-  // the user chose that and the module is there.
+  // Who makes the call for Adam on the ChatGPT sign-in: Adam's own module (codex-embedded.cjs),
+  // which needs no Codex installed, wherever a build has it; the Codex program, started as an
+  // app-server, where it has not (or for a run that asks for it, to try that way). It is not a
+  // setting: either way it only carries the voice, and the Models route thinks.
+  const wantsProgram = () => {
+    return process.env.ADAM_CODEX_EMBEDDED === '0'
+  }
   const wantsEmbedded = () => {
     // Asked for first: whether the module is there is answered by loading it.
-    let asked = false
-    if (process.env.ADAM_CODEX_EMBEDDED) asked = process.env.ADAM_CODEX_EMBEDDED !== '0'
-    else try { asked = readSettings().codexEmbedded === true } catch {}
-    return asked && canEmbed()
+    return !wantsProgram() && canEmbed()
   }
   const open = () => (wantsEmbedded() ? embedded : connect)(profile)
   function accountServer() {
@@ -268,7 +419,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     // Without Codex (not installed, not reachable) the settings are still there to read and
     // change: its voices are then unknown, and say why.
     const catalog = await voiceCatalog().catch(error => ({ voices: [], catalogError: String(error?.message ?? error).slice(0, 300) }))
-    return { saved, autoStart: autoStart && saved.autoStart !== false, codexEmbeddedAvailable: canEmbed(), memoryLimits: MEMORY_LIMITS, realtime: REALTIME, pipeline: PIPELINE, ...catalog }
+    return { saved, autoStart: autoStart && saved.autoStart !== false, codexEmbeddedAvailable: wantsEmbedded(), memoryLimits: MEMORY_LIMITS, realtime: REALTIME, pipeline: PIPELINE, ...catalog }
   })
   bind('settings:save', async settings => {
     // A Codex voice is checked against Codex's list when that can be read.
@@ -299,7 +450,13 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
   // the voice session is up (both on the renderer's clock). usage: a usage report, numbers only.
   function voiceObserved(session, event) {
     if (!event || !Number.isFinite(event.at)) return
+    if (event.kind === 'wire') { keep(session, 'page', String(event.type ?? ''), [event.id, event.role, Math.round(event.at) + ' ms'].filter(Boolean).join(' · ')); return }
     if (event.kind === 'begin') session.voiceBegin ??= event.at
+    // The session's own turns, each with its id (turn.created, turn.done on the call's channel).
+    // Once the page reports them they are what the helper follows, not the transcript events
+    // of the sideband, which carry the same words without the turn they belong to.
+    if (event.kind === 'user-start' && typeof event.turnId === 'string' && event.turnId) session.sessionTurns = true
+    if (event.kind === 'user-final' && typeof event.turnId === 'string' && event.turnId) userTurn(session, event.turnId, event.text)
     if (event.kind === 'ready' && !session.voiceReady) {
       session.voiceReady = true
       const latencyMs = session.voiceBegin != null ? Math.round(event.at - session.voiceBegin) : null
@@ -329,6 +486,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     session.note = text => server.request('thread/realtime/appendText', { threadId: session.thread, role: 'developer', text: String(text).slice(0, 12000) })
     server.on('notice', (method, p) => {
       if (call !== session || !session.thread || p.threadId !== session.thread) return
+      logged(session, 'sideband', method, p)
       // The helper's own shell commands are shown to the user as they run.
       if (method === 'item/started' && p.item?.type === 'commandExecution')
         observeCommand({ phase: 'start', id: p.item.id, command: p.item.command, cwd: p.item.cwd })
@@ -418,7 +576,9 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         if (['user', 'assistant'].includes(p.role) && typeof p.text === 'string' && p.text.trim()) {
           // Every finished transcript is a turn of the call's session. What the route answered
           // itself, read aloud by the voice, is in the session already as its answer.
-          if (p.role === 'user' && session.toldUser && now() - session.toldUser.at < SAME_TURN_MS && sameWords(session.toldUser.text, p.text)) session.toldUser = null
+          // The user's turns come from the session itself where the page reports them (userTurn).
+          if (p.role === 'user' && session.sessionTurns && session.outside) { /* told there, under its turn's id */ }
+          else if (p.role === 'user' && session.toldUser && now() - session.toldUser.at < SAME_TURN_MS && sameWords(session.toldUser.text, p.text)) session.toldUser = null
           else {
             if (p.role === 'user') { session.userAt = now(); session.spoken = true }
             session.shared.said(p.role === 'user' ? 'user' : 'voice', p.text)
@@ -438,6 +598,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         if (item?.type === 'turnInputAccepted' || item?.type === 'handoff_request') {
           const asked = [item.input, item.input_transcript, item.text].find(value => typeof value === 'string' && value.trim())
           if (asked) session.asked = asked.trim()
+          if (item.handoff_id) session.askedId = item.handoff_id
         }
         if (item && typeof item.type === 'string') notify({ kind: 'wire', type: item.type,
           role: item.turn?.role ?? item.role, source: 'Codex' })
@@ -497,10 +658,13 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       const thinking = routed?.provider === 'codex' && routed.model ? { ...saved, backendModel: routed.model } : saved
       // Another provider thinks for the call: the Codex thread stays only as what Codex pairs
       // the session with, and its turns are not run (handedOver).
-      // Adam's own module has no Codex thread: whatever the route names thinks there.
+      // Who carries the voice connection and who thinks are two things. The connection is Adam's
+      // own module, or the Codex program where a build has no module. The thinking is the Models
+      // route "Thinking in a call", whichever provider it names, a Codex model included: that is
+      // a helper run like any other, on the user's subscription, not a thread tied to the call.
+      // Only where no route can think at all does the Codex program's own thread answer.
       const threadless = server.threads === false
-      // There a provider's default model will do; beside a Codex thread only a named model of another provider replaces it.
-      if (typeof think === 'function' && routed?.provider && (threadless ? true : routed.model && routed.provider !== 'codex'))
+      if (typeof think === 'function' && routed?.provider)
         session.outside = routed.provider + ' ' + (routed.model || 'default model')
       if (routed?.automatic && session.outside) notify({ kind: 'mark', label: 'Thinking on ' + session.outside + ' · ' + String(routed.reason ?? '').slice(0, 200), callKey: key })
       // Nobody to think: the call has its voice alone, which says so when it hands something over.
@@ -525,7 +689,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       const previous = memory?.helperThread?.() ?? null
       // Without a Codex thread there is none to continue, and one kept from a call the Codex
       // program made is left as it is.
-      let decision = threadless ? { resume: false, persist: false, discard: null, reason: 'the call is made without the Codex program' }
+      let decision = threadless ? { resume: false, persist: false, discard: null, reason: 'Adam makes the call itself' }
         : helperStart({ saved: previous, fingerprint: print, now: now(), remember: session.remember && typeof memory?.saveHelperThread === 'function',
           protectedBook: memory?.protected?.() === true })
       let thread
@@ -563,6 +727,10 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       session.thread = thread.id
       session.helperModel = thread.model ?? prefix.model ?? 'default'
       notify({ kind: 'mark', label: (threadless ? 'No helper thread · ' : session.resumed ? 'Helper thread resumed · ' : 'Helper thread new · ') + decision.reason, callKey: key })
+      // Which of the two makes this call is said, so a call on the Codex program is never mistaken for Adam's own.
+      if (!threadless) notify({ kind: 'mark', label: 'The Codex program carries the voice connection · ' + (wantsProgram() ? 'asked for by ADAM_CODEX_EMBEDDED=0' : 'Adam’s own call module is not in this build'), callKey: key })
+      // Adam's own call is Adam's voice, not Codex's assistant: its instructions are Adam's unless the user wrote their own.
+      if ((threadless || session.outside) && typeof options.prompt !== 'string') options.prompt = VOICE
       await server.request('thread/realtime/start', { threadId: thread.id, outputModality: 'audio', ...options,
         version: 'v3', transport: { type: 'webrtc', sdp } })
       // The call was stopped while it was starting: its server is being closed, nothing is attached.
@@ -572,6 +740,29 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         say: text => { notify({ kind: 'mark', label: 'Speaking a result', callKey: key }); return speak(text) },
         // Text put to the voice model as if the user had said it.
         ask: text => server.request('thread/realtime/appendText', { threadId: session.thread, role: 'user', text: String(text).slice(0, 12000) }),
+        // The helper read its turn and has nothing to do or say (call.pass). Also a turn that
+        // was handed over: a false start or half a sentence is no request, and the voice has
+        // answered it. A pass is never said aloud.
+        pass: ({ reason = '', runId } = {}) => {
+          const record = turnOfRun(session, runId)
+          if (!record) return false
+          record.passed = true
+          if (record.owed) { record.owed = false; if (![...turnsOf(session).values()].some(other => other.owed)) session.owed = false }
+          notify({ kind: 'mark', label: 'Helper read it · nothing for it to do' + (reason ? ' · ' + reason.replace(/\s+/g, ' ').slice(0, 80) : ''), callKey: key })
+          keep(session, 'adam', 'helper passed', reason)
+          return true
+        },
+        // Work was handed to a worker (voice.dispatch): the user's wait ends with its result,
+        // not with the helper's record of having handed it over.
+        dispatched: () => { if (turnsOf(session).size) session.owed = false },
+        // A worker ended: it is in the helper's inbox, and a turn of the helper.
+        finished: report => {
+          if (!session.outside || !session.shared) return
+          const text = 'Assignment: ' + String(report.assignment ?? '').replace(/\s+/g, ' ').slice(0, 300) + '\n' + (report.error ? 'It failed: ' + report.error : 'Its result: ' + String(report.output ?? '')).slice(0, 1500)
+          session.shared.reported(text)
+          keep(session, 'adam', 'worker ended', (report.error ? 'failed · ' : '') + String(report.dispatchId ?? ''))
+          saidOnCall(session)
+        },
         tell: ({ text, speak }) => { notify({ kind: 'mark', label: (speak ? 'Helper tells you · ' : 'Helper tells the voice · ') + String(text).replace(/\s+/g, ' ').slice(0, 80), callKey: key }); return tell(session, text, speak === true) },
         append: (role, text) => server.request('thread/realtime/appendText', { threadId: session.thread, role, text: String(text).slice(0, 12000) }),
         note: text => { notify({ kind: 'mark', label: 'Note to voice · ' + String(text).split(' — ').at(-1).slice(0, 90), callKey: key }); return server.request('thread/realtime/appendText', { threadId: session.thread, role: 'developer', text: String(text).slice(0, 12000) }) },

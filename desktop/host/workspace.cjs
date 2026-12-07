@@ -191,6 +191,13 @@ const workerTools = [
   'browser.recordings',
   'browser.recording',
 ];
+// What a helper thinking for a voice call mostly calls (models.cjs, codexToolNotes).
+// All the helper of a call has. It does no work in the workspace itself: it hands every request
+// to a worker, follows the workers and stops them, and speaks to the call. With a worker's
+// tools as well it read the page and the guides to decide what to do itself, 21 seconds before
+// it handed over a small edit (a call of 2026-12-07).
+const CALL_HELPER_TOOLS = ['voice.dispatch', 'voice.dispatches', 'voice.steer', 'voice.cancel', 'call.tell', 'call.pass'];
+const CALL_TOOLS = CALL_HELPER_TOOLS;
 // The workspace of one book. book: the open book file ({ db, entry() } from the app: the database
 // that holds everything the book owns, and the library's entry for it, { id, title, protected }).
 // runtimeDir: the book's runtime folder (sockets, materialised files; book-session.cjs).
@@ -535,6 +542,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // A helper's tools, as far as this workspace has them (one without an embedded browser has no
   // browser tools to give).
   const helperTools = () => workerTools.filter((name) => cmds.handlers.has(name));
+  const toolsOf = (run) => run?.route === 'assistant' ? CALL_HELPER_TOOLS.filter((name) => cmds.handlers.has(name)) : helperTools();
+  // The tools of the user's own servers are a worker's, not the call helper's.
+  const serverToolsOf = (run) => run?.route === 'assistant' ? [] : mcp.permittedFor('worker');
   const sharingLib = require('./sharing.cjs');
   const sharing = sharingLib.createSharing({ doc: docOf('sharing') });
   // A session shown waiting on a command's approval counts as the reader's look at that command.
@@ -603,6 +613,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const voice = {
     // Both answer whether the call took it: false when there is no call or the hand-over failed.
     note: (text) => (voiceRelay ? voiceRelay.note(text).then(() => true, () => false) : Promise.resolve(false)),
+    // A worker ended: the call's helper, which manages the workers, is told.
+    finished: (report) => { try { voiceRelay?.finished?.(report); } catch {} },
     say: (text) => (voiceRelay ? voiceRelay.say(text).then(() => true, () => false) : Promise.resolve(false)),
     active: () => Boolean(voiceRelay),
   };
@@ -791,7 +803,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // mcp.call, its one grant for all of them.
   const throughBroker = (name, args) => mcp.isExternal(name) ? { operation: 'mcp.call', args: { tool: name, arguments: args } } : { operation: name, args };
   agents.workerTools = {
-    grants: () => helperTools(),
+    grants: (run) => toolsOf(run),
     // The shell commands a run started and their end, so a run does not end on a stale answer.
     commands: (run) => shell.ofRun(run.runId),
     settled: (processId, signal) => shell.settled(processId, signal),
@@ -801,7 +813,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       // What an earlier run of the same task made is this run's too (a follow-up, a next turn);
       // the helper of a call acts for the user as the voice does, on any widget.
       owns: (runId) => { if (run.route === 'assistant') return true; const other = runId && agents.get(runId); return Boolean(other) && (other.taskId ?? other.runId) === (run.taskId ?? run.runId); },
-      grants: new Set([...helperTools(), ...mcp.permittedFor('worker')]),
+      grants: new Set([...toolsOf(run), ...serverToolsOf(run)]),
     }),
     // A helper's assignment is completed by the provider routed for its role, which calls the
     // run's tools itself: over MCP, on an attachment that exists for this completion and holds
@@ -812,13 +824,20 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // for a book without a password: a protected book's conversations must not be left readable
     // in Codex's or Claude Code's session store once it is locked, so its runs keep nothing there.
     complete: (run, { system, prompt, signal, resume, onSession, live }) => {
-      const names = [...helperTools().filter((name) => name !== 'operation.status'), ...mcp.permittedFor('worker')];
+      const names = [...toolsOf(run).filter((name) => name !== 'operation.status'), ...serverToolsOf(run)];
       const text = system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
         (models.stepsBy(run.route ?? run.role) === 'adam' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
+      // A run that thinks for a voice call: the user waits for it in silence. On Codex it is told
+      // its tools outright, and its app-server is kept between its turns (models.cjs). Each turn of
+      // the call's helper is given all it needs by the call (codex-backend.cjs turnContext), so
+      // the provider keeps no thread or session of it: none is left behind, in any number of turns.
+      const forCall = run.route === 'assistant';
+      const descriptors = names.map((name) => cmds.handlers.get(name).descriptor);
+      const notes = forCall && models.routeFor('assistant') === 'codex' ? models.codexToolNotes(descriptors, CALL_TOOLS) : '';
       let attachment;
-      return models.complete({ role: run.route ?? run.role, system: text, prompt, signal, keep: !book.entry().protected, resume, onSession, ...(live ? { live } : {}),
-        tools: names.map((name) => cmds.handlers.get(name).descriptor),
+      return models.complete({ role: run.route ?? run.role, system: text + notes, prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume, onSession, ...(live ? { live } : {}),
+        tools: descriptors,
         callTool: async (name, args) => held(name, await agents.broker({ attemptId: run.runId, ...throughBroker(name, args) }), 60000),
         workspace: settings.root,
         mcpServer: () => {
@@ -859,7 +878,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     'voice.dispatch',
     { assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } },
     ['assignment'],
-    ({ assignment, speakResult = true, continues }) => {
+    ({ assignment, speakResult = true, continues }, principal) => {
       const text = assignment.trim();
       if (!text) throw Error('Assignment is empty');
       // A follow-up continues the latest helper run of the task the earlier dispatch started.
@@ -878,6 +897,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       dispatches.set(id, entry);
       dispatchAborts.set(id, controller);
       send({ type: 'voice.dispatched', subject: { kind: 'dispatch', id }, payload: { assignment: text } });
+      // The call is told work was handed over: the user's wait is the worker's to end now.
+      try { voiceRelay?.dispatched?.({ dispatchId: id, assignment: text, runId: principal?.runId }); } catch {}
       coordinate(text, id, controller.signal, undefined, continuesRun)
         .then((result) => {
           entry.state = 'done';
@@ -889,6 +910,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         }, (error) => {
           entry.state = controller.signal.aborted ? 'cancelled' : 'failed';
           entry.error = controller.signal.aborted ? 'Cancelled by the user.' : error.message;
+          // Steered by being continued (voice.steer): the task goes on in the dispatch that
+          // continues it, and that one reports.
+          if (entry.steeredInto) { entry.state = 'continued'; entry.error = 'Goes on as ' + entry.steeredInto + '.'; return { delivered: true }; }
           // A failed dispatch says where it stopped and how to look further, not only that it failed.
           if (error.runId && !controller.signal.aborted) {
             entry.runId = error.runId;
@@ -916,6 +940,29 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   }
   // The assistant takes dispatched work back when the user does ("never mind", a correction): it
   // decides that from what was said, with this as its means.
+  // The helper changes what a running worker is making without losing what it has. Where the
+  // worker's provider takes more while it works it is told at once; where it does not, its
+  // step is cut and the same conversation is continued with the change, which is the nearest
+  // any provider comes to it. One tool either way.
+  add('voice.steer', { dispatchId: { type: 'string', maxLength: 200 }, text: { type: 'string', maxLength: 8000 } }, ['dispatchId', 'text'], async ({ dispatchId, text }) => {
+    const entry = dispatches.get(dispatchId);
+    if (!entry) throw Error('No dispatch ' + dispatchId + '. Dispatch ids: ' + [...dispatches.keys()].slice(-5).join(', '));
+    const change = String(text).trim();
+    if (!change) throw Error('Say what changes.');
+    if (entry.state !== 'running') throw Error('That worker has ended (' + entry.state + '). Dispatch the change as its follow-up: voice.dispatch with continues ' + dispatchId + '.');
+    const runs = agents.list();
+    let run = runs.find((r) => r.origin === dispatchId && !r.parentRunId);
+    for (let next; run && (next = runs.find((r) => r.continues === run.runId));) run = next;
+    if (run && agents.steer(run.runId, 'From the call, while you work: ' + change)) return { steered: true, dispatchId, how: 'told while it works; it goes on' };
+    entry.steeredInto = 'pending';
+    dispatchAborts.get(dispatchId)?.abort();
+    for (let i = 0; run && i < 60 && agents.get(run.runId)?.state === 'running'; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    const next = await call('voice.dispatch', { assignment: 'You were interrupted in the middle of your assignment to be told this: ' + change + '\nGo on with the assignment with that taken in. What you already put in the workspace is still there: look at it before you redo anything.\n\n'
+      // Its provider may not be able to take its conversation up again (Codex could not, for a turn cut off): the assignment is told again.
+      + 'The assignment, as it was given to you:\n' + entry.assignment.slice(0, 6000), continues: dispatchId });
+    entry.steeredInto = next.dispatchId;
+    return { steered: true, dispatchId: next.dispatchId, replaces: dispatchId, how: 'its step was cut and it goes on in the same conversation, as this dispatch' };
+  }, 'Change what a running worker is making: a correction, a detail, where to put it. text: what changes, for a worker who has not heard the call. The worker keeps what it has done and goes on knowing the change. When the answer names another dispatchId, the worker goes on under that id. For a worker that has ended, dispatch a follow-up with continues instead.');
   add('voice.cancel', { dispatchId: { type: 'string', maxLength: 200 } }, [], ({ dispatchId }) => {
     if (dispatchId !== undefined && !dispatches.has(dispatchId)) throw Error('No dispatch ' + dispatchId + '. Dispatch ids: ' + [...dispatches.keys()].slice(-5).join(', '));
     const cancelled = [];
@@ -1172,6 +1219,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     });
     return { told, spoken: told && speak };
   }, 'Hand the voice call something. It wakes the voice with it. speak true: something the voice should say to the user now: your answer to what they asked, a correction, a question only the user can answer, or that the work will take a while. speak false (the default): context the voice should know and keeps to itself. On a call, this is the only way anything of yours is said aloud. Fails when there is no call.');
+  // The helper of a call confirms it read what it was given and that there is nothing for it to
+  // do or say: a call of its own, so that "nothing" is not a word in its answer to be recognised.
+  add('call.pass', { reason: { type: 'string', maxLength: 300 } }, [], (a, principal) => {
+    if (!voiceRelay) throw Error('There is no voice call now.');
+    if (!voiceRelay.pass) throw Error('This call has no helper that follows it.');
+    return { passed: voiceRelay.pass({ reason: String(a.reason ?? '').slice(0, 300), runId: principal?.runId }) === true };
+  }, 'On a call, confirm that you read what you were given this turn and that nothing in it is for you to do or say (the voice handled it, or it was small talk). reason: a few words on why, for the record. Then end your turn. Call it instead of saying so in your answer: an answer is read as work done. A request the voice handed to you is dispatched, not passed; a handed-over fragment that is no request is passed.');
   add('voice.status', Object.fromEntries(Object.entries(voiceStates).map(([key, values]) => [key, { type: 'string', enum: values }])),
     ['call', 'input', 'output', 'work'], (state) => { fact('voice.state', { kind: 'panel', id: 'panel.voice' }, state); return { published: true }; });
   terminal.on('output', (event) =>
@@ -1429,6 +1483,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       voiceRelay = relay;
       if (relay) voiceResults.flush().catch(() => {});
       if (relay) commandNotes.flush().catch(() => {});
+      // Codex thinking for the call starts its app-server now, and it goes when the call does.
+      if (relay) models.prewarm();
+      if (ending) Promise.resolve(models.cool()).catch(() => {});
       if (ending) shell.release({ call: true }, 'The voice call that started it ended.').catch(() => {});
     },
     // The voice's tools (its name for each -> the operation) and what its sandbox allows.
@@ -1442,6 +1499,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     voiceMemory: {
       record: (turn) => voiceMemory.record(turn),
       recordCall: (entry) => voiceMemory.recordCall(entry),
+      event: (entry) => voiceMemory.event(entry),
       seed: (items, chars) => voiceMemory.seed(items, chars),
       briefing: (options = {}) => voiceMemory.briefing({ ...options, snapshot: workspaceSnapshot() }),
       // The helper thread the last call used, kept with the book so a call that continues it
