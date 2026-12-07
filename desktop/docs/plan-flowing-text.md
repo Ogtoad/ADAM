@@ -231,6 +231,63 @@ a block that arrives on another page of the stored page showing is not marked in
 Remove what steps 3 to 6 made dead, update `guide/` and the README, and note the format change
 in `RELEASE.md`.
 
+## Next: a fixed page (decided 2026-12-07; the page and its scaling built, the rest not)
+
+Flowing text made pages relative to the window, and it showed: text cut at the frame, a
+column scrolling by itself, the page settling in view after text was written. The user's
+answer is a fixed format, in the spirit of JSON Canvas (objects with a place) but stored in
+the book as now:
+
+- **A page is two columns**, of a fixed size that follows from the document's font size, which
+  becomes a document setting. The window scales the page to fit and never reflows it, so what
+  is on a page is the same in every window, and a page and column are an address again.
+- **The column count stays a layout option**: it says how many columns the window shows, two to
+  a page (four columns: two pages side by side).
+- **A column holds objects**: text boxes, images, widgets. A text box can be resized or dragged
+  to span both columns of its page.
+- **Text moves by the paragraph.** A text box of one paragraph moves whole when it does not fit;
+  one of several paragraphs lets go of the paragraphs that do not fit, which makes it a section
+  object. No paragraph is cut in two by layout.
+- **The stored order is the order**, heading hierarchy and all; layout never changes it. A page
+  is a stack of bands, each one full-width column or two columns, and text runs through them in
+  order: a full-width band, then the left column under it, then the right, then the next band.
+  Spanning is a mark on a block or section, not a place: a box dragged to span both columns
+  gets the mark, and the text after it goes on in two columns beneath.
+- **A stand-alone box is anchored to a paragraph**: the last one, top to bottom and left before
+  right, that starts at or above where it was dropped. It comes right after that paragraph in
+  the order (two beside the same paragraph: the upper first, then the left), belongs to that
+  paragraph's section, and moves with it. Position decides once, at the drop.
+- **Export.** PDF: a page is a page. HTML: the same pages, or one column. Markdown: the stored
+  text. Widgets are left out of Markdown, except one that can draw itself as a figure, which
+  goes in as an SVG or PNG where it is anchored. A page break that a heading follows is not
+  written; one in the middle of text is a horizontal rule, and an import may read it back.
+- Open: how sections relate to headings and their parent and child order, and to pages; what
+  happens to a single paragraph taller than a column (for now it continues in the next column).
+
+What carries over: the chapter stored as text with page breaks (formats 2 and 3), blocks as
+addresses, widgets anchored to blocks, page numbers answered from one list of pages. What is
+replaced: the window working its pages out from its own size (step 4's fill against the
+window), and the scrolling column.
+
+Built 2026-12-07: the fixed page and its scaling. `renderer/scale.mjs` has the page's size (two
+columns, each 26 em of the body font wide and 44 of its lines tall) and the scale. `render()`
+fills one page at a time; the view shows as many pages side by side as the column setting says,
+two columns to a page, and turns by that many. The canvas is laid out at its own size and drawn
+with a transform (`fitPage`), so the window's size changes the scale and nothing else; the page
+width setting is how much of the room the page takes. Everything that puts a screen measurement
+into the layout converts it (`pageRect`, `unscaled`): the heights the layout keeps, drop lines,
+resizing, the outlines, the voice widget's wrap. The page's gutters follow the text size, not the
+window. The scrolling column is gone. A panel's column and a block's column mark count on the
+page (1 and 2); one from the old layout that is higher counts on from 1 again.
+
+Not built: bands and spanning text boxes, stand-alone boxes, a paragraph taller than a column
+continuing in the next (it is clipped at the column's foot), laying out before showing so the
+second pass is not seen, the export rules, and the font size as the document's own setting (it
+is the workspace's, as before). A narrow window (680 px or less) still shows the old single
+column, sized by the window. The voice widget's wrap belongs to the view, so the text beside it
+is laid out for the view it is in: that is the one thing on a page that still depends on how
+many pages the window shows.
+
 ## Not in this plan
 
 - Telling the voice about canvas edits and selections as they happen. It caused most of the

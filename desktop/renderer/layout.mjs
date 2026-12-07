@@ -1,3 +1,4 @@
+import { pageRect, unscaled } from './scale.mjs';
 // Layout containers: how wide a panel is in columns, how its size and padding are painted, and
 // how the workspace's container settings (page width and margin, column gap and padding) are
 // applied to the canvas. Pure helpers here; the interactions are in resize.mjs and outlines.mjs.
@@ -111,10 +112,10 @@ function roomBelowFloat(panel, capacity) {
   const flow = (item) => item && !item.hidden && !/\bvoice-wrap(-spacer)?\b/.test(item.className);
   let before = node.previousElementSibling;
   while (before && !flow(before)) before = before.previousElementSibling;
-  const columnBox = column.getBoundingClientRect();
+  const columnBox = pageRect(column);
   const start = columnBox.top + column.clientTop + (Number.parseFloat(getComputedStyle(column).paddingTop) || 0) - column.scrollTop;
-  const expected = before ? before.getBoundingClientRect().bottom + (Number.parseFloat(getComputedStyle(before).marginBottom) || 0) : start;
-  const top = node.getBoundingClientRect().top;
+  const expected = before ? pageRect(before).bottom + (Number.parseFloat(getComputedStyle(before).marginBottom) || 0) : start;
+  const top = pageRect(node).top;
   if (top - expected > 2) return Math.max(LEAST_ROOM, capacity - (top - start));
   // Text above it in the column: it has what is left below the text.
   return top - start > 2 ? Math.max(LEAST_ROOM, capacity - (top - start)) : capacity;

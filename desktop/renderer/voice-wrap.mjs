@@ -1,3 +1,5 @@
+// Everything here is measured in the page's own pixels (scale.mjs): the floats are laid out in them.
+import { pageRect, unscaled } from './scale.mjs';
 // Text wrapping around the voice widget. The widget floats over the page, so nothing in the
 // columns knows it is there. Each column it reaches into gets one invisible float at its own
 // edge, shaped like the part of the widget that is really inside the column right now: the
@@ -106,14 +108,15 @@ export function columnFloat(outline, column, { min = 0, step = 1, line = 0 } = {
 // would re-flow on every new line. Reserved whole, it changes only when the log first gets a
 // line, when the Show level or expansion changes it, or when it empties.
 export function measure(voice) {
-  const box = voice.getBoundingClientRect();
+  const box = pageRect(voice);
   if (!box.width) return null;
   const circle = { cx: box.left + box.width / 2, cy: box.top + box.height / 2, r: box.width / 2 };
   const list = voice.querySelector('.voice-log');
   const shown = list && getComputedStyle(list).display !== 'none' && [...list.children].some((item) => item.getClientRects().length);
   if (!shown) return { circle, log: null };
-  const frame = list.getBoundingClientRect();
-  const foot = voice.querySelector('.voice-log-foot')?.getBoundingClientRect();
+  const frame = pageRect(list);
+  const footNode = voice.querySelector('.voice-log-foot');
+  const foot = footNode ? pageRect(footNode) : null;
   const bottom = Math.max(frame.bottom, foot?.height ? foot.bottom : -Infinity);
   if (bottom <= circle.cy + circle.r) return { circle, log: null };
   const corner = Number.parseFloat(getComputedStyle(voice).getPropertyValue('--voice-corner')) || 0;
@@ -143,7 +146,7 @@ export function wrapAround(voice, columns, { gap = 6, min = 72 } = {}) {
   const outline = parts && outlineOf(parts, gap);
   for (const column of columns) {
     const [spacer, shape] = wrapNodes(column);
-    const box = column.getBoundingClientRect();
+    const box = pageRect(column);
     const style = getComputedStyle(column);
     const left = box.left + column.clientLeft + (Number.parseFloat(style.paddingLeft) || 0);
     const right = box.left + column.clientLeft + column.clientWidth - (Number.parseFloat(style.paddingRight) || 0);

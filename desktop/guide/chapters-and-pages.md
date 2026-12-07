@@ -1,7 +1,7 @@
 # Chapters and pages
 A book is organised into chapters, each with its own pages; these tools list, open, create and move them.
 
-A chapter is one text. A page is what fits the user's window: how much that is depends on the window's size, the number of columns, the font and spacing, and the widgets on the page. Pages are worked out by the window and stored nowhere, so the same chapter has more pages in a small window than in a large one.
+A chapter is one text. A page is two columns of a fixed size that follows from the font and spacing settings, and the window draws it at whatever scale fits: a small window shows the same page smaller, not a different page. The column setting says how many columns the window shows, two to a page, so four columns is two pages side by side. What is on a page depends on the text, the settings and the widgets on it, not on the window; pages are still worked out when shown and stored nowhere.
 
 A **page number** is the one in the footer of the user's window, counted within the chapter showing. Every tool that takes or returns a page number means that number, so it is the page the user sees and the voice says. It says where something is now; it is not an address. To keep hold of a place, keep a **block id**: `page.list` and `page.read` give the block each page begins with (`blockId`), and `canvas.goto { blockId }` shows whichever page holds a block.
 

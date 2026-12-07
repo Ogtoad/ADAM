@@ -111,6 +111,15 @@ button:disabled { cursor: default; opacity: .55; }
   display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: var(--space-8) var(--gutter); align-items: start;
   min-height: var(--column-height, calc(100dvh - 148px));
 }
+/* The fixed page: two columns of the document's own size to a page, as many pages across as the
+   window shows, laid out at that size and drawn at the scale that fits (main.mjs fitPage). */
+#canvas[data-fixed="true"] { width: max-content; max-width: none !important; grid-template-columns: repeat(var(--columns), var(--column-width)); min-height: 0;
+  justify-self: start; transform-origin: 0 0; }
+#canvas[data-fixed="true"] > .column { height: var(--column-height); }
+/* Its spacing follows the text, not the window: a gutter that grew with the window would make
+   the page another size in another window. Pages side by side stand a gutter further apart. */
+#canvas[data-fixed="true"] { --gutter-base: calc(var(--text-size, 17px) * 1.6); }
+#canvas[data-fixed="true"] > .column[data-page-start="true"] { margin-left: var(--gutter); }
 #canvas:focus { outline: none; }
 #canvas[data-editing="false"] { caret-color: transparent; }
 #canvas[data-editing="false"]:focus-visible { box-shadow: inset 0 0 0 1px var(--dim); }
@@ -119,10 +128,6 @@ button:disabled { cursor: default; opacity: .55; }
    and a panel is fitted to the room it has (capPanel). Anything still past the end is cut off. */
 .column { position: relative; min-width: 0; min-height: min(var(--column-height, 200px), 100%); max-height: var(--column-height, calc(100dvh - 148px)); overflow-x: visible; overflow-y: clip; }
 .column[data-overflow="true"], .scrolling[data-overflow="true"] { mask-image: linear-gradient(#000 0%, #000 calc(100% - 20px), transparent); }
-/* A column that holds more than fits (on a page that is not continued on a new one: see
-   handleOverflow) scrolls, so that all of its text can be reached. It shows no scrollbar: one
-   that takes width narrows the text, which then needs more room still and never fits again. */
-.column[data-overflow="true"] { overflow-x: clip; overflow-y: auto; scrollbar-width: none; }
 
 /* Text wraps around the voice widget: each column it reaches into has one invisible float at its
    edge, pushed down by a spacer to where the widget is and shaped to its outline (voice-wrap.mjs). */

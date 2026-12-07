@@ -118,7 +118,8 @@ async function verifyEditing({ window, call, clipboard }) {
   assert.equal(await count(), pagesBefore, 'no page was made');
   // (The view follows what the agent wrote, to the sheet it is on, as it followed to a page.)
   await until(() => js(noOverflow));
-  // Every block of the page is on exactly one sheet: nothing is out of reach or shown twice.
+  // Every block of the page is on a sheet, in order: nothing is out of reach.
+  const ids = async () => (await call('canvas.read', {})).pages.find((item) => item.id === full).blocks.map((block) => block.id);
   const reach = async () => {
     const seen = [];
     for (let n = 1; n <= await sheets(); n++) {
@@ -127,9 +128,11 @@ async function verifyEditing({ window, call, clipboard }) {
       await pause(350);
       seen.push(...await js(`[...document.querySelectorAll('#canvas > .column > .block')].map(node => node.dataset.blockId)`));
     }
-    return seen;
+    // The view shows as many pages as fit across, so a page is seen from its neighbour's
+    // number too: each block once, in the order it was first seen, and only this stored page's.
+    const own = new Set(await ids());
+    return [...new Set(seen)].filter((id) => own.has(id));
   };
-  const ids = async () => (await call('canvas.read', {})).pages.find((item) => item.id === full).blocks.map((block) => block.id);
   assert.deepEqual(await reach(), await ids(), 'the sheets hold the page\'s blocks, each once, in order');
   console.log('PASS editing: text an agent writes past what fits goes on, on the next sheet; no page is made (' + written + ' paragraphs, ' + await sheets() + ' sheets)');
   const sheetsFull = await sheets();
@@ -138,7 +141,8 @@ async function verifyEditing({ window, call, clipboard }) {
   await until(async () => (await sheetShown()) === 1);
   // The host has the reader's place once the window has saved it: a widget made now is anchored
   // to the block the page showing begins with, and so is on it.
-  const firstShown = await js(`document.querySelector('#canvas > .column > .block').dataset.blockId`);
+  // (The page showing is the one marked in the strip; the view may show a page beside it.)
+  const firstShown = await js(`document.querySelector('#pages ol button[aria-current="page"]').dataset.start`);
   await until(async () => (await call('canvas.read', {})).blockId === firstShown);
   await call('widget.create', { title: 'Room taker', panelId: 'panel.widget.room', column: 1, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
   await wait(() => js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')`));

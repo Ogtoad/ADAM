@@ -351,7 +351,8 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   const before = await at(`() => ${ghostPanel}`);
   const columnBox = await at(`() => ${ghostPanel}.closest('.column')`);
   const grip = await at(`() => ${ghostPanel}.querySelector('.panel-head .panel-title, .panel-head')`);
-  const third = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
+  // Another column than the panel's own: the third, or the first when the panel is in the third.
+  const third = await at(`() => document.querySelector('#canvas > .column[data-column="' + (${ghostPanel}.closest('.column').dataset.column === '3' ? '1' : '3') + '"]')`);
   send({ type: 'mouseMove', x: before.x, y: before.y });
   send({ type: 'mouseMove', x: grip.x, y: grip.y });
   send({ type: 'mouseDown', x: grip.x, y: grip.y, button: 'left', clickCount: 1, modifiers: [MOD] });
@@ -367,7 +368,7 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
       line: !!document.querySelector('.column[data-drop]') }; })()`);
   await shot('ghost-dark');
   assert(mid, 'a ghost follows the pointer');
-  assert(mid.ghost.left > columnBox.right, 'the ghost is outside the column it came from: ' + JSON.stringify({ mid, columnBox }));
+  assert(mid.ghost.left > columnBox.right || mid.ghost.right < columnBox.left, 'the ghost is outside the column it came from: ' + JSON.stringify({ mid, columnBox }));
   assert.equal(mid.frames, 0, 'the ghost loads no frame of its own');
   assert(mid.box, 'it shows the frame as a box');
   assert(mid.layer >= 20, 'above menus');

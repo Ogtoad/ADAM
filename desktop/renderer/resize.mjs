@@ -5,13 +5,14 @@
 // the pointer moves (the page re-flows on release), and releasing keeps it in the placement
 // (height). A double click on it lets the panel take the height of its content again.
 import { layoutHeld, layoutKeyName } from './keys.mjs';
+import { pageRect, unscaled } from './scale.mjs';
 import { ADJUSTERS, MAX_SPAN, draggedHeight, resizedStart, snapSpan } from './layout.mjs';
 
 const columnsOf = canvas => [...canvas.querySelectorAll(':scope > .column')];
 
 // The content edges of a column, in viewport pixels.
 function edges(column) {
-  const rect = column.getBoundingClientRect();
+  const rect = pageRect(column);
   const style = getComputedStyle(column);
   const left = rect.left + (Number.parseFloat(style.paddingLeft) || 0);
   const right = rect.left + column.clientLeft + column.clientWidth - (Number.parseFloat(style.paddingRight) || 0);
@@ -59,8 +60,8 @@ export function attachResize(node, { canvas, onResize }) {
       // A re-render while dragging rebuilds the canvas and drops the outline: put it back.
       if (!ghost.isConnected) canvas.append(ghost);
       const from = side === 'end' ? start : start + span - next;
-      const canvasBox = canvas.getBoundingClientRect();
-      const box = node.getBoundingClientRect();
+      const canvasBox = pageRect(canvas);
+      const box = pageRect(node);
       const left = edges(columns[from - 1]).left;
       const right = edges(columns[from + next - 2]).right;
       ghost.style.left = Math.round(left - canvasBox.left) + 'px';
@@ -77,7 +78,7 @@ export function attachResize(node, { canvas, onResize }) {
     document.body.classList.add('resizing');
     const move = ev => {
       if (ev.pointerId !== pointerId) return;
-      next = snapSpan(Math.abs(ev.clientX - anchor), width, pitch, max);
+      next = snapSpan(Math.abs(unscaled(ev.clientX) - anchor), width, pitch, max);
       paint();
     };
     const stop = ev => {
@@ -118,7 +119,7 @@ export function attachHeightResize(node, { minimum = ADJUSTERS.panel.size.min, p
     if (!body) return;
     event.preventDefault();
     event.stopPropagation();
-    const start = body.getBoundingClientRect().height;
+    const start = pageRect(body).height;
     const from = event.clientY;
     const limits = { min: Math.max(minimum, ADJUSTERS.panel.size.min), max: ADJUSTERS.panel.size.max };
     let next = Math.round(start);
@@ -132,7 +133,7 @@ export function attachHeightResize(node, { minimum = ADJUSTERS.panel.size.min, p
       // A click without movement is not a resize (and may be the first half of a double click).
       if (!moved && Math.abs(ev.clientY - from) < 2) return;
       moved = true;
-      next = draggedHeight(start, ev.clientY - from, limits);
+      next = draggedHeight(start, unscaled(ev.clientY - from), limits);
       handle.dataset.height = next + ' px';
       preview(next);
     };

@@ -4,6 +4,7 @@
 // its padding, whichever the workspace's ctrlScrollAdjusts switch says (see ADJUSTERS). Releasing
 // Ctrl hides the outlines and scrolling is normal again. Ctrl+wheel never zooms the page.
 import { ADJUSTERS, adjust } from './layout.mjs';
+import { pageRect, unscaled } from './scale.mjs';
 import { isLayoutKey, layoutHeld } from './keys.mjs';
 
 const SHOW_AFTER = 150;   // ms Ctrl is held alone before the outlines show, so Ctrl+C does not flash them
@@ -35,10 +36,10 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
   // The gaps between columns, drawn as hairlines down their middle.
   const drawGuides = () => {
     const columns = [...canvas.querySelectorAll(':scope > .column')];
-    const box = canvas.getBoundingClientRect();
+    const box = pageRect(canvas);
     guides.replaceChildren(...columns.slice(1).map((column, index) => {
-      const left = columns[index].getBoundingClientRect().right;
-      const right = column.getBoundingClientRect().left;
+      const left = pageRect(columns[index]).right;
+      const right = pageRect(column).left;
       const line = document.createElement('i');
       line.style.left = Math.round((left + right) / 2 - box.left) + 'px';
       return line;
@@ -87,7 +88,7 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
     const stored = panelOf(found.panelId)?.placement?.[adjuster.key];
     if (Number.isFinite(stored)) return stored;
     // Nothing stored yet: start from what is on screen.
-    if (adjuster.key === 'height') return found.node.querySelector(':scope > .panel-body')?.getBoundingClientRect().height ?? adjuster.min;
+    if (adjuster.key === 'height') { const body = found.node.querySelector(':scope > .panel-body'); return body ? pageRect(body).height : adjuster.min; }
     return 0;
   };
   const mark = found => {

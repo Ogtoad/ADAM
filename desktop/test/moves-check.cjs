@@ -219,28 +219,30 @@ async function verifyMoves({ window, call }) {
   console.log('PASS Ctrl-dragging a heading moves its part of the text, a list item its nested items, a selected block the selection; Alt moves the block alone; pointing shows what would come');
 
   // ---------- columns: one the text has not reached, and one that a block starts ----------
-  // The page's text is all in the first column. What each block starts (its column mark), and
-  // the column it is shown in.
+  // The page's text is all in its first column; its second is empty. What each block starts (its
+  // column mark, counted on its page), and the column of the view it is shown in.
   const starts = async () => (await doc()).pages.find((page) => page.id === pageThree).blocks.filter(text).map((block) => text(block) + (block.column ? ':' + block.column : '')).join();
-  const shownIn = (start) => js(`(${blockOf(start)})()?.closest('.column')?.dataset.column`);
-  const emptyColumn = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
-  assert.equal(await js(`document.querySelectorAll('#canvas > .column[data-column="3"] > .block').length`), 0, 'the third column is empty');
+  const shownIn = (start) => js(`Number((${blockOf(start)})()?.closest('.column')?.dataset.column)`);
+  const left = await shownIn('Beta');
+  assert.equal(left % 2, 1, 'the text is in the first column of its page');
+  const emptyColumn = await at(`() => document.querySelector('#canvas > .column[data-column="${left + 1}"]')`);
+  assert.equal(await js(`document.querySelectorAll('#canvas > .column[data-column="${left + 1}"] > .block').length`), 0, 'the page\'s second column is empty');
   // Into the empty column: the block starts it.
   await ctrlDrag(await at(blockOf('Beta')), { x: emptyColumn.x, y: emptyColumn.top + 60 });
-  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item b,item a,item a1,Alpha,Beta:3');
+  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item b,item a,item a1,Alpha,Beta:2');
   await settled();
-  assert.equal(await shownIn('Beta'), '3');
+  assert.equal(await shownIn('Beta'), left + 1);
   // At the top of the column that block starts: the dropped block starts it, the other follows.
   await ctrlDrag(await at(blockOf('item b')), await above('Beta'));
-  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item a,item a1,Alpha,item b:3,Beta');
+  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item a,item a1,Alpha,item b:2,Beta');
   await settled();
-  assert.deepEqual([await shownIn('item b'), await shownIn('Beta')], ['3', '3']);
+  assert.deepEqual([await shownIn('item b'), await shownIn('Beta')], [left + 1, left + 1]);
   // Dragged back to the end of the first column, it no longer starts a column; the block that
   // followed it keeps the column.
   await ctrlDrag(await at(blockOf('item b')), await below('Alpha'));
-  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item a,item a1,Alpha,item b,Beta:3');
+  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item a,item a1,Alpha,item b,Beta:2');
   await settled();
-  assert.deepEqual([await shownIn('item b'), await shownIn('Beta')], ['1', '3']);
+  assert.deepEqual([await shownIn('item b'), await shownIn('Beta')], [left, left + 1]);
   // Dropped onto itself, a block that starts a column changes nothing.
   const kept = (await doc()).revision;
   const beta = await at(blockOf('Beta'));
