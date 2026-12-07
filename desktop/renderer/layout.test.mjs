@@ -26,8 +26,9 @@ test('a dragged width snaps to whole columns at the half-way point', () => {
 });
 
 test('an adjustment stays in range and on its step', () => {
-  assert.equal(adjust(ADJUSTERS.column.size, 1, 2), 1.2);
-  assert.equal(adjust(ADJUSTERS.column.size, .1, -5), 0);
+  assert.equal(adjust(ADJUSTERS.column.gap, 1, 2), 1.2);
+  assert.equal(adjust(ADJUSTERS.column.gap, .1, -5), 0);
+  assert.equal(adjust(ADJUSTERS.column.size, 27, 3), 28, "the text size stays in its range");
   assert.equal(adjust(ADJUSTERS.page.size, 99, 3), 100);
   assert.equal(adjust(ADJUSTERS.panel.size, 233, -1), 213);
 });

@@ -127,7 +127,7 @@ async function verifyKeys({ window, call }) {
     const shot = async (name) => require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, name), (await contents.capturePage()).toPNG());
     await shot('settings-voice.png');
     await js('document.querySelector("[data-tab=workspace]").click()');
-    await wait(() => js(`!!document.querySelector('[data-setting="ctrlScrollAdjusts"]')`));
+    await wait(() => js(`!!document.querySelector('[data-setting="layoutWheel"]')`));
     await shot('settings-workspace.png');
     await js('document.querySelector("[data-tab=voice]").click()');
   }

@@ -53,6 +53,9 @@ body.layout-outlines #canvas .block:hover { background: var(--veil-faint); borde
 /* …with what would come with it: a heading's part of the text, the items under a list item, the selection (move-set.mjs) */
 body.layout-outlines #canvas .block[data-move-with="true"] { background: var(--veil-faint); border-radius: var(--radius-xs); }
 body.layout-outlines #canvas[data-layout-target="true"] { box-shadow: inset 0 0 0 1px var(--dim), inset 0 0 0 9999px var(--veil-faint) !important; }
+/* The room around content that the wheel would change (outlines.mjs mark): a band over it. */
+.layout-region { position: absolute; z-index: var(--layer-guides); pointer-events: none; box-sizing: border-box; border: 0 solid var(--veil); outline: calc(1px * var(--on-screen)) solid var(--dim); }
+.layout-region[data-fill="true"] { background: var(--veil); }
 .layout-guides { position: absolute; inset: 0; pointer-events: none; z-index: var(--layer-guides); }
 .layout-guides i { position: absolute; top: 14px; bottom: 10px; width: calc(1px * var(--on-screen)); background: var(--line-strong); }
 .layout-readout { position: fixed; z-index: var(--layer-readout); pointer-events: none; padding: 3px var(--space-4); border-radius: var(--radius-s); background: var(--overlay); border: var(--rule); color: var(--ink-soft); font: var(--size-label)/var(--leading-ui) var(--ui-font); font-variant-numeric: tabular-nums; white-space: pre; }

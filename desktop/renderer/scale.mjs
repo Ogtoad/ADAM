@@ -17,11 +17,9 @@ export function pageRect(node) {
     x: r.x / factor, y: r.y / factor, width: r.width / factor, height: r.height / factor };
 }
 
-// The page's own size, from the document's settings and nothing of the window: two columns, each
-// `COLUMN_EM` of the body font wide and `LINES` of its lines tall.
+// The page's own size, in its own pixels, and nothing of the window or of the settings: two
+// columns, each 442 wide and 1122 tall (26 em by 44 lines of 17 px text at 1.5). The text size is
+// a setting of the document: larger text is larger on the same page, and less of it fits.
 export const PER_PAGE = 2;
-const COLUMN_EM = 26;
-const LINES = 44;
-export function pageSize({ fontSize = 17, lineHeight = 1.5 } = {}) {
-  return { columnWidth: Math.round(COLUMN_EM * fontSize), columnHeight: Math.round(LINES * fontSize * lineHeight) };
-}
+const COLUMN = { columnWidth: 442, columnHeight: 1122 };
+export function pageSize() { return COLUMN; }

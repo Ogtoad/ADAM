@@ -280,6 +280,12 @@ resizing, the outlines, the voice widget's wrap. The page's gutters follow the t
 window. The scrolling column is gone. A panel's column and a block's column mark count on the
 page (1 and 2); one from the old layout that is higher counts on from 1 again.
 
+Also built 2026-12-07: the page's size is its own (442 by 1122 pixels a column) and no longer
+follows the text size, so the text size is a setting that changes how much fits a page. With
+the layout key held the pointer selects: the region it rests on is marked, and the wheel changes
+that region (`renderer/outlines.mjs` `regionAt`, `ADJUSTERS` in `layout.mjs`): content is
+scaled, the room around content is resized, and no modifier or setting chooses between them.
+
 Not built: bands and spanning text boxes, stand-alone boxes, a paragraph taller than a column
 continuing in the next (it is clipped at the column's foot), laying out before showing so the
 second pass is not seen, the export rules, and the font size as the document's own setting (it

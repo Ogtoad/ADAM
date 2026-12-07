@@ -51,7 +51,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | Make a panel taller or shorter | Holds Ctrl and drags its bottom edge; the height shows while dragging. A panel shorter than its content scrolls inside. |
 | Let a panel be as tall as its content again | Holds Ctrl and double-clicks its bottom edge. |
 | See the layout's containers | Holds Ctrl: outlines, dividers and the panels' resize strips appear, and go when Ctrl is released. Without Ctrl nothing on the page can be moved or resized, and no handle shows. |
-| Adjust a container | Holds Ctrl and turns the wheel over it; a readout shows the value. Over the page background it changes the page's width, over a column the gap between columns, over a panel the panel's height. With the workspace setting `ctrlScrollAdjusts` on `padding` it changes the page's margin, the columns' padding or the panel's padding instead. Ctrl+wheel never zooms. |
+| Adjust a region | Holds Ctrl and rests the pointer on it: the region is marked and a readout names what the wheel will change. Turning the wheel changes it. Over content it scales it: over a column, the document's text size; over a panel, the height of its content; in the room beside the page, the scale the page is drawn at. Over the room around content it changes that room: at a column's inner edge, the columns' padding; between two columns, their gap; at a panel's edge, its padding; in the page's margin, the margin. One paragraph is not scaled by itself. Ctrl+wheel never zooms. |
 | Cancel a drag | Presses Esc, or releases Ctrl. |
 
 ## Menus and panels

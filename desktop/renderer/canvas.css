@@ -116,9 +116,9 @@ button:disabled { cursor: default; opacity: .55; }
 #canvas[data-fixed="true"] { width: max-content; max-width: none !important; grid-template-columns: repeat(var(--columns), var(--column-width)); min-height: 0;
   justify-self: start; align-self: start; transform-origin: 0 0; }
 #canvas[data-fixed="true"] > .column { height: var(--column-height); }
-/* Its spacing follows the text, not the window: a gutter that grew with the window would make
-   the page another size in another window. Pages side by side stand a gutter further apart. */
-#canvas[data-fixed="true"] { --gutter-base: calc(var(--text-size, 17px) * 1.6); }
+/* Its spacing is its own, not the window's: a gutter that grew with the window would make the
+   page another size in another window. Pages side by side stand a gutter further apart. */
+#canvas[data-fixed="true"] { --gutter-base: 27px; }
 #canvas[data-fixed="true"] > .column[data-page-start="true"] { margin-left: var(--gutter); }
 #canvas:focus { outline: none; }
 #canvas[data-editing="false"] { caret-color: transparent; }

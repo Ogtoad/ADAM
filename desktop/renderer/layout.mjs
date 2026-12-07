@@ -131,16 +131,22 @@ export function paintLayout(canvas, config) {
   canvas.dataset.ctrlScroll = config.ctrlScrollAdjusts ?? 'size';
 }
 
-// What Ctrl+scroll changes, by container and by the workspace's ctrlScrollAdjusts switch. Each
-// entry names the setting, where it is kept (the workspace config or the panel's placement),
-// its step per wheel notch, its range, and how it reads.
+// What the wheel changes while the layout key is held, by the region under the pointer
+// (outlines.mjs regionAt). Over content it scales it (`size`): the page as it is drawn, from the
+// room beside it; the document's text, over a column; a panel's content region. Over the room
+// around content it changes that room (`padding`): the page's margin, a column's padding, a
+// panel's padding; and over the gap between two columns, the gap (`gap`). Text is the document's
+// as a whole: one paragraph is not scaled by itself. Each entry names the setting, where it is
+// kept (the workspace config or the panel's placement), its step per wheel notch, its range, and
+// how it reads.
 export const ADJUSTERS = {
   page: {
-    size: { key: 'pageWidth', store: 'config', step: 2, min: 40, max: 100, label: 'Page width', show: v => Math.round(v) + '%' },
+    size: { key: 'pageWidth', store: 'config', step: 2, min: 40, max: 100, label: 'Page scale', show: v => Math.round(v) + '% of the window' },
     padding: { key: 'pageMargin', store: 'config', step: .1, min: 0, max: 4, label: 'Page margin', show: v => v.toFixed(1) + '×' },
   },
   column: {
-    size: { key: 'columnGap', store: 'config', step: .1, min: 0, max: 4, label: 'Column gap', show: v => v.toFixed(1) + '×' },
+    size: { key: 'fontSize', store: 'config', step: 1, min: 11, max: 28, label: 'Text size', show: v => Math.round(v) + 'px' },
+    gap: { key: 'columnGap', store: 'config', step: .1, min: 0, max: 4, label: 'Column gap', show: v => v.toFixed(1) + '×' },
     padding: { key: 'columnPadding', store: 'config', step: 2, min: 0, max: 80, label: 'Column padding', show: v => Math.round(v) + 'px' },
   },
   panel: {

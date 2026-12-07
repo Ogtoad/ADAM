@@ -111,17 +111,49 @@ async function verifyLayout({ window, call }) {
   await js(`window.dispatchEvent(new Event('blur'))`);
   assert.equal(await outlined(), false, 'losing focus clears the outlines');
   send({ type: 'keyUp', keyCode: MOD_KEY });
-  // Over a column, Ctrl+wheel changes the workspace config.
-  const gapBefore = (await call('workspace.config', {})).columnGap;
-  const column = await js(`(()=>{ const r=document.querySelector('#canvas > .column[data-column="3"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + 40) } })()`);
-  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
-  send({ type: 'mouseMove', x: column.x, y: column.y, modifiers: [MOD] });
-  for (let i = 0; i < 2; i++) send({ type: 'mouseWheel', x: column.x, y: column.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: [MOD] });
-  send({ type: 'keyUp', keyCode: MOD_KEY });
-  await wait(() => call('workspace.config', {}).then((value) => value.columnGap !== gapBefore));
+  // The pointer selects: with Ctrl held, the region it is over is marked, and the wheel changes
+  // that region. Over a column's text it is the document's text size; at a column's inner edge,
+  // the columns' padding; between two columns, the gap. The room around content is marked by a band.
+  const configNow = () => call('workspace.config', {});
+  const start = await configNow();
+  const spots = await js(`(()=>{ const two=document.querySelector('#canvas > .column[data-column="1"]').getBoundingClientRect(); const next=document.querySelector('#canvas > .column[data-column="2"]').getBoundingClientRect();
+    const y=Math.round(two.top + two.height * .8); return { text: { x: Math.round(two.left + two.width / 2), y }, edge: { x: Math.round(two.left + 3), y }, gap: { x: Math.round((two.right + next.left) / 2), y } } })()`);
+  const region = () => js(`(() => { const band = document.querySelector('#canvas > .layout-region'); return { band: band?.dataset.part ?? null, outlined: document.querySelector('[data-layout-target="true"]')?.className ?? null, readout: document.querySelector('.layout-readout:not([hidden])')?.textContent ?? null }; })()`);
+  const wheelOver = async (spot, notches) => {
+    send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+    send({ type: 'mouseMove', x: spot.x + 1, y: spot.y, modifiers: [MOD] });
+    send({ type: 'mouseMove', x: spot.x, y: spot.y, modifiers: [MOD] });
+    await wait(outlined);
+    await pause(120);
+    const marked = await region();
+    for (let i = 0; i < Math.abs(notches); i++) send({ type: 'mouseWheel', x: spot.x, y: spot.y, deltaX: 0, deltaY: 120 * Math.sign(notches), wheelTicksY: Math.sign(notches), canScroll: true, modifiers: [MOD] });
+    await pause(150);
+    send({ type: 'keyUp', keyCode: MOD_KEY });
+    return marked;
+  };
+  const overText = await wheelOver(spots.text, 2);
+  await wait(async () => (await configNow()).fontSize !== start.fontSize);
+  assert.deepEqual([overText.band, /column/.test(overText.outlined ?? ''), /^Text size/.test(overText.readout ?? '')], [null, true, true], 'over text the column is outlined and the readout names the text size: ' + JSON.stringify(overText));
+  const overEdge = await wheelOver(spots.edge, 2);
+  await wait(async () => (await configNow()).columnPadding !== start.columnPadding);
+  assert.deepEqual([overEdge.band, /^Column padding/.test(overEdge.readout ?? '')], ['padding', true], 'at a column\'s inner edge its padding is marked by a band: ' + JSON.stringify(overEdge));
+  await call('workspace.configure', { columnPadding: start.columnPadding });
+  await pause(300);
+  const overGap = await wheelOver(spots.gap, 2);
+  await wait(async () => (await configNow()).columnGap !== start.columnGap);
+  assert.deepEqual([overGap.band, /^Column gap/.test(overGap.readout ?? '')], ['gap', true], 'between two columns the gap is marked: ' + JSON.stringify(overGap));
+  // A panel: over its content the wheel changed its height (above); at its edge, its padding.
+  const panelEdge = await js(`(()=>{ const r=document.querySelector(${selector}).getBoundingClientRect(); return { x: Math.round(r.left + 3), y: Math.round(r.top + r.height * .6) } })()`);
+  const overPanelEdge = await wheelOver(panelEdge, 2);
+  assert.deepEqual([overPanelEdge.band, /^Panel padding/.test(overPanelEdge.readout ?? '')], ['padding', true], 'at a panel\'s edge its padding is marked: ' + JSON.stringify(overPanelEdge));
+  await wait(() => call('canvas.read', {}).then((doc) => doc.panels.find((p) => p.id === panelId)?.placement.padding > 0));
+  const after = await configNow();
+  assert.deepEqual([after.fontSize !== start.fontSize, after.pageWidth, after.pageMargin], [true, start.pageWidth, start.pageMargin], 'each turn of the wheel changed only what it was over');
+  assert.equal(await js(`!!document.querySelector('#canvas > .layout-region')`), false, 'nothing stays marked once Ctrl is let go');
   assert.equal(contents.getZoomFactor(), 1);
-  console.log('PASS Ctrl shows the layout outlines, Ctrl+wheel adjusts a panel and the columns without zooming, shortcuts and blur clear the outlines');
-  await call('workspace.configure', { columnGap: gapBefore, columns: config.columns });
+  console.log('PASS Ctrl shows the layout outlines; the pointer selects the region the wheel changes (text size over text, padding at a column\'s edge, the gap between columns), marked while Ctrl is held; shortcuts and blur clear the outlines');
+  await call('workspace.configure', { fontSize: start.fontSize, columnGap: start.columnGap, columnPadding: start.columnPadding, columns: config.columns });
+  await pause(400);
 
   // The page is drawn at the scale that fits and does not fill the window. Beside it, Ctrl+wheel
   // still adjusts the page (its width: how much of the room it takes).
