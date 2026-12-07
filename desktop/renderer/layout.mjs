@@ -77,16 +77,20 @@ export function needsCap(natural, capacity, margin = 0) {
 // Cap a panel at its column's height, or let it go again when its content fits. The natural
 // height is what it would be uncapped: its chrome plus its body's whole content (or the body's
 // own set height). Returns whether that changed.
-export function capPanel(node, capacity) {
+export function capPanel(node, capacity, stretch = 1) {
   const body = node.querySelector(':scope > .panel-body');
   if (!body || node.classList.contains('voice')) return false;
-  const margin = Number.parseFloat(getComputedStyle(node).marginBottom) || 0;
+  // Under a stretch (scale.mjs) a panel takes `stretch` times its height, as room under it
+  // (--box, set when it is measured): what it needs is counted so whether that room is there yet
+  // or not, or it would be capped and let go in turns.
+  const style = getComputedStyle(node);
+  const margin = (Number.parseFloat(style.marginBottom) || 0) - (node.dataset.capped === 'true' ? 0 : (stretch - 1) * (Number.parseFloat(style.getPropertyValue('--box')) || 0));
   const set = node.dataset.sized === 'true' ? Number.parseFloat(node.style.getPropertyValue('--panel-body-height')) : NaN;
   const natural = node.offsetHeight - body.offsetHeight + (Number.isFinite(set) ? set : body.scrollHeight);
   // A panel that something floating in its column pushed down (the voice widget's wrap, when too
   // little width is left beside it) has only the rest of the column below that.
   const room = roomBelowFloat(node, capacity);
-  const capped = needsCap(natural, room, margin);
+  const capped = needsCap(natural * stretch, room, margin);
   const before = node.style.getPropertyValue('--panel-room');
   const now = room < capacity ? Math.round(room) + 'px' : '';
   if (now) node.style.setProperty('--panel-room', now); else node.style.removeProperty('--panel-room');

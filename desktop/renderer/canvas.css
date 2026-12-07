@@ -119,7 +119,7 @@ button:disabled { cursor: default; opacity: .55; }
 /* Its spacing is its own, not the window's: a gutter that grew with the window would make the
    page another size in another window. Pages side by side stand a gutter further apart. */
 #canvas[data-fixed="true"] { --gutter-base: 27px; }
-#canvas[data-fixed="true"] > .column[data-page-start="true"] { margin-left: var(--gutter); }
+#canvas[data-fixed="true"] > .column[data-page-start="true"] { margin-left: calc(var(--gutter) + var(--page-gap, 0px)); }
 #canvas:focus { outline: none; }
 #canvas[data-editing="false"] { caret-color: transparent; }
 #canvas[data-editing="false"]:focus-visible { box-shadow: inset 0 0 0 1px var(--dim); }
@@ -137,16 +137,21 @@ button:disabled { cursor: default; opacity: .55; }
 :is(.column, .menu)[data-drop]::after { content: ""; position: absolute; left: 0; right: 0; top: var(--drop-at, 0); height: 2px; margin-top: -1px; border-radius: var(--radius-xs); background: var(--ink-soft); box-shadow: 0 0 0 3px var(--paper); z-index: var(--layer-drop); pointer-events: none; }
 
 /* ---------- blocks (rich text): sized by the workspace config through --text-* ---------- */
+/* --stretch (main.mjs fitPage, scale.mjs): the line spacing stretched so a page fills the window's
+   height. Every height in a column is that many times its own: text by its line height and the
+   room around it, and what has a height of its own (an image, a formula, a table, a panel) by
+   room added under it, from its height as measured (--box). */
 .block {
-  margin: 0 0 var(--block-gap); min-height: 1.5em;
-  font: var(--weight-regular) var(--text-size) / var(--text-leading) var(--body-font, var(--text-font));
+  --leading: calc(var(--text-leading) * var(--stretch, 1));
+  margin: 0 0 calc(var(--block-gap) * var(--stretch, 1)); min-height: calc(1.5em * var(--stretch, 1));
+  font: var(--weight-regular) var(--text-size) / var(--leading) var(--body-font, var(--text-font));
   font-kerning: normal; font-variant-numeric: oldstyle-nums proportional-nums; text-rendering: optimizeLegibility;
   hyphens: auto; -webkit-hyphens: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none;
 }
-.block[data-kind="heading1"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.6125 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: 1.14; letter-spacing: var(--title-tracking, -.012em); text-transform: var(--title-case, none); text-align: var(--title-align, start); font-variant-numeric: lining-nums; padding-top: .32em; margin-bottom: .55em; text-wrap: balance; hyphens: manual; }
-.block[data-kind="heading2"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.1437 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: 1.28; letter-spacing: var(--title-tracking, -.006em); text-transform: var(--title-case, none); text-align: var(--title-align, start); padding-top: .75em; margin-bottom: .4em; text-wrap: balance; hyphens: manual; }
+.block[data-kind="heading1"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.6125 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: calc(1.14 * var(--stretch, 1)); letter-spacing: var(--title-tracking, -.012em); text-transform: var(--title-case, none); text-align: var(--title-align, start); font-variant-numeric: lining-nums; padding-top: calc(.32em * var(--stretch, 1)); margin-bottom: calc(.55em * var(--stretch, 1)); text-wrap: balance; hyphens: manual; }
+.block[data-kind="heading2"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.1437 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: calc(1.28 * var(--stretch, 1)); letter-spacing: var(--title-tracking, -.006em); text-transform: var(--title-case, none); text-align: var(--title-align, start); padding-top: calc(.75em * var(--stretch, 1)); margin-bottom: calc(.4em * var(--stretch, 1)); text-wrap: balance; hyphens: manual; }
 .block[data-kind="heading1"]:first-child, .block[data-kind="heading2"]:first-child { padding-top: 0; }
-.block[data-kind="heading1"] + .block[data-kind="heading2"] { padding-top: .2em; }
+.block[data-kind="heading1"] + .block[data-kind="heading2"] { padding-top: calc(.2em * var(--stretch, 1)); }
 /* A list item sits one step in per level (--level, lists.mjs); wrapped lines align with its text.
    Its gap below is padding, not margin, so the branches a theme draws (--branch-width) run on
    unbroken from item to item: --rail-<d> through the whole item for each depth that goes on below
@@ -154,18 +159,18 @@ button:disabled { cursor: default; opacity: .55; }
    marker to its own text. Unset (dark), the branches have no width and nested markers are dim. */
 .block[data-kind="listItem"] {
   --level: 0; --stem: 0; --rail-1: 0; --rail-2: 0; --rail-3: 0; --rail-4: 0;
-  --list-step: 1.25em; --branch-w: var(--branch-width, 0px); --branch-ink: var(--branch-colour, currentColor); --mark-x: .4em; --rail-x: calc(var(--mark-x) - var(--branch-w) / 2); --mark-y: calc(var(--text-leading) * .5em);
-  position: relative; padding-inline-start: calc(var(--list-step) * (var(--level) + 1)); margin-bottom: 0; padding-bottom: .3em;
+  --list-step: 1.25em; --branch-w: var(--branch-width, 0px); --branch-ink: var(--branch-colour, currentColor); --mark-x: .4em; --rail-x: calc(var(--mark-x) - var(--branch-w) / 2); --mark-y: calc(var(--leading) * .5em);
+  position: relative; padding-inline-start: calc(var(--list-step) * (var(--level) + 1)); margin-bottom: 0; padding-bottom: calc(.3em * var(--stretch, 1));
   background-image: linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink));
   background-repeat: no-repeat;
   background-size: var(--branch-w) calc(var(--rail-1) * 100%), var(--branch-w) calc(var(--rail-2) * 100%), var(--branch-w) calc(var(--rail-3) * 100%), var(--branch-w) calc(var(--rail-4) * 100%), var(--branch-w) calc(var(--stem) * 100%);
   background-position: var(--rail-x) 0, calc(var(--rail-x) + var(--list-step)) 0, calc(var(--rail-x) + 2 * var(--list-step)) 0, calc(var(--rail-x) + 3 * var(--list-step)) 0, calc(var(--rail-x) + var(--level) * var(--list-step)) var(--mark-y);
 }
-.block[data-kind="listItem"] + .block:not([data-kind="listItem"]) { padding-top: .45em; }
+.block[data-kind="listItem"] + .block:not([data-kind="listItem"]) { padding-top: calc(.45em * var(--stretch, 1)); }
 .block[data-kind="listItem"]::after {
   content: var(--list-marker, "–"); position: absolute; left: calc(.15em + var(--level) * var(--list-step)); color: var(--list-mark-colour, var(--quiet));
   /* a theme may draw the marker as a circle instead of a glyph */
-  width: var(--list-circle, auto); height: var(--list-circle, auto); top: calc((var(--text-leading) * 1em - var(--list-circle, calc(var(--text-leading) * 1em))) / 2);
+  width: var(--list-circle, auto); height: var(--list-circle, auto); top: calc((var(--leading) * 1em - var(--list-circle, calc(var(--leading) * 1em))) / 2);
   border-radius: 50%; background: var(--list-circle-fill, none);
 }
 .block[data-kind="listItem"][data-level]::after { content: var(--list-marker-nested, "–"); color: var(--list-mark-colour, var(--dim)); width: auto; height: auto; top: 0; background: none; }
@@ -180,8 +185,9 @@ button:disabled { cursor: default; opacity: .55; }
 #canvas[data-justify="true"] .block:is([data-kind="paragraph"], [data-kind="listItem"])[data-align="left"] { text-align: justify; }
 #canvas[data-hyphenate="false"] .block { hyphens: manual; -webkit-hyphens: manual; }
 /* an image block: scaled to the column, never taller than it, flowing with the text */
+.block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { margin-bottom: calc(var(--block-gap) * var(--stretch, 1) + (var(--stretch, 1) - 1) * var(--box, 0px)); }
 .block[data-kind="image"] { min-height: 0; line-height: 0; white-space: normal; user-select: none; }
-.block[data-kind="image"] img { display: block; max-width: 100%; max-height: calc(var(--column-height, 80vh) - 24px); height: auto; object-fit: contain; }
+.block[data-kind="image"] img { display: block; max-width: 100%; max-height: calc(var(--column-height, 80vh) / var(--stretch, 1) - 24px); height: auto; object-fit: contain; }
 .block[data-kind="image"][data-align="center"] img { margin-inline: auto; }
 .block[data-kind="image"][data-align="right"] img { margin-inline-start: auto; }
 /* maths, typeset by KaTeX: inline as a unit in the line, displayed as a block of its own */
@@ -194,8 +200,8 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-kind="math"] .katex { font-size: 1.16em; }
 /* a code block: verbatim, monospaced, wrapped to the column */
 .block[data-kind="code"] {
-  position: relative; padding: .7em .9em; border-radius: var(--radius-s); background: var(--well); color: var(--ink-soft);
-  font: var(--weight-regular) calc(var(--text-size) * .8) / var(--leading-text) var(--mono); font-variant-numeric: normal; font-kerning: none;
+  position: relative; padding: calc(.7em * var(--stretch, 1)) .9em; border-radius: var(--radius-s); background: var(--well); color: var(--ink-soft);
+  font: var(--weight-regular) calc(var(--text-size) * .8) / calc(var(--leading-text) * var(--stretch, 1)) var(--mono); font-variant-numeric: normal; font-kerning: none;
   white-space: pre-wrap; overflow-wrap: anywhere; hyphens: manual; -webkit-hyphens: manual; tab-size: 2; text-align: left;
 }
 /* syntax colours: few and quiet, in keeping with the page */
@@ -230,7 +236,7 @@ button:disabled { cursor: default; opacity: .55; }
 /* A panel is laid out beside the voice widget's wrap float only while a usable width is left
    there; with less it goes below the float. (With no least width it would take whatever is
    left, down to nothing.) */
-.panel { position: relative; display: flow-root; min-width: min(100%, var(--panel-min-width)); margin: 0 0 1.1em; font-variant-numeric: tabular-nums; }
+.panel { position: relative; display: flow-root; min-width: min(100%, var(--panel-min-width)); margin: 0 0 calc(1.1em * var(--stretch, 1) + (var(--stretch, 1) - 1) * var(--box, 0px)); font-variant-numeric: tabular-nums; }
 .panel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-tools { flex-shrink: 0; opacity: 0; transition: opacity var(--motion-fast); }
 .panel:is(:hover, :focus-within) .panel-tools, .panel[data-preview="true"] .panel-tools { opacity: 1; }
@@ -260,7 +266,7 @@ button:disabled { cursor: default; opacity: .55; }
 
 /* A panel never grows past its column: past the column's height it is capped there, and its body
    scrolls (main.mjs capPanel), so the page never scrolls because of one widget. */
-.panel[data-capped="true"] { display: flex; flex-direction: column; max-height: calc(var(--panel-room, var(--column-height, 80vh)) - 1.1em); }
+.panel[data-capped="true"] { display: flex; flex-direction: column; max-height: calc(var(--panel-room, var(--column-height, 80vh)) - 1.1em * var(--stretch, 1)); --box: 0px !important; }
 .panel[data-capped="true"] > .panel-body { flex: 1 1 auto; min-height: 0; height: auto; overflow-y: auto; scrollbar-gutter: stable; }
 .panel[data-capped="true"] > :is(.panel-head, .panel-foot) { flex: none; }
 

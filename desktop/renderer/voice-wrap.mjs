@@ -16,7 +16,11 @@ import { pageRect, unscaled } from './scale.mjs';
 
 // The widget's outline as horizontal extents: for a height y (viewport px) the [left, right] it
 // covers there, or null. A circle, joined by the stem when the log has lines.
-export function outlineOf({ circle, log }, gap) {
+// `stretch`: the outline is that many times as tall, about the circle's centre. The page's lines
+// are stretched to the window's height (scale.mjs) and every height in a column with them: the
+// room kept for the widget is too, so the text beside it is the same at every stretch. The
+// caller gives the stretch over its least, so the room is never less than the widget.
+export function outlineOf({ circle, log }, gap, stretch = 1) {
   const R = circle.r + gap;
   const tail = log && { left: log.left - gap, right: log.right + gap, top: log.top - gap, bottom: log.bottom + gap, corner: Math.min(log.corner + gap, (log.right - log.left) / 2 + gap) };
   const top = circle.cy - R;
@@ -35,7 +39,9 @@ export function outlineOf({ circle, log }, gap) {
     }
     return right > left ? [left, right] : null;
   };
-  return { top, bottom, at };
+  if (stretch === 1) return { top, bottom, at };
+  const c = circle.cy;
+  return { top: c - (c - top) * stretch, bottom: c + (bottom - c) * stretch, at: y => at(c + (y - c) / stretch) };
 }
 
 // The float one column needs: which side, where it starts and how tall it is (px from the top of
@@ -141,9 +147,9 @@ export function wrapNodes(column) {
 
 // Shape every column's float to the widget as it is now. Returns how far below the circle the
 // widget reaches (its log), which the layout uses to estimate what the wrap costs a column.
-export function wrapAround(voice, columns, { gap = 6, min = 72 } = {}) {
+export function wrapAround(voice, columns, { gap = 6, min = 72, stretch = 1 } = {}) {
   const parts = voice?.dataset.floating === 'true' ? measure(voice) : null;
-  const outline = parts && outlineOf(parts, gap);
+  const outline = parts && outlineOf(parts, gap, stretch);
   for (const column of columns) {
     const [spacer, shape] = wrapNodes(column);
     const box = pageRect(column);

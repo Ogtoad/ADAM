@@ -228,7 +228,7 @@ async function verifyLayout({ window, call }) {
   // While dragging, the body already has the height and the handle says it.
   const dragged = Number.parseInt(await wait(() => js(`document.querySelector(${selector}).querySelector(':scope > .height-handle').dataset.height`)), 10);
   assert(Math.abs(dragged - (before + 70 / pageScale)) <= 2, 'dragged by what the pointer moved, in the page\'s pixels: ' + JSON.stringify({ before, dragged, pageScale }));
-  await wait(async () => Math.abs((await bodyHeight()) - dragged) <= 1);
+  await wait(async () => Math.abs((await bodyHeight()) - dragged) <= 1).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ before, dragged, now: await bodyHeight(), pageScale, state: await js(`(()=>{ const n=document.querySelector(${selector}); const c=document.getElementById('canvas'); return { capped: n.dataset.capped, sized: n.dataset.sized, body: n.style.getPropertyValue('--panel-body-height'), room: n.style.getPropertyValue('--panel-room'), stretch: c.style.getPropertyValue('--stretch'), scale: c.style.getPropertyValue('--page-scale'), columns: c.dataset.columns, resizing: document.body.className } })()`) })); });
   if (process.env.ADAM_SHOTS) require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, 'panel-height-drag.png'), (await contents.capturePage()).toPNG());
   send({ type: 'mouseUp', x: from.x, y: from.y + 70, button: 'left', clickCount: 1, modifiers: [MOD] });
   await wait(async () => (await heightOf()) === dragged);

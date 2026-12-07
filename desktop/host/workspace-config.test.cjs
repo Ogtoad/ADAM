@@ -44,7 +44,9 @@ test('the configure command changes only what it is given and can reset', async 
   const principal = { id: 'agent', grants: new Set(['workspace.config', 'workspace.configure']) };
   assert.equal((await commands.call('workspace.configure', { columns: 3, justify: true }, principal)).columns, 3);
   assert.equal((await commands.call('workspace.configure', { lineHeight: 1.4 }, principal)).justify, true);
-  assert.deepEqual(await commands.call('workspace.configure', { reset: true, columns: 2 }, principal), { ...DEFAULTS, columns: 2 });
+  assert.deepEqual(await commands.call('workspace.configure', { reset: true, columns: 2 }, principal), { ...DEFAULTS, columns: 2, autoColumns: false },
+    'a number of columns asked for is the number shown: the window no longer chooses it');
+  assert.equal((await commands.call('workspace.configure', { columns: 4, autoColumns: true }, principal)).autoColumns, true);
   assert.deepEqual(await commands.call('workspace.configure', { reset: true }, principal), DEFAULTS);
   await assert.rejects(commands.call('workspace.configure', { fontSize: 'big' }, principal), /Invalid/);
   // Reading also says which values the fixed lists take, so Settings offers the host's own lists.

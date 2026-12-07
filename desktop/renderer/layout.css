@@ -17,7 +17,7 @@
 #canvas > .panel:not(.voice), #canvas > .block:not([data-wide]) { position: absolute; z-index: var(--layer-panel); margin: 0; }
 /* a block that spans its page keeps the room below it: its slots are as tall as it and that room */
 #canvas > .block[data-wide] { position: absolute; z-index: var(--layer-panel); margin-top: 0; margin-inline: 0; }
-.panel-space { margin: 0 0 1.1em; pointer-events: none; }
+.panel-space { margin: 0 0 calc(1.1em * var(--stretch, 1)); pointer-events: none; }
 
 /* the resize handles: a quiet strip on one side edge and one along the bottom. They show, and
    take the pointer, only while Ctrl is held (the layout outlines) or one of them is being dragged */

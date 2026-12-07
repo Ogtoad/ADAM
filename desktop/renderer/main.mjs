@@ -27,7 +27,7 @@ import { installSpanning } from './spanning.mjs';
 import { anchorFor, flowItems, flows, rankAmong } from './anchors.mjs';
 import { estimateTableHeight, estimateTableWidth, indentItems, installTables, measureTable, newTable, renderTable, tableEntries } from './page-blocks.mjs';
 import { attachScrollbar, scrollbarOf } from './scrollbar.mjs';
-import { PER_PAGE, pageRect, pageSize, scale, setScale, unscaled } from './scale.mjs';
+import { PER_PAGE, STRETCH, bestFit, fitFor, pageRect, stretchFor, pageSize, scale, setScale, unscaled } from './scale.mjs';
 import { appendRun, colourOf, colourRuns, cursorOffset, inputEffect, isBlank, length, linkUrl, newBlock, pasteLines, placeCursor, readRuns, renderMath, selectAcross, selectionFor, splitRuns, textColours, writeRuns } from './document.mjs';
 
 const canvas = get('canvas');
@@ -80,12 +80,21 @@ const isNarrow = () => window.innerWidth <= 680;
 // A page is two columns of a fixed size (scale.mjs); the column count is how many the window
 // shows, two to a page. A narrow window still has the old single column, sized by the window.
 const perPage = () => isNarrow() ? 1 : PER_PAGE;
-const pagesAcross = () => isNarrow() ? 1 : Math.max(1, Math.round(config.columns / PER_PAGE));
+// How the page is fitted to the window (fitPage, scale.mjs): the pages side by side it chose
+// (when the window chooses: config.autoColumns), the stretch of the line spacing, and the room
+// added between pages.
+let fitted = { across: 0, r: 1, gap: 0 };
+const stretch = () => isNarrow() ? 1 : fitted.r;
+// The room kept in the text for the voice widget is stretched with the lines (voice-wrap.mjs
+// outlineOf): by the stretch over its least, so it is never less than the widget itself.
+const voiceStretch = () => isNarrow() || config.stretchLines === false ? 1 : fitted.r / STRETCH.min;
+const pagesAcross = () => isNarrow() ? 1 : (config.autoColumns !== false && fitted.across) || Math.max(1, Math.round(config.columns / PER_PAGE));
 const columnCount = () => perPage() * pagesAcross();
 // The height a column holds: the page's own, whatever the window's.
 // The width the page is laid out in: its own, not the window's, once it has one.
 const layoutWidth = () => isNarrow() ? window.innerWidth : canvas.offsetWidth || window.innerWidth;
-const columnCapacity = () => isNarrow() ? Math.max(110, window.innerHeight - 136) : pageSize(config).columnHeight;
+// (Stretched with the line spacing: every height in it is, so it holds the same.)
+const columnCapacity = () => isNarrow() ? Math.max(110, window.innerHeight - 136) : pageSize(config).columnHeight * stretch();
 const key = () => crypto.randomUUID();
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isImage = block => block?.kind === 'image';
@@ -1472,7 +1481,7 @@ function reflowSoon() {
 function estimatedPanelHeight(panel, node) {
   if (heights.has(panel.id)) return heights.get(panel.id);
   const declared = Number.parseFloat(node.style.getPropertyValue('--panel-height'));
-  const guess = panel.guess ?? (panel.kind === 'voice' ? 230 : (Number.isFinite(declared) ? declared : 120) + 48);
+  const guess = panel.guess ?? (panel.kind === 'voice' ? 230 : (Number.isFinite(declared) ? declared : 120) + 48) * stretch();
   estimates.set(panel.id, guess);
   return guess;
 }
@@ -1628,13 +1637,14 @@ function updatePanelTools(panel, mount, definition) {
 
 function estimatedHeight(block, width) {
   if (heights.has(block.id)) return heights.get(block.id);
-  if (isImage(block)) { estimates.set(block.id, width * .6); return width * .6; }
-  if (isFormula(block)) { estimates.set(block.id, 72); return 72; }
-  if (isTable(block)) { const guess = estimateTableHeight(block, width, config.fontSize, config.lineHeight); estimates.set(block.id, guess); return guess; }
+  const s = stretch();
+  if (isImage(block)) { estimates.set(block.id, width * .6 * s); return width * .6 * s; }
+  if (isFormula(block)) { estimates.set(block.id, 72 * s); return 72 * s; }
+  if (isTable(block)) { const guess = estimateTableHeight(block, width, config.fontSize, config.lineHeight) * s; estimates.set(block.id, guess); return guess; }
   const letters = Math.max(12, Math.floor(width / (config.fontSize * (config.font === 'mono' ? .6 : .5))));
   const wrapped = block.runs.reduce((text, run) => text + run.text, '').split('\n')
     .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / letters)), 0);
-  const guess = wrapped * config.fontSize * config.lineHeight + config.fontSize * config.paragraphSpacing;
+  const guess = (wrapped * config.fontSize * config.lineHeight + config.fontSize * config.paragraphSpacing) * s;
   estimates.set(block.id, guess);
   return guess;
 }
@@ -1657,7 +1667,8 @@ function placeVoice(node, count, capacity, width, panel) {
   const below = radius + shape.tail; // from the centre to the foot of the log
   // What the wrap is likely to cost a column: the circle and the log as last measured (the real
   // shape is measured after layout, see wrapVoice).
-  const holeHeight = size + voiceTail + 2 * gap;
+  const tall = voiceStretch();
+  const holeHeight = (size + voiceTail + 2 * gap) * tall;
   // Where the centre of the circle is. By default on a gutter at mid-height (the middle gutter,
   // or the one just left of the middle column when there is none); the user can drag it anywhere.
   const left = Math.max(0, Math.floor(count / 2) - 1);
@@ -1669,7 +1680,7 @@ function placeVoice(node, count, capacity, width, panel) {
   node.style.left = Math.round(cx) + 'px';
   node.style.top = Math.round(paddingTop + cy) + 'px';
   voiceSpot = { cx, cy, radius, below, capacity, span, paddingTop };
-  const holeTop = Math.max(0, Math.round(cy - radius));
+  const holeTop = Math.max(0, Math.round(cy - radius * tall));
   const holes = new Map();
   if (!VOICE_WRAP) return { holes, holeTop, holeHeight };
   // Every column the circle reaches into loses a slice of it, on the side the centre is nearer,
@@ -1740,7 +1751,7 @@ let wrapFrame = null;
 function wrapVoice() {
   wrapFrame = null;
   const voice = canvas.querySelector(':scope > .voice');
-  const tail = wrapAround(voice, [...canvas.querySelectorAll(':scope > .column')], { gap: VOICE_GAP, min: VOICE_MIN_TEXT });
+  const tail = wrapAround(voice, [...canvas.querySelectorAll(':scope > .column')], { gap: VOICE_GAP, min: VOICE_MIN_TEXT, stretch: voiceStretch() });
   // A log that grew or emptied changes what a column can hold: lay the page out again for it.
   const changed = Math.abs(tail - voiceTail) > 12;
   voiceTail = tail;
@@ -1831,10 +1842,12 @@ function render(bookmark = rememberSelection()) {
   // The view shows whole pages side by side, which may be of different stored pages: every
   // block of the chapter can have a node.
   const blockIds = new Set(model.pages.flatMap(item => item.blocks.map(block => block.id)));
+  // How the window fits the page says how many pages stand side by side and how tall a column is.
+  canvas.dataset.fixed = String(!isNarrow());
+  fitPage();
   const per = perPage();
   const across = pagesAcross();
   const layoutColumns = per * across;
-  canvas.dataset.fixed = String(!isNarrow());
   canvas.style.setProperty('--column-width', pageSize(config).columnWidth + 'px');
   // Beside several columns the voice widget floats over them; in a single column it is an
   // ordinary item in the flow.
@@ -2255,45 +2268,82 @@ function geometry() {
 }
 
 // Draw the page at the size that fits the window: laid out at its own size (scale.mjs), scaled
-// by a transform and centred. The page width setting is how much of the room it takes. A narrow
-// window's single column is not a fixed page and is not scaled.
+// by a transform and centred. The page width setting is how much of the room it takes. The
+// window's width chooses the scale, and how many pages stand side by side when that is the
+// window's to choose; its height is met by stretching the line spacing a little, and every
+// height on the page with it, so the page holds the same and fills the window. A narrow window's
+// single column is not a fixed page and is not scaled. True: the page has to be laid out again
+// (other pages across, or another stretch).
 function fitPage() {
   const style = canvas.style;
-  if (isNarrow()) { setScale(1); for (const name of ['transform', 'margin-right', 'margin-bottom', '--page-scale']) style.removeProperty(name); return; }
-  // The page's own size: its columns and its padding, not the room the window gives it. (Taken
-  // from the room, the scale fed itself: the margins below change the room, and with every
-  // pass the page was drawn a little smaller.)
-  const padding = getComputedStyle(canvas);
-  const width = canvas.offsetWidth;
-  const height = columnCapacity() + (Number.parseFloat(padding.paddingTop) || 0) + (Number.parseFloat(padding.paddingBottom) || 0);
-  if (!width || !height) return;
+  if (isNarrow()) {
+    setScale(1);
+    for (const name of ['transform', 'margin-right', 'margin-bottom', '--page-scale', '--stretch', '--page-gap']) style.removeProperty(name);
+    return false;
+  }
+  // Not while something is dragged to a size or a place: it has what the drag gives it, and a
+  // page laid out again would take that away. The drop lays the page out, and fits it.
+  if (fitted.across && (document.body.classList.contains('resizing') || document.body.classList.contains('dragging'))) return false;
+  // The page's own size, from its columns and its spacing and not from the room the window
+  // gives it. (Taken from the room, the scale fed itself: the margins below change the room,
+  // and with every pass the page was drawn a little smaller.)
+  const set = getComputedStyle(canvas);
+  const number = name => Number.parseFloat(set[name]) || 0;
+  const page = { per: PER_PAGE, ...pageSize(config), gutter: number('columnGap'), margin: number('paddingLeft'), padY: number('paddingTop') + number('paddingBottom') };
   const top = canvas.offsetTop;
   const foot = get('strip')?.offsetHeight ?? 0;
-  const room = { width: document.documentElement.clientWidth, height: Math.max(120, window.innerHeight - top - foot) };
-  const factor = Math.min(room.width / width, room.height / height) * Math.min(1, (config.pageWidth ?? 100) / 100);
-  setScale(Math.round(factor * 1000) / 1000);
-  const k = scale();
+  // (A pixel short of the room: a page drawn a fraction of a pixel too tall would give the window
+  // a scrollbar, which takes from the width the page was fitted to.)
+  const room = { width: document.documentElement.clientWidth, height: Math.max(120, window.innerHeight - top - foot - 1) };
+  if (!room.width) return false;
+  const stretchable = config.stretchLines !== false;
+  const fit = config.autoColumns !== false ? bestFit(room, page, { stretchable })
+    : fitFor(room, page, Math.max(1, Math.round(config.columns / PER_PAGE)), stretchable);
+  // The scale and the stretch are kept to a thousandth, rounded down: the page never comes out
+  // larger than the room, and the stretch is the one that fills the height at the scale as kept.
+  const share = Math.min(1, (config.pageWidth ?? 100) / 100);
+  const k = Math.floor(fit.k * share * 1000) / 1000;
+  const r = Math.max(stretchable ? STRETCH.min : 1, Math.floor(stretchFor(room, page, k / share, stretchable) * 1000) / 1000);
+  const next = { across: fit.across, r, gap: Math.floor(fit.gap) };
+  const before = { across: pagesAcross(), r: fitted.r };
+  if (next.r !== fitted.r) {
+    // Every height the layout keeps is of the stretch it was measured at.
+    const ratio = next.r / fitted.r;
+    for (const kept of [heights, estimates]) for (const [id, height] of kept) kept.set(id, height * ratio);
+  }
+  fitted = next;
+  style.setProperty('--stretch', String(next.r));
+  style.setProperty('--page-gap', next.gap + 'px');
+  style.setProperty('--column-height', columnCapacity() + 'px');
+  const width = fit.width - (fit.across - 1) * (fit.gap - next.gap);
+  const height = page.padY + next.r * page.columnHeight;
+  setScale(k);
   // For what is drawn on the page but must keep its size on the screen (handles, outlines).
   style.setProperty('--page-scale', String(k));
   style.transform = 'translateX(' + Math.max(0, Math.round((room.width - width * k) / 2)) + 'px) scale(' + k + ')';
   // The transform does not change the room the page takes in the window's own layout: the
   // margins take the difference back (or give it), so the footer sits under the page as drawn.
   style.marginRight = Math.round(width * (k - 1)) + 'px';
-  style.marginBottom = Math.round(height * (k - 1)) + 'px';
+  style.marginBottom = Math.floor(height * (k - 1)) + 'px';
+  return pagesAcross() !== before.across || next.r !== before.r;
 }
 
 function scheduleMeasure() {
   if (!model || measurementFrame) return;
   measurementFrame = requestAnimationFrame(() => {
     measurementFrame = null;
+    // The window fits the page another way than it is laid out for: laid out again first.
+    if (fitPage()) { render(); return; }
     const capacity = columnCapacity();
     canvas.style.setProperty('--column-height', capacity + 'px');
-    fitPage();
     metrics = { capacity };
     const columns = [...canvas.querySelectorAll(':scope > .column')];
     if (!columns.length) return;
     // No panel is taller than its column: past it, it is capped and its body scrolls.
-    for (const mount of mounted.values()) if (mount.node.isConnected && capPanel(mount.node, capacity)) pendingReflow = true;
+    for (const mount of mounted.values()) if (mount.node.isConnected && capPanel(mount.node, capacity, stretch())) pendingReflow = true;
+    const s = stretch();
+    const boxes = [];
+    const ownHeight = node => node.classList.contains('panel') ? node.dataset.capped !== 'true' : ['image', 'math', 'table'].includes(node.dataset.kind);
     const facts = columns.map((column, index) => {
       const overflow = column.scrollHeight - column.clientHeight > 3;
       column.dataset.overflow = String(overflow);
@@ -2305,7 +2355,15 @@ function scheduleMeasure() {
         const slot = node.classList.contains('panel-space');
         const sized = slot ? mounted.get(id)?.node ?? blocks.get(id) ?? node : node;
         const box = slot ? { top: pageRect(node).top, height: pageRect(sized).height } : pageRect(node);
-        const measured = box.height + (Number.parseFloat(getComputedStyle(sized).marginBottom) || 0);
+        const style = getComputedStyle(sized);
+        let measured = box.height + (Number.parseFloat(style.marginBottom) || 0);
+        // What has a height of its own takes `s` times it, as room under it (--box, canvas.css):
+        // counted so here whether that room is there yet or not, and given to it below. Laid
+        // over its slots it has no room of its own, and the slots get it.
+        if (s !== 1 && ownHeight(sized)) {
+          if (slot) measured = box.height * s;
+          else { measured += (s - 1) * (box.height - (Number.parseFloat(style.getPropertyValue('--box')) || 0)); boxes.push([sized, box.height]); }
+        }
         if (estimates.has(id)) {
           if (Math.abs(measured - estimates.get(id)) > 12) pendingReflow = true;
           estimates.delete(id);
@@ -2336,6 +2394,9 @@ function scheduleMeasure() {
       freeSpace: facts.reduce((sum, column) => sum + column.available, 0),
       height: capacity, width: columnWidth() * columns.length,
     };
+    for (const [node, height] of boxes) {
+      if (Math.abs((Number.parseFloat(node.style.getPropertyValue('--box')) || 0) - height) > .25) node.style.setProperty('--box', Math.round(height * 100) / 100 + 'px');
+    }
     // A table spans the columns its content asks for, measured now that it is on the page.
     for (const node of canvas.querySelectorAll('.block[data-kind="table"]')) {
       const natural = measureTable(node);
@@ -2841,7 +2902,7 @@ async function boot() {
     if (!model) return;
     const narrow = isNarrow();
     if (observedWidth !== narrow) { observedWidth = narrow; heights.clear(); render(); }
-    else { fitPage(); scheduleMeasure(); }
+    else if (fitPage()) render(); else scheduleMeasure();
     geometry();
   });
   document.addEventListener('scroll', geometry, true);

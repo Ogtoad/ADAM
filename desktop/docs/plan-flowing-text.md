@@ -319,6 +319,23 @@ again); the line shown while dragging is where the pointer is, not where the box
 dropped on a page number it comes after that page's first block; and a box belongs to its
 paragraph, not yet to a section.
 
+Also built 2026-12-07: the page fitted to the window (`scale.mjs` `fitFor`, `bestFit`;
+`main.mjs` `fitPage`). The width of a column is the page's own, so the window's width only
+chooses the scale, and, when the window chooses (`autoColumns`, on unless a number of columns is
+asked for), how many pages stand side by side: the number that shows the page largest, and of
+those within a tenth of it the most. The window's height is met by stretching the line spacing
+(`stretchLines`): `--stretch`, from 0.9 to 1.14, set on the canvas. Every height in a column is
+that many times its own, so a column holds the same at every stretch and is that many times as
+tall: text by its line height and the room around it (`canvas.css`), what has a height of its
+own (an image, a formula, a table, a panel) by room added under it from its height as measured
+(`--box`), and the room kept in the text for the voice widget (`voice-wrap.mjs` `outlineOf`).
+The fill counts in the column's pixels as before; the heights it keeps are scaled when the
+stretch changes. What the width has left over goes between pages, up to two gutters. Checked in
+the real app (`ADAM_CHECK_ONLY=fit`): every page begins with the same block at three stretches.
+Not exact: a line made taller than its line height by something in it (a tall formula in a
+sentence) does not stretch with the rest; the room under an image or a panel is all below it;
+and the voice widget's log changes the room kept for it as it comes and goes, as before.
+
 Not built: a paragraph taller than a column
 continuing in the next (it is clipped at the column's foot), laying out before showing so the
 second pass is not seen, the export rules, and the font size as the document's own setting (it
