@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const bookFile = require('./librorum-file.cjs');
+const { BookStore } = require('./book-store.cjs');
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'adam-librorum-file-'));
 
@@ -61,11 +62,62 @@ test('an older format is brought up to date in place, step by step, each in a tr
   // A migration that fails leaves the file as it was.
   const broken = path.join(temp(), 'broken.librorum');
   const second = new DatabaseSync(broken);
-  second.exec('PRAGMA application_id = ' + bookFile.APPLICATION_ID + "; CREATE TABLE page (x)");
+  second.exec('PRAGMA application_id = ' + bookFile.APPLICATION_ID + "; CREATE TABLE widget (x)");
   second.close();
   assert.throws(() => bookFile.openBook(broken), (error) => error.code === 'MIGRATION_FAILED' && /unchanged/.test(error.message));
   const after = new DatabaseSync(broken, { readOnly: true });
   assert.equal(after.prepare('PRAGMA user_version').get().user_version, 0);
+  after.close();
+});
+
+// A book as format 1 wrote it: a row per page.
+function formatOne(file, pages) {
+  const raw = new DatabaseSync(file);
+  raw.exec('PRAGMA application_id = ' + bookFile.APPLICATION_ID + `; PRAGMA user_version = 1;
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE documents (name TEXT PRIMARY KEY, body TEXT NOT NULL, modified TEXT NOT NULL);
+    CREATE TABLE files (path TEXT PRIMARY KEY, bytes BLOB NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, modified TEXT NOT NULL);
+    CREATE TABLE book (id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL, chapter_id TEXT NOT NULL, created TEXT NOT NULL, modified TEXT NOT NULL);
+    CREATE TABLE chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, page_id TEXT NOT NULL);
+    CREATE TABLE page (id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL REFERENCES chapter(id), position INTEGER NOT NULL, blocks TEXT NOT NULL);
+    CREATE INDEX page_by_chapter ON page(chapter_id, position);
+    CREATE TABLE widget (id TEXT PRIMARY KEY, kind TEXT NOT NULL, page_id TEXT, position INTEGER NOT NULL, placement TEXT NOT NULL, definition TEXT, settings TEXT NOT NULL, state TEXT, extra TEXT);
+    CREATE INDEX widget_by_page ON widget(page_id);
+    INSERT INTO book VALUES ('b', 'Old book', 7, 'c1', 'then', 'then');
+    INSERT INTO chapter VALUES ('c1', 0, 'One', 'p2'), ('c2', 1, 'Two', 'p3');
+    INSERT INTO widget VALUES ('w', 'widget', 'p2', 0, '{"kind":"page","pageId":"p2","column":1,"top":0}', NULL, 'null', NULL, NULL);`);
+  const insert = raw.prepare('INSERT INTO page VALUES (?,?,?,?)');
+  for (const [id, chapter, position, blocks] of pages) insert.run(id, chapter, position, blocks);
+  raw.close();
+}
+const line = (id, text, extra = {}) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }], ...extra });
+
+test('format 2: a chapter\'s page rows become its one text, cut where the pages were, and read back as they were', () => {
+  const file = path.join(temp(), 'pages.librorum');
+  const one = [line('a', 'first'), line('b', 'a paragraph cut in ', { logicalId: 'b' })];
+  const two = [line('b2', 'two', { logicalId: 'b' }), line('c', 'last')];
+  // Written out of order, with an empty page between: the order is the pages' positions.
+  formatOne(file, [['p2', 'c1', 2, JSON.stringify(two)], ['p1', 'c1', 0, JSON.stringify(one)], ['pe', 'c1', 1, '[]'], ['p3', 'c2', 0, JSON.stringify([line('d', 'other chapter')])]]);
+  const db = bookFile.openBook(file);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('page', 'page_by_chapter')").get(), undefined, 'the page rows are gone');
+  const store = new BookStore(db);
+  assert.deepEqual(store.text('c1'), { blocks: [...one, ...two], cuts: [{ id: 'p1', at: 0 }, { id: 'pe', at: 2 }, { id: 'p2', at: 2 }] }, 'nothing joined or dropped');
+  assert.deepEqual(store.pages('c1'), [{ id: 'p1', blocks: one }, { id: 'pe', blocks: [] }, { id: 'p2', blocks: two }]);
+  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.pageId, chapter.pages]), [['c1', 'p2', 3], ['c2', 'p3', 1]]);
+  const view = store.view();
+  assert.deepEqual([view.book.revision, view.pages.length, view.panels.map((panel) => panel.placement.pageId)], [7, 3, ['p2']], 'the revision and the widget are as they were');
+  bookFile.closeBook(db);
+});
+
+test('format 2: a book whose pages cannot be read is left in format 1, rows and all', () => {
+  const file = path.join(temp(), 'torn.librorum');
+  formatOne(file, [['p1', 'c1', 0, JSON.stringify([line('a', 'kept')])], ['p2', 'c1', 1, '[{"id":"b"'], ['p3', 'c2', 0, '[]']]);
+  assert.throws(() => bookFile.openBook(file), (error) => error.code === 'MIGRATION_FAILED' && /format 2/.test(error.message));
+  const after = new DatabaseSync(file, { readOnly: true });
+  assert.equal(after.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(after.prepare('SELECT count(*) AS n FROM page').get().n, 3);
+  assert.equal(after.prepare("SELECT count(*) AS n FROM pragma_table_info('chapter') WHERE name IN ('blocks', 'cuts')").get().n, 0);
   after.close();
 });
 

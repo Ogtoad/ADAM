@@ -1,13 +1,19 @@
 // The document rows of a book, in its book file (librorum-file.cjs; or memory in tests): a row per
-// chapter, per page and per widget:
+// chapter and per widget:
 //
 //   book     the one row: id, title, revision, the chapter showing
-//   chapter  id, position, title, the page showing in it
-//   page     id, chapter, position, blocks (the page's rich text, as JSON)
+//   chapter  id, position, title, the page showing in it, blocks (the chapter's text: one list of
+//            rich-text blocks, as JSON) and cuts (where that list is cut into pages)
 //   widget   every panel on the canvas: kind, the page it sits on (none when pinned to the
 //            workspace), position, placement, definition (a widget's spec), settings (the rest of
 //            its config), state (a widget's live values, kept here when it changes) and extra
 //            (any other field the panel carries)
+//
+// A chapter is one text (docs/plan-flowing-text.md). Its pages are not rows: `cuts` lists them in
+// order, each { id, at } with `at` the number of blocks before the page begins, and pages() cuts
+// the text there. Everything above this file still asks for pages and gets them from the cuts, so
+// the cuts are what is left of stored pages; they go when the window works its pages out itself
+// (step 4 of the plan), and text() is what remains.
 //
 // The revision belongs to the whole book: every change to any row bumps it, so a writer holding an
 // older view of any chapter is refused (optimistic concurrency, as the single canvas body had).
@@ -16,10 +22,8 @@ const { randomUUID } = require('node:crypto');
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS book (id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL,
     chapter_id TEXT NOT NULL, created TEXT NOT NULL, modified TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, page_id TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS page (id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL REFERENCES chapter(id),
-    position INTEGER NOT NULL, blocks TEXT NOT NULL);
-  CREATE INDEX IF NOT EXISTS page_by_chapter ON page(chapter_id, position);
+  CREATE TABLE IF NOT EXISTS chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, page_id TEXT NOT NULL,
+    blocks TEXT NOT NULL DEFAULT '[]', cuts TEXT NOT NULL DEFAULT '[]');
   CREATE TABLE IF NOT EXISTS widget (id TEXT PRIMARY KEY, kind TEXT NOT NULL, page_id TEXT, position INTEGER NOT NULL,
     placement TEXT NOT NULL, definition TEXT, settings TEXT NOT NULL, state TEXT, extra TEXT);
   CREATE INDEX IF NOT EXISTS widget_by_page ON widget(page_id);
@@ -47,6 +51,36 @@ function panelOf(row) {
   return { id: row.id, kind: row.kind, ...(config === null ? {} : { config }), placement: JSON.parse(row.placement), ...(row.extra ? JSON.parse(row.extra) : {}) };
 }
 
+// Pages as one text and its cuts, and back.
+const textOf = (pages) => {
+  const blocks = [], cuts = [];
+  for (const page of pages) { cuts.push({ id: page.id, at: blocks.length }); blocks.push(...page.blocks); }
+  return { blocks, cuts };
+};
+const pagesOf = ({ blocks, cuts }) => cuts.map((cut, index) => ({ id: cut.id, blocks: blocks.slice(cut.at, cuts[index + 1]?.at ?? blocks.length) }));
+
+// Format 2 (librorum-file.cjs MIGRATIONS): each chapter's page rows become its one text and its
+// cuts. Nothing is lost or joined: the pages read back from the new columns are compared with
+// the rows before the rows are dropped, and a difference fails the step, which leaves the file
+// as it was. A book made in format 2 has no page rows and is left alone.
+function toText(db) {
+  const columns = new Set(db.prepare('PRAGMA table_info(chapter)').all().map((column) => column.name));
+  if (!columns.has('blocks')) db.exec("ALTER TABLE chapter ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]'");
+  if (!columns.has('cuts')) db.exec("ALTER TABLE chapter ADD COLUMN cuts TEXT NOT NULL DEFAULT '[]'");
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'page'").get()) return;
+  const write = db.prepare('UPDATE chapter SET blocks = ?, cuts = ? WHERE id = ?');
+  const read = db.prepare('SELECT blocks, cuts FROM chapter WHERE id = ?');
+  for (const { id } of db.prepare('SELECT id FROM chapter').all()) {
+    const pages = db.prepare('SELECT id, blocks FROM page WHERE chapter_id = ? ORDER BY position').all(id).map((row) => ({ id: row.id, blocks: JSON.parse(row.blocks) }));
+    const text = textOf(pages);
+    write.run(JSON.stringify(text.blocks), JSON.stringify(text.cuts), id);
+    const back = read.get(id);
+    if (JSON.stringify(pagesOf({ blocks: JSON.parse(back.blocks), cuts: JSON.parse(back.cuts) })) !== JSON.stringify(pages))
+      throw Error('chapter ' + id + ' did not read back as it was');
+  }
+  db.exec('DROP INDEX IF EXISTS page_by_chapter; DROP TABLE page;');
+}
+
 class BookStore {
   // db: an open DatabaseSync holding (or about to hold) one book. readOnly: another book read for
   // an import or a check; its schema is not touched.
@@ -55,18 +89,18 @@ class BookStore {
     if (!readOnly) db.exec(SCHEMA);
   }
   static schema() { return SCHEMA; }
+  static toText(db) { toText(db); }
   exists() { return Boolean(this.db.prepare('SELECT 1 FROM book').get()); }
   // Fill an empty store: the given chapters (each a title and pages), or one blank chapter.
   init({ id, title, revision = 0, chapters, chapterIndex = 0, panels = [] }) {
     const list = chapters?.length ? chapters : [{ title: 'Chapter 1', pages: [emptyPage()] }];
     this.transaction(() => {
       const ids = list.map(() => randomUUID());
-      const insertPage = this.db.prepare('INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)');
       list.forEach((chapter, index) => {
         const pages = chapter.pages?.length ? chapter.pages : [emptyPage()];
         const current = pages.some((page) => page.id === chapter.pageId) ? chapter.pageId : pages[0].id;
         this.db.prepare('INSERT INTO chapter (id, position, title, page_id) VALUES (?,?,?,?)').run(ids[index], index, chapter.title, current);
-        pages.forEach((page, position) => insertPage.run(page.id, ids[index], position, JSON.stringify(page.blocks)));
+        this.writeText(ids[index], pages);
       });
       this.writePanels(panels, new Set());
       this.db.prepare('INSERT INTO book (id, title, revision, chapter_id, created, modified) VALUES (?,?,?,?,?,?)')
@@ -95,7 +129,7 @@ class BookStore {
   }
   book() { return this.db.prepare('SELECT id, title, revision, chapter_id AS chapterId FROM book').get(); }
   chapters() {
-    return this.db.prepare(`SELECT c.id, c.title, c.page_id AS pageId, (SELECT count(*) FROM page p WHERE p.chapter_id = c.id) AS pages
+    return this.db.prepare(`SELECT c.id, c.title, c.page_id AS pageId, json_array_length(c.cuts) AS pages
       FROM chapter c ORDER BY c.position`).all().map((row, index) => ({ ...row, number: index + 1 }));
   }
   chapter(ref) {
@@ -104,15 +138,26 @@ class BookStore {
     if (!found) throw Error('Unknown chapter ' + ref + '. The book has ' + list.length + (list.length === 1 ? ' chapter' : ' chapters') + '; use chapter.list.');
     return found;
   }
-  pages(chapterId) {
-    return this.db.prepare('SELECT id, blocks FROM page WHERE chapter_id = ? ORDER BY position').all(chapterId)
-      .map((row) => ({ id: row.id, blocks: JSON.parse(row.blocks) }));
+  // A chapter's text: its blocks in order, and where they are cut into pages.
+  text(chapterId) {
+    const row = this.db.prepare('SELECT blocks, cuts FROM chapter WHERE id = ?').get(chapterId);
+    return row ? { blocks: JSON.parse(row.blocks), cuts: JSON.parse(row.cuts) } : { blocks: [], cuts: [] };
   }
-  pageChapter(pageId) { return this.db.prepare('SELECT chapter_id AS chapterId FROM page WHERE id = ?').get(pageId)?.chapterId; }
+  // The chapter's text, given as its pages.
+  writeText(chapterId, pages) {
+    const text = textOf(pages);
+    this.db.prepare('UPDATE chapter SET blocks = ?, cuts = ? WHERE id = ?').run(JSON.stringify(text.blocks), JSON.stringify(text.cuts), chapterId);
+  }
+  pages(chapterId) { return pagesOf(this.text(chapterId)); }
+  // Every page of the book: its id and its chapter.
+  pageIds() {
+    return new Map(this.db.prepare('SELECT id, cuts FROM chapter ORDER BY position').all().flatMap((row) => JSON.parse(row.cuts).map((cut) => [cut.id, row.id])));
+  }
+  pageChapter(pageId) { return this.pageIds().get(pageId); }
   // The panels shown with a chapter: those on its pages, those pinned to the workspace, and any whose
   // page is in no chapter at all (the single canvas showed those too, so they stay reachable).
   panels(pageIds) {
-    const known = new Set(this.db.prepare('SELECT id FROM page').all().map((row) => row.id));
+    const known = this.pageIds();
     return this.db.prepare('SELECT * FROM widget ORDER BY position, id').all()
       .filter((row) => row.page_id === null || pageIds.has(row.page_id) || !known.has(row.page_id));
   }
@@ -130,17 +175,13 @@ class BookStore {
   }
   // Replace the chapter's pages and the panels shown with it by the given ones.
   writeChapter(chapterId, pages, pageId, panels) {
-    const before = this.pages(chapterId).map((page) => page.id);
-    const keep = new Set(pages.map((page) => page.id));
+    const before = this.text(chapterId).cuts.map((cut) => cut.id);
+    const owners = this.pageIds();
     for (const page of pages) {
-      const owner = this.pageChapter(page.id);
+      const owner = owners.get(page.id);
       if (owner && owner !== chapterId) throw Error('Page ' + page.id + ' belongs to another chapter. Use page.move to move a page.');
     }
-    const remove = this.db.prepare('DELETE FROM page WHERE id = ?');
-    for (const id of before) if (!keep.has(id)) remove.run(id);
-    const upsert = this.db.prepare(`INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET position = excluded.position, blocks = excluded.blocks`);
-    pages.forEach((page, position) => upsert.run(page.id, chapterId, position, JSON.stringify(page.blocks)));
+    this.writeText(chapterId, pages);
     this.db.prepare('UPDATE chapter SET page_id = ? WHERE id = ?').run(pageId, chapterId);
     const shown = new Set(this.panels(new Set(before)).map((row) => row.id));
     this.writePanels(panels, shown);
@@ -177,7 +218,7 @@ class BookStore {
     const at = Math.max(0, Math.min(position ?? count, count));
     this.db.prepare('UPDATE chapter SET position = position + 1 WHERE position >= ?').run(at);
     this.db.prepare('INSERT INTO chapter (id, position, title, page_id) VALUES (?,?,?,?)').run(id, at, title, page.id);
-    this.db.prepare('INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)').run(page.id, id, 0, JSON.stringify(page.blocks));
+    this.writeText(id, [page]);
     return { id, pageId: page.id };
   }
   renameChapter(id, title) { this.db.prepare('UPDATE chapter SET title = ? WHERE id = ?').run(title, id); }
@@ -201,7 +242,6 @@ class BookStore {
       .filter((row) => pageIds.has(row.page_id)).map(panelOf);
     const drop = this.db.prepare('DELETE FROM widget WHERE id = ?');
     for (const panel of removed) drop.run(panel.id);
-    this.db.prepare('DELETE FROM page WHERE chapter_id = ?').run(id);
     this.db.prepare('DELETE FROM chapter WHERE id = ?').run(id);
     const rest = list.filter((chapter) => chapter.id !== id);
     const place = this.db.prepare('UPDATE chapter SET position = ? WHERE id = ?');
@@ -217,19 +257,17 @@ class BookStore {
     const from = this.pageChapter(pageId);
     if (!from) throw Error('Unknown page ' + pageId + '. Use page.list or canvas.search for page ids.');
     const target = this.chapter(chapterId);
+    const moving = this.pages(from).find((page) => page.id === pageId);
     const left = this.pages(from).filter((page) => page.id !== pageId);
     const into = this.pages(target.id).filter((page) => page.id !== pageId);
     const at = Math.max(0, Math.min((position ?? into.length + 1) - 1, into.length));
-    into.splice(at, 0, { id: pageId });
-    const place = this.db.prepare('UPDATE page SET chapter_id = ?, position = ? WHERE id = ?');
-    into.forEach((page, index) => place.run(target.id, index, page.id));
+    into.splice(at, 0, moving);
     if (from !== target.id) {
-      if (!left.length) {
-        const blank = emptyPage();
-        this.db.prepare('INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)').run(blank.id, from, 0, JSON.stringify(blank.blocks));
-        left.push(blank);
-      }
-      left.forEach((page, index) => place.run(from, index, page.id));
+      if (!left.length) left.push(emptyPage());
+      this.writeText(from, left);
+    }
+    this.writeText(target.id, into);
+    if (from !== target.id) {
       const source = this.chapter(from);
       if (source.pageId === pageId) this.db.prepare('UPDATE chapter SET page_id = ? WHERE id = ?').run(left[Math.min(at, left.length - 1)].id, from);
     }

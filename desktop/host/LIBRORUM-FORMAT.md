@@ -12,13 +12,18 @@ A user can copy, back up or move a book as that one file and open it from anywhe
   `NOT_A_LIBRORUM`; so is any file that is not SQLite and not a sealed book. Both marks are
   historical: the project was called Harness when the format was made ("HLIB" is Harness
   librorum), and they are kept so that every book ever written still opens.
-- `PRAGMA user_version` is the format version (now 1). A book in a newer format is refused as
+- `PRAGMA user_version` is the format version (now 2). A book in a newer format is refused as
   `NEWER_FORMAT` ("update Adam to open it"). An older one is migrated in place when it is opened
   for writing: `MIGRATIONS` in `librorum-file.cjs` is a numbered list, and each step runs in its own
   transaction and sets `user_version` to its number when it commits. A failed step rolls back and
   leaves the file as it was (`MIGRATION_FAILED`). Read-only opens (import, inspection) refuse an
   older format (`OLDER_FORMAT`) rather than change the file. The next format change is one more
   entry in that list, with a line here.
+- Format 2 (2026-12-07): a chapter is one text. The `page` table of format 1 (a row per page:
+  `id, chapter_id, position, blocks`) is gone; each chapter row holds `blocks`, all of the
+  chapter's blocks in order, and `cuts`, where that list is cut into pages. The step copies every
+  chapter's pages over, reads them back, compares them with the rows and only then drops the
+  rows; nothing is joined or dropped. An Adam older than this change refuses a format 2 book.
 - The `meta` table repeats what a book says about itself: `id`, `title`, `created`, `format`, and
   `written_by` (the app version that last opened it for writing).
 
@@ -30,8 +35,7 @@ A user can copy, back up or move a book as that one file and open it from anywhe
 | `documents` (name, body JSON, modified) | settings and small state, one row each: `wallet`, `apis`, `connections`, `mcp-servers`, `sharing`, `models`, `permissions`, `triggers`, `schedules`, `widget-types`, `workspace-config`, `widget-libraries` (index), `browser-recordings` (index), `imports` (where imported assets came from), `voice-helper-thread` (the provider thread the voice helper last used) | the modules that own them, through `documents(db).of(name)` |
 | `files` (path, bytes, size, sha256, modified) | kept files: `results/…` (large tool results), `browser-har/<session>.har`, `browser-har/recordings/<id>.har`, `widget-libraries/<name@version>/<file>`, `themes/<name>.css` (the book's own themes) and `themes/pending/<name>.css` (themes offered and waiting for the user's approval) | results.cjs, browser.cjs, browser-recordings.cjs, widget-libraries.cjs, themes.cjs |
 | `book` (id, title, revision, chapter_id, created, modified) | the document's one row: its revision and the chapter showing | book-store.cjs |
-| `chapter` (id, position, title, page_id) | chapters, in order, with the page showing in each | book-store.cjs |
-| `page` (id, chapter_id, position, blocks JSON) | pages and their rich text: blocks `{ id, kind, align, runs }`, a run `{ text, marks, link?, color? }` (`color` is a palette name from `renderer/tokens.css`, checked on save; no format change, an older Adam ignores it) | book-store.cjs |
+| `chapter` (id, position, title, page_id, blocks JSON, cuts JSON) | chapters, in order, with the page showing in each. `blocks` is the chapter's rich text: blocks `{ id, kind, align, runs }`, a run `{ text, marks, link?, color? }` (`color` is a palette name from `renderer/tokens.css`, checked on save; no format change, an older Adam ignores it). `cuts` is `[{ id, at }]`: the chapter's pages in order, each beginning `at` blocks into the text (two cuts at the same place: an empty page) | book-store.cjs |
 | `widget` (id, kind, page_id, position, placement, definition, settings, state, extra) | every panel on the canvas; a widget's spec, config and kept live state | book-store.cjs, widget-rows.cjs |
 | `live_events`, `live_entries`, `live_batches`, `live_source_meta`, `live_keys`, `live_content`, `live_managed_cursor`, `live_occurrences` | the live store: the signal journal, source projections, content kept for references, the store's own key, the occurrences of schedules (see `sources/SOURCES.md`) | sources/index.js, sources/adapters.js, sources/managed-projector.js, sources/schedules.js |
 | `voice_turns`, `voice_notes`, `voice_calls` | the voice transcript, the voice's memory notes, and the tools each call started with | voice-memory.cjs |

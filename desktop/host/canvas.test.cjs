@@ -124,7 +124,8 @@ test('the document is rows of the book file and reopens as it was', () => {
   assert.equal(doc.chapters.find((chapter) => chapter.current).title, 'Later');
   canvas.openChapter({ number: 1 });
   assert.equal(canvas.read().pages[0].blocks[0].runs[0].text, 'In the notes book');
-  assert.equal(db.prepare('SELECT count(*) AS n FROM page').get().n, 2);
+  assert.equal(canvas.store.pageIds().size, 2);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'page'").get(), undefined, 'a chapter is one text: there are no page rows');
   canvas.close();
   bookFile.closeBook(db);
 });

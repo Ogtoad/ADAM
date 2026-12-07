@@ -92,7 +92,7 @@ test('each kind round-trips into another book; ids that collide are new, referen
   assert.deepEqual(result.missing, [{ kind: 'secret', id: 'Not saved' }], 'a dependency the other book lacks too is named');
   const docs = bookFile.documents(dst);
   // The page with the colliding id came in with a new id; its widget went with it, state and all.
-  const pages = dst.prepare('SELECT id, blocks FROM page').all();
+  const pages = new BookStore(dst).chapters().flatMap((chapter) => new BookStore(dst).pages(chapter.id)).map((page) => ({ id: page.id, blocks: JSON.stringify(page.blocks) }));
   const imported = pages.find((page) => page.blocks.includes('Methods page'));
   assert.notEqual(imported.id, 'shared-id');
   assert.ok(pages.some((page) => page.id === 'shared-id' && page.blocks.includes('own page')), 'this book\'s own page is untouched');
@@ -131,7 +131,7 @@ test('importing the same asset twice asks: replace, keep both (renamed, referenc
   apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2' }, { kind: 'api-contract', id: 'tracker' }]);
   assert.throws(() => apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2' }]),
     (error) => error.code === 'CONFLICT' && error.conflicts[0].options.includes('copy'));
-  const second = () => dst.prepare('SELECT count(*) AS n FROM page WHERE blocks LIKE ?').get('%Second page%').n;
+  const second = () => new BookStore(dst).chapters().flatMap((chapter) => new BookStore(dst).pages(chapter.id)).filter((page) => JSON.stringify(page.blocks).includes('Second page')).length;
   apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2', onConflict: 'replace' }]);
   assert.equal(second(), 1, 'replaced, not duplicated');
   apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2', onConflict: 'copy' }]);
@@ -197,7 +197,7 @@ test('a protected source: a wrong password reveals nothing; no agent can import;
   assert.deepEqual(result.imported.map((item) => item.kind).sort(), ['page', 'secret']);
   assert.deepEqual(imports(), []);
   const db = books.current.db;
-  assert.ok(db.prepare('SELECT 1 FROM page WHERE blocks LIKE ?').get('%Lab page%'));
+  assert.ok(db.prepare('SELECT 1 FROM chapter WHERE blocks LIKE ?').get('%Lab page%'));
   assert.ok(db.prepare("SELECT 1 FROM widget WHERE id = 'panel.widget.lab'").get());
   assert.equal(createWallet({ doc: bookFile.documents(db).of('wallet'), vault: PLAIN }).use('Lab login', 'browser:https://lab.example', { origin: 'https://lab.example' }).secret, 'lab-password-value');
   await assert.rejects(books.call('book.import', { importId: third.importId, items: [{ kind: 'page', id: pageId }] }), (error) => error.code === 'IMPORT_ENDED');

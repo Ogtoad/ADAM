@@ -36,6 +36,7 @@ const MIGRATIONS = [
     CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, bytes BLOB NOT NULL, size INTEGER NOT NULL,
       hash TEXT NOT NULL, modified TEXT NOT NULL);
     ${BookStore.schema()}`) },
+  { version: 2, what: 'each chapter as one text', up: (db) => BookStore.toText(db) },
 ];
 const FORMAT = MIGRATIONS.at(-1).version;
 

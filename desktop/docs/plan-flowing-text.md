@@ -1,6 +1,6 @@
 # Plan: a chapter is one text, pages are computed
 
-Written 2026-12-07. Steps 1 and 2 are built; nothing else is.
+Written 2026-12-07. Steps 1 and 2 are built, and the storage half of step 3; nothing else is.
 
 ## Why
 
@@ -60,7 +60,7 @@ its column.
 | Files | `host/export.cjs`, `host/book-import.cjs` | pages |
 | Voice | tool guides in `voice/startup.cjs`; what it says | page numbers |
 
-## Decisions to settle before step 3
+## Decisions (settled 2026-12-07: all five as recommended)
 
 1. **A paragraph at the edge of a page.** Recommended: blocks are never split by layout; a block
    that does not fit goes whole to the next page, and one taller than a whole page scrolls in its
@@ -125,6 +125,16 @@ pages, so they carry over unchanged to step 3.
 - Unit tests for each rule; the real-app move check gets the pinned and the empty column.
 
 ### 3. The chapter's text as one list
+
+Storage built 2026-12-07, in a form that keeps the app working before step 4. Book format 2:
+the `page` table is gone, and a chapter row holds `blocks` (its one text) and `cuts` (where the
+old pages begin: `[{ id, at }]`). `BookStore.text()` is the new reading; `pages()`, `writeChapter`
+and the rest still answer in pages, cut at the cuts, so nothing above `host/book-store.cjs`
+changed. The conversion is lossless on purpose (no paragraphs joined, every boundary kept, read
+back and compared before the rows are dropped): decision 2 is applied when the cuts go, in step
+4, where a boundary stops meaning anything. Tried on copies of the real books (27 pages, the same
+before and after). The document shape callers see, validation, diff, writes and undo below are
+not changed yet: they change with step 4, when the window stops needing pages.
 
 - Document shape: `chapters[].blocks`, with `break` and `column` marks; no `pages`. The position
   is `{ chapterId, blockId }`.
