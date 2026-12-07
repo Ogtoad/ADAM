@@ -163,8 +163,10 @@ async function verifyUndo({ window, call }) {
   assert.deepEqual(await lines(), saved);
   contents.focus();
   const revision = (await doc()).revision;
-  undo();
-  await wait(() => js(`document.getElementById('message').textContent === 'Nothing to undo'`))
+  // Pressed until the window answers: the page is drawn before the window has finished starting
+  // (its keys are installed last), and a key sent in between reaches nothing. With nothing to
+  // undo a second press changes nothing either.
+  await wait(async () => { undo(); await pause(250); return js(`document.getElementById('message').textContent === 'Nothing to undo'`); })
     .catch(async (error) => { throw Error(error.message + ' — the status line said ' + JSON.stringify(await js(`document.getElementById('message').textContent`).catch(() => null))); });
   click(await at(blockWith('Agent line between')), { button: 'right' });
   await wait(() => menuEntry('Undo'));
