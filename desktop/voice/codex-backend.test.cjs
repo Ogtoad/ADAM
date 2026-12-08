@@ -39,6 +39,9 @@ function backend(t, extra = {}) {
     notify: (event) => events.push(event),
     connect: () => { const server = new FakeCodex(); extra.prepare?.(server, servers.length); servers.push(server); return server; },
     attachVoice: (value) => relays.push(value),
+    // These are about the Codex program's app-servers: Adam's own module, which a checkout that
+    // has built it would otherwise be given the call, is not asked.
+    canEmbed: () => false,
     ...extra,
   });
   t.after(() => made.close());
