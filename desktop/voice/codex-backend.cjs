@@ -459,11 +459,17 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
     sample({ route: session.answerRoute, model: session.answerModel, callId: 'call-' + session.key,
       kind: 'first-answer', latencyMs: Math.max(0, now() - session.firstHandoffAt) })
   }
-  async function tell(session, text, speak) {
+  // runId: the run of the session that tells, where it is known. What a turn has said aloud is
+  // that turn's answer; a turn at work beside it still owes its own (settle).
+  async function tell(session, text, speak, runId) {
     const clean = String(text ?? '').trim().slice(0, 4000)
     if (!clean) return Promise.resolve()
     session.shared.told(clean, Boolean(speak))
-    if (speak) { session.owed = false; session.echo = true }
+    if (speak) {
+      const record = runId ? turnOfRun(session, runId) : null
+      if (record) settle(session, record); else session.owed = false
+      session.echo = true
+    }
     await session.note(speak ? 'The helper that shares this call with you says: ' + clean + '\nTell the user this now, briefly, in your own words.' : QUIET + '\n' + clean)
     if (speak) {
       delivered(session)
@@ -989,7 +995,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
           keep(session, 'adam', 'worker ended', (report.error ? 'failed · ' : '') + String(report.dispatchId ?? ''))
           saidOnCall(session)
         },
-        tell: ({ text, speak }) => { notify({ kind: 'mark', label: (speak ? 'Helper tells you · ' : 'Helper tells the voice · ') + String(text).replace(/\s+/g, ' ').slice(0, 80), callKey: key }); return tell(session, text, speak === true) },
+        tell: ({ text, speak, runId }) => { notify({ kind: 'mark', label: (speak ? 'Helper tells you · ' : 'Helper tells the voice · ') + String(text).replace(/\s+/g, ' ').slice(0, 80), callKey: key }); return tell(session, text, speak === true, runId) },
         append: (role, text) => server.request('thread/realtime/appendText', { threadId: session.thread, role, text: String(text).slice(0, 12000) }),
         note: text => { notify({ kind: 'mark', label: 'Note to voice · ' + String(text).split(' — ').at(-1).slice(0, 90), callKey: key }); return server.request('thread/realtime/appendText', { threadId: session.thread, role: 'developer', text: String(text).slice(0, 12000) }) },
       })

@@ -614,6 +614,28 @@ test('a turn that handed its part on does not end the wait on a turn at work bes
   assert.deepEqual(server.spoken(), ['The largest owl is Blakiston\'s fish owl.']);
 });
 
+test('a turn that says its answer itself (call.tell) does not end the wait on a turn at work beside it', async (t) => {
+  const asked = [], release = [];
+  const { server, relay } = await call(t, {
+    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 5,
+    think: (turn) => { asked.push(turn); const id = 'r' + asked.length; turn.onRun(id); return new Promise((resolve) => { release.push((text) => resolve({ text, runId: id })); }); },
+  });
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page about owls' });
+  server.notice('turn/started', { turn: { id: 't1' } });
+  await settle();
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'What is the largest owl' });
+  server.notice('turn/started', { turn: { id: 't2' } });
+  await settle();
+  assert.equal(asked.length, 2);
+  await relay().tell({ text: 'The owl page is written.', speak: true, runId: 'r1' });
+  release[0]('Wrote the owl page and said so.');
+  await settle();
+  const before = server.spoken().length;
+  release[1]('The largest owl is Blakiston\'s fish owl.');
+  await settle();
+  assert.deepEqual(server.spoken().slice(before), ['The largest owl is Blakiston\'s fish owl.']);
+});
+
 test('a burst of queued speech is delivered in bounded batches without skipping earlier messages', async (t) => {
   const asked = [];
   const long = 'x'.repeat(30000);

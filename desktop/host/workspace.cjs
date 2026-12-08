@@ -1601,18 +1601,18 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       for (const { payload } of events) {
         const speak = payload.speak === true;
         const done = !voiceRelay ? Promise.resolve(false)
-          : Promise.resolve(voiceRelay.tell ? voiceRelay.tell({ text: payload.text, speak }) : speak ? voiceRelay.say(payload.text) : voiceRelay.note(payload.text)).then(() => true, () => false);
+          : Promise.resolve(voiceRelay.tell ? voiceRelay.tell({ text: payload.text, speak, runId: payload.runId }) : speak ? voiceRelay.say(payload.text) : voiceRelay.note(payload.text)).then(() => true, () => false);
         done.then((told) => { tellings.get(payload.id)?.(told); tellings.delete(payload.id); });
       }
     } });
-  add('call.tell', { text: str, speak: { type: 'boolean' } }, ['text'], async (a) => {
+  add('call.tell', { text: str, speak: { type: 'boolean' } }, ['text'], async (a, principal) => {
     if (!voiceRelay) throw Error('There is no voice call now.');
     const speak = a.speak === true;
     const id = require('node:crypto').randomUUID();
     const told = await new Promise((resolve) => {
       tellings.set(id, resolve);
       setTimeout(() => { if (tellings.delete(id)) resolve(false); }, 10000).unref?.();
-      try { fact('call.told', { kind: 'call', id: 'voice' }, { id, text: String(a.text).slice(0, 4000), speak, wake: true }); }
+      try { fact('call.told', { kind: 'call', id: 'voice' }, { id, text: String(a.text).slice(0, 4000), speak, wake: true, ...(principal?.runId ? { runId: principal.runId } : {}) }); }
       catch { tellings.delete(id); resolve(false); }
     });
     return { told, spoken: told && speak };
