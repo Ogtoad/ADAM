@@ -204,7 +204,7 @@ const workerTools = [
 // and pass. call.tell speaks on the call. (voice.* is what a voice model that has tools of its
 // own calls; a session of a call does not.) Which of them a session uses is its own judgement
 // of the work in front of it.
-const CALL_SESSION_TOOLS = ['helper.sessions', 'helper.subscribe', 'helper.read', 'helper.history', 'helper.start', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'];
+const CALL_SESSION_TOOLS = ['helper.sessions', 'helper.subscribe', 'helper.inbox', 'helper.read', 'helper.history', 'helper.start', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'];
 // What a session of a call is told outright on Codex, so that it need not look its tools up.
 const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'canvas.overview', 'canvas.selection', 'page.read', 'canvas.write', 'canvas.revise', 'canvas.erase', 'canvas.search', 'ui.effect'];
 // A session a call's turn started (the route "Thinking in a call"), or one that was handed work on a call.
@@ -562,7 +562,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // (main.cjs thinkOnRoute puts it here under the turn's id, for the run that turn becomes).
   const callContext = new Map();
   const coordinatorOf = run => callContext.get(run?.origin)?.coordinator;
-  const coordinatorTools = [...CALL_SESSION_TOOLS, 'helper.fork', 'helper.inbox', 'result.read', 'result.search'];
+  const coordinatorTools = [...CALL_SESSION_TOOLS, 'helper.fork', 'result.read', 'result.search'];
   const managedWorker = run => dispatches.get(run?.origin)?.managed === true;
   const toolsOf = (run) => coordinatorOf(run) ? coordinatorTools : managedWorker(run) ? [...helperTools().filter(name => name !== 'call.tell'), ...(dispatches.get(run.origin).branch ? ['helper.read'] : [])] : ofCall(run) ? [...new Set([...helperTools(), ...CALL_SESSION_TOOLS.filter((name) => cmds.handlers.has(name))])] : helperTools();
   const serverToolsOf = run => coordinatorOf(run) ? [] : mcp.permittedFor('worker');
@@ -1115,8 +1115,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     const branch = dispatches.get(child.dispatchId).branch;
     return { id: child.dispatchId, state: child.state, from: branch.from, parentRun: branch.runId, through: branch.through, context: 'bounded Adam run-log snapshot' };
   }, 'Branch a worker in this call using a snapshot of its recorded assignment, output and recent tool log. The parent keeps working. The child has its own tools and run.');
-  add('helper.inbox', { after: int, limit: int }, [], ({ after = 0, limit = 8 }) => {
-    if (!voiceRelay?.orchestrator) throw Error('No orchestrated call is active');
+  add('helper.inbox', { after: int, limit: int }, [], ({ after = 0, limit = 8 }, principal) => {
+    if (!voiceRelay?.helperInbox && !voiceRelay?.orchestrator) throw Error('No call helper inbox is active');
+    if (!subscriberRole(principal)) throw Error('This helper is outside the active call');
     return orchestration.open(voiceRelay.callId).read(after, Math.max(1, Math.min(20, limit)));
   }, 'Read the ordered call inbox after a sequence number. Continue from the last returned seq.');
   // The voice dispatch a helper run belongs to: its own origin, or that of the run that started it.
@@ -1248,10 +1249,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       return { id, through: point.through, entries };
     }
     const runId = TURN.test(id) ? turnsOfCall().find((turn) => turn.id === id)?.runId : latestSessionRun(id)?.runId ?? (agents.get(id) ? id : null);
-    if (!runId || !agents.get(runId)) throw Error('No session ' + id + ' to read. Sessions: ' + knownSessions() + '. An earlier one is found with helper.history.');
+    const run = runId && agents.get(runId);
+    if (!run) throw Error('No session ' + id + ' to read. Sessions: ' + knownSessions() + '. An earlier one is found with helper.history.');
     const count = Math.max(1, Math.min(Number(limit) || 40, 200));
     const entries = after === undefined ? agents.logTail(runId, 'all', count) : agents.logs(runId, { after, limit: count }).entries;
-    return { id, state: agents.get(runId).state, entries: entries.map((entry) => ({ seq: entry.seq, at: entry.at, text: String(entry.text).slice(0, 800) })),
+    return { id, state: run.state, ...(callRoles.get(runId) === 'mitosis' && run.state === 'complete' && run.output && after === undefined ? { outcome: run.output } : {}), entries: entries.map((entry) => ({ seq: entry.seq, at: entry.at, text: String(entry.text).slice(0, 800) })),
       ...(entries.length ? {} : { note: 'Nothing is logged for it yet.' }) };
   }, 'Read what a session of the call has done so far, while it works or after it ended: the end of its log, newest last (each tool call and its result, what it wrote, how it ended). id: the session, as helper.sessions names it, or an earlier one as helper.history names it. limit: how many entries, 40 unless given. Reading changes nothing for that session.');
   // What is no longer in front of anyone: sessions of this and earlier calls, by what they were

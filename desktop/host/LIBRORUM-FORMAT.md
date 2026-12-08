@@ -48,7 +48,7 @@ A user can copy, back up or move a book as that one file and open it from anywhe
 | `page_changes` | what each save of the document took away and put in its place, as Markdown, with when, whose change it was and the chapter: the latest 4,000, so that text a change removed can be found and written back (`helper.history`) | page-history.cjs |
 | `context_links` | files and folders linked to the conversation's context (paths, not contents) | context-links.cjs |
 | `trigger_events` | which source events already woke a trigger | triggers.cjs |
-| `orchestration_calls`, `orchestration_events`, `orchestration_workers` | ordered call inbox, acknowledged decision and worker receipts including fork parent and log position | orchestrator.cjs |
+| `orchestration_calls`, `orchestration_events`, `orchestration_claims`, `orchestration_workers` | ordered helper inbox, Mitosis batch ownership and outcome, acknowledged coordinator decision and worker receipts including fork parent and log position | orchestrator.cjs |
 | `runs`, `run_log`, `actions` | helper runs, their full logs, the AHP action journal | agents.cjs |
 
 Each module creates its own tables (`CREATE TABLE IF NOT EXISTS`) in the same database; the format

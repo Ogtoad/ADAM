@@ -191,7 +191,7 @@ test('what arrives while the helper is in a turn does not wait and does not cut 
   await settle();
   assert.equal(asked.length, 5);
   assert.ok(asked[4].record.includes('turn-2 ended. What it did: Told the session to keep it short.'));
-  assert.match(asked[4].request, /New for you in this turn, the last of the record of the call:\nUser: and a title/);
+  assert.match(asked[4].request, /Subscribed session activity:[^\n]*worker-A[^\n]*\nUser: and a title/);
   assert.match(asked[4].request, /worker-A.*tool.waiting/);
   assert.ok(asked.slice(0, 4).every(r => !r.request.includes('worker-A') && !r.signal.aborted));
   for (const end of [release[0], release[2], release[3], release[4]]) end('Done.');
@@ -590,7 +590,7 @@ test('the helper only manages the work: handing a request to a worker ends the u
   assert.equal(asked[1].request, 'New for you in this turn, the last of the record of the call:\nA worker ended. Assignment: Write a page about owls Its result: The owl page is written.');
 });
 
-test('what a turn of the helper is given stays within what a run accepts, however long the page and the call: the page is given in less detail or left out, and the call from further back is dropped first', async (t) => {
+test('a burst of queued speech is delivered in bounded batches without skipping earlier messages', async (t) => {
   const asked = [];
   const long = 'x'.repeat(30000);
   const { server } = await call(t, {
@@ -602,9 +602,10 @@ test('what a turn of the helper is given stays within what a run accepts, howeve
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page' });
   server.notice('turn/started', { turn: { id: 't1' } });
   await settle();
-  assert.equal(asked.length, 1);
-  assert.ok(Buffer.byteLength(asked[0].request) <= 40000, 'within the limit: ' + Buffer.byteLength(asked[0].request));
-  assert.match(asked[0].request, /^New for you in this turn, the last of the record of the call \(the latest of it\):\n[\s\S]*Voice handed this to you, and told the user you are on it: Write a page\n\nThe page in view as it is now[^\n]*each block cut to/);
+  assert.ok(asked.every(turn => Buffer.byteLength(turn.request) <= 40000));
+  const delivered = asked.flatMap(turn => [...turn.request.split('New for you in this turn').at(-1).matchAll(/User: Said (\d+) /g)].map(match => Number(match[1])));
+  assert.deepEqual(delivered, Array.from({length: 40}, (_, i) => i));
+  assert.ok(asked.some(turn => turn.request.includes('Voice handed this to you, and told the user you are on it: Write a page')));
 });
 
 test('one thing said is one turn of the helper: a handoff that comes after the transcript of the same words joins the turn already on them, and a handed-over fragment can be passed without a word', async (t) => {

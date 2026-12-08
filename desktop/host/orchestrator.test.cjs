@@ -38,3 +38,24 @@ test('unremembered call data is cleared on close or next book open', () => {
   assert.equal(reopened.open('kept').read()[0].text, 'remembered');
   db.close();
 });
+
+test('parallel turns claim ordered batches once and finish independently', () => {
+  const db = new DatabaseSync(':memory:');
+  const q = createOrchestrationStore(db).open('a');
+  q.append('voice', 'Background context');
+  assert.equal(q.claim('turn-1'), null);
+  q.append('session', 'Worker started');
+  q.append('user', 'Correction');
+  const first = q.claim('turn-1');
+  assert.deepEqual(first.map(e => e.kind), ['voice', 'session', 'user']);
+  q.append('worker', 'Result');
+  const second = q.claim('turn-2');
+  assert.ok(first.at(-1).seq < second[0].seq);
+  q.updateClaim(second[0].seq, 'turn-2', 'run-b', 'ended', 'B result');
+  assert.equal(q.claim('turn-3'), null);
+  q.updateClaim(first.at(-1).seq, 'turn-1', 'run-a', 'ended', 'A result');
+  assert.deepEqual(db.prepare('SELECT outcome FROM orchestration_claims ORDER BY first').all().map(row => row.outcome), ['A result', 'B result']);
+  q.forget();
+  assert.equal(db.prepare('SELECT count(*) AS n FROM orchestration_claims').get().n, 0);
+  db.close();
+});
