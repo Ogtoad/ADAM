@@ -225,7 +225,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       wallet.save({ id: existing?.id, name: MODEL_KEY, kind: 'api-key', secret: value, allow: existing?.allow.length ? existing.allow : ['api:models'] });
     },
   };
-  const models = require('./models.cjs').createModels({ stateDir: runtimeDir, doc: docOf('models'), codexClient, openUrl, notify: (event) => send(event), keyStore: modelKey, cacheMetrics });
+  const models = require('./models.cjs').createModels({ stateDir: runtimeDir, doc: docOf('models'), codexClient, openUrl, notify: (event) => send(event), keyStore: modelKey, cacheMetrics,
+    // The sessions kept for a call are named in the book while they exist (models.cjs sweep).
+    callSessions: docOf('call-sessions') });
+  // What an Adam that was stopped in the middle of a call left with the providers is removed now.
+  Promise.resolve().then(() => models.sweep()).catch(() => {});
   const viewId = 'primary';
   let canvas;
   const sources = new LiveSources(db, {

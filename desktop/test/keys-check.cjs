@@ -115,7 +115,9 @@ async function verifyKeys({ window, call }) {
   const shows = (setting) => js(`(() => { const node = document.querySelector('[data-setting="${setting}"]'); return !!node && !node.closest('[hidden]'); })()`);
   assert.equal(await js(`document.querySelector('[data-setting="session"]').value`), 'codex');
   assert.equal(await shows('turnDetection'), false);
-  assert.equal(await shows('backendEffort'), true);
+  // Who thinks is chosen under Models: the voice's settings hold nothing of a Codex thread.
+  assert.equal(await shows('backendEffort'), false);
+  assert.equal(await js(`document.querySelector('.settings-advanced').hidden`), true);
   await js(`(() => { const pick = document.querySelector('[data-setting="session"]'); pick.value = 'realtime'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   assert.equal(await shows('turnDetection'), true);
   assert.equal(await shows('thinking'), true);

@@ -225,11 +225,9 @@ All three, from one piece of code:
      item, then `turn/started`), so `handedOver` runs as before. v3 sends no
      acknowledgement on the sideband for a delegation (read in core), and the
      addon sends none.
-   - The setting: `codexEmbedded` in `voice-settings.json`, a checkbox under
-     Settings, Voice, Session ("Make the call without the Codex program"),
-     shown only where the `.node` file is there. `ADAM_CODEX_EMBEDDED=1` (or
-     `0`) overrides it for a run. Saving a changed choice closes the account
-     server so the next use starts the other kind.
+   - The setting (`codexEmbedded`, a checkbox under Settings, Voice) was how
+     the addon was chosen until 2026-12-08. **It is gone: see step 5.**
+     `ADAM_CODEX_EMBEDDED=0` still asks for the Codex program for one run.
    - Addon changes for it: the profile folder is passed in (`account(home)`,
      `startLogin(open, home)`, `auth.home`) — Adam's profile is not `~/.codex`;
      `voices()`; `initialItems`, `delegationAckFiller`; and **without
@@ -320,8 +318,28 @@ All three, from one piece of code:
      call ran with no Codex program on the machine's PATH** — goal 1, seen.
    - Not tried: the endpoint standing in; nobody (tests only); the Settings
      line by eye.
-   - Still to do for the default: sideband reconnect, a real sign-in through
-     the addon, Windows and macOS builds in CI.
+   - **2026-12-08: the addon carries the call wherever the build has it**
+     (`wantsEmbedded` in `voice/codex-backend.cjs`). It is not a setting:
+     who carries the voice connection and who thinks are two things. Where the
+     build has no addon the Codex program carries it, and the activity log and
+     Settings, Voice say so. The Models route thinks for every call on either,
+     a Codex model included, as a run like any other; the Codex program's own
+     thread answers only where no route can think at all. Settings, Voice no
+     longer offers a Codex helper; the session is "Your ChatGPT sign-in".
+   - The voice of the addon's call is told it is Adam's voice
+     (`VOICE` in `voice/codex-backend.cjs`), in the service's own words
+     "backend" and "delegate": told of a "helper" it "hands over" to, it
+     delegated nothing.
+   - What thinks for a call is no longer one helper conversation. The sessions
+     of a call are of one kind, each started by a turn of the user, a handoff
+     or a session ending, and given the call's record and what is new
+     (`turnContext`). On Codex each is an ephemeral fork of one primed base
+     thread, on Claude a fork of the newest ended session, both served from the
+     provider's cache (`host/models.cjs` `forkOfBase`, `completeClaude`). The
+     comments there say how and what was measured.
+   - Still to do, and now more pressing since the addon is the default where
+     it is built: sideband reconnect, a real sign-in through the addon, Windows
+     and macOS builds in CI.
 
 ## Relevant source (in harness2 `extracted/codex-source/codex-rs/`)
 

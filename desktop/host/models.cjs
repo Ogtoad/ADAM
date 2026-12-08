@@ -97,7 +97,7 @@ function defaultClaudeStream({ args, cwd, signal, onMessage }) {
 // stateDir: a folder for Claude's scratch working directory (the book's runtime folder). doc: where
 // the settings are kept (the book's "models" document); without one, models.json in stateDir.
 function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, codexClient = null,
-  claudeRunner = defaultClaudeRunner, claudeStream = defaultClaudeStream, openUrl = null, notify = () => {}, keyStore = null, cacheMetrics = null }) {
+  claudeRunner = defaultClaudeRunner, claudeStream = defaultClaudeStream, openUrl = null, notify = () => {}, keyStore = null, cacheMetrics = null, forgetClaude = null, callSessions = null, forgetCodex = null }) {
   // keyStore { read(), write(value) }: where the endpoint's API key lives instead of this file
   // (the Secrets Wallet).
   const store = require('./librorum-file.cjs').documentOf({ doc, file: path.join(stateDir, 'models.json') });
@@ -338,7 +338,95 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // through attach while it works (attach(null) when it has ended), hands the run something more
   // while it is working: it is taken in at its next step and tell answers true, or false when
   // the run has already ended. status(text): what it wrote before a step, as it works.
-  async function completeClaude({ system, prompt, model, signal, mcp, workspace, session = {}, live = null }) {
+  // The turns of a call on Claude Code (complete: base, record).
+  // Claude Code serves a fork of a session from the provider's cache whatever its kind (--resume
+  // with --fork-session: 34,279 of about 34,600 tokens in a probe on 2.1.335, also for a fork of
+  // a fork), and a new session with the same text only its own fixed part. It has no way to add
+  // to a session without a model turn, so there is no base that only holds the record, as on
+  // Codex. Instead each turn is a fork of the newest session of the call that has ended, and is
+  // told what the record gained since that one began. The first turn of a call is a session of
+  // its own, told the whole record. The sessions are kept on disk, since a fork needs one to
+  // fork: the latest few while the call goes on, and none after it (endCalls).
+  const calls = new Map();   // base -> { print, sessions: [{ id, covered }] }
+  // The sessions kept for the calls now, by provider, are named in the book as long as they
+  // exist (callSessions: its document { read, write }). They are removed when their call ends;
+  // an Adam that was stopped in the middle of a call could not, and the next one that opens the
+  // book reads their ids there and removes them (sweep).
+  let named = null;
+  // Codex threads that should be gone and could not be removed: named until they are.
+  const stuck = new Set();
+  const kept = () => ({ codex: warm ? [...warm.bases.values()].map((base) => base.threadId).filter(Boolean) : [], claude: [...calls.values()].flatMap((call) => call.sessions.map((one) => one.id)).concat([...starting]) });
+  function remember() {
+    if (!callSessions) return;
+    const now = kept();
+    now.codex = [...new Set([...now.codex, ...stuck])].sort();
+    now.claude = [...new Set(now.claude)].sort();
+    const text = JSON.stringify(now);
+    if (text === named) return;
+    try { callSessions.write(now); named = text; } catch {}
+  }
+  // What an earlier run of Adam left: every session the book names that is not of a call now.
+  async function sweep() {
+    if (!callSessions) return { removed: 0, left: 0 };
+    let was = null;
+    try { was = callSessions.read(); } catch {}
+    const ids = (kind) => (Array.isArray(was?.[kind]) ? was[kind] : []).filter((id) => typeof id === 'string' && id && !kept()[kind].includes(id));
+    const claude = ids('claude'), codex = ids('codex');
+    if (!claude.length && !codex.length) return { removed: 0, left: 0 };
+    forget(claude);
+    const failed = [];
+    if (codex.length) {
+      try {
+        const report = await (forgetCodex ?? ((list) => require('./provider-sessions.cjs').createSessionPurge({ codexClient }).purge(list.map((id) => ({ provider: 'codex', id })))))(codex);
+        failed.push(...(report?.failed ?? []).map((entry) => entry.id));
+      } catch { failed.push(...codex); }
+    }
+    for (const id of codex) stuck.delete(id);
+    for (const id of failed) stuck.add(id);
+    remember();
+    return { removed: claude.length + codex.length - failed.length, left: failed.length };
+  }
+  const KEPT_PER_CALL = 3;
+  const CONTINUES = 'You continue from an earlier session of this call: what it was given and what it did is above, and is done. What follows happened after it began.';
+  const forget = (ids) => {
+    if (!ids.length) return;
+    try { (forgetClaude ?? ((list) => require('./provider-sessions.cjs').createSessionPurge().purge(list.map((id) => ({ provider: 'claude', id })))))(ids); } catch {}
+  };
+  // The call ended: nothing of its turns stays with Claude Code.
+  function endCalls() {
+    const ids = [...calls.values()].flatMap((call) => call.sessions.map((one) => one.id));
+    calls.clear();
+    forget(ids);
+    remember();
+  }
+  // A session of a call is named in the book from the moment it is started, since Adam chooses
+  // its id (a fork takes --session-id too), so one that Adam did not live to see end is found.
+  const starting = new Set();
+  async function completeClaude(given) {
+    const mine = [];
+    try { return await claudeTurn({ ...given, mine }); }
+    finally {
+      // What was started and did not become a session of the call (it failed, or was stopped) is removed.
+      const keptNow = new Set([...calls.values()].flatMap((call) => call.sessions.map((one) => one.id)));
+      for (const id of mine) starting.delete(id);
+      forget(mine.filter((id) => !keptNow.has(id)));
+      if (mine.length) remember();
+    }
+  }
+  async function claudeTurn({ system, prompt, model, signal, mcp, workspace, session = {}, live = null, base = null, record = null, print = '', mine = [] }) {
+    // A turn of a call: where it forks from, and what it is told beyond its own prompt.
+    const asked = prompt;
+    let call = null, parent = null;
+    if (Array.isArray(record) && record.length) {
+      if (base) {
+        call = calls.get(base);
+        if (call && call.print !== print) { forget(call.sessions.map((one) => one.id)); call = null; }
+        if (!call) { call = { print, sessions: [] }; calls.set(base, call); }
+        parent = call.sessions.at(-1) ?? null;
+      }
+      prompt = parent ? [CONTINUES, ...record.slice(parent.covered), asked].join('\n\n').slice(-LIMITS.prompt) : withRecord(record, asked);
+    }
+    const covered = Array.isArray(record) ? record.length : 0;
     fs.mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
     const allowed = [...(mcp ? ['mcp__adam'] : []), ...(workspace ? ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep'] : [])];
     // Not --bare: that mode reads only an API key and ignores the signed-in account, which is
@@ -351,9 +439,11 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       ...(workspace ? ['--permission-mode', 'acceptEdits', '--disallowedTools', 'Agent'] : ['--restricted', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent']),
       ...(system ? ['--system-prompt', system] : []), ...(model ? ['--model', model] : [])];
     const attempt = async (resumeId) => {
-      const id = resumeId ?? (session.keep ? crypto.randomUUID() : null);
-      const persistence = resumeId ? ['--resume', resumeId] : id ? ['--session-id', id] : ['--no-session-persistence'];
-      if (id) session.onId?.(id);
+      const id = resumeId ?? (session.keep || call ? crypto.randomUUID() : null);
+      const persistence = call && parent ? ['--resume', parent.id, '--fork-session', '--session-id', id] : resumeId ? ['--resume', resumeId] : id ? ['--session-id', id] : ['--no-session-persistence'];
+      if (call && id) { mine.push(id); starting.add(id); remember(); }
+      // A turn of a call is followed up by nobody: its session is the call's to keep and remove, not the run's.
+      if (id && !call) session.onId?.(id);
       if (live) return { ...await streamed(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', ...persistence, ...common]), id };
       const out = await claudeRunner({ args: ['-p', '--output-format', 'json', ...persistence, ...common], input: prompt, cwd: workspace || claudeDir, signal });
       return { ...out, id };
@@ -398,6 +488,13 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       resumeFailed = (stdout + stderr).trim().slice(0, 200);
       ({ stdout, stderr = '', code = 0, id } = await attempt(null));
     }
+    // The session to fork is gone: this turn is a session of its own, told the whole record.
+    if (call && parent && code && /No conversation found/i.test(stdout + stderr)) {
+      call.sessions = call.sessions.filter((one) => one !== parent);
+      parent = null;
+      prompt = withRecord(record, asked);
+      ({ stdout, stderr = '', code = 0, id } = await attempt(null));
+    }
     let data = null;
     try { data = JSON.parse(stdout); } catch {}
     if (data?.is_error) throw Error('Claude reported an error' + (typeof data.result === 'string' ? ': ' + data.result.slice(0, 240) : ''));
@@ -411,7 +508,15 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       cachedInputTokens: n(u.cache_read_input_tokens), cacheWriteTokens: n(u.cache_creation_input_tokens), outputTokens: n(u.output_tokens),
       estimatedCost: n(data.total_cost_usd), countersMissing: n(u.cache_read_input_tokens) === null,
     } : { countersMissing: true };
-    return { text: typeof data.result === 'string' ? data.result : '', usage, id: typeof data.session_id === 'string' ? data.session_id : id, resumeFailed };
+    const ended = typeof data.session_id === 'string' ? data.session_id : id;
+    if (call && ended && calls.get(base) === call) {
+      // The newest that covers the most is forked next; the ones before the latest few are removed.
+      call.sessions.push({ id: ended, covered });
+      call.sessions.sort((a, b) => a.covered - b.covered);
+      forget(call.sessions.splice(0, Math.max(0, call.sessions.length - KEPT_PER_CALL)).map((one) => one.id));
+      remember();
+    } else if (call && ended) forget([ended]);
+    return { text: typeof data.result === 'string' ? data.result : '', usage, id: ended, resumeFailed, ...(call ? { forked: Boolean(parent) } : {}) };
   }
 
   // One Codex thread per completion, ephemeral unless the caller keeps it (session.keep). A
@@ -462,6 +567,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     entry.timer.unref?.();
   }
   async function cool() {
+    endCalls();
     const entry = warm;
     warm = null;
     if (!entry) return undefined;
@@ -474,8 +580,12 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   async function endBases(entry) {
     const bases = [...entry.bases.values()];
     entry.bases.clear();
-    if (entry.server.closed) return;
-    for (const base of bases) { await Promise.resolve(base.made).catch(() => {}); if (base.threadId) await entry.server.request('thread/delete', { threadId: base.threadId }).catch(() => {}); }
+    // The app-server is gone and its bases are on disk still: they stay named, for sweep.
+    if (entry.server.closed) { for (const base of bases) if (base.threadId) stuck.add(base.threadId); remember(); return; }
+    const left = [];
+    for (const base of bases) { await Promise.resolve(base.made).catch(() => {}); if (base.threadId) await entry.server.request('thread/delete', { threadId: base.threadId }).catch(() => left.push(base.threadId)); }
+    for (const id of left) stuck.add(id);
+    remember();
   }
   // Before the first turn of a call that Codex thinks for: the app-server is started now.
   function prewarm() {
@@ -538,11 +648,15 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       Promise.resolve(old.made).then(() => old.threadId && server.request('thread/delete', { threadId: old.threadId })).catch(() => {});
     }
     if (!state) {
+      // A base that could not be made twice on this app-server is not tried a third time: every
+      // try is a model request beside the turn (a Codex that does not fork so, say).
+      if ((entry.baseFailures ?? 0) >= 2) throw new BaseNotReady('the base could not be made');
       state = { print, threadId: null, injected: 0, made: null, ready: false, chain: Promise.resolve() };
       entry.bases.set(key, state);
       const first = record.slice();
       state.made = (async () => {
         state.threadId = (await server.request('thread/start', { ephemeral: false, ...settings })).thread.id;
+        remember();
         // Adam keeps its own memory; Codex is not to make its own from this thread.
         server.request('thread/memoryMode/set', { threadId: state.threadId, mode: 'disabled' }).catch(() => {});
         // Primed before it holds anything of the call: a first turn that could read the record took
@@ -552,7 +666,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         state.ready = true;
       })();
       // Not made: the next turn tries again.
-      state.made.catch(() => { if (entry.bases.get(key) === state) entry.bases.delete(key); if (state.threadId) server.request('thread/delete', { threadId: state.threadId }).catch(() => {}); });
+      state.made.catch(() => { entry.baseFailures = (entry.baseFailures ?? 0) + 1; if (entry.bases.get(key) === state) entry.bases.delete(key); if (state.threadId) server.request('thread/delete', { threadId: state.threadId }).catch(() => {}); });
       throw new BaseNotReady('the base is being made');
     }
     await state.made;
@@ -746,7 +860,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const controller = new AbortController();
     // Adam runs the steps itself on Codex or Claude when the route says so (completeOwnLoop).
     const own = kind !== 'openai' && route.provider === kind && route.loop === 'own' && Array.isArray(tools) && tools.length > 0 && typeof callTool === 'function';
-    if (recorded && !(kind === 'codex' && !own)) prompt = withRecord(record, prompt);
+    if (recorded && !((kind === 'codex' || kind === 'claude') && !own)) prompt = withRecord(record, prompt);
     const usesTools = own || (Array.isArray(tools) && tools.length > 0 && (kind === 'openai' ? typeof callTool === 'function' : typeof mcpServer === 'function'));
     const limit = usesTools ? LIMITS.toolTimeoutMs : LIMITS.timeoutMs;
     const timer = setTimeout(() => controller.abort(Error('The provider timed out after ' + limit / 1000 + ' s')), limit);
@@ -767,7 +881,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         ...(!usesTools || own ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }),
         // Only Claude's own loop can be told more while it works; elsewhere the caller waits for the end.
         ...(live && (kind === 'claude' || kind === 'codex') && !own ? { live } : {}),
-        ...(recorded && kind === 'codex' && !own ? { base, record } : {}),
+        ...(recorded && (kind === 'codex' || kind === 'claude') && !own ? { base, record, ...(kind === 'claude' ? { print } : {}) } : {}),
         ...(wantsWarm && kind === 'codex' && !own ? { warm: true } : {}) });
       const text = typeof out === 'string' || out == null ? out : out.text;
       const resumed = Boolean(continued && !out?.resumeFailed);
@@ -877,7 +991,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, test, login, prewarm, cool, codexToolNotes,
+  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, test, login, prewarm, cool, sweep, codexToolNotes,
     close() { const done = [codex?.close?.(), cool()]; codex = null; return Promise.all(done).then(() => undefined); }, KINDS };
 }
 
