@@ -56,11 +56,11 @@ The book’s `cache.metrics` response now includes `calls`, grouping retained he
 
 ## Optional voice orchestrator
 
-In Voice settings, under Thinking, choose **Orchestrator** in **Helper workflow** for the ChatGPT voice session. Shadow helpers remain the default. The orchestrator uses the existing **Thinking in a call** model route. It reads finalized transcript entries, handoffs and worker results in order, and delegates workspace actions through the helper tools. A worker can use a different model and effort. Worker results return to the coordinator by default.
+In Voice settings, under Thinking, choose **Orchestrator** in **Helper workflow** for the ChatGPT voice session. Shadow helpers remain the default. The orchestrator uses the existing **Thinking in a call** model route. It reads finalized transcript entries, handoffs and worker results in order, and delegates workspace actions through the helper tools. Start a worker with `helper.start({ instruction })`. The tool schema lists the available model names and their reasoning efforts. When Adam lists Haiku, for example, use `helper.start({ instruction, model: "haiku", effort: "low" })`. Omit both options to use the configured worker route or inherit the parent selection. Worker results return to the coordinator by default.
 
 Adam stores pending events in the book and advances the cursor after the coordinator records a decision. New speech queues during that decision. A retry reads the same batch, and repeating a dispatch with its stable task key returns the existing worker. Each new call has a separate inbox. With cross-call memory disabled the operational inbox is cleared when the call closes.
 
-For parallel work within a task, `helper.fork({ from, assignment, taskKey })` captures the parent worker’s recorded context and log position. The parent continues running. The child receives a bounded excerpt and can page through earlier recorded evidence up to the fork position with `helper.read`. Provider-private context absent from Adam’s records is unavailable to that fork. Finished workers leave the active list and remain accessible through `helper.sessions({ includeFinished: true })`.
+For parallel work within a task, `helper.fork({ from, instruction })` captures the parent worker’s recorded context and log position. The parent continues running. The child receives a bounded excerpt and can page through earlier recorded evidence up to the fork position with `helper.read`. Provider-private context absent from Adam’s records is unavailable to that fork. Finished workers leave the active list and remain accessible through `helper.sessions({ includeFinished: true })`.
 
 ## Reproducing the probes
 

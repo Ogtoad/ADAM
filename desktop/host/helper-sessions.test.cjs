@@ -113,7 +113,7 @@ test('voice follow-ups continue their task\'s Codex thread; new work and protect
   assert.equal(threadCalls().at(-1).method, 'thread/start');
   assert.equal(threadCalls().at(-1).params.ephemeral, true);
   assert.equal(locked.run.providerSession, undefined, 'the follow-up starts afresh and keeps nothing');
-  const start = args => ws().callAsVoice('helper.start', { assignment: 'Test selection', speakResult: false, ...args });
+  const start = args => ws().callAsVoice('helper.start', { instruction: 'Test selection', speakResult: false, ...args });
   const selected = await start({ model: 'alternate', effort: 'high' });
   const done = await until(() => ws().agents.list().find(r => r.origin === selected.id && r.state === 'complete'));
   assert.deepEqual(done.selection, { provider: 'codex', model: 'alternate', effort: 'high' });

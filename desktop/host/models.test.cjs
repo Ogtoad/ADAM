@@ -732,7 +732,8 @@ test('helper model discovery translates Claude and endpoint choices into dispatc
   assert.deepEqual(catalog.models.filter(m => m.id.includes('sonnet')).map(m => [m.id, m.efforts]), [['claude-sonnet-5-5', ['low', 'max', 'medium']]]);
   assert.deepEqual((await models.helperCatalog({ query: 'gpt-5' })).models.map(m => m.id), ['gpt-5.10-mini', 'gpt-5.9']);
   assert.equal((await models.selectHelper({ model: 'claude-sonnet-5-5', effort: 'medium' })).provider, 'openai');
-  const claude = await models.selectHelper({ model: 'claude-sonnet-5-5', effort: 'max' });
+  const claude = await models.selectHelper({ model: 'sonnet', effort: 'max' });
+  assert.deepEqual(claude, { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' });
   await models.complete({ ...claude, prompt: 'OK' });
   assert.equal(commands.at(-1)[commands.at(-1).indexOf('--effort') + 1], 'max');
   const api = await models.selectHelper({ model: 'api-model', effort: 'medium' });

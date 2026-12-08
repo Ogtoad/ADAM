@@ -174,6 +174,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       if (provider === 'openai' && !model) throw Error('Choose a model for the ' + role + ' on the OpenAI-compatible endpoint');
     }
     const keyChanged = next.providers.openai.apiKey !== config.providers.openai.apiKey;
+    cachedChoices = null;
     config = next;
     if (keyStore && keyChanged) keyStore.write(config.providers.openai.apiKey);
     persist();
@@ -1016,7 +1017,15 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       version: version?.[2].replaceAll('-', '.') || '', date: snapshot?.[1].replaceAll('-', '') || 'latest' };
   }
 
-  async function helperChoices() {
+  let cachedChoices = null;
+  function helperChoices() {
+    if (!cachedChoices || Date.now() >= cachedChoices.until) {
+      cachedChoices = { until: Date.now() + 60000, promise: discoverChoices() };
+    }
+    return cachedChoices.promise;
+  }
+
+  async function discoverChoices() {
     const ready = await status();
     const catalogs = await Promise.all(KINDS.map(async provider => {
       if (!ready[provider]?.ready) return [];
@@ -1033,15 +1042,20 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       if (cmp > 0) families.set(r.family, { ...r, id: option.id, options: [option] });
       else if (!cmp && old.id === option.id) old.options.push(option);
     }
-    return [...families.values()];
+    const choices = [...families.values()];
+    for (const choice of choices) {
+      const short = choice.family.match(/^(?:claude|gpt)-([a-z]+)$/)?.[1];
+      if (short && !choices.some(other => other !== choice && (other.id === short || other.family.endsWith('-' + short)))) choice.short = short;
+    }
+    return choices;
   }
 
   async function helperCatalog({ query = '' } = {}) {
     const match = query.trim().toLowerCase();
     const models = (await helperChoices()).filter(({ id, options }) =>
       [id, ...options.flatMap(o => [o.label, ...(o.aliases ?? [])])].some(s => s?.toLowerCase().includes(match))
-    ).map(({ id, options }) => ({
-      id, label: options[0].label || id, efforts: [...new Set(options.flatMap(o => o.efforts ?? []))],
+    ).map(({ id, short, options }) => ({
+      id, ...(short ? { short } : {}), label: options[0].label || id, efforts: [...new Set(options.flatMap(o => o.efforts ?? []))],
       ...(options.some(o => o.efforts === null) ? { effortLevelsUnreported: true } : {})
     })).sort((a, b) => a.id.localeCompare(b.id));
     return { models, effortDefault: 'default' };
@@ -1061,11 +1075,11 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       options = available.filter(o => o.id === model || o.aliases?.includes(model)).map(o => ({ ...o, provider }));
       if (!model && !effort) return { provider, model: '' };
     } else {
-      options = (await helperChoices()).find(o => o.id === model)?.options ?? [];
+      options = (await helperChoices()).find(o => o.id === model || o.short === model)?.options ?? [];
     }
-    if (!options.length) throw Error('Choose a listed model with helper.models');
+    if (!options.length) throw Error('Choose a model listed in the dispatch tool parameters');
     const supported = options.filter(o => !effort || (/^[a-z0-9_-]{1,40}$/i.test(effort) && (o.efforts === null || o.efforts.includes(effort))));
-    if (!supported.length) throw Error('Unsupported effort for this model. See helper.models.');
+    if (!supported.length) throw Error('Unsupported effort for this model. See the dispatch tool parameters.');
     const published = effort ? supported.filter(o => o.efforts?.includes(effort)) : supported;
     const candidates = published.length ? published : supported;
     const chosen = candidates.find(o => o.provider === before.provider) ?? candidates[0];
