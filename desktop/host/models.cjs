@@ -127,6 +127,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       routes[role] = { provider: known ? given.provider : 'codex', model: known && str(given.model, 200) ? given.model : '',
         // Who runs the steps between tool calls on Codex or Claude: that tool's own agent, or Adam
         // (completeOwnLoop). On the endpoint it is always Adam.
+        ...(known && typeof given.effort === 'string' && /^[a-z0-9_-]{1,40}$/i.test(given.effort) ? { effort: given.effort } : {}),
         ...(known && given.provider !== 'openai' && given.loop === 'own' ? { loop: 'own' } : {}) };
     }
     return { providers, routes };
@@ -166,7 +167,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       if (!route || !KINDS.includes(route.provider)) throw Error('Unknown provider for the ' + role);
       if (route.model !== undefined && !str(route.model, 200)) throw Error('Invalid model for the ' + role);
       if (route.loop !== undefined && !['own', 'provider', ''].includes(route.loop)) throw Error('Unknown choice of who runs the steps for the ' + role);
-      next.routes[role] = { provider: route.provider, model: (route.model ?? '').trim(), ...(route.provider !== 'openai' && route.loop === 'own' ? { loop: 'own' } : {}) };
+      if (route.effort && !/^[a-z0-9_-]{1,40}$/i.test(route.effort)) throw Error('Invalid reasoning effort');
+      next.routes[role] = { provider: route.provider, model: (route.model ?? '').trim(), ...(route.effort ? { effort: route.effort } : {}), ...(route.provider !== 'openai' && route.loop === 'own' ? { loop: 'own' } : {}) };
     }
     for (const role of ROLES) {
       const { provider, model } = next.routes[role];
@@ -882,6 +884,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const route = at(role);
     const kind = KINDS.includes(provider) ? provider : route.provider;
     const chosen = str(model, 200) ? model : (route.provider === kind ? route.model : '');
+    if (provider === undefined && model === undefined) effort ??= route.effort;
     const tokens = Math.min(8192, Math.max(16, Number.isSafeInteger(maxTokens) ? maxTokens : 1024));
     const controller = new AbortController();
     // Adam runs the steps itself on Codex or Claude when the route says so (completeOwnLoop).
@@ -1138,7 +1141,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, login, prewarm, cool, sweep, codexToolNotes,
+  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, helperOptions, login, prewarm, cool, sweep, codexToolNotes,
     close() { const done = [codex?.close?.(), cool()]; codex = null; return Promise.all(done).then(() => undefined); }, KINDS };
 }
 

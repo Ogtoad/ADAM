@@ -67,7 +67,7 @@ const WORKERS = 12
 const TURN_BYTES = 40000
 const STOP_GRACE_MS = 1000
 // What the voice is told when it hands something over on a call that has nobody to think for it.
-const ALONE = 'Nothing on this machine can do work for this call yet, so what you handed over was not done. Tell the user that now, briefly, in your own words: you can talk, but to do things in the workspace a model must be chosen in Settings, under Models, Thinking in a call (Claude Code or Codex installed and signed in, or an endpoint with a key).'
+const ALONE = 'Nothing on this machine can do work for this call yet, so what you handed over was not done. Tell the user that now, briefly, in your own words: you can talk, but to do things in the workspace a model must be chosen in Settings, under Helper Models (Claude Code or Codex installed and signed in, or an endpoint with a key).'
 
 function createCodexBackend({ assistantRoute = () => null, think = null, coordinatorInbox = null, sessions = () => null, steer = () => false, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, workspaceTools = [], callWorkspaceTool, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), embedded = profile => new EmbeddedCodex(profile), canEmbed = embeddedAvailable, metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
   let call
@@ -780,7 +780,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
       // route "Thinking in a call", whichever provider it names, a Codex model included: that is
       // a helper run like any other, on the user's subscription, not a thread tied to the call.
       // Only where no route can think at all does the Codex program's own thread answer.
-      if (session.inbox && (!routed?.provider || typeof think !== 'function')) throw Error('Configure Thinking in a call under Models to use Orchestrator')
+      if (session.inbox && (!routed?.provider || typeof think !== 'function')) throw Error('Configure the helper model under Helper Models to use Orchestrator')
       const threadless = server.threads === false
       if (typeof think === 'function' && routed?.provider)
         session.outside = routed.provider + ' ' + (routed.model || 'default model')
@@ -788,7 +788,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
       // Nobody to think: the call has its voice alone, which says so when it hands something over.
       if (threadless && !session.outside) {
         session.alone = true
-        notify({ kind: 'mark', label: 'Nothing thinks for this call · ' + String(routed?.reason ?? 'no model under Models, Thinking in a call').slice(0, 300), callKey: key })
+        notify({ kind: 'mark', label: 'Nothing thinks for this call · ' + String(routed?.reason ?? 'no model under Helper Models').slice(0, 300), callKey: key })
       }
       const prefix = helperPrefix({ thread: threadOptions(thinking), tools: toolOptions.dynamicTools, workspaceRoot,
         role: options.realtimeStartInstructions, sandbox: helperSandbox })

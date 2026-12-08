@@ -816,6 +816,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   add('models.read', {}, [], () => models.read(), 'Read model provider settings and routes.');
   add('models.thinking', {}, [], () => models.thinking(), 'Who thinks for a voice call on this machine: the route "Thinking in a call", or the provider that stands in for it when Codex with its default model cannot answer here.');
   add('models.status', {}, [], () => models.status(), 'Check which model providers are ready: sign-in state, CLI presence, key set.');
+  add('models.options', { provider: str }, ['provider'], a => models.helperOptions(a.provider), 'Read model choices and reasoning efforts for helper settings.');
   add('models.list', { provider: str }, ['provider'], (a) => models.list(a.provider), 'List the models a provider offers.');
   add('models.test', { provider: str, model: str }, ['provider'], (a) => models.test(a), 'Run one tiny completion against a provider and report the result.', { timeoutMs: 240_000 });
   add('models.login', { provider: str }, ['provider'], (a) => models.login(a.provider), 'Start sign-in for a provider.');

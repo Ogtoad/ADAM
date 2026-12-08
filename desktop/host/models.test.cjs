@@ -68,14 +68,16 @@ test('the OpenAI-compatible endpoint completes and lists models with the stored 
   };
   const models = createModels({ stateDir: dir(), fetch });
   models.save({ providers: { openai: { apiKey: 'O-KEY', baseUrl: 'https://llm.example/v1/' } } });
-  models.save({ routes: { planner: { provider: 'openai', model: 'alpha' }, worker: { provider: 'openai', model: 'zeta' } } });
+  models.save({ routes: { planner: { provider: 'openai', model: 'alpha' }, worker: { provider: 'openai', model: 'zeta', effort: 'low' } } });
   const o = await models.complete({ role: 'worker', system: 'Be brief', prompt: 'Hi', maxTokens: 50 });
   assert.deepEqual(o, { provider: 'openai', model: 'zeta', text: 'From the endpoint' });
   assert.equal(calls[0].url, 'https://llm.example/v1/chat/completions');
   assert.equal(calls[0].headers.authorization, 'Bearer O-KEY');
   assert.equal(calls[0].body.model, 'zeta');
+  assert.equal(calls[0].body.reasoning_effort, 'low');
   assert.deepEqual(calls[0].body.messages[0], { role: 'system', content: 'Be brief' });
   assert.equal((await models.complete({ model: 'alpha', prompt: 'Hi' })).model, 'alpha', 'a caller may name the model');
+  assert.equal(calls.at(-1).body.reasoning_effort, undefined);
   assert.deepEqual(await models.list('openai'), [{ id: 'alpha', label: 'Alpha' }, { id: 'zeta', label: 'zeta' }]);
   assert.equal(calls.at(-1).method, 'GET');
   const tested = await models.test({ provider: 'openai', model: 'alpha' });

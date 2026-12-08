@@ -6,7 +6,7 @@ Investigation of 8 December 2026, using Codex CLI 0.174.0 with GPT-6.2 Astra and
 
 ## Starting point of the experiments
 
-The embedded Rust adapter delivers the voice model’s handoff to Adam. Adam selects the helper on the **Thinking in a call** route. The provider adapter controls branching. “Remember across calls” controls the book’s voice memory. A temporary provider session serves a separate purpose during a call. [Rust handoff](../native/adam-realtime/src/client.rs) · [Call routing and record](../voice/codex-backend.cjs) · [Book memory](../host/voice-memory.cjs)
+The embedded Rust adapter delivers the voice model’s handoff to Adam. Adam selects the helper on the **Helper model** route. The provider adapter controls branching. “Remember across calls” controls the book’s voice memory. A temporary provider session serves a separate purpose during a call. [Rust handoff](../native/adam-realtime/src/client.rs) · [Call routing and record](../voice/codex-backend.cjs) · [Book memory](../host/voice-memory.cjs)
 
 For an unprotected book, Codex prepares one saved base thread and appends the shared call record with `thread/inject_items`. The first helper works while the base is primed. Once the base is ready, each handoff forks it with `ephemeral: true`. Siblings see the shared record as of their fork. A tool result seen by one sibling reaches another when Adam puts that information into the shared record.
 
@@ -56,7 +56,7 @@ The book’s `cache.metrics` response now includes `calls`, grouping retained he
 
 ## Optional voice orchestrator
 
-In Voice settings, under Thinking, choose **Orchestrator** in **Helper workflow** for the ChatGPT voice session. Shadow helpers remain the default. The orchestrator uses the existing **Thinking in a call** model route. It reads finalized transcript entries, handoffs and worker results in order, and delegates workspace actions through the helper tools. Start a worker with `helper.start({ instruction })`. The tool schema lists the available model names and their reasoning efforts. When Adam lists Haiku, for example, use `helper.start({ instruction, model: "haiku", effort: "low" })`. Omit both options to use the configured worker route or inherit the parent selection. Worker results return to the coordinator by default.
+Under **Settings → Helper Models**, choose **Orchestrator** in **ChatGPT voice helper workflow** for the ChatGPT voice session. Shadow helpers remain the default. The orchestrator uses the **Helper model** route. It reads finalized transcript entries, handoffs and worker results in order, and delegates workspace actions through the helper tools. Start a worker with `helper.start({ instruction })`. The tool schema lists the available model names and their reasoning efforts. When Adam lists Haiku, for example, use `helper.start({ instruction, model: "haiku", effort: "low" })`. Omit both options to use the configured worker route or inherit the parent selection. Worker results return to the coordinator by default.
 
 Adam stores pending events in the book and advances the cursor after the coordinator records a decision. New speech queues during that decision. A retry reads the same batch, and repeating a dispatch with its stable task key returns the existing worker. Each new call has a separate inbox. With cross-call memory disabled the operational inbox is cleared when the call closes.
 

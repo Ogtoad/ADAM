@@ -111,19 +111,19 @@ async function verifyKeys({ window, call }) {
   // The pane is laid out by what a call is made of, and what can be chosen follows who opens
   // the session: one Adam opens itself lets the turn's end, the voice and who thinks be chosen.
   assert.deepEqual(await js(`[...document.querySelectorAll('.settings-holder:not([hidden]) .settings-pane > .settings-group > h3')].map(node => node.textContent)`),
-    ['Session', 'Hearing', 'Thinking', 'Speaking', 'Call', 'Memory across calls', 'Memory']);
+    ['Session', 'Hearing', 'Speaking', 'Call', 'Memory across calls', 'Memory']);
   const shows = (setting) => js(`(() => { const node = document.querySelector('[data-setting="${setting}"]'); return !!node && !node.closest('[hidden]'); })()`);
   assert.equal(await js(`document.querySelector('[data-setting="session"]').value`), 'codex');
   assert.equal(await shows('turnDetection'), false);
   // Who thinks is chosen under Models: the voice's settings hold nothing of a Codex thread.
   assert.equal(await shows('backendEffort'), false);
-  assert.equal(await js(`document.querySelector('.settings-advanced').hidden`), true);
+  assert.equal(await js(`!document.querySelector('.settings-advanced')`), true);
   await js(`(() => { const pick = document.querySelector('[data-setting="session"]'); pick.value = 'realtime'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   assert.equal(await shows('turnDetection'), true);
-  assert.equal(await shows('thinking'), true);
+  assert.equal(await shows('thinking'), false);
   assert.equal(await shows('realtimeVoice'), true);
   assert.equal(await shows('backendEffort'), false);
-  assert.equal(await js(`document.querySelector('.settings-advanced').hidden`), true, 'Codex options are only a Codex session\'s');
+  assert.equal(await js(`!document.querySelector('.settings-advanced')`), true, 'Codex options are only a Codex session\'s');
   await js(`(() => { const pick = document.querySelector('[data-setting="session"]'); pick.value = 'codex'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   if (process.env.ADAM_SHOTS) {
     const shot = async (name) => require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, name), (await contents.capturePage()).toPNG());
@@ -135,12 +135,12 @@ async function verifyKeys({ window, call }) {
   }
   // Models: the dispatched helpers' model is picked from the provider's list (typed only when the
   // provider gives none), and choosing Claude offers Claude's models.
-  await js('document.querySelector("[data-tab=models]").click()');
+  await js('document.querySelector("[data-tab=helperModels]").click()');
   await wait(() => js(`!!document.querySelector('.model-route-model')`), 40000);
   await js(`(() => { const pick = document.querySelector('.model-route select'); pick.value = 'claude'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await wait(() => js(`[...document.querySelectorAll('.model-route-model select option')].some(option => option.value === 'sonnet')`));
+  await wait(() => js(`[...document.querySelectorAll('.model-route-model select option')].some(option => /sonnet/i.test(option.value))`));
   assert.equal(await js(`document.querySelector('.model-route-model input').hidden`), true, 'a provider with a list is picked from, not typed');
-  assert.deepEqual(await js(`[...document.querySelectorAll('.model-route-name strong')].map(node => node.textContent)`), ['Thinking in a call', 'Dispatched helpers', 'Triggers and waking']);
+  assert.deepEqual(await js(`[...document.querySelectorAll('.model-route-name strong')].map(node => node.textContent)`), ['Helper model', 'Default dispatch model']);
   await js('document.querySelector("[data-tab=voice]").click()');
   await call('workspace.configure', { wheelTurnsPages: true, voiceInput: 'open' });
   await wait(() => js(`document.querySelector('[data-setting="voiceInput"]').value === 'open'`));
