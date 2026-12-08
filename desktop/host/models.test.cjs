@@ -716,10 +716,12 @@ test('helper model discovery translates Claude and endpoint choices into dispatc
     commands.push(args);
     if (args[0] === 'auth') return { stdout: '{"loggedIn":true}' };
     if (args.includes('--input-format')) return { stdout: JSON.stringify({ response: { request_id: 'catalog',
-      response: { models: [{ value: 'sonnet', resolvedModel: 'exact-version', supportedEffortLevels: ['low', 'max'] }] } } }) };
+      response: { models: [{ value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', supportedEffortLevels: ['low', 'max'] }] } } }) };
     return { stdout: '{"result":"OK"}' };
   }, fetch: async (url, init) => {
     if (url.endsWith('/models')) return { ok: true, text: async () => JSON.stringify({ data: [
+      { id: 'claude-sonnet-5-5', supported_reasoning_efforts: ['medium'] }, { id: 'claude-sonnet-5-4' },
+      { id: 'gpt-5.9-mini' }, { id: 'gpt-5.10-mini-2026-01-02' }, { id: 'gpt-5.10-mini' }, { id: 'gpt-5.9' },
       { id: 'api-model', supported_reasoning_efforts: ['medium'] }, { id: 'undisclosed' }] }) };
     requests.push(JSON.parse(init.body));
     return { ok: true, text: async () => '{"choices":[{"message":{"content":"OK"}}]}' };
@@ -727,11 +729,13 @@ test('helper model discovery translates Claude and endpoint choices into dispatc
   models.save({ providers: { openai: { apiKey: 'secret', baseUrl: 'https://example.test/v1' } } });
   const catalog = await models.helperCatalog();
   assert.ok(!JSON.stringify(catalog).includes('secret'));
-  assert.ok(catalog.providers.find(p => p.provider === 'claude').models.some(m => m.id === 'exact-version' && m.efforts.includes('max')));
-  const claude = await models.selectHelper({ provider: 'claude', model: 'sonnet', effort: 'max' });
+  assert.deepEqual(catalog.models.filter(m => m.id.includes('sonnet')).map(m => [m.id, m.efforts]), [['claude-sonnet-5-5', ['low', 'max', 'medium']]]);
+  assert.deepEqual((await models.helperCatalog({ query: 'gpt-5' })).models.map(m => m.id), ['gpt-5.10-mini', 'gpt-5.9']);
+  assert.equal((await models.selectHelper({ model: 'claude-sonnet-5-5', effort: 'medium' })).provider, 'openai');
+  const claude = await models.selectHelper({ model: 'claude-sonnet-5-5', effort: 'max' });
   await models.complete({ ...claude, prompt: 'OK' });
   assert.equal(commands.at(-1)[commands.at(-1).indexOf('--effort') + 1], 'max');
-  const api = await models.selectHelper({ provider: 'openai', model: 'api-model', effort: 'medium' });
+  const api = await models.selectHelper({ model: 'api-model', effort: 'medium' });
   await models.complete({ ...api, prompt: 'OK' });
   assert.equal(requests[0].reasoning_effort, 'medium');
   await assert.rejects(models.selectHelper({ ...api, effort: 'high' }), /Unsupported effort/);

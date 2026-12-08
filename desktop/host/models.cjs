@@ -987,8 +987,11 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         if (response?.request_id !== 'catalog' || !Array.isArray(response.response?.models)) continue;
         const models = new Map();
         for (const m of response.response.models) {
-          const options = { label: m.displayName, efforts: m.supportedEffortLevels ?? [] };
-          for (const id of [m.value, m.resolvedModel].filter(Boolean)) models.set(id, { id, ...options });
+          const id = m.resolvedModel || m.value;
+          if (!id) continue;
+          const previous = models.get(id);
+          models.set(id, { id, label: m.displayName || id, efforts: m.supportedEffortLevels ?? previous?.efforts ?? [],
+            aliases: [...(previous?.aliases ?? []), m.value].filter(Boolean) });
         }
         return [...models.values()];
       }
@@ -999,37 +1002,74 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return options.filter(m => m.id).map(m => ({ ...m, efforts: m.efforts ?? (provider === 'openai' ? null : []) }));
   }
 
-  async function helperCatalog({ provider: only, query = '' } = {}) {
-    const ready = await status(only);
-    const match = query.trim().toLowerCase();
-    const providers = await Promise.all((only ? [only] : KINDS).map(async provider => {
-      if (!ready[provider]?.ready) return { provider, available: false, models: [] };
-      try {
-        const options = await helperOptions(provider);
-        return { provider, available: true, models: options.filter(m => !match || (m.id + ' ' + m.label).toLowerCase().includes(match)) };
-      } catch { return { provider, available: false, models: [], reason: 'Model discovery failed' }; }
-    }));
-    return { defaultRoute: route('worker'), providers, effortDefault: 'default',
-      endpointEfforts: 'When efforts is null the endpoint does not publish per-model levels. Standard values include none, minimal, low, medium, high, xhigh and max. The endpoint validates your choice.' };
+  // Compare published versions only within a recognizable family and variant.
+  // An undated id at the same version is the rolling alias for its snapshots.
+  function release(id) {
+    const snapshot = id.match(/-(\d{4}-\d{2}-\d{2}|\d{8})$/);
+    const base = snapshot ? id.slice(0, -snapshot[0].length) : id;
+    const gpt = base.match(/^(gpt)-(\d+(?:\.\d+)*)([-a-z].*)?$/i);
+    const claude = base.match(/^(claude-(?:opus|sonnet|haiku|fable))-(\d+(?:[.-]\d+)*)(.*)$/i);
+    const gemini = base.match(/^(gemini)-(\d+(?:\.\d+)*)(-.*)?$/i);
+    const tagged = base.match(/^(.+)-v(\d+(?:\.\d+)*)(-.*)?$/i);
+    const version = gpt || claude || gemini || tagged;
+    return { family: version ? version[1] + (version[3] || '') : base,
+      version: version?.[2].replaceAll('-', '.') || '', date: snapshot?.[1].replaceAll('-', '') || 'latest' };
   }
 
-  async function selectHelper({ provider, model, effort }, inherited, role) {
-    if (provider === undefined && model === undefined && effort === undefined) return inherited;
+  async function helperChoices() {
+    const ready = await status();
+    const catalogs = await Promise.all(KINDS.map(async provider => {
+      if (!ready[provider]?.ready) return [];
+      try { return (await helperOptions(provider)).map(option => ({ ...option, provider })); }
+      catch { return []; }
+    }));
+    const families = new Map();
+    for (const option of catalogs.flat()) {
+      if (option.id === 'default') continue;
+      const r = release(option.id);
+      if (option.provider === 'claude' && ['opus', 'sonnet', 'haiku'].includes(r.family)) r.family = 'claude-' + r.family;
+      const old = families.get(r.family);
+      const cmp = old ? r.version.localeCompare(old.version, 'en', { numeric: true }) || r.date.localeCompare(old.date) : 1;
+      if (cmp > 0) families.set(r.family, { ...r, id: option.id, options: [option] });
+      else if (!cmp && old.id === option.id) old.options.push(option);
+    }
+    return [...families.values()];
+  }
+
+  async function helperCatalog({ query = '' } = {}) {
+    const match = query.trim().toLowerCase();
+    const models = (await helperChoices()).filter(({ id, options }) =>
+      [id, ...options.flatMap(o => [o.label, ...(o.aliases ?? [])])].some(s => s?.toLowerCase().includes(match))
+    ).map(({ id, options }) => ({
+      id, label: options[0].label || id, efforts: [...new Set(options.flatMap(o => o.efforts ?? []))],
+      ...(options.some(o => o.efforts === null) ? { effortLevelsUnreported: true } : {})
+    })).sort((a, b) => a.id.localeCompare(b.id));
+    return { models, effortDefault: 'default' };
+  }
+
+  async function selectHelper({ model, effort }, inherited, role) {
+    if (model === undefined && effort === undefined) return inherited;
     const before = inherited ?? at(role);
-    provider ??= before.provider;
-    if (!KINDS.includes(provider)) throw Error('Unknown helper provider');
-    model ??= before.provider === provider ? before.model : '';
-    if (!(await status(provider))[provider]?.ready) throw Error('Helper provider is unavailable: ' + provider);
-    const options = await helperOptions(provider);
     if (effort === 'default') effort = undefined;
-    // Resolve the adapter default when an effort is requested without a concrete model.
-    if (!model && effort && provider === 'codex') model = options.find(m => m.isDefault)?.id;
-    if (!model && provider === 'claude') model = 'default';
-    const chosen = options.find(m => m.id === model);
-    if (!chosen && (model || effort || provider === 'openai')) throw Error('Choose a listed model with helper.models');
-    if (effort !== undefined && (!/^[a-z0-9_-]{1,40}$/i.test(effort) || (Array.isArray(chosen?.efforts) && !chosen.efforts.includes(effort))))
-      throw Error('Unsupported effort for this model. See helper.models.');
-    return { provider, model: model || '', ...(effort ? { effort } : {}) };
+    let options;
+    if (model === undefined) {
+      // An effort-only follow-up keeps the actual route, including an older saved model.
+      const provider = before.provider;
+      if (!(await status(provider))[provider]?.ready) throw Error('The selected model is unavailable');
+      const available = await helperOptions(provider);
+      model = before.model || (provider === 'codex' ? available.find(o => o.isDefault)?.id : 'default');
+      options = available.filter(o => o.id === model || o.aliases?.includes(model)).map(o => ({ ...o, provider }));
+      if (!model && !effort) return { provider, model: '' };
+    } else {
+      options = (await helperChoices()).find(o => o.id === model)?.options ?? [];
+    }
+    if (!options.length) throw Error('Choose a listed model with helper.models');
+    const supported = options.filter(o => !effort || (/^[a-z0-9_-]{1,40}$/i.test(effort) && (o.efforts === null || o.efforts.includes(effort))));
+    if (!supported.length) throw Error('Unsupported effort for this model. See helper.models.');
+    const published = effort ? supported.filter(o => o.efforts?.includes(effort)) : supported;
+    const candidates = published.length ? published : supported;
+    const chosen = candidates.find(o => o.provider === before.provider) ?? candidates[0];
+    return { provider: chosen.provider, model: chosen.id, ...(effort ? { effort } : {}) };
   }
 
   // One tiny real completion, timed.

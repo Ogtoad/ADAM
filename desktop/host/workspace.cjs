@@ -922,7 +922,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     for (const controller of running) controller.abort();
     return running.length;
   };
-  const dispatchWork = async ({ assignment, speakResult, continues, provider, model, effort, taskKey, from }, principal) => {
+  const dispatchWork = async ({ assignment, speakResult, continues, model, effort, taskKey, from }, principal) => {
       const text = assignment.trim();
       if (!text) throw Error('Assignment is empty');
       // A follow-up continues the latest run of the task named by the session id.
@@ -949,8 +949,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       if (from && (!managed || !branchParent || branchParent.callId !== relay.callId)) throw Error('Choose a worker of this call to fork');
       const previous = continuesRun ? agents.get(continuesRun) : from ? latestSessionRun(from) : null;
       if (from && !previous) throw Error('The parent worker has not started yet');
-      const selection = provider !== undefined || model !== undefined || effort !== undefined
-        ? await models.selectHelper({ provider, model, effort }, previous?.selection, previous?.route ?? 'worker')
+      const selection = model !== undefined || effort !== undefined
+        ? await models.selectHelper({ model, effort }, previous?.selection, previous?.route ?? 'worker')
         : previous?.selection;
       if (voiceRelay !== relay) throw Error('The voice call changed during model selection');
       const id = 'voice-tool-' + (inbox && taskKey ? createHash('sha256').update(JSON.stringify([relay.callId, taskKey.trim()])).digest('hex') : randomUUID());
@@ -1020,15 +1020,14 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         .finally(() => dispatchAborts.delete(id));
       return { dispatchId: id, state: 'running' };
     };
-  const providerOption = { type: 'string', enum: ['codex', 'claude', 'openai'] };
-  add('helper.models', { provider: providerOption, query: { type: 'string', maxLength: 200 } }, [], args => models.helperCatalog(args),
-    'Discover provider and model IDs and reasoning effort choices for helper.start. Omit effort for the adapter default. An empty effort list means no selectable levels. For endpoints with unreported capabilities, the endpoint validates the level.');
-  const dispatchArgs = { taskKey: { type: 'string', maxLength: 160 }, provider: providerOption, model: { type: 'string', maxLength: 200 }, effort: { type: 'string', maxLength: 40 }, assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } };
+  add('helper.models', { query: { type: 'string', maxLength: 200 } }, [], args => models.helperCatalog(args),
+    'List the latest available model in each family and its reasoning efforts for helper.start and helper.fork. Adam routes the chosen model automatically. Omit effort for the adapter default. efforts lists published levels. If effortLevelsUnreported is true, an available route can validate additional levels at execution.');
+  const dispatchArgs = { taskKey: { type: 'string', maxLength: 160 }, model: { type: 'string', maxLength: 200 }, effort: { type: 'string', maxLength: 40 }, assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } };
   add('voice.dispatch', dispatchArgs, ['assignment'], dispatchWork,
     'Hand an assignment to a dispatched helper. continues: the dispatchId of an earlier assignment this one follows up on the same task (its next step, a correction, a retry after it failed); the helper then continues that conversation. Leave it out for a new or different task, which starts afresh. Returns immediately with a dispatchId; Adam reads the finished result aloud to the user (speakResult true) or sends you a developer note starting with ADAM_RESULT (speakResult false). A failure or cancellation always arrives as an ADAM_RESULT note with an error. A result that finished while no call was active arrives at the start of the next call marked late: tell the user about it then. Use it when the user asks for work to be done, not for questions you can answer yourself.',
   );
   add('helper.start', dispatchArgs, ['assignment'], async (args, principal) => { const started = await dispatchWork(args, principal); return { id: started.dispatchId, state: started.state }; },
-    'Start a session of the call on an assignment, to work beside you. Choose provider, model and effort using helper.models when needed. Omit them to inherit the task selection or use the worker route. assignment: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. In Orchestrator mode supply a stable taskKey. Results return to the coordinator by default. In Shadow mode results are spoken by default. speakResult overrides the mode default. Give each assignment once.');
+    'Start a session of the call on an assignment, to work beside you. Choose model and effort using helper.models when needed. Omit them to inherit the task selection or use the worker route. assignment: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. In Orchestrator mode supply a stable taskKey. Results return to the coordinator by default. In Shadow mode results are spoken by default. speakResult overrides the mode default. Give each assignment once.');
   const forkArgs = { ...dispatchArgs };
   delete forkArgs.continues;
   add('helper.fork', { ...forkArgs, from: str }, ['assignment', 'from', 'taskKey'], async (args, principal) => {
@@ -1154,7 +1153,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     });
     const handed = dispatchList(principal, includeFinished).map((entry) => {
       const doing = entry.state === 'running' ? entry.sessions.at(-1)?.activity : '';
-      return { id: entry.id, ...(entry.taskKey ? { taskKey: entry.taskKey } : {}), ...(entry.branch ? { from: entry.branch.from, through: entry.branch.through } : {}), ...(entry.selection ? { selection: entry.selection } : {}), started: 'by a session (helper.start)', atWork: entry.state === 'running', state: entry.state, given: brief(entry.assignment, 600), ...(doing ? { doing: brief(doing, 200) } : {}),
+      return { id: entry.id, ...(entry.taskKey ? { taskKey: entry.taskKey } : {}), ...(entry.branch ? { from: entry.branch.from, through: entry.branch.through } : {}), ...(entry.selection ? { selection: { model: entry.selection.model, effort: entry.selection.effort } } : {}), started: 'by a session (helper.start)', atWork: entry.state === 'running', state: entry.state, given: brief(entry.assignment, 600), ...(doing ? { doing: brief(doing, 200) } : {}),
         ...(entry.output ? { result: brief(entry.output, 600) } : {}), ...(entry.error ? { error: brief(entry.error, 300) } : {}), ...(entry.waiting ? { waiting: entry.waiting } : {}) };
     });
     return { sessions: [...started, ...handed] };
