@@ -45,6 +45,7 @@ A user can copy, back up or move a book as that one file and open it from anywhe
 | `widget` (id, kind, page_id, position, placement, definition, settings, state, extra) | every panel on the canvas; a widget's spec, config and kept live state | book-store.cjs, widget-rows.cjs |
 | `live_events`, `live_entries`, `live_batches`, `live_source_meta`, `live_keys`, `live_content`, `live_managed_cursor`, `live_occurrences` | the live store: the signal journal, source projections, content kept for references, the store's own key, the occurrences of schedules (see `sources/SOURCES.md`) | sources/index.js, sources/adapters.js, sources/managed-projector.js, sources/schedules.js |
 | `voice_turns`, `voice_notes`, `voice_calls`, `voice_events` | the voice transcript, the voice's memory notes, the tools each call started with, and the events of calls as their sessions sent them (for looking into a call afterwards; no model reads them) | voice-memory.cjs |
+| `page_changes` | what each save of the document took away and put in its place, as Markdown, with when, whose change it was and the chapter: the latest 4,000, so that text a change removed can be found and written back (`helper.history`) | page-history.cjs |
 | `context_links` | files and folders linked to the conversation's context (paths, not contents) | context-links.cjs |
 | `trigger_events` | which source events already woke a trigger | triggers.cjs |
 | `runs`, `run_log`, `actions` | helper runs, their full logs, the AHP action journal | agents.cjs |

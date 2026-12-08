@@ -142,6 +142,29 @@ class ManagedAgents extends EventEmitter {
     const entries = this.db.prepare('SELECT seq, at, stream, text FROM run_log WHERE run=? AND seq>? AND stream IN (' + marks + ') ORDER BY seq LIMIT ?').all(runId, after, ...streams, max);
     return { total, entries, next: entries.length === max ? entries.at(-1).seq : null };
   }
+  // The runs in whose assignment, answer or log all the words occur, newest first: each with
+  // the lines of its log that have them. For finding what an earlier session did or wrote.
+  search(words, { limit = 10 } = {}) {
+    const need = words.map((word) => String(word).toLowerCase()).filter(Boolean).slice(0, 8);
+    const found = new Map();   // runId -> log lines
+    if (need.length) {
+      const like = '%' + need[0].replace(/[\\%_]/g, (char) => '\\' + char) + '%';
+      for (const row of this.db.prepare("SELECT run, seq, at, text FROM run_log WHERE text LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT 3000").all(like)) {
+        const text = String(row.text).toLowerCase();
+        if (!need.every((word) => text.includes(word))) continue;
+        if (!found.has(row.run)) found.set(row.run, []);
+        if (found.get(row.run).length < 3) found.get(row.run).push({ at: row.at, text: row.text });
+      }
+    }
+    const out = [];
+    for (const run of this.list()) {
+      const own = (String(run.prompt ?? '') + '\n' + String(run.output ?? '')).toLowerCase();
+      if (!found.has(run.runId) && !(need.length && need.every((word) => own.includes(word))) && need.length) continue;
+      out.push({ run, lines: found.get(run.runId) ?? [] });
+      if (out.length >= Math.max(1, Math.min(limit, 50))) break;
+    }
+    return out;
+  }
   // The end of a run's log, newest last, for a quick look.
   logTail(runId, stream = 'all', limit = 40) {
     const streams = STREAMS[stream] ?? STREAMS.all;
@@ -323,8 +346,8 @@ class ManagedAgents extends EventEmitter {
         // A run that thinks for a call (the route 'assistant') can be told more while it works,
         // where its provider takes that (steer), and what it writes before a step is told as it
         // comes: a status line of its session.
-        // A worker of a call (dispatched with voice.dispatch) can be told more too: the call's
-        // helper steers it (voice.steer).
+        // A session of a call that was handed work (helper.start) can be told more too: another
+        // session of the call steers it (helper.steer).
         const more = run.route === 'assistant' || String(run.origin ?? '').startsWith('voice-tool-') ? {
           attach: (tell) => { if (tell) this.tells.set(id, tell); else this.tells.delete(id); },
           ...(run.route === 'assistant' ? { status: (text) => this.status(id, text) } : {}),
@@ -439,6 +462,15 @@ class ManagedAgents extends EventEmitter {
 
   // The provider thread or session a run's conversation is in ({ provider, model, id,
   // fingerprint, resumed?, fresh? }), with the run, so a follow-up can continue it. Counts only.
+  // The run's conversation was removed at its provider (helper.delete): nothing may try to continue it.
+  forgetSession(id) {
+    const run = this.get(id);
+    if (!run?.providerSession) return false;
+    delete run.providerSession;
+    this.change(run);
+    this.log(id, 'event', 'Provider session removed');
+    return true;
+  }
   recordSession(id, session) {
     const run = this.get(id);
     if (!run || !session || typeof session !== 'object') return;

@@ -254,3 +254,72 @@ test('deleting a protected book removes the provider sessions it still names, re
   // The decrypted copy read for it is gone from the runtime folder.
   assert.deepEqual(fs.readdirSync(env.books.library.runtime.dir).filter((name) => name.startsWith('purge-')), []);
 });
+
+test('the sessions of a call are listed, read, steered, stopped and deleted by one id, however each started; deleting one removes what it kept with its provider', async (t) => {
+  const env = await library(t);
+  const ws = env.ws();
+  const tool = (name, args = {}) => ws.callAsVoice(name, args);
+  // One that a session started (helper.start): it has ended and kept its conversation.
+  const { id } = await tool('helper.start', { assignment: 'Draft the index page', speakResult: false });
+  const run = await until(() => ws.agents.list().find((r) => r.origin === id && ['complete', 'error', 'cancelled'].includes(r.state)));
+  const thread = run.providerSession.id;
+  assert.ok(env.store.threads.has(thread));
+  await until(async () => (await tool('helper.sessions')).sessions.find((one) => one.id === id)?.state === 'done');
+  // And two a turn of the call started, as the call names them.
+  const asked = [];
+  ws.attachVoice({
+    note: async () => {}, say: async () => {},
+    turns: () => [{ id: 'turn-1', runId: null, state: 'passed', given: 'User: Hello', did: 'Nothing in it.' }, { id: 'turn-2', runId: run.runId, state: 'running', given: 'User: Write a page' }],
+    steerTurn: (given) => { asked.push(['steer', given]); return given.id === 'turn-2' ? 'turn-3' : false; },
+    cancelTurn: (given) => { asked.push(['stop', given]); return given.id === 'turn-2'; },
+    deleteTurn: (given) => { asked.push(['delete', given]); return given.id === 'turn-1' ? { stopped: false } : null; },
+  });
+  t.after(() => ws.attachVoice(null));
+  const { sessions: list } = await tool('helper.sessions');
+  assert.deepEqual(list.map((one) => [one.id, one.started, one.state]), [['turn-1', 'by the call', 'passed'], ['turn-2', 'by the call', 'running'], [id, 'by a session (helper.start)', 'done']]);
+  assert.equal(list[0].did, 'Nothing in it.');
+  assert.equal(list[2].given, 'Draft the index page');
+  assert.ok(list[2].result);
+  // Read by the same id.
+  assert.ok((await tool('helper.read', { id })).entries.length > 0);
+  assert.ok((await tool('helper.read', { id: 'turn-2', limit: 3 })).entries.length <= 3);
+  await assert.rejects(tool('helper.read', { id: 'turn-9' }), /No session turn-9 to read\. Sessions: turn-1, turn-2, voice-tool-/);
+  // Steered: one that could not be told while it works goes on under another id.
+  const steered = await tool('helper.steer', { id: 'turn-2', text: 'In Swedish.' });
+  assert.deepEqual([steered.steered, steered.id, steered.replaces], [true, 'turn-3', 'turn-2']);
+  assert.equal(asked[0][1].text, 'In Swedish.');
+  assert.equal(typeof asked[0][1].done, 'string');
+  await assert.rejects(tool('helper.steer', { id: 'turn-1', text: 'x' }), /turn-1 is not at work any more/);
+  await assert.rejects(tool('helper.steer', { id, text: 'x' }), /has ended \(done\)\. Start the change as its follow-up: helper\.start with continues/);
+  // Stopped.
+  assert.deepEqual(await tool('helper.stop', { id: 'turn-2' }), { stopped: ['turn-2'] });
+  assert.match((await tool('helper.stop', { id })).note, /not running any more \(done\)/);
+  await assert.rejects(tool('helper.stop', { id: 'voice-tool-unknown' }), /No session voice-tool-unknown/);
+  // What is no longer in front of anyone is searched: a session by what it was given, and
+  // what a change took off the page, which is given back whole.
+  assert.equal(list[2].atWork, false);
+  assert.equal(list[1].atWork, true);
+  const past = await tool('helper.history', { text: 'index page', of: 'sessions' });
+  assert.equal(past.sessions[0].id, run.runId);
+  assert.match(past.sessions[0].given, /Draft the index page/);
+  assert.ok((await tool('helper.read', { id: run.runId })).entries.length > 0, 'read by the id the history gives');
+  const written = await tool('canvas.write', { markdown: '# Owls\n\nOwls hunt at night with silent wings.' });
+  await tool('canvas.erase', { blockIds: written.blockIds });
+  const lost = await tool('helper.history', { text: 'silent wings', of: 'changes' });
+  assert.equal(lost.sessions, undefined);
+  assert.equal(lost.changes[0].summary, 'removed 2 blocks');
+  assert.match(lost.changes[0].was, /silent wings/);
+  const whole = await tool('helper.history', { id: lost.changes[0].id });
+  assert.equal(whole.was, '# Owls\n\nOwls hunt at night with silent wings.');
+  assert.equal(whole.by, 'voice');
+  assert.match((await tool('helper.history', { text: 'no such words anywhere' })).note, /Nothing has all of those words/);
+  await assert.rejects(tool('helper.history', { id: 'change-99999' }), /No change change-99999/);
+  // Deleted: off the list, and its conversation removed at the provider, so nothing continues it.
+  assert.deepEqual(await tool('helper.delete', { id: 'turn-1' }), { deleted: 'turn-1', provider: 'It kept nothing of its own with the provider.' });
+  await assert.rejects(tool('helper.delete', { id: 'turn-9' }), /No session turn-9 to delete/);
+  assert.deepEqual(await tool('helper.delete', { id }), { deleted: id, provider: { removed: 1 } });
+  assert.equal(env.store.threads.has(thread), false);
+  assert.equal(ws.agents.get(run.runId).providerSession, undefined);
+  assert.equal((await tool('helper.sessions')).sessions.some((one) => one.id === id), false);
+  await assert.rejects(tool('helper.delete', { id }), /No session voice-tool-/);
+});

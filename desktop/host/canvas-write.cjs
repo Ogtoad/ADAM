@@ -279,7 +279,43 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       }
       return { removed };
     });
-  }, 'Remove blocks from the document by id.');
+  }, 'Remove blocks from the document by id. Not the way to change what a block says: canvas.revise changes text where it stands.');
+  // Text that is already on the page is changed where it stands. canvas.write puts blocks in;
+  // this changes what a block says and leaves the block, its id and its place as they are: a
+  // wording, a sentence worked into a paragraph, a paragraph said anew, with no erase and no
+  // second copy. (Asked to work set theory into an essay, a session appended a section at its
+  // end, having no way to change a paragraph but to write the whole of it again: 2026-12-08.)
+  // An edit is made on the block's Markdown as page.read gives it, and the block is read back
+  // from the result, so the text around the place keeps its marks.
+  const REVISABLE = new Set(['paragraph', 'heading1', 'heading2', 'listItem']);
+  add('canvas.revise', { edits: { type: 'array', maxItems: 60 } }, ['edits'], async (a) => {
+    if (!Array.isArray(a.edits) || !a.edits.length || a.edits.length > 60) throw Error('Give one to sixty edits');
+    return change((doc) => {
+      const revised = [];
+      for (const one of a.edits) {
+        if (!one || typeof one.blockId !== 'string' || typeof one.with !== 'string') throw Error('Each edit is { blockId, find, with }: find is left out to say the whole block anew');
+        const { page, index } = locate(doc, one.blockId);
+        const block = page.blocks[index];
+        if (!REVISABLE.has(block.kind)) throw Error('Block ' + one.blockId + ' is a ' + block.kind + ', not text to revise: replace it whole with canvas.write (replace).');
+        const now = runsMarkdown(block.runs);
+        let next = one.with;
+        if (one.find !== undefined && one.find !== '') {
+          if (typeof one.find !== 'string') throw Error('find is the text to change, as the block has it');
+          const count = now.split(one.find).length - 1;
+          if (count !== 1) throw Error((count ? 'The text to find occurs ' + count + ' times in block ' + one.blockId + ': give more of the text around the place.' : 'The text to find is not in block ' + one.blockId + ' as it stands.') + ' The block says, whole: ' + now);
+          // Text with characters that read as Markdown and are not (a lone * or _) would come back changed.
+          if (runsMarkdown(inlineRuns(now)) !== now) throw Error('Block ' + one.blockId + ' has characters that would be read as formatting. Say the whole block anew instead: the same edit with find left out and with holding all of it. The block says, whole: ' + now);
+          next = now.replace(one.find, () => one.with);
+        }
+        if (/\n\s*\n/.test(next)) throw Error('An edit stays inside its block, so it has no blank line. A new paragraph, heading or displayed formula is a new block: canvas.write with after ' + one.blockId + '.');
+        if (!next.trim()) throw Error('That would leave block ' + one.blockId + ' empty: a block is removed with canvas.erase.');
+        if (next.length > LIMITS.markdown) throw Error('That is too long for one block');
+        block.runs = inlineRuns(next.replace(/\s*\n\s*/g, ' '));
+        revised.push({ blockId: block.id, kind: block.kind, text: next.length > 400 ? next.slice(0, 400) + '…' : next });
+      }
+      return { revised };
+    });
+  }, 'Change text that is already on the page, where it stands: a wording, a sentence worked into a paragraph, a paragraph or heading said anew. edits: a list of { blockId, find, with }, all made together. find is the text to change exactly as the block has it (its Markdown as page.read gives it), and must occur once in that block; with is what stands there instead, with the same inline Markdown as canvas.write (**bold**, _italic_, `code`, $maths$, links, colours). To put a sentence in, find the words before the place and give them back with the sentence after them. Leave find out to say the whole block anew. The block keeps its id, its kind and its place. Read the page whole first (page.read): what you were given of it is the start of each block. An edit stays inside its block: a new paragraph, heading or displayed formula is a new block, written with canvas.write and after. Works on paragraphs, headings and list items.');
   add(
     'panel.open',
     { sourceId: str, url: str, title: str, fields: { type: 'array' }, entryKinds: { type: 'array' }, where: { type: 'array' }, order: { type: 'array' },

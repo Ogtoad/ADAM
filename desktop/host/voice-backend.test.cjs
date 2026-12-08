@@ -94,19 +94,26 @@ test('the helper gets the role instructions and its reply to a handoff is spoken
 // What is said reaches the helper after a moment (followDelayMs), so a handoff and its transcript arrive together.
 const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 25)); for (let i = 0; i < 6; i++) await nextTick(); };
 
-test('with the thinking route on another provider the helper follows the call: once the voice has handed something over, what the user says is a turn of it too, what the voice says is read with the next, and only what it hands over is spoken', async (t) => {
+test('with the thinking route on another provider the helper follows the call: what the user says is a turn of it from the first thing said, handed over or not, what the voice says is read with the next, and only what was handed over is spoken', async (t) => {
   const asked = [];
-  let answer = { text: 'The page is written.', runId: 'run-1' };
+  let answer = { text: 'NOTHING', runId: 'run-0' };
   const { server, marks, handlers } = await call(t, {
     assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 5,
     think: async (turn) => { asked.push(turn); if (answer instanceof Error) throw answer; return answer; },
   });
-  // Before the voice has handed anything over, what is said is the voice's own to answer.
+  // The first thing said is a turn already, before the voice has handed anything over: a
+  // greeting has nothing in it, and nothing is said for it. What the voice says alone starts none.
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Hello there' });
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].request, 'New for you in this turn, the last of the record of the call:\nUser: Hello there');
   server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Hi! What can I do?' });
   server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Still here.' });
   await settle();
-  assert.equal(asked.length, 0);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(server.spoken(), []);
+  asked.length = 0;
+  answer = { text: 'The page is written.', runId: 'run-1' };
   // A handoff: Codex's own turn is cut off as it starts, and the helper reads the handoff in
   // the session with what was said before it, and the call's opening the first time. The user
   // was told it is on it, so when it hands nothing over itself, its final message is said.
@@ -117,9 +124,9 @@ test('with the thinking route on another provider the helper follows the call: o
   assert.ok(server.requests.some((r) => r.method === 'turn/interrupt' && r.params.turnId === 't1'));
   assert.equal(asked.length, 1);
   assert.equal(asked[0].continues, undefined);
-  assert.match(asked[0].record[0], /^You are a session of a voice call[\s\S]*voice\.dispatch[\s\S]*call\.tell/);
-  assert.deepEqual(asked[0].record.slice(1), ['On the call:\nUser: Hello there\nVoice: Hi! What can I do?\nVoice: Still here.\nUser: Write a page\nVoice handed this to you, and told the user you are on it: Write a page']);
-  assert.equal(asked[0].request, 'New for you in this turn, the last of the record of the call:\nUser: Hello there\nVoice: Hi! What can I do?\nVoice: Still here.\nUser: Write a page\nVoice handed this to you, and told the user you are on it: Write a page');
+  assert.match(asked[0].record[0], /^You are a session of a voice call[\s\S]*helper\.sessions[\s\S]*helper\.start[\s\S]*helper\.steer[\s\S]*helper\.pass[\s\S]*call\.tell/);
+  assert.deepEqual(asked[0].record.slice(1), ['On the call:\nUser: Hello there', 'turn-1 ended. What it did: NOTHING', 'On the call:\nVoice: Hi! What can I do?\nVoice: Still here.\nUser: Write a page\nVoice handed this to you, and told the user you are on it: Write a page']);
+  assert.equal(asked[0].request, 'New for you in this turn, the last of the record of the call:\nVoice: Hi! What can I do?\nVoice: Still here.\nUser: Write a page\nVoice handed this to you, and told the user you are on it: Write a page');
   assert.equal(asked[0].base, 'call-call-1');
   assert.deepEqual(server.spoken(), ['The page is written.']);
   // The voice saying it is not news to the helper, and what the voice says alone starts no turn.
@@ -127,7 +134,7 @@ test('with the thinking route on another provider the helper follows the call: o
   server.notice('thread/realtime/transcript/done', { role: 'assistant', text: 'Anything else?' });
   await settle();
   assert.equal(asked.length, 1);
-  // From now on what the user says is a turn of the helper, handed over or not. A turn
+  // What the user says next is a turn of the helper as well, handed over or not. A turn
   // continues no conversation: it is given the call so far and what its earlier turns did.
   // Its failure is not said when nobody waits for it.
   answer = new Error('No model');
@@ -136,8 +143,8 @@ test('with the thinking route on another provider the helper follows the call: o
   assert.equal(asked.length, 2);
   assert.equal(asked[1].continues, undefined);
   // The record only grows: what the turn before was given is its beginning, unchanged.
-  assert.deepEqual(asked[1].record.slice(0, 2), asked[0].record);
-  assert.deepEqual(asked[1].record.slice(2), ['turn-1 ended. What it did: The page is written.', 'On the call:\nVoice: The page is written.\nVoice: Anything else?\nUser: Make it shorter']);
+  assert.deepEqual(asked[1].record.slice(0, 4), asked[0].record);
+  assert.deepEqual(asked[1].record.slice(4), ['turn-2 ended. What it did: The page is written.', 'On the call:\nVoice: The page is written.\nVoice: Anything else?\nUser: Make it shorter']);
   assert.equal(asked[1].request, 'New for you in this turn, the last of the record of the call:\nVoice: Anything else?\nUser: Make it shorter');
   assert.equal(server.spoken().length, 1);
   // A failure is said when the user was told the helper is on it.
@@ -165,13 +172,13 @@ test('what arrives while the helper is in a turn does not wait and does not cut 
   assert.equal(asked[0].signal.aborted, false);
   assert.equal(asked.length, 2);
   assert.equal(asked[1].continues, undefined);
-  assert.equal(asked[1].request, 'Sessions like you at work right now, each on what it was given. That part is theirs; steer one by its id (voice.steer) when what is new for you changes its work:\n- turn-1 was given: User: Write a page about owls / Voice handed this to you, and told the user you are on it: Write a page about owls\n\nNew for you in this turn, the last of the record of the call:\nUser: and keep it short');
+  assert.equal(asked[1].request, 'Sessions like you at work right now, each on what it was given. That part is theirs; tell one what changes its work by its id (helper.steer), and read how far one is with helper.read:\n- id turn-1 was given: User: Write a page about owls / Voice handed this to you, and told the user you are on it: Write a page about owls\n\nNew for you in this turn, the last of the record of the call:\nUser: and keep it short');
   assert.deepEqual(asked[1].record.slice(0, asked[0].record.length), asked[0].record);
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Also add a table of sizes' });
   server.notice('turn/started', { turn: { id: 't2' } });
   await settle();
   assert.equal(asked.length, 3);
-  assert.match(asked[2].request, /- turn-1 was given:[^\n]*\n- turn-2 was given: User: and keep it short\n/);
+  assert.match(asked[2].request, /- id turn-1 was given:[^\n]*\n- id turn-2 was given: User: and keep it short\n/);
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'in green' });
   await settle();
   assert.equal(asked.length, 4);
@@ -526,7 +533,7 @@ test('a turn of the helper carries the page in view as it is then', async (t) =>
   assert.match(asked[0].request, /The page in view as it is now[^\n]*:\n\{"revision":7,"pageId":"p1","pagesInChapter":2,"pages":\[\{"id":"p1","current":true,"blocks":\[\]\}\]\}$/);
 });
 
-test('the helper confirms it read a turn that has nothing for it with a call of its own (call.pass), not with a word in its answer', async (t) => {
+test('the helper confirms it read a turn that has nothing for it with a call of its own (helper.pass), not with a word in its answer', async (t) => {
   const asked = [], release = [];
   const { server, marks, relay } = await call(t, {
     assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 5,
@@ -561,7 +568,7 @@ test('the helper only manages the work: handing a request to a worker ends the u
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page about owls' });
   server.notice('turn/started', { turn: { id: 't1' } });
   await settle();
-  assert.match(asked[0].record[0], /all of one kind[\s\S]*voice\.dispatch/);
+  assert.match(asked[0].record[0], /all of one kind[\s\S]*helper\.start/);
   // It dispatched: its own record is not said, though the user was told it is on it.
   relay().dispatched({ dispatchId: 'd1', assignment: 'Write a page about owls' });
   release[0]('Dispatched the owl page.');
@@ -619,6 +626,10 @@ test('one thing said is one turn of the helper: a handoff that comes after the t
   release[1]('Nothing to do.');
   await settle();
   assert.equal(server.spoken().length, spoken);
+  // The voice handed it over and waits: it is told where the work stands, to keep to itself,
+  // so that it does not speak of work that is not going on.
+  const quiet = server.requests.filter((r) => r.method === 'thread/realtime/appendText' && r.params.role === 'developer').map((r) => r.params.text);
+  assert.match(quiet.at(-1), /Do not say anything now\.\nThe backend read what you delegated and found nothing in it to do\. No work is under way now\./);
   // The next thing said is a turn again.
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'I\'ve changed my mind, make it two pages' });
   await settle();
@@ -671,11 +682,57 @@ test('a session a turn of the call started is steered and stopped by its id, as 
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page about owls' });
   server.notice('turn/started', { turn: { id: 't1' } });
   await settle();
+  assert.deepEqual(relay().turns(), [{ id: 'turn-1', runId: 'r1', state: 'running', given: 'User: Write a page about owls\nVoice handed this to you, and told the user you are on it: Write a page about owls' }]);
   assert.equal(relay().steerTurn({ id: 'turn-1', text: 'In Swedish.' }), true);
   assert.deepEqual(steered, [['r1', 'From the call, while you work: In Swedish.']]);
   assert.equal(relay().steerTurn({ id: 'turn-9', text: 'x' }), false);
+  assert.equal(relay().steerTurn({ id: 'turn-1', text: 'x', runId: 'r1' }), false, 'a session does not steer itself');
   assert.equal(asked[0].signal.aborted, false);
+  assert.equal(relay().cancelTurn({ id: 'turn-1', runId: 'r1' }), false, 'nor stop itself');
   assert.equal(relay().cancelTurn({ id: 'turn-1' }), true);
   assert.equal(asked[0].signal.aborted, true);
   assert.equal(relay().cancelTurn({ id: 'turn-9' }), false);
+  // It is listed as stopped, the record says so, and deleting it takes it off the list.
+  assert.deepEqual(relay().turns().map((turn) => [turn.id, turn.state]), [['turn-1', 'stopped']]);
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Never mind' });
+  await settle();
+  assert.ok(asked[1].record.includes('turn-1 was stopped before it ended.'));
+  assert.deepEqual(relay().deleteTurn({ id: 'turn-1' }), { stopped: false });
+  assert.equal(relay().deleteTurn({ id: 'turn-1' }), null);
+  assert.equal(relay().deleteTurn({ id: 'turn-2', runId: 'r2' }), null, 'a session does not delete itself');
+  assert.deepEqual(relay().deleteTurn({ id: 'turn-2' }), { stopped: true });
+  assert.equal(asked[1].signal.aborted, true);
+  assert.deepEqual(relay().turns(), []);
+});
+
+test('a session that cannot be told more while it works is stopped and started again knowing the change, what it was given and what it had done', async (t) => {
+  const asked = [], release = [];
+  const { server, relay } = await call(t, {
+    assistantRoute: () => ({ provider: 'endpoint', model: 'other' }), followDelayMs: 5,
+    // This provider takes nothing while it works.
+    steer: () => false,
+    think: (turn) => { asked.push(turn); const id = 'r' + asked.length; turn.onRun(id); return new Promise((resolve) => { release.push((text) => resolve({ text, runId: id })); }); },
+  });
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page about owls' });
+  server.notice('thread/realtime/itemAdded', { item: { type: 'handoff_request', handoff_id: 'h1', input_transcript: 'Write a page about owls' } });
+  server.notice('turn/started', { turn: { id: 't1' } });
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.equal(relay().steerTurn({ id: 'turn-1', text: 'In Swedish.', done: '- canvas.write {"markdown":"# Owls"}' }), 'turn-2');
+  await settle();
+  assert.equal(asked[0].signal.aborted, true);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1].request, 'You take over from turn-1, a session like you that was at work and could not be told more while it worked. It was stopped so that you go on in its place, knowing this:\nIn Swedish.\n\n'
+    + 'What it was given:\nUser: Write a page about owls\nVoice handed this to you, and told the user you are on it: Write a page about owls\n\n'
+    + 'What it had done by then, by its tool calls:\n- canvas.write {"markdown":"# Owls"}\n\n'
+    + 'Go on from there with the change taken in. What it put in the workspace is still there: look before you redo anything.');
+  assert.deepEqual(relay().turns().map((turn) => [turn.id, turn.state]), [['turn-1', 'stopped, goes on as turn-2'], ['turn-2', 'running']]);
+  // The user still waits for what was handed over: the session that took over answers it.
+  release[1]('The page is written, in Swedish.');
+  await settle();
+  assert.deepEqual(server.spoken(), ['The page is written, in Swedish.']);
+  // Later turns read it in the record.
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Thanks' });
+  await settle();
+  assert.ok(asked[2].record.includes('turn-1 could not be told more while it worked. It was stopped and goes on as turn-2, knowing this: In Swedish.'));
 });

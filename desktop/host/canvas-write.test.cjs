@@ -56,6 +56,45 @@ test('canvas.write appends before the trailing empty line, inserts, replaces, an
   await assert.rejects(f.call('canvas.write', { markdown: '   ' }), /Nothing to write/);
 });
 
+test('canvas.revise changes text where it stands: a wording, a sentence put in, a block said anew, several at once; the block keeps its id, kind and marks', async () => {
+  const f = fixture();
+  await f.call('canvas.write', { markdown: '## A heading\n\nThe set **P** holds the premises. We reason from them.', replace: 'b' });
+  const [heading, para] = f.doc().pages[0].blocks.filter((b) => b.id !== 'a' && b.id !== 'z');
+  const before = f.doc().pages[0].blocks.map((b) => b.id);
+  const out = await f.call('canvas.revise', { edits: [
+    { blockId: 'a', find: 'Alpha', with: 'Alpha, revised' },
+    // A sentence worked in after the words before its place, with maths.
+    { blockId: para.id, find: 'holds the premises.', with: 'holds the premises. Membership is written $p \\in P$.' },
+    // The whole block anew.
+    { blockId: heading.id, with: 'Sets and premises' },
+  ] });
+  assert.deepEqual(out.revised.map((one) => one.blockId), ['a', para.id, heading.id]);
+  assert.deepEqual(f.doc().pages[0].blocks.map((b) => b.id), before, 'the same blocks in the same places');
+  assert.equal(f.texts()[0], 'Alpha, revised');
+  const now = f.doc().pages[0].blocks.find((b) => b.id === para.id);
+  assert.deepEqual(now.runs.map((r) => [r.text, r.marks.join()]), [['The set ', ''], ['P', 'bold'], [' holds the premises. Membership is written ', ''], ['p \\in P', 'math'], ['. We reason from them.', '']]);
+  assert.equal(f.doc().pages[0].blocks.find((b) => b.id === heading.id).kind, 'heading2');
+  assert.equal(f.doc().pages[0].blocks.find((b) => b.id === heading.id).runs[0].text, 'Sets and premises');
+  // What cannot be done says why, with the block whole so the next try can be right; nothing is saved.
+  const revision = f.doc().revision;
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', find: 'Beta', with: 'x' }] }), /The text to find is not in block a as it stands\. The block says, whole: Alpha, revised/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', find: 'e', with: 'x' }] }), /occurs 2 times in block a: give more of the text around the place\. The block says, whole: Alpha, revised/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', with: 'One.\n\nTwo.' }] }), /stays inside its block[\s\S]*canvas\.write with after a/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', with: '  ' }] }), /canvas\.erase/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'nope', with: 'x' }] }), /Unknown block nope/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', find: 'Alpha', with: 'Changed' }, { blockId: 'nope', with: 'x' }] }), /Unknown block/);
+  await assert.rejects(f.call('canvas.revise', { edits: [] }), /one to sixty/);
+  assert.equal(f.doc().revision, revision);
+  assert.equal(f.texts()[0], 'Alpha, revised', 'an edit beside a failed one is not made');
+  // A block whose own characters would be read as formatting is said anew whole, not edited in part.
+  f.doc().pages[0].blocks[0].runs = [{ text: 'Type *args* here', marks: [] }];
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', find: 'here', with: 'there' }] }), /would be read as formatting[\s\S]*find left out/);
+  // A table is replaced whole.
+  await f.call('canvas.write', { markdown: '| a | b |\n| --- | --- |\n| 1 | 2 |' });
+  const table = f.doc().pages[0].blocks.find((b) => b.kind === 'table');
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: table.id, with: 'x' }] }), /is a table, not text to revise/);
+});
+
 test('erase, pages and panels', async () => {
   const f = fixture();
   await f.call('canvas.erase', { blockIds: ['a', 'b', 'z'] });
