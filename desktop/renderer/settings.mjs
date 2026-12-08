@@ -497,8 +497,11 @@ async function voicePane(context) {
   const instructionsField = labelled('Instructions for the thinking model', helperInstructions, 'Replaces the built-in ones. The tool guide is always added.');
   const thinkingHint = element('p', 'quiet settings-note');
   const thinkingGroup = element('section', 'settings-group');
+  const helperMode = selectInput([['shadow', 'Shadow helpers'], ['orchestrator', 'Orchestrator']], saved.helperMode ?? 'shadow');
+  helperMode.dataset.setting = 'helperMode';
+  const helperModeField = labelled('Helper workflow', helperMode);
   const followsHint = element('p', 'settings-hint', 'This model follows the call: everything you and the voice say is its to read, in turns. What you say while it works is its next turn, so you can go on speaking without stopping it. Quick things it does itself; longer work it hands to a worker, on the route for dispatched helpers, and stays free. What it wants said it hands to the voice.');
-  thinkingGroup.append(element('h3', '', 'Thinking'), thinkingHint, thinkingField, routeLine, commandList('settings-actions', toModels()), effortField, instructionsField, followsHint);
+  thinkingGroup.append(element('h3', '', 'Thinking'), thinkingHint, thinkingField, routeLine, commandList('settings-actions', toModels()), effortField, instructionsField, helperModeField, followsHint);
 
   // ----- speaking: the voice and the model that hears and speaks
   const voice = selectInput([['', defaultVoice ? 'Default (' + defaultVoice + ')' : 'Default'], ...voices.map(name => [name, name])], saved.voice ?? '');
@@ -612,7 +615,11 @@ async function voicePane(context) {
       : thinking.value === 'route' ? 'The speaking model hands each request to the route below, which has the helpers’ tools, and speaks what it answers. Any provider can think for the call this way; an answer takes longer.'
       : 'The speaking model answers and uses the workspace tools itself. Fastest; nothing else thinks for the call.';
     effortField.hidden = !paired;
+    helperModeField.hidden = !other;
     followsHint.hidden = !other;
+    followsHint.textContent = helperMode.value === 'orchestrator'
+      ? 'One coordinator reads the call in order, delegates tasks and steers workers. Workers can run in parallel.'
+      : 'Shadow helpers follow the call and can work on a request themselves or delegate it.';
     instructionsField.hidden = !paired;
     voiceField.hidden = !codexOpens;
     programOnly.hidden = !codexOpens || read.codexEmbeddedAvailable === true;
@@ -622,7 +629,7 @@ async function voicePane(context) {
     ownModelField.hidden = !mine;
     advanced.hidden = !paired;
   };
-  for (const control of [session, thinking, turnDetection, partsTurn]) control.addEventListener('change', sync);
+  for (const control of [session, thinking, turnDetection, partsTurn, helperMode]) control.addEventListener('change', sync);
   sync();
   // Asking starts the providers' own programs, so the pane does not wait for it.
   call('models.thinking').then(found => { if (found?.automatic) { standIn = found; sync(); } }, () => {});
@@ -669,6 +676,8 @@ async function voicePane(context) {
       }
       // The thinking model is the Models route now.
       delete next.backendModel;
+      if (helperMode.value === 'orchestrator') next.helperMode = helperMode.value;
+      else delete next.helperMode;
       // An explicitly empty voice prompt is a setting of its own; keep it unless text replaces it.
       if (!prompt.value.trim() && saved.prompt === '') next.prompt = '';
       if (filler.value) next.delegationAckFiller = filler.value === 'on';

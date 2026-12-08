@@ -435,7 +435,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     // Not --bare: that mode reads only an API key and ignores the signed-in account, which is
     // the login this provider exists to use. Settings and other MCP servers are switched off
     // by the flags below instead.
-    const common = ['--strict-mcp-config', ...(effort ? ['--effort', effort] : []),
+    const common = ['--strict-mcp-config', ...(session.coordinator ? ['--tools', ''] : []), ...(effort ? ['--effort', effort] : []),
       ...(mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { adam: { type: 'stdio', ...mcp } } })] : []),
       ...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
       '--setting-sources', '',
@@ -741,6 +741,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       // above that, so Codex never gives up on a call Adam is still answering (a 50 s
       // shell.wait plus the time to reach it) and leaves the model with no result.
       ...(mcp || workspace ? { config: {
+        ...(session.coordinator ? { web_search: 'disabled', features: { shell_tool: false, unified_exec: false,
+          multi_agent: false, apps: false, plugins: false, image_generation: false, js_repl: false, view_image: false } } : {}),
         ...(mcp ? { mcp_servers: { adam: { ...mcp, default_tools_approval_mode: 'approve', tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } } } : {}),
         // The app-server starts with its shell off (the voice has no use for one); a run that
         // works in the folder gets it back for its own thread.
@@ -867,7 +869,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // session of the completion this one follows up ({ provider, model, id, fingerprint }), used
   // when everything the fingerprint covers is unchanged. onSession(session): told the session
   // as soon as it is known, so a run that fails midway can still be followed up.
-  async function complete({ role = 'worker', provider, model, effort, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
+  async function complete({ role = 'worker', provider, model, effort, coordinator = false, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
     cacheKey, measure, keep = false, resume = null, onSession, live = null, warm: wantsWarm = false, base = null, record = null, callId = base, forkParent = false, recoverPrompt = null } = {}) {
     // base, record: a record that only grows (the parts of it, oldest first) to which this prompt
     // adds what is new, and a name for whose record it is. Codex holds it in a base thread and
@@ -882,7 +884,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const tokens = Math.min(8192, Math.max(16, Number.isSafeInteger(maxTokens) ? maxTokens : 1024));
     const controller = new AbortController();
     // Adam runs the steps itself on Codex or Claude when the route says so (completeOwnLoop).
-    const own = kind !== 'openai' && route.provider === kind && route.loop === 'own' && Array.isArray(tools) && tools.length > 0 && typeof callTool === 'function';
+    const own = !coordinator && kind !== 'openai' && route.provider === kind && route.loop === 'own' && Array.isArray(tools) && tools.length > 0 && typeof callTool === 'function';
     if (recorded && !((kind === 'codex' || kind === 'claude') && !own)) prompt = withRecord(record, prompt);
     const usesTools = own || (Array.isArray(tools) && tools.length > 0 && (kind === 'openai' ? typeof callTool === 'function' : typeof mcpServer === 'function'));
     const limit = usesTools ? LIMITS.toolTimeoutMs : LIMITS.timeoutMs;
@@ -896,7 +898,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const fresh = !resume ? undefined : continued ? undefined : !kept ? 'sessions are not kept for this completion'
       : resume.provider !== kind ? 'the provider changed' : 'the model, instructions, folder or tools changed';
     if (!continued && recoverPrompt) prompt = recoverPrompt(prompt);
-    const session = { recoverPrompt, keep: kept, id: continued, fork: kind === 'claude' && forkParent && Boolean(continued), onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
+    const session = { coordinator, recoverPrompt, keep: kept, id: continued, fork: kind === 'claude' && forkParent && Boolean(continued), onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
     const started = Date.now();
     try {
       const run = own ? (given) => completeOwnLoop({ kind, callId, ...given, tools, callTool }) : { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];

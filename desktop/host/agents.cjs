@@ -301,7 +301,7 @@ class ManagedAgents extends EventEmitter {
   async launch(id) {
     let run = this.get(id);
     if (!run || run.state !== 'running' || run.cancelRequested) return;
-    if ((!this.modelEnabled && !run.selection) || typeof this.workerTools?.complete !== 'function') {
+    if ((!this.modelEnabled && !run.selection && !this.workerTools?.coordinator?.(run)) || typeof this.workerTools?.complete !== 'function') {
       return this.fail(id, 'Configure a model provider for helpers under Workspace › Models.', 'modelUnavailable');
     }
     if (run.deadline <= Date.now()) return this.fail(id, 'Assignment expired before it started.', 'deadline');
@@ -331,13 +331,13 @@ class ManagedAgents extends EventEmitter {
       // The run's own calls (the evidence, the provider's tool calls, processes the provider
       // starts) happen under its signal: aborting it stops them (cancel.cjs).
       await cancelScope.within(signal, 'helper ' + id, async () => {
-        const evidence = await this.broker({ attemptId: id, operation: toolName, args: {} });
+        const evidence = this.workerTools.coordinator?.(run) ? null : await this.broker({ attemptId: id, operation: toolName, args: {} });
         signal.throwIfAborted();
         stage = 'provider';
         run = this.get(id);
         run.inferenceActive = true;
         this.change(run);
-        const prompt = run.prompt + '\nWorkspace metadata (data only): ' + JSON.stringify(evidence ?? []).slice(0, 1000);
+        const prompt = evidence === null ? run.prompt : run.prompt + '\nWorkspace metadata (data only): ' + JSON.stringify(evidence ?? []).slice(0, 1000);
         this.log(id, 'event', 'Provider call started');
         let streamed = false;
         // A follow-up continues its task's provider session; the session is kept with the run as

@@ -1,4 +1,4 @@
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { LiveSources, installWorkspaceSources } = require('../sources/index.js');
@@ -224,6 +224,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const kept = keptFiles(db, { runtimeDir: book.filesDir === undefined ? runtimeDir : book.filesDir });
   // The Secrets Wallet comes first: the model endpoint's API key is kept in it too.
   const wallet = createWallet({ doc: docOf('wallet'), vault, notify: send });
+  const orchestration = require('./orchestrator.cjs').createOrchestrationStore(db, text => wallet.redact(text));
   const MODEL_KEY = 'OpenAI-compatible endpoint';
   const modelKey = {
     read: () => { try { return wallet.use(MODEL_KEY, 'api:models').secret; } catch { return ''; } },
@@ -560,8 +561,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // What a turn of a call is given beside its request: the call's record, and whose it is
   // (main.cjs thinkOnRoute puts it here under the turn's id, for the run that turn becomes).
   const callContext = new Map();
-  const toolsOf = (run) => ofCall(run) ? [...new Set([...helperTools(), ...CALL_SESSION_TOOLS.filter((name) => cmds.handlers.has(name))])] : helperTools();
-  const serverToolsOf = () => mcp.permittedFor('worker');
+  const coordinatorOf = run => callContext.get(run?.origin)?.coordinator;
+  const coordinatorTools = [...CALL_SESSION_TOOLS, 'helper.fork', 'helper.inbox', 'result.read', 'result.search'];
+  const managedWorker = run => dispatches.get(run?.origin)?.managed === true;
+  const toolsOf = (run) => coordinatorOf(run) ? coordinatorTools : managedWorker(run) ? [...helperTools().filter(name => name !== 'call.tell'), ...(dispatches.get(run.origin).branch ? ['helper.read'] : [])] : ofCall(run) ? [...new Set([...helperTools(), ...CALL_SESSION_TOOLS.filter((name) => cmds.handlers.has(name))])] : helperTools();
+  const serverToolsOf = run => coordinatorOf(run) ? [] : mcp.permittedFor('worker');
   const sharingLib = require('./sharing.cjs');
   const sharing = sharingLib.createSharing({ doc: docOf('sharing') });
   // A session shown waiting on a command's approval counts as the reader's look at that command.
@@ -825,6 +829,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // mcp.call, its one grant for all of them.
   const throughBroker = (name, args) => mcp.isExternal(name) ? { operation: 'mcp.call', args: { tool: name, arguments: args } } : { operation: name, args };
   agents.workerTools = {
+    coordinator: coordinatorOf,
     grants: (run) => toolsOf(run),
     // The shell commands a run started and their end, so a run does not end on a stale answer.
     commands: (run) => shell.ofRun(run.runId),
@@ -847,7 +852,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // in Codex's or Claude Code's session store once it is locked, so its runs keep nothing there.
     complete: (run, { system, prompt, signal, resume, onSession, live }) => {
       const names = [...toolsOf(run).filter((name) => name !== 'operation.status'), ...serverToolsOf(run)];
-      const text = system +
+      const manager = coordinatorOf(run);
+      const text = manager ? 'You are the sole orchestrator for this voice call. Handle the events in order. Delegate every workspace task with helper.start or helper.fork, using a stable taskKey. Reuse an existing worker for a correction. The output field of a worker event is the worker’s answer. Give the user the requested result through call.tell with speak true. Workers return results to your inbox. Call helper.pass for greetings, voice echoes or events requiring no new work. A handoff can repeat a transcript you already dispatched. Check the existing task before starting another. Workers report to you. End your turn with a short decision for your next turn. Use helper.inbox to read earlier events and helper.sessions for current workers.' : system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
         (models.stepsBy(run.route ?? run.role, run.selection) === 'adam' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       // A run that thinks for a voice call: the user waits for it in silence. On Codex it is told
@@ -855,9 +861,14 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       // the call's helper is given all it needs by the call (codex-backend.cjs turnContext), so
       // the provider keeps no thread or session of it: none is left behind, in any number of turns.
       const forCall = run.route === 'assistant';
-      const descriptors = names.map((name) => cmds.handlers.get(name).descriptor);
+      const descriptors = names.map(name => {
+        const tool = cmds.handlers.get(name).descriptor;
+        if (!manager || name !== 'helper.start') return tool;
+        return { ...tool, description: 'Delegate a task to a worker. Supply one stable taskKey per distinct task. Replaying a taskKey recovers that worker. Results arrive in your inbox. Use call.tell to give the user the outcome. Use continues for an ended task.',
+          inputSchema: { ...tool.inputSchema, required: ['assignment', 'taskKey'] } };
+      });
       const onCall = ofCall(run);
-      const notes = (onCall && !forCall ? '\nYou are a session of a voice call: another session of it handed you this assignment. Sessions of a call are of one kind: like the one that started you, you can hand a part on (helper.start) when it can run beside you, and see, read, steer, stop and delete the call\'s sessions (helper.sessions, helper.read, helper.steer, helper.stop, helper.delete). Your final answer is read to the user when you end: one or two plain sentences on what you did. While you work you may be told more from the call; take it in and go on.' : '')
+      const notes = (managedWorker(run) ? '\nComplete your assignment and return the evidence and result to the orchestrator. It coordinates the call and reports to the user.' : onCall && !forCall ? '\nYou are a session of a voice call: another session of it handed you this assignment. Sessions of a call are of one kind: like the one that started you, you can hand a part on (helper.start) when it can run beside you, and see, read, steer, stop and delete the call\'s sessions (helper.sessions, helper.read, helper.steer, helper.stop, helper.delete). Your final answer is read to the user when you end: one or two plain sentences on what you did. While you work you may be told more from the call; take it in and go on.' : '')
         + (onCall && models.routeFor(run.route ?? run.role, run.selection) === 'codex' ? models.codexToolNotes(descriptors, CALL_TOOLS) : '');
       const previous = onCall && run.continues ? agents.get(run.continues) : null;
       const recoverPrompt = previous ? (message) => {
@@ -866,15 +877,17 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         const room = Math.min(12000, 64000 - message.length - 80);
         return room > 0 ? 'Recorded context of the task you are continuing:\n' + context.slice(-room) + '\n\n' + message : message;
       } : null;
+      const branch = dispatches.get(run.origin)?.branch;
+      if (branch) prompt = 'Snapshot of ' + branch.from + ' at run log entry ' + branch.through + '. Page through helper.read from after 0 for older evidence. Earlier branch points: ' + JSON.stringify(branch.ancestors ?? []) + '\n' + branch.context + '\n\nAssignment: ' + prompt;
       let attachment;
-      return models.complete({ role: run.route ?? run.role, ...run.selection, system: text + notes, prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume: previous ? previous.providerSession : resume, onSession,
+      return models.complete({ role: run.route ?? run.role, ...run.selection, system: manager ? text : text + notes, coordinator: Boolean(manager), prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume: previous ? previous.providerSession : resume, onSession,
         forkParent: Boolean(previous), recoverPrompt, callId: callContext.get(run.origin)?.base ?? dispatches.get(run.origin)?.callId,
         // The call's record is held by the provider where it can be (models.cjs forkOfBase); a
         // protected book leaves nothing with a provider, so its turns are told it each time.
-        ...(callContext.has(run.origin) ? { record: callContext.get(run.origin).record, ...(book.entry().protected ? {} : { base: callContext.get(run.origin).base }) } : {}), ...(live ? { live } : {}),
+        ...(callContext.has(run.origin) ? { record: callContext.get(run.origin).record, ...(book.entry().protected || manager ? {} : { base: callContext.get(run.origin).base }) } : {}), ...(live ? { live } : {}),
         tools: descriptors,
         callTool: async (name, args) => held(name, await agents.broker({ attemptId: run.runId, ...throughBroker(name, args) }), 60000),
-        workspace: settings.root,
+        workspace: manager ? undefined : settings.root,
         mcpServer: () => {
           attachment = api.grantRun({ runId: run.runId, tools: names });
           // The bridge is a node script; inside Electron the app's own binary runs it as node.
@@ -909,12 +922,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     for (const controller of running) controller.abort();
     return running.length;
   };
-  const dispatchWork = async ({ assignment, speakResult = true, continues, provider, model, effort }, principal) => {
+  const dispatchWork = async ({ assignment, speakResult, continues, provider, model, effort, taskKey, from }, principal) => {
       const text = assignment.trim();
       if (!text) throw Error('Assignment is empty');
       // A follow-up continues the latest run of the task named by the session id.
       let continuesRun = null;
       if (continues !== undefined) {
+        if (voiceRelay?.orchestrator && dispatches.get(continues)?.callId !== voiceRelay.callId) throw Error('Choose a worker of this call to continue');
         const turn = TURN.test(continues) ? turnsOfCall().find((one) => one.id === continues) : null;
         if (turn?.state === 'running') throw Error('Session ' + continues + ' is still working; use helper.steer to update it');
         const run = latestSessionRun(continues, turn);
@@ -924,14 +938,40 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         continuesRun = run.runId;
       }
       const relay = voiceRelay;
-      const previous = continuesRun && agents.get(continuesRun);
+      const managed = relay?.orchestrator === true;
+      speakResult ??= !managed;
+      const owner = principal?.runId && agents.get(principal.runId);
+      const manager = coordinatorOf(owner);
+      if (manager && callContext.get(owner.origin).base !== relay?.callId) throw Error('The orchestrated call has ended');
+      if (manager && !taskKey?.trim()) throw Error('Supply a stable taskKey for this assignment');
+      const inbox = managed ? orchestration.open(relay.callId) : null;
+      const branchParent = from && dispatches.get(from);
+      if (from && (!managed || !branchParent || branchParent.callId !== relay.callId)) throw Error('Choose a worker of this call to fork');
+      const previous = continuesRun ? agents.get(continuesRun) : from ? latestSessionRun(from) : null;
+      if (from && !previous) throw Error('The parent worker has not started yet');
       const selection = provider !== undefined || model !== undefined || effort !== undefined
         ? await models.selectHelper({ provider, model, effort }, previous?.selection, previous?.route ?? 'worker')
         : previous?.selection;
       if (voiceRelay !== relay) throw Error('The voice call changed during model selection');
-      const id = 'voice-tool-' + randomUUID();
+      const id = 'voice-tool-' + (inbox && taskKey ? createHash('sha256').update(JSON.stringify([relay.callId, taskKey.trim()])).digest('hex') : randomUUID());
+      const existing = dispatches.get(id) ?? inbox?.worker(id);
+      if (existing) {
+        if (existing.assignment !== text || existing.forkSource !== from || existing.continues !== continues || JSON.stringify(existing.selection) !== JSON.stringify(selection))
+          throw Error('This taskKey already identifies a different assignment. Inspect helper.sessions.');
+        if (existing.state === 'deleted') throw Error('This taskKey belongs to a deleted worker');
+        return { dispatchId: id, state: existing.state };
+      }
+      const priorBranch = managed && previous ? dispatches.get(previous.origin)?.branch : null;
+      let branch = continues ? priorBranch : null;
+      if (from) {
+        const log = agents.logTail(previous.runId, 'all', 32);
+        branch = { from, runId: previous.runId, through: log.at(-1)?.seq ?? 0,
+          ancestors: priorBranch ? [...(priorBranch.ancestors ?? []), { from: priorBranch.from, runId: priorBranch.runId, through: priorBranch.through }] : [],
+          context: [previous.prompt.slice(0, 2000), ...log.map(line => line.text), previous.output.slice(-2000)].join('\n').slice(-12000) };
+      }
       const controller = new AbortController();
-      const entry = { id, ...(selection ? { selection } : {}), callId: voiceRelay?.callId, assignment: text, state: 'running', startedAt: new Date().toISOString() };
+      const entry = { id, ...(managed ? { managed: true, requestedBy: principal?.runId ?? null } : {}), ...(from ? { forkSource: from } : {}), ...(taskKey ? { taskKey } : {}), ...(continues ? { continues } : {}), ...(branch ? { branch } : {}), ...(selection ? { selection } : {}), callId: voiceRelay?.callId, assignment: text, state: 'running', startedAt: new Date().toISOString() };
+      inbox?.saveWorker(entry);
       dispatches.set(id, entry);
       dispatchAborts.set(id, controller);
       send({ type: 'voice.dispatched', subject: { kind: 'dispatch', id }, payload: { assignment: text } });
@@ -943,14 +983,21 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
           // A helper that used none of its tools changed nothing, whatever its answer says:
           // the result says so, so the voice does not report work that did not happen.
           entry.toolCalls = (result.tools ?? []).filter((tool) => tool.toolName !== 'workspace.recent').length;
-          entry.output = result.output + (entry.toolCalls ? '' : '\n[Adam: the helper called no workspace tools, so it read and changed nothing in the workspace. Treat this as an answer from its own knowledge, not as work done.]');
-          return voiceResults.deliver({ dispatchId: id, callId: entry.callId, assignment: text, output: entry.output, speak: speakResult });
+          entry.output = result.output + (managed || entry.toolCalls ? '' : '\n[Adam: the helper called no workspace tools, so it read and changed nothing in the workspace. Treat this as an answer from its own knowledge, not as work done.]');
+          inbox?.saveWorker(entry);
+          const report = { dispatchId: id, callId: entry.callId, assignment: text, output: entry.output, speak: speakResult };
+          if (inbox && !speakResult) {
+            inbox.append('worker', JSON.stringify({ id, assignment: text, output: entry.output, workspaceToolCalls: entry.toolCalls }), 'result-' + id);
+            voice.finished(report);
+            return { delivered: true };
+          }
+          return voiceResults.deliver(report);
         }, (error) => {
           entry.state = controller.signal.aborted ? 'cancelled' : 'failed';
           entry.error = controller.signal.aborted ? 'Cancelled by the user.' : error.message;
           // Steered by being continued (helper.steer): the task goes on in the dispatch that
           // continues it, and that one reports.
-          if (entry.steeredInto) { entry.state = 'continued'; entry.error = 'Goes on as ' + entry.steeredInto + '.'; return { delivered: true }; }
+          if (entry.steeredInto) { entry.state = 'continued'; entry.error = 'Goes on as ' + entry.steeredInto + '.'; inbox?.saveWorker(entry); return { delivered: true }; }
           // A failed dispatch says where it stopped and how to look further, not only that it failed.
           if (error.runId && !controller.signal.aborted) {
             entry.runId = error.runId;
@@ -959,7 +1006,14 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
               entry.error += ' It stopped ' + found.stage + '. ' + found.retry + ' Details: agent.diagnose with runId ' + error.runId + '.';
             } catch {}
           }
-          return voiceResults.deliver({ dispatchId: id, assignment: text, error: entry.error, speak: speakResult });
+          inbox?.saveWorker(entry);
+          const report = { dispatchId: id, callId: entry.callId, assignment: text, error: entry.error, speak: speakResult };
+          if (inbox) {
+            inbox.append('worker', id + ' failed: ' + entry.error, 'result-' + id);
+            voice.finished(report);
+            return { delivered: true };
+          }
+          return voiceResults.deliver(report);
         })
         .then((report) => { entry.reported = report?.delivered ? 'to the call' : 'kept for the next call'; })
         .catch(() => { entry.reported = 'kept for the next call'; })
@@ -969,12 +1023,23 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const providerOption = { type: 'string', enum: ['codex', 'claude', 'openai'] };
   add('helper.models', { provider: providerOption, query: { type: 'string', maxLength: 200 } }, [], args => models.helperCatalog(args),
     'Discover provider and model IDs and reasoning effort choices for helper.start. Omit effort for the adapter default. An empty effort list means no selectable levels. For endpoints with unreported capabilities, the endpoint validates the level.');
-  const dispatchArgs = { provider: providerOption, model: { type: 'string', maxLength: 200 }, effort: { type: 'string', maxLength: 40 }, assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } };
+  const dispatchArgs = { taskKey: { type: 'string', maxLength: 160 }, provider: providerOption, model: { type: 'string', maxLength: 200 }, effort: { type: 'string', maxLength: 40 }, assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } };
   add('voice.dispatch', dispatchArgs, ['assignment'], dispatchWork,
     'Hand an assignment to a dispatched helper. continues: the dispatchId of an earlier assignment this one follows up on the same task (its next step, a correction, a retry after it failed); the helper then continues that conversation. Leave it out for a new or different task, which starts afresh. Returns immediately with a dispatchId; Adam reads the finished result aloud to the user (speakResult true) or sends you a developer note starting with ADAM_RESULT (speakResult false). A failure or cancellation always arrives as an ADAM_RESULT note with an error. A result that finished while no call was active arrives at the start of the next call marked late: tell the user about it then. Use it when the user asks for work to be done, not for questions you can answer yourself.',
   );
   add('helper.start', dispatchArgs, ['assignment'], async (args, principal) => { const started = await dispatchWork(args, principal); return { id: started.dispatchId, state: started.state }; },
-    'Start a session of the call on an assignment, to work beside you. Choose provider, model and effort using helper.models when needed. Omit them to inherit the task selection or use the worker route. assignment: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Its result is read to the user when it ends (speakResult true, the default), or is only a turn of the call\'s sessions (speakResult false). Give each assignment once.');
+    'Start a session of the call on an assignment, to work beside you. Choose provider, model and effort using helper.models when needed. Omit them to inherit the task selection or use the worker route. assignment: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. In Orchestrator mode supply a stable taskKey. Results return to the coordinator by default. In Shadow mode results are spoken by default. speakResult overrides the mode default. Give each assignment once.');
+  const forkArgs = { ...dispatchArgs };
+  delete forkArgs.continues;
+  add('helper.fork', { ...forkArgs, from: str }, ['assignment', 'from', 'taskKey'], async (args, principal) => {
+    const child = await dispatchWork(args, principal);
+    const branch = dispatches.get(child.dispatchId).branch;
+    return { id: child.dispatchId, state: child.state, from: branch.from, parentRun: branch.runId, through: branch.through, context: 'bounded Adam run-log snapshot' };
+  }, 'Branch a worker in this call using a snapshot of its recorded assignment, output and recent tool log. The parent keeps working. Choose a stable taskKey. The child has its own tools and run.');
+  add('helper.inbox', { after: int, limit: int }, [], ({ after = 0, limit = 8 }) => {
+    if (!voiceRelay?.orchestrator) throw Error('No orchestrated call is active');
+    return orchestration.open(voiceRelay.callId).read(after, Math.max(1, Math.min(20, limit)));
+  }, 'Read the ordered call inbox after a sequence number. Continue from the last returned seq.');
   // The voice dispatch a helper run belongs to: its own origin, or that of the run that started it.
   function dispatchOfRun(runId) {
     let run = typeof runId === 'string' ? agents.get(runId) : null;
@@ -1024,17 +1089,20 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       throw Error(turn?.runId && turn.runId === principal?.runId ? 'Session ' + id + ' is you: take the change in yourself.' : 'Session ' + id + ' is not at work any more. What it was given is done or ended: act on the change yourself.');
     }
     const entry = dispatches.get(id);
-    if (!entry) throw Error('No session ' + id + '. Sessions: ' + knownSessions());
+    if (!entry || voiceRelay?.orchestrator && entry.callId !== voiceRelay.callId) throw Error('No session ' + id + '. Sessions: ' + knownSessions());
     if (entry.state !== 'running') throw Error('That session has ended (' + entry.state + '). Start the change as its follow-up: helper.start with continues ' + id + '.');
     const run = latestSessionRun(id);
     if (run && agents.steer(run.runId, 'From the call, while you work: ' + change)) return { steered: true, id, how: 'told while it works; it goes on' };
+    const steeringCall = voiceRelay;
     entry.steeredInto = 'pending';
     dispatchAborts.get(id)?.abort();
     for (let i = 0; run && i < 60 && agents.get(run.runId)?.state === 'running'; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (entry.managed && voiceRelay !== steeringCall) throw Error('The call ended while steering the worker');
     const next = await dispatchWork({ assignment: 'You were interrupted in the middle of your assignment to be told this: ' + change + '\nGo on with the assignment with that taken in. What you already put in the workspace is still there: look at it before you redo anything.\n\n'
       // Its provider may not be able to take its conversation up again (Codex could not, for a turn cut off): the assignment is told again.
-      + 'The assignment, as it was given to you:\n' + entry.assignment.slice(0, 6000), continues: id });
+      + 'The assignment, as it was given to you:\n' + entry.assignment.slice(0, 6000), continues: id, ...(entry.managed ? { taskKey: 'steer-' + id + '-' + createHash('sha256').update(change).digest('hex') } : {}) });
     entry.steeredInto = next.dispatchId;
+    if (entry.managed) orchestration.open(entry.callId).saveWorker(entry);
     return { steered: true, id: next.dispatchId, replaces: id, how: 'it could not be told while it works: it was stopped, and goes on in the same conversation as this session, which knows the change' };
   }, 'Tell a running session of the call what changes its work: a correction, a detail, where to put it. id: the session, as helper.sessions names it. text: what changes, for a session that has not heard the call. It keeps what it has done and goes on knowing the change. Where it can be told while it works it is; where it cannot, it is stopped and started again knowing the change, and the answer names the id it goes on under (replaces says which it was). For a session that has ended, start a follow-up instead (helper.start with continues).');
   // Work is taken back when the user takes it back ("never mind"): a session decides that from
@@ -1048,6 +1116,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     const cancelled = [];
     for (const [one, controller] of dispatchAborts) {
       if (id !== undefined && one !== id) continue;
+      if (voiceRelay?.orchestrator && dispatches.get(one)?.callId !== voiceRelay.callId) continue;
       controller.abort();
       cancelled.push(one);
     }
@@ -1057,7 +1126,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     'Cancel work handed to a dispatched helper that is still running: the one with dispatchId, or all of it when none is given. Its helper stops; what it already changed stays.');
   add('helper.stop', { id: sessionId }, [], ({ id }, principal) => { const out = stopWork(id, principal); return { stopped: out.cancelled, ...(out.note ? { note: out.note } : {}) }; },
     'Stop a session of the call that is at work: the one with id, or every session that was handed work when none is given. What it already changed stays, and it stays in the list (helper.sessions) as stopped. For when the user took the request back.');
-  const dispatchList = (principal) => [...dispatches.values()].slice(-20).map((entry) => {
+  const dispatchList = (principal, all = false) => (voiceRelay?.orchestrator
+    ? [...dispatches.values()].filter(e => e.callId === voiceRelay.callId && (all || e.state === 'running'))
+    : [...dispatches.values()].slice(-20)).map((entry) => {
     const runs = agents.list().filter((run) => run.origin === entry.id);
     const helpers = [...runs, ...agents.list().filter((run) => runs.some((parent) => parent.runId === run.parentRunId))];
     const sessions = helpers.sort((a, b) => String(a.created).localeCompare(String(b.created))).map((run) => {
@@ -1067,30 +1138,41 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     const asked = sessions.flatMap((session) => session.awaitingApproval ?? []);
     // What the assistant was shown here it need not be told again in a note.
     if (asked.length) shell.shown(asked.map((command) => command.processId), principal);
-    return { ...entry, sessions,
+    const visible = { ...entry };
+    if (entry.branch) visible.branch = { from: entry.branch.from, runId: entry.branch.runId, through: entry.branch.through };
+    return { ...visible, sessions,
       ...(asked.length && entry.state === 'running' ? { waiting: 'for the user to approve ' + asked.map((command) => 'the command ' + command.command + ' (' + command.processId + ')').join(' and ') + ' in its shell widget; only the user can approve it' } : {}) };
   });
   add('voice.dispatches', {}, [], (_args, principal) => dispatchList(principal),
   'List assignments dispatched from this voice session and their state, with the sessions each created (the helper run) and what each is doing now. A dispatch whose helper waits for the user to approve one of its commands says so (waiting, and awaitingApproval on the session): the user approves or declines it in its shell widget. Follow one with agent.follow.');
   // Every session of the call in one list, however it started.
-  add('helper.sessions', {}, [], (_args, principal) => {
-    const started = turnsOfCall().map((turn) => {
+  add('helper.sessions', { includeFinished: bool }, [], ({ includeFinished }, principal) => {
+    const started = (voiceRelay?.orchestrator ? [] : turnsOfCall()).map((turn) => {
       const run = turn.runId ? agents.get(turn.runId) : null;
       return { id: turn.id, started: 'by the call', atWork: turn.state === 'running', state: turn.state, ...(turn.runId && turn.runId === principal?.runId ? { you: true } : {}), given: brief(turn.given, 600),
         ...(turn.state === 'running' && run ? { doing: brief(agents.activity(run), 200) } : {}), ...(turn.did ? { did: brief(turn.did, 400) } : {}) };
     });
-    const handed = dispatchList(principal).map((entry) => {
+    const handed = dispatchList(principal, includeFinished).map((entry) => {
       const doing = entry.state === 'running' ? entry.sessions.at(-1)?.activity : '';
-      return { id: entry.id, ...(entry.selection ? { selection: entry.selection } : {}), started: 'by a session (helper.start)', atWork: entry.state === 'running', state: entry.state, given: brief(entry.assignment, 600), ...(doing ? { doing: brief(doing, 200) } : {}),
+      return { id: entry.id, ...(entry.taskKey ? { taskKey: entry.taskKey } : {}), ...(entry.branch ? { from: entry.branch.from, through: entry.branch.through } : {}), ...(entry.selection ? { selection: entry.selection } : {}), started: 'by a session (helper.start)', atWork: entry.state === 'running', state: entry.state, given: brief(entry.assignment, 600), ...(doing ? { doing: brief(doing, 200) } : {}),
         ...(entry.output ? { result: brief(entry.output, 600) } : {}), ...(entry.error ? { error: brief(entry.error, 300) } : {}), ...(entry.waiting ? { waiting: entry.waiting } : {}) };
     });
     return { sessions: [...started, ...handed] };
-  }, 'The sessions this call has now, at work or not, however each started: those a turn of the call started (ids turn-1, turn-2 and so on) and those a session started with helper.start. atWork says whether one is working at this moment; one that is not has ended and is still there, to be read, followed up or deleted. Each has its id, its state (running, or how it ended), what it was given, what it is doing now while it works, and what it did or its result once it ended. you marks yourself. The id is what helper.read, helper.steer, helper.stop and helper.delete take. Sessions of earlier calls, ones no longer listed, and what the page said before a change are not here: helper.history searches those.');
-  add('helper.read', { id: sessionId, limit: int }, ['id'], ({ id, limit = 40 }) => {
+  }, 'In Orchestrator mode the active list contains running workers. Set includeFinished true to also see their receipts and results. The sessions this call has now, at work or not, however each started: those a turn of the call started (ids turn-1, turn-2 and so on) and those a session started with helper.start. atWork says whether one is working at this moment; one that is not has ended and is still there, to be read, followed up or deleted. Each has its id, its state (running, or how it ended), what it was given, what it is doing now while it works, and what it did or its result once it ended. you marks yourself. The id is what helper.read, helper.steer, helper.stop and helper.delete take. Sessions of earlier calls, ones no longer listed, and what the page said before a change are not here: helper.history searches those.');
+  add('helper.read', { id: sessionId, limit: int, after: int }, ['id'], ({ id, limit = 40, after }, principal) => {
+    const reader = principal?.runId && agents.get(principal.runId);
+    const branch = reader && dispatches.get(reader.origin)?.branch;
+    if (branch) {
+      const point = [branch, ...(branch.ancestors ?? [])].find(p => id === p.from || id === p.runId);
+      if (!point) throw Error('Read a parent named in the branch history');
+      const entries = agents.logs(point.runId, { after: after ?? 0, limit: Math.max(1, Math.min(40, limit)) }).entries.filter(e => e.seq <= point.through);
+      return { id, through: point.through, entries };
+    }
     const runId = TURN.test(id) ? turnsOfCall().find((turn) => turn.id === id)?.runId : latestSessionRun(id)?.runId ?? (agents.get(id) ? id : null);
     if (!runId || !agents.get(runId)) throw Error('No session ' + id + ' to read. Sessions: ' + knownSessions() + '. An earlier one is found with helper.history.');
-    const entries = agents.logTail(runId, 'all', Math.max(1, Math.min(Number(limit) || 40, 200)));
-    return { id, state: agents.get(runId).state, entries: entries.map((entry) => ({ at: entry.at, text: String(entry.text).slice(0, 800) })),
+    const count = Math.max(1, Math.min(Number(limit) || 40, 200));
+    const entries = after === undefined ? agents.logTail(runId, 'all', count) : agents.logs(runId, { after, limit: count }).entries;
+    return { id, state: agents.get(runId).state, entries: entries.map((entry) => ({ seq: entry.seq, at: entry.at, text: String(entry.text).slice(0, 800) })),
       ...(entries.length ? {} : { note: 'Nothing is logged for it yet.' }) };
   }, 'Read what a session of the call has done so far, while it works or after it ended: the end of its log, newest last (each tool call and its result, what it wrote, how it ended). id: the session, as helper.sessions names it, or an earlier one as helper.history names it. limit: how many entries, 40 unless given. Reading changes nothing for that session.');
   // What is no longer in front of anyone: sessions of this and earlier calls, by what they were
@@ -1125,7 +1207,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       return { deleted: id, ...(out.stopped ? { stopped: true } : {}), provider: 'It kept nothing of its own with the provider.' };
     }
     const entry = dispatches.get(id);
-    if (!entry) throw Error('No session ' + id + '. Sessions: ' + knownSessions());
+    if (!entry || voiceRelay?.orchestrator && entry.callId !== voiceRelay.callId) throw Error('No session ' + id + '. Sessions: ' + knownSessions());
     if (entry.state === 'continued' && dispatches.has(entry.steeredInto)) throw Error('That session goes on as ' + entry.steeredInto + ': delete that one.');
     const own = () => agents.list().filter((run) => run.origin === id);
     const going = agents.list().find((run) => run.state === 'running' && run.origin !== id && own().some((mine) => mine.runId === run.continues));
@@ -1145,6 +1227,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // Nothing may try to continue a conversation that is gone.
     const gone = new Set([...report.removed, ...report.gone].map((one) => one.id));
     for (const run of agents.list()) if (gone.has(run.providerSession?.id)) agents.forgetSession(run.runId);
+    if (entry.managed) orchestration.open(entry.callId).saveWorker({ ...entry, state: 'deleted' });
     dispatches.delete(id);
     return { deleted: id, ...(controller ? { stopped: true } : {}),
       provider: kept.size ? { removed: report.removed.length + report.gone.length, ...(report.failed.length ? { failed: report.failed.map((one) => brief(one.error, 200)) } : {}) } : 'It kept nothing with the provider.' };
@@ -1636,6 +1719,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     agents,
     api,
     coordinate,
+    orchestration,
     // A call attaching is also when results that finished with nobody listening are handed over.
     // A call ending takes the shell processes it started with it, unless the user kept them.
     // Text put to the call as if the user had said it; false when there is no call to take it.
@@ -1645,6 +1729,20 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     attachVoice(relay) {
       const ending = voiceRelay && !relay;
       voiceRelay = relay;
+      if (relay?.orchestrator) {
+        const inbox = orchestration.open(relay.callId);
+        for (const entry of inbox.workers()) {
+          if (dispatches.has(entry.id)) continue;
+          if (entry.state === 'running') {
+            const run = latestSessionRun(entry.id);
+            entry.state = run?.state === 'complete' ? 'done' : 'interrupted';
+            entry.output = run?.output || '';
+            inbox.saveWorker(entry);
+          }
+          if (entry.state !== 'deleted') dispatches.set(entry.id, entry);
+          if (entry.state !== 'deleted') inbox.append('worker', entry.id + ' ' + entry.state + ' ' + (entry.error || entry.output || ''), 'result-' + entry.id);
+        }
+      }
       if (relay) voiceResults.flush().catch(() => {});
       if (relay) commandNotes.flush().catch(() => {});
       // Codex thinking for the call starts its app-server now, and it goes when the call does.

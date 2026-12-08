@@ -348,3 +348,37 @@ test('helper.start follows a listed call turn to the latest run of its task', as
   turns.length = 0;
   await assert.rejects(follow('Gone'), /No helper run for turn-1/);
 });
+
+test('orchestrated workers fork a live parent at its recorded position and prune finished work', async t => {
+  const env = await library(t), ws = env.ws();
+  const reports = [];
+  ws.attachVoice({ callId: 'call-orchestrated', orchestrator: true, turns: () => [], finished: r => reports.push(r) });
+  env.store.hold = true;
+  const tool = (name, args) => ws.callAsVoice(name, args);
+  const a = await tool('helper.start', { taskKey: 'inspect', assignment: 'Inspect the receipt' });
+  const parent = await until(() => ws.agents.list().find(r => r.origin === a.id && r.providerSession));
+  ws.agents.log(parent.runId, 'event', 'Private result from the receipt: 831');
+  const fork = await tool('helper.fork', { taskKey: 'verify', assignment: 'Verify the receipt', from: a.id });
+  assert.equal(fork.parentRun, parent.runId);
+  assert.equal(ws.agents.get(parent.runId).state, 'running');
+  ws.agents.log(parent.runId, 'event', 'Later result: 764');
+  const b = await until(() => ws.agents.list().find(r => r.origin === fork.id && r.providerSession));
+  const evidence = await ws.agents.broker({ attemptId: b.runId, operation: 'helper.read', args: { id: a.id, after: 0 } });
+  assert.match(JSON.stringify(evidence), /831/);
+  assert.doesNotMatch(JSON.stringify(evidence), /764/);
+  const nested = await tool('helper.fork', { taskKey: 'cross-check', assignment: 'Cross-check the receipt', from: fork.id });
+  const c = await until(() => ws.agents.list().find(r => r.origin === nested.id && r.providerSession));
+  const inherited = await ws.agents.broker({ attemptId: c.runId, operation: 'helper.read', args: { id: a.id, after: 0 } });
+  assert.match(JSON.stringify(inherited), /831/);
+  assert.doesNotMatch(JSON.stringify(inherited), /764/);
+  const repeat = await tool('helper.fork', { taskKey: 'verify', assignment: 'Verify the receipt', from: a.id });
+  assert.equal(repeat.id, fork.id);
+  assert.equal(ws.agents.list().filter(r => r.origin === fork.id).length, 1);
+  assert.equal((await tool('helper.sessions', {})).sessions.length, 3);
+  env.store.hold = false;
+  for (const finish of env.store.held.splice(0)) finish();
+  await until(() => reports.length === 3);
+  assert.equal((await tool('helper.sessions', {})).sessions.length, 0);
+  assert.equal((await tool('helper.sessions', {includeFinished:true})).sessions.length, 3);
+  assert.match(JSON.stringify(await tool('helper.inbox', {})), /Verify the receipt/);
+});

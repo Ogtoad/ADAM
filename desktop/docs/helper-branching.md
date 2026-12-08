@@ -54,6 +54,14 @@ Codex retains its temporary parent in Adam’s Codex profile. Call turns fork it
 
 The book’s `cache.metrics` response now includes `calls`, grouping retained helper measurements by call ID. Prime, fresh, fork and continuation usage are counted separately. Unreported token totals are null. The first-answer time starts at the first nonempty handoff and ends when the voice transport accepts a helper message intended for the user. It excludes silent notes, automatic status updates and passes. It measures delivery to the voice model, ahead of speech synthesis and playback. Counts cover the selected metrics window and bounded retention period.
 
+## Optional voice orchestrator
+
+In Voice settings, under Thinking, choose **Orchestrator** in **Helper workflow** for the ChatGPT voice session. Shadow helpers remain the default. The orchestrator uses the existing **Thinking in a call** model route. It reads finalized transcript entries, handoffs and worker results in order, and delegates workspace actions through the helper tools. A worker can use a different model and effort. Worker results return to the coordinator by default.
+
+Adam stores pending events in the book and advances the cursor after the coordinator records a decision. New speech queues during that decision. A retry reads the same batch, and repeating a dispatch with its stable task key returns the existing worker. Each new call has a separate inbox. With cross-call memory disabled the operational inbox is cleared when the call closes.
+
+For parallel work within a task, `helper.fork({ from, assignment, taskKey })` captures the parent worker’s recorded context and log position. The parent continues running. The child receives a bounded excerpt and can page through earlier recorded evidence up to the fork position with `helper.read`. Provider-private context absent from Adam’s records is unavailable to that fork. Finished workers leave the active list and remain accessible through `helper.sessions({ includeFinished: true })`.
+
 ## Reproducing the probes
 
 Copy the [evidence directory](helper-branching-evidence) to a scratch folder and run the commands below from the copy. The scripts append results to the adjacent JSONL files. Use the same CLI versions and signed-in accounts for a comparable run. Set `ADAM_CHECKOUT` to the absolute path of the main Adam checkout for the Node probe.

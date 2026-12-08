@@ -740,3 +740,29 @@ test('a session that cannot be told more while it works is stopped and started a
   await settle();
   assert.ok(asked[2].record.includes('turn-1 could not be told more while it worked. It was stopped and goes on as turn-2, knowing this: In Swedish.'));
 });
+
+test('orchestrator serializes decisions and reads every queued final transcript in order', async t => {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = require('./orchestrator.cjs').createOrchestrationStore(db);
+  const requests = [], releases = [];
+  const { server, relay } = await call(t, { saved: { helperMode: 'orchestrator' },
+    coordinatorInbox: key => store.open(key), assistantRoute: () => ({ provider: 'claude', model: 'haiku' }),
+    think: turn => { requests.push(turn); return new Promise(resolve => releases.push(resolve)); } });
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Start A' });
+  await settle();
+  assert.equal(relay().orchestrator, true);
+  for (let i = 0; i < 12; i++) server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Correction ' + i });
+  assert.equal(requests.length, 1);
+  releases.shift()({ text: 'Started A' });
+  await settle();
+  assert.equal(requests.length, 2);
+  assert.match(requests[1].request, /Started A/);
+  releases.shift()({ text: 'Updated A' });
+  await settle();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.flatMap(r => [...r.request.matchAll(/\bCorrection (\d+)/g)].map(m => Number(m[1]))), Array.from({length: 12}, (_, i) => i));
+  releases.shift()({ text: 'Done' });
+  await settle();
+});

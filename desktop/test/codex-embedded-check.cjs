@@ -35,6 +35,11 @@ async function verifyCodexEmbedded({ js }) {
     assert.equal(await js(shown('[data-setting="backendEffort"]')), false, 'no reasoning effort of a Codex thread');
     assert.match(await js(text), /chosen under Models/);
     assert.equal(await js(`/has to be installed for a call/.test([...document.querySelectorAll('dialog .settings-note')].filter(n => n.offsetParent !== null).map(n => n.textContent).join(' '))`), !before.codexEmbeddedAvailable, 'said only where the Codex program carries the connection');
+    const workflow = `document.querySelector('dialog [data-setting="helperMode"]')`;
+    assert.equal(await js(workflow + '.value'), 'shadow');
+    await js(`(() => { const control = ${workflow}; control.value = 'orchestrator'; control.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await js(`[...document.querySelectorAll('#dialog-form button')].find(node => node.textContent === 'Save').click()`);
+    await wait(() => js(`window.voice.settings().then(value => value.saved.helperMode === 'orchestrator')`));
     console.log('PASS Settings, Voice has the voice connection only: ' + (before.codexEmbeddedAvailable ? 'Adam’s own module carries it' : 'the Codex program carries it, and that is said') + ', and who thinks is under Models');
   } finally {
     await js(`document.querySelector('dialog[open]')?.close()`).catch(() => {});
