@@ -89,4 +89,4 @@ function validTable(block, runsValid) {
   return Array.isArray(block.runs) && block.runs.length === 0;
 }
 
-module.exports = { LIMITS, splitRow, isSeparator, tableAt, readTable, tablePlain, tableMarkdown, validTable };
+module.exports = { LIMITS, tableAt, readTable, tablePlain, tableMarkdown, validTable };

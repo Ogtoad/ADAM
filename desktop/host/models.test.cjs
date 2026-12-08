@@ -68,14 +68,16 @@ test('the OpenAI-compatible endpoint completes and lists models with the stored 
   };
   const models = createModels({ stateDir: dir(), fetch });
   models.save({ providers: { openai: { apiKey: 'O-KEY', baseUrl: 'https://llm.example/v1/' } } });
-  models.save({ routes: { planner: { provider: 'openai', model: 'alpha' }, worker: { provider: 'openai', model: 'zeta' } } });
+  models.save({ routes: { planner: { provider: 'openai', model: 'alpha' }, worker: { provider: 'openai', model: 'zeta', effort: 'low' } } });
   const o = await models.complete({ role: 'worker', system: 'Be brief', prompt: 'Hi', maxTokens: 50 });
   assert.deepEqual(o, { provider: 'openai', model: 'zeta', text: 'From the endpoint' });
   assert.equal(calls[0].url, 'https://llm.example/v1/chat/completions');
   assert.equal(calls[0].headers.authorization, 'Bearer O-KEY');
   assert.equal(calls[0].body.model, 'zeta');
+  assert.equal(calls[0].body.reasoning_effort, 'low');
   assert.deepEqual(calls[0].body.messages[0], { role: 'system', content: 'Be brief' });
   assert.equal((await models.complete({ model: 'alpha', prompt: 'Hi' })).model, 'alpha', 'a caller may name the model');
+  assert.equal(calls.at(-1).body.reasoning_effort, undefined);
   assert.deepEqual(await models.list('openai'), [{ id: 'alpha', label: 'Alpha' }, { id: 'zeta', label: 'zeta' }]);
   assert.equal(calls.at(-1).method, 'GET');
   const tested = await models.test({ provider: 'openai', model: 'alpha' });
@@ -365,8 +367,8 @@ test('Codex keeps a thread for follow-ups, resumes it with the same settings, af
   assert.equal(refused.session.id, null);
   assert.match(refused.session.fresh, /not kept/);
 
-  assert.deepEqual(samples.map((s) => [s.route, s.model, s.kind]), [['codex', 'gpt-x', 'control'], ['codex', 'gpt-x', 'follow-up'], ['codex', 'gpt-x', 'follow-up'],
-    ['codex', 'gpt-x', 'control'], ['codex', 'gpt-x', 'control'], ['codex', 'gpt-x', 'control'], ['codex', 'gpt-x', 'control']]);
+  assert.deepEqual(samples.map((s) => [s.route, s.model, s.kind]), [['codex', 'gpt-x', 'fresh'], ['codex', 'gpt-x', 'continuation'], ['codex', 'gpt-x', 'continuation'],
+    ['codex', 'gpt-x', 'fresh'], ['codex', 'gpt-x', 'fresh'], ['codex', 'gpt-x', 'fresh'], ['codex', 'gpt-x', 'fresh']]);
   assert.ok(samples.every((s) => s.countersMissing === false && Number.isFinite(s.latencyMs) && !('prompt' in s) && !('text' in s)));
   // A run that works in the folder gets an app-server of its own each time, so the commands it
   // ran end with it; its kept thread is on disk and the next app-server resumes it all the same.
@@ -431,7 +433,7 @@ test('Claude keeps its session for follow-ups with --session-id and --resume, fr
   const plain = await models.complete({ ...task, keep: false, prompt: 'four', resume: third.session });
   assert.ok(runs[4].args.includes('--no-session-persistence') && !runs[4].args.includes('--resume'));
   assert.equal(plain.session.id, null);
-  assert.deepEqual(samples.map((s) => s.kind), ['control', 'follow-up', 'control', 'control']);
+  assert.deepEqual(samples.map((s) => s.kind), ['fresh', 'continuation', 'fresh', 'fresh']);
   assert.deepEqual([samples[1].cachedInputTokens, samples[1].cacheWriteTokens, samples[1].inputTokens], [24990, 60, 25054]);
 
   // A CLI that prints no usage leaves the counters missing, not zero.
@@ -506,4 +508,239 @@ test('a Claude completion that can be told more runs as a stream: a message sent
   assert.deepEqual(sent, ['Write a page', 'Make it short']);
   assert.deepEqual(status, ['Reading the page.'], 'the answer is not a status line');
   assert.equal(tell, null, 'nothing can be told once it has ended');
+});
+
+test('who thinks for a call: the route as chosen, or Claude and then the endpoint standing in for Codex with its default model when Codex cannot answer', async () => {
+  const signedIn = async ({ args }) => (args[0] === 'auth' ? { stdout: JSON.stringify({ loggedIn: true, email: 'u@example.test' }), code: 0 } : { stdout: JSON.stringify({ result: 'x' }), code: 0 });
+  const signedOutClaude = async () => ({ stdout: JSON.stringify({ loggedIn: false }), code: 0 });
+  const codexReady = () => ({ closed: false, initialize: async () => {}, request: async () => ({ account: { type: 'chatgpt' } }), close() {} });
+  const noCodex = () => { throw Object.assign(Error('spawn codex ENOENT'), { code: 'ENOENT' }); };
+  // Codex can answer: the route stands as it is.
+  const withCodex = createModels({ stateDir: dir(), codexClient: codexReady, claudeRunner: signedIn });
+  assert.deepEqual(await withCodex.thinking(), { provider: 'codex', model: '', automatic: false });
+  // Codex cannot: Claude stands in, for the route's readers too, and nothing of it is saved.
+  const stateDir = dir();
+  const withClaude = createModels({ stateDir, codexClient: noCodex, claudeRunner: signedIn });
+  const answer = await withClaude.thinking();
+  assert.deepEqual([answer.provider, answer.model, answer.automatic], ['claude', '', true]);
+  assert.match(answer.reason, /^Codex cannot think here \(/);
+  assert.deepEqual([withClaude.route('assistant'), withClaude.routeFor('assistant')], [{ provider: 'claude', model: '' }, 'claude']);
+  assert.equal(withClaude.read().routes.assistant.provider, 'codex', 'the book still says what it said');
+  assert.equal(withClaude.routeFor('worker'), 'codex', 'only the call\'s thinking is stood in for');
+  // A route somebody chose is taken at its word, and ends the standing in.
+  withClaude.save({ routes: { assistant: { provider: 'codex', model: 'gpt-x' } } });
+  assert.deepEqual(await withClaude.thinking(), { provider: 'codex', model: 'gpt-x', automatic: false });
+  assert.equal(withClaude.routeFor('assistant'), 'codex');
+  // Neither program: the endpoint, when it has a key and a route names a model for it.
+  const withKey = createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: signedOutClaude });
+  withKey.save({ providers: { openai: { apiKey: 'sk-test' } }, routes: { worker: { provider: 'openai', model: 'gpt-endpoint' } } });
+  const viaEndpoint = await withKey.thinking();
+  assert.deepEqual([viaEndpoint.provider, viaEndpoint.model, viaEndpoint.automatic], ['openai', 'gpt-endpoint', true]);
+  // Nobody.
+  const nobody = await createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: signedOutClaude }).thinking();
+  assert.deepEqual([nobody.provider, nobody.none, nobody.automatic], [null, true, true]);
+  assert.match(nobody.reason, /neither can Claude \(Not signed in\) nor the endpoint \(No API key set\)/);
+  // The answer is kept for a while: the providers are not asked for every call.
+  let asked = 0;
+  const counted = createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: async (run) => { asked++; return signedIn(run); } });
+  await counted.thinking({ now: 1000 }); await counted.thinking({ now: 2000 });
+  assert.equal(asked, 1);
+  await counted.thinking({ now: 1000 + 61000 });
+  assert.equal(asked, 2);
+});
+
+test('the turns of a call on Codex are ephemeral forks of one kept base thread, to which the call\'s record is appended; the base is deleted when the call ends', async () => {
+  const { Server } = codexStore();
+  const servers = [], samples = [];
+  // The stand-in forks as Codex does: a fork is a loaded thread of its own.
+  class Forking extends Server {
+    async request(method, params) {
+      if (method === 'thread/fork') { this.requests.push({ method, params }); const id = 'fork-' + this.requests.length; this.loaded.add(id); return { thread: { id } }; }
+      return super.request(method, params);
+    }
+  }
+  const models = createModels({ stateDir: dir(), claudeRunner: signedOut, cacheMetrics: { record: s => samples.push(s) }, codexClient: () => { const s = new Forking(); servers.push(s); return s; } });
+  models.save({ routes: { assistant: { provider: 'codex', model: 'gpt-x' } } });
+  const tools = [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }];
+  let descriptor = 0;
+  const task = { role: 'assistant', system: 'Sys', tools, mcpServer: () => ({ command: 'node', args: ['bridge', '/run/' + ++descriptor + '.json'], env: {} }), workspace: dir(), warm: true, base: 'call-1' };
+  const record = ['Who you are.', 'On the call:\nUser: Write a page'];
+  const one = await models.complete({ ...task, record: record.slice(), prompt: 'New: write a page' });
+  assert.equal(servers.length, 1);
+  const s = servers[0];
+  const of = (method) => s.requests.filter((r) => r.method === method);
+  // The first turn does not wait for a base: it is a thread of its own, told the record with its prompt.
+  assert.match(one.text, /^Answer/);
+  const own = of('thread/start').find((r) => r.params.ephemeral === true);
+  assert.ok(own, 'a thread of its own');
+  assert.ok(of('turn/start').some((r) => r.params.input[0].text === 'Who you are.\n\nOn the call:\nUser: Write a page\n\nNew: write a page'));
+  // Beside it the base is made: kept, with the tools, given the record, and primed with one small turn.
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const base = of('thread/start').find((r) => r.params.ephemeral === false);
+  assert.equal(base.params.developerInstructions, 'Sys');
+  assert.ok(base.params.config.mcp_servers.adam, 'the base has the tools, so that their definitions are in it');
+  assert.deepEqual(of('thread/inject_items')[0].params.items.map((item) => [item.role, item.content[0].text]), record.map((text) => ['developer', text]));
+  assert.ok(of('turn/start').some((r) => /single word READY/.test(r.params.input[0].text)), 'primed');
+  assert.equal(of('thread/fork').length, 0);
+  // The turns after it: only what the record gained is appended, and each is an ephemeral fork of the base, given only its prompt.
+  record.push('turn-1 ended. What it did: wrote the page.', 'On the call:\nUser: Shorter');
+  await Promise.all([models.complete({ ...task, record: record.slice(), prompt: 'New: shorter' }), models.complete({ ...task, record: record.slice(), prompt: 'New: shorter, again' })]);
+  assert.equal(servers.length, 1, 'turns at once share the kept app-server');
+  assert.equal(of('thread/start').filter((r) => r.params.ephemeral === false).length, 1);
+  assert.deepEqual(of('thread/inject_items').map((r) => r.params.items.length), [2, 2]);
+  const baseId = of('thread/fork')[0].params.threadId;
+  assert.deepEqual(of('thread/fork').map((r) => [r.params.threadId, r.params.ephemeral, r.params.excludeTurns]), [[baseId, true, true], [baseId, true, true]]);
+  assert.ok(of('thread/fork')[0].params.config.mcp_servers.adam, 'a fork has its run\'s tool server');
+  assert.deepEqual(of('turn/start').slice(-2).map((r) => r.params.input[0].text).sort(), ['New: shorter', 'New: shorter, again']);
+  // The call ends: the base, the only thing on disk, is deleted with the app-server.
+  await models.cool();
+  assert.deepEqual(of('thread/delete').map((r) => r.params.threadId), [baseId]);
+  assert.equal(s.closed, true);
+  assert.deepEqual(samples.map(s => s.kind).sort(), ['fork', 'fork', 'fresh', 'prime']);
+  assert.ok(samples.every(s => s.callId === task.base));
+  assert.ok(samples.find(s => s.kind === 'prime').inputTokens > 0);
+});
+
+test('independent Claude turns share a neutral parent and recover from a missing parent', async () => {
+  const commands = [], forgotten = [], samples = [];
+  let gone = false;
+  const models = createModels({ stateDir: dir(), cacheMetrics: { record: s => samples.push(s) },
+    forgetClaude: ids => forgotten.push(...ids), claudeRunner: async ({ args, input }) => {
+      commands.push({ args, input });
+      if (gone && args.includes('--resume')) {
+        gone = false;
+        return { code: 1, stdout: '', stderr: 'No conversation found' };
+      }
+      const id = args.includes('--session-id') ? args[args.indexOf('--session-id') + 1] : 'leaf';
+      return { stdout: JSON.stringify({ result: 'Done.', session_id: id }), code: 0 };
+    } });
+  const task = { provider: 'claude', model: 'sonnet', base: 'call-1', record: ['shared'] };
+  await Promise.all(['private A', 'private B'].map(prompt => models.complete({ ...task, prompt })));
+  const [prime, a, b] = commands;
+  assert.equal(commands.length, 3);
+  assert.match(prime.input, /shared/);
+  assert.doesNotMatch(prime.input, /private/);
+  const id = prime.args[prime.args.indexOf('--session-id') + 1];
+  for (const leaf of [a, b]) {
+    assert.equal(leaf.args[leaf.args.indexOf('--resume') + 1], id);
+    assert.ok(leaf.args.includes('--fork-session') && leaf.args.includes('--no-session-persistence'));
+  }
+  assert.deepEqual([a.input, b.input].sort(), ['private A', 'private B']);
+  gone = true;
+  await models.complete({ ...task, record: ['shared', 'new fact'], prompt: 'again' });
+  assert.match(commands.at(-1).input, /shared[\s\S]*new fact[\s\S]*again/);
+  assert.ok(commands.at(-1).args.includes('--no-session-persistence'));
+  assert.deepEqual(forgotten, [id]);
+  assert.deepEqual(samples.map(s => s.kind), ['prime', 'fork', 'fork', 'fresh']);
+  assert.ok(samples.every(s => s.callId === task.base));
+});
+
+test('an explicit Claude follow-up forks its selected task and uses the book only if the parent is missing', async () => {
+  const commands = [];
+  let expired = false;
+  const models = createModels({ stateDir: dir(), claudeRunner: async ({ args, input }) => {
+    commands.push({ args, input });
+    if (expired && args.includes('--resume')) return { stdout: '', stderr: 'No conversation found', code: 1 };
+    const id = args[args.indexOf('--session-id') + 1];
+    return { stdout: JSON.stringify({ result: 'OK', session_id: id }), code: 0 };
+  } });
+  const task = { provider: 'claude', keep: true };
+  const a = await models.complete({ ...task, prompt: 'A' });
+  await models.complete({ ...task, prompt: 'B' });
+  const followup = { ...task, resume: a.session, forkParent: true, prompt: 'Follow up A',
+    recoverPrompt: text => 'Private result from A. ' + text };
+  const child = await models.complete(followup);
+  const fork = commands.at(-1);
+  assert.equal(fork.args[fork.args.indexOf('--resume') + 1], a.session.id);
+  assert.ok(fork.args.includes('--fork-session'));
+  assert.notEqual(child.session.id, a.session.id);
+  assert.equal(fork.input, 'Follow up A');
+  expired = true;
+  const recovered = await models.complete(followup);
+  assert.equal(recovered.session.resumed, false);
+  assert.equal(commands.at(-1).input, 'Private result from A. Follow up A');
+});
+
+test('the sessions kept for a call are named in the book while they exist, and what an Adam that was stopped left is removed by the next', async () => {
+  // A book that names what an earlier run left.
+  let stored = { codex: ['thread-left', 'thread-stuck'], claude: ['11111111-1111-4111-8111-111111111111'] };
+  const doc = { read: () => { if (stored === undefined) throw Object.assign(Error('none'), { code: 'ENOENT' }); return stored; }, write: (value) => { stored = JSON.parse(JSON.stringify(value)); } };
+  const forgottenClaude = [], forgottenCodex = [];
+  let release, running = null;
+  const { Server } = codexStore();
+  class Forking extends Server {
+    async request(method, params) {
+      if (method === 'thread/fork') { this.requests.push({ method, params }); const id = 'fork-' + this.requests.length; this.loaded.add(id); return { thread: { id } }; }
+      return super.request(method, params);
+    }
+  }
+  const servers = [];
+  const models = createModels({ stateDir: dir(), callSessions: doc, codexClient: () => { const s = new Forking(); servers.push(s); return s; },
+    forgetClaude: (ids) => forgottenClaude.push(...ids),
+    forgetCodex: async (ids) => { forgottenCodex.push(...ids); return { removed: [], gone: [], failed: ids.filter((id) => id === 'thread-stuck').map((id) => ({ id, error: 'busy' })) }; },
+    claudeRunner: async ({ args }) => {
+      if (args[0] === 'auth') return { stdout: JSON.stringify({ loggedIn: true }), code: 0 };
+      if (!args.includes('--session-id')) return { stdout: JSON.stringify({ result: 'Done.' }), code: 0 };
+      running = args[args.indexOf('--session-id') + 1];
+      await new Promise((resolve) => { release = resolve; });
+      return { stdout: JSON.stringify({ result: 'Done.', session_id: running }), code: 0 };
+    } });
+  // The next Adam that opens the book removes them; what could not be removed stays named.
+  assert.deepEqual(await models.sweep(), { removed: 2, left: 1 });
+  assert.deepEqual(forgottenClaude, ['11111111-1111-4111-8111-111111111111']);
+  assert.deepEqual(forgottenCodex, ['thread-left', 'thread-stuck']);
+  assert.deepEqual(stored, { codex: ['thread-stuck'], claude: [] });
+  // A Claude session of a call is named from the moment it is started.
+  const tools = [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }];
+  const task = { system: 'Sys', tools, mcpServer: () => ({ command: 'node', args: ['bridge'], env: {} }), workspace: dir() };
+  models.save({ routes: { assistant: { provider: 'claude', model: 'sonnet' } } });
+  const turn = models.complete({ ...task, role: 'assistant', base: 'call-1', record: ['Who.', 'Said.'], prompt: 'New' });
+  for (let i = 0; i < 50 && !running; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(stored.claude, [running], 'named while it runs');
+  release();
+  await turn;
+  assert.deepEqual(stored.claude, [running], 'and kept, to be forked');
+  // On Codex the base is named once it exists.
+  models.save({ routes: { assistant: { provider: 'codex', model: 'gpt-x' } } });
+  await models.complete({ ...task, role: 'assistant', warm: true, base: 'call-2', record: ['Who.', 'Said.'], prompt: 'New' });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(stored.codex.length, 2);
+  assert.ok(stored.codex.includes('thread-stuck') && stored.codex.some((id) => /^thread-\d+$/.test(id)));
+  // The calls end: nothing is named any more.
+  await models.cool();
+  assert.deepEqual(stored, { codex: ['thread-stuck'], claude: [] }, 'but for the one that could not be removed, which is tried again');
+  assert.ok(forgottenClaude.includes(running));
+});
+
+test('helper model discovery translates Claude and endpoint choices into dispatch parameters', async () => {
+  const commands = [], requests = [];
+  const models = createModels({ stateDir: dir(), claudeRunner: async ({ args }) => {
+    commands.push(args);
+    if (args[0] === 'auth') return { stdout: '{"loggedIn":true}' };
+    if (args.includes('--input-format')) return { stdout: JSON.stringify({ response: { request_id: 'catalog',
+      response: { models: [{ value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', supportedEffortLevels: ['low', 'max'] }] } } }) };
+    return { stdout: '{"result":"OK"}' };
+  }, fetch: async (url, init) => {
+    if (url.endsWith('/models')) return { ok: true, text: async () => JSON.stringify({ data: [
+      { id: 'claude-sonnet-5-5', supported_reasoning_efforts: ['medium'] }, { id: 'claude-sonnet-5-4' },
+      { id: 'gpt-5.9-mini' }, { id: 'gpt-5.10-mini-2026-01-02' }, { id: 'gpt-5.10-mini' }, { id: 'gpt-5.9' },
+      { id: 'api-model', supported_reasoning_efforts: ['medium'] }, { id: 'undisclosed' }] }) };
+    requests.push(JSON.parse(init.body));
+    return { ok: true, text: async () => '{"choices":[{"message":{"content":"OK"}}]}' };
+  } });
+  models.save({ providers: { openai: { apiKey: 'secret', baseUrl: 'https://example.test/v1' } } });
+  const catalog = await models.helperCatalog();
+  assert.ok(!JSON.stringify(catalog).includes('secret'));
+  assert.deepEqual(catalog.models.filter(m => m.id.includes('sonnet')).map(m => [m.id, m.efforts]), [['claude-sonnet-5-5', ['low', 'max', 'medium']]]);
+  assert.deepEqual((await models.helperCatalog({ query: 'gpt-5' })).models.map(m => m.id), ['gpt-5.10-mini', 'gpt-5.9']);
+  assert.equal((await models.selectHelper({ model: 'claude-sonnet-5-5', effort: 'medium' })).provider, 'openai');
+  const claude = await models.selectHelper({ model: 'sonnet', effort: 'max' });
+  assert.deepEqual(claude, { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' });
+  await models.complete({ ...claude, prompt: 'OK' });
+  assert.equal(commands.at(-1)[commands.at(-1).indexOf('--effort') + 1], 'max');
+  const api = await models.selectHelper({ model: 'api-model', effort: 'medium' });
+  await models.complete({ ...api, prompt: 'OK' });
+  assert.equal(requests[0].reasoning_effort, 'medium');
+  await assert.rejects(models.selectHelper({ ...api, effort: 'high' }), /Unsupported effort/);
+  assert.equal((await models.selectHelper({ ...api, model: 'undisclosed', effort: 'high' })).effort, 'high');
 });

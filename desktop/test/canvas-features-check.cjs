@@ -144,7 +144,7 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   key('Tab');
   await wait(async () => JSON.stringify(await levels()) === '[0,1,1,0]');
   key('Tab');
-  await wait(async () => JSON.stringify(await levels()) === '[0,1,2,0]');
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,2,0]').catch(async (error) => { throw Error(error.message + ' — ' + JSON.stringify(await levels()) + ' ' + await js(`JSON.stringify({ editing: document.getElementById('canvas').dataset.editing, caret: getSelection().anchorNode?.parentElement?.closest('.block')?.textContent ?? String(getSelection().anchorNode?.nodeName), connected: !!getSelection().anchorNode?.isConnected, active: document.activeElement?.id || document.activeElement?.tagName, page: document.getElementById('canvas').dataset.pageId?.slice(0, 6), cols: [...document.querySelectorAll('#canvas > .column')].map(c => c.querySelectorAll(':scope > .block').length) })`)); });
   key('Tab');
   await pause(300);
   assert.deepEqual(await levels(), [0, 1, 2, 0], 'never two below the item before');
@@ -196,7 +196,8 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await wait(() => js(`${panel}?.dataset.capped === 'true'`));
   await settled();
   const sizes = await js(`(() => { const p = ${panel}; const column = p.closest('.column'); const body = p.querySelector('.panel-body');
-    return { panel: p.getBoundingClientRect().height, column: column.clientHeight, columnScrolls: column.scrollHeight > column.clientHeight + 3, body: body.clientHeight, content: body.scrollHeight }; })()`);
+    // (Both as drawn: the page is drawn at a scale, and clientHeight is the page's own.)
+    return { panel: p.getBoundingClientRect().height, column: column.getBoundingClientRect().height, columnScrolls: column.scrollHeight > column.clientHeight + 3, body: body.clientHeight, content: body.scrollHeight }; })()`);
   assert(sizes.panel <= sizes.column + 1, 'the panel fits its column: ' + JSON.stringify(sizes));
   assert.equal(sizes.columnScrolls, false, 'the column does not scroll');
   assert(sizes.content > sizes.body + 100, 'its body holds the rest and scrolls: ' + JSON.stringify(sizes));
@@ -248,7 +249,7 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   // (the tall widget is in the second, and the first holds one short line of text).
   const emptyColumn = `() => document.querySelector('#canvas > .column[data-column="1"]')`;
   wheelAt(await at(emptyColumn), 120);
-  await wait(async () => (await shownPage()) === tallPage);
+  await wait(async () => (await shownPage()) === tallPage).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ shown: await shownPage(), tallPage, blankPage, columns: await js(`document.getElementById('canvas').dataset.columns`), sheet: await js(`document.getElementById('canvas').dataset.sheet`), auto: (await call('workspace.config', {})).autoColumns, pages: (await call('page.list', {})).map((page) => page.pageId ?? page.id) })); });
   await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
   // Over the tall widget the wheel scrolls it, and the page stays.
@@ -316,7 +317,8 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
     html: '<div id="tall" style="height:320px">content taller than the height asked for</div>', script: 'adam.resize();' }] } });
   const fitPanel = `document.querySelector('.panel[data-panel-id="${fit.panelId}"]')`;
   const fitFrame = await wait(() => contents.mainFrame.framesInSubtree.find((item) => item.url.startsWith('adam-widget://frame/' + fit.panelId + '/')));
-  const frameBox = () => js(`Math.round(${fitPanel}.querySelector('iframe.widget-html').getBoundingClientRect().height)`);
+  // In the page's own pixels (offsetHeight), which is what the content's 320 is in: the page is drawn at a scale.
+  const frameBox = () => js(`${fitPanel}.querySelector('iframe.widget-html').offsetHeight`);
   const inner = () => fitFrame.executeJavaScript('({ content: document.documentElement.scrollHeight, shown: document.documentElement.clientHeight })', true);
   const bodyScrolls = () => js(`(() => { const body = ${fitPanel}.querySelector(':scope > .panel-body'); return body.scrollHeight > body.clientHeight + 2; })()`);
   // The spec asks for 100px and the content is 320px: the frame takes the content's height.
@@ -351,7 +353,10 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   const before = await at(`() => ${ghostPanel}`);
   const columnBox = await at(`() => ${ghostPanel}.closest('.column')`);
   const grip = await at(`() => ${ghostPanel}.querySelector('.panel-head .panel-title, .panel-head')`);
-  const third = await at(`() => document.querySelector('#canvas > .column[data-column="3"]')`);
+  // To the other column of the panel's own page (a page is two columns).
+  const cameFrom = Number(await js(`${ghostPanel}.closest('.column').dataset.column`));
+  const goesTo = String(cameFrom % 2 ? cameFrom + 1 : cameFrom - 1);
+  const third = await at(`() => document.querySelector('#canvas > .column[data-column="${goesTo}"]')`);
   send({ type: 'mouseMove', x: before.x, y: before.y });
   send({ type: 'mouseMove', x: grip.x, y: grip.y });
   send({ type: 'mouseDown', x: grip.x, y: grip.y, button: 'left', clickCount: 1, modifiers: [MOD] });
@@ -367,15 +372,15 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
       line: !!document.querySelector('.column[data-drop]') }; })()`);
   await shot('ghost-dark');
   assert(mid, 'a ghost follows the pointer');
-  assert(mid.ghost.left > columnBox.right, 'the ghost is outside the column it came from: ' + JSON.stringify({ mid, columnBox }));
+  assert(mid.ghost.left > columnBox.right || mid.ghost.right < columnBox.left, 'the ghost is outside the column it came from: ' + JSON.stringify({ mid, columnBox }));
   assert.equal(mid.frames, 0, 'the ghost loads no frame of its own');
   assert(mid.box, 'it shows the frame as a box');
   assert(mid.layer >= 20, 'above menus');
   assert(mid.dimmed, 'the panel is dimmed where it is');
-  assert.deepEqual([Math.round(mid.panel.left), Math.round(mid.panel.top), mid.column], [before.left, before.top, '1'], 'the panel itself did not move');
+  assert.deepEqual([Math.round(mid.panel.left), Math.round(mid.panel.top), mid.column], [before.left, before.top, String(cameFrom)], 'the panel itself did not move');
   assert(mid.line, 'the drop line shows');
   send({ type: 'mouseUp', x: goal.x, y: goal.y, button: 'left', clickCount: 1 });
-  await wait(() => js(`!document.querySelector('.drag-ghost') && ${ghostPanel}?.closest('.column')?.dataset.column === '3'`));
+  await wait(() => js(`!document.querySelector('.drag-ghost') && ${ghostPanel}?.closest('.column')?.dataset.column === '${goesTo}'`));
   assert.equal(frameOf(), frame, 'the widget\'s frame was moved, not reloaded');
   assert.equal(await frame.executeJavaScript('document.querySelector("#out").textContent', true), started, 'its script did not start over');
   // The ghost in 1930s, and Escape: nothing moves.
@@ -391,7 +396,7 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   await wait(() => js(`!document.querySelector('.drag-ghost') && !document.body.classList.contains('dragging')`));
   send({ type: 'mouseUp', x: grip3.x - 320, y: grip3.y + 80, button: 'left', clickCount: 1 });
   await pause(200);
-  assert.equal((await doc()).panels.find((item) => item.id === created.panelId).placement.column, 3, 'a cancelled drag moves nothing');
+  assert.equal((await doc()).panels.find((item) => item.id === created.panelId).placement.column, Number(goesTo) % 2 ? 1 : 2, 'a cancelled drag moves nothing');
   await theme('dark');
   console.log('PASS dragging a panel shows a ghost above everything outside its column, the panel dimmed in place (its frame kept running) until the drop');
 

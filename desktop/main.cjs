@@ -365,7 +365,6 @@ async function launch() {
     app.quit();
     return { path: selected };
   });
-  bind('runtime', () => 'bridged');
   // The voice's tool names and the operations they call (host/voice-tools.cjs).
   const voiceCommands = { ...require('./host/voice-tools.cjs').VOICE_COMMANDS };
   // The voice's tools are the open workspace's; the list is refilled when a book opens, and a
@@ -379,6 +378,7 @@ async function launch() {
   const voiceMemory = {
     record: (turn) => books.workspace?.voiceMemory.record(turn),
     recordCall: (entry) => books.workspace?.voiceMemory.recordCall?.(entry),
+    event: (entry) => books.workspace?.voiceMemory.event?.(entry),
     briefing: (options) => books.workspace ? books.workspace.voiceMemory.briefing(options) : null,
   };
   const readVoiceSession = () => {
@@ -389,14 +389,16 @@ async function launch() {
   // Thinking on the Models route "Thinking in a call": a run there with the helpers' tools,
   // continuing the run of the turn before so the route keeps the conversation.
   // onRun(runId): the run as soon as it exists, for a call that tells it on its own session.
-  const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun }) => {
+  // record, base: the call's record, which only grows, and whose it is; the request adds what is new.
+  const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun, record = null, base = null, coordinator = null }) => {
     const book = open();
     const view = book.currentVoiceView();
-    const watch = (run) => { if (typeof run?.commandId === 'string' && run.commandId.startsWith('work-' + id)) try { onRun(run.runId); } catch {} };
+    if (base || record?.length) book.callContext.set(id, { record, base, coordinator });
+    const watch = (run) => { if (typeof run?.commandId === 'string' && (run.commandId === 'work-' + id || run.commandId === 'work-' + id + '-fresh')) try { onRun(run.runId); } catch {} };
     if (onRun) book.agents.on('added', watch);
     try {
       // A run cut off a moment ago may still be ending: it is waited for briefly, then continued.
-      const attempt = async (left) => book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant', view).catch(async (error) => {
+      const attempt = async (left) => book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant', undefined, view).catch(async (error) => {
         if (!continues || left <= 0 || signal?.aborted || !/is still/.test(String(error?.message))) throw error;
         await new Promise((resolve) => setTimeout(resolve, 100));
         return attempt(left - 1);
@@ -405,10 +407,13 @@ async function launch() {
         // The run before cannot be continued (still ending, or gone): start afresh, with the
         // opening the new conversation has not read.
         if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
-        return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant', view);
+        if (book.callContext.has(id)) book.callContext.set(id + '-fresh', book.callContext.get(id));
+        return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant', undefined, view);
       });
+      if (coordinator && !run.tools.some(tool => tool.success && ['helper.subscribe', 'helper.start', 'helper.fork', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'].includes(tool.toolName)))
+        throw Error('The coordinator ended without recording a decision. Its inbox is still pending.');
       return { text: run.output, runId: run.runId };
-    } finally { if (onRun) book.agents.off('added', watch); }
+    } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); book.callContext.delete(id + '-fresh'); }
   };
   // A call is a session of the book's AHP host, beside the runs that work for it.
   const callSessions = () => {
@@ -421,10 +426,10 @@ async function launch() {
   const codexVoice = (ownBind) => createCodexBackend({
     onUserTurn: () => books.workspace?.captureVoiceView(),
     userData: stateDir,
-    assistantRoute: () => books.workspace?.assistantRoute() ?? null,
+    assistantRoute: () => books.workspace?.thinkingRoute() ?? null,
     think: (turn) => thinkOnRoute(turn),
-    steer: (runId, text) => books.workspace?.agents.steer(runId, text) === true,
     sessions: callSessions,
+    coordinatorInbox: (key, temporary) => open().orchestration.open(key, temporary),
     profile,
     workspaceRoot: settings.root,
     workspaceTools: voiceTools,
@@ -433,8 +438,10 @@ async function launch() {
       return open().callAsVoice(voiceCommands[name], args);
     },
     observeCommand: (event) => books.workspace?.observeVoiceCommand(event),
+    steer: (runId, text) => books.workspace?.agents.steer(runId, text) === true,
     memory: {
       record: (turn) => books.workspace?.voiceMemory.record(turn),
+      event: (entry) => books.workspace?.voiceMemory.event?.(entry),
       seed: (items, chars) => books.workspace ? books.workspace.voiceMemory.seed(items, chars) : [],
       briefing: (options) => books.workspace ? books.workspace.voiceMemory.briefing(options) : null,
       helperThread: () => books.workspace?.voiceMemory.helperThread() ?? null,
@@ -447,11 +454,7 @@ async function launch() {
     autoStart: !process.argv.some((arg) => arg.startsWith('--verify-')),
     // A locked book has no workspace for a call to work in.
     bind: startsWithBook(ownBind),
-    dispatchVoice: (...args) => open().voiceHandoff(...args),
-    cancelDispatches: () => books.workspace?.cancelVoiceDispatches() ?? 0,
     attachVoice: (relay) => books.workspace?.attachVoice(relay),
-    bridged: true,
-    manualHandoffs: true,
     openExternal: (url) => shell.openExternal(url),
     notify: voiceNotify,
   });
@@ -533,10 +536,6 @@ async function launch() {
         stateDir,
         model: process.argv.includes('--verify-model'),
       });
-      if (process.argv.includes('--verify-voice-correction')) {
-        const { verifyCorrection } = require('./test/voice-correction-check.cjs');
-        await verifyCorrection({ window, workspace });
-      }
       console.log('PASS ' + (bundled ? 'packaged' : 'development') + ' workspace checks');
       app.quit();
     } catch (e) {

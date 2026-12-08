@@ -121,4 +121,4 @@ function signing({ platform = process.platform, env = process.env, run } = {}) {
     sign: () => {} };
 }
 
-module.exports = { icns, appInfo, helperInfo, brand, signing, bookType, HELPERS, ICNS_TYPES };
+module.exports = { icns, helperInfo, brand, signing, HELPERS };

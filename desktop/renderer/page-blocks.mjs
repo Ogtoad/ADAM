@@ -1,6 +1,7 @@
 // What the page's blocks do beyond running text: list items that nest (Tab, Shift+Tab) and
 // tables. main.mjs renders the page and owns the document; these take what they need from it.
 import { levelOf, nextLevel } from './lists.mjs';
+import { pageRect, unscaled } from './scale.mjs';
 
 // Nest the list items (nodes) one level deeper (step 1) or shallower (-1). An item never goes
 // more than one level below the item before it.
@@ -26,7 +27,7 @@ export function indentItems(nodes, step, { model, findBlock, changeBlock, readRu
 // columns from the page menu. Its width comes from its content: each cell may take up to a
 // comfortable measure (CELL_MEASURE_EM, canvas.css), and a table that then needs more than a
 // column spans as many adjacent columns as it needs (render() in main.mjs, spanFor in layout.mjs).
-export const CELL_MEASURE_EM = 16;
+const CELL_MEASURE_EM = 16;
 const keyOf = block => JSON.stringify([block.rows, block.aligns ?? null]);
 const widthOf = rows => Math.max(1, ...rows.map(row => row.length));
 const textLength = runs => (runs ?? []).reduce((sum, run) => sum + run.text.length, 0);
@@ -90,7 +91,7 @@ export function measureTable(node) {
   if (!table) return null;
   const before = table.style.width;
   table.style.width = 'max-content';
-  const natural = table.getBoundingClientRect().width;
+  const natural = pageRect(table).width;
   table.style.width = before;
   return Math.ceil(natural);
 }

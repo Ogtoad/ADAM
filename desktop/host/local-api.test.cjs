@@ -34,13 +34,14 @@ test('a worker run gets its own MCP attachment with exactly its tools, routed as
   await api.start();
   t.after(() => { api.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
-  const attachment = api.grantRun({ runId: 'run-1', tools: ['canvas.write', 'canvas.overview'], maxCalls: 3 });
+  const attachment = api.grantRun({ runId: 'run-1', tools: ['canvas.write', 'canvas.overview'], descriptors: [{ ...descriptors['canvas.write'], description: 'Run-specific choices' }], maxCalls: 3 });
   // POSIX modes mean nothing on Windows, where the user profile's ACL keeps these files private (platform.cjs).
   if (require('./platform.cjs').current.posixModes) assert.equal(fs.statSync(attachment.descriptor).mode & 0o777, 0o600);
   const mcp = client(t, attachment.descriptor);
   assert.equal((await mcp.request('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'Adam');
   const { tools } = (await mcp.request('tools/list')).result;
   assert.deepEqual(tools.map((tool) => tool.name), ['canvas_write', 'canvas_overview'], 'names a provider accepts; nothing outside the run\'s grants');
+  assert.equal(tools[0].description, 'Run-specific choices');
   assert.deepEqual(tools[0].inputSchema, descriptors['canvas.write'].inputSchema);
 
   const ok = (await mcp.request('tools/call', { name: 'canvas_overview', arguments: {} })).result;

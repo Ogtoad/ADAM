@@ -256,4 +256,4 @@ function registerExport({ add, canvas, choose, printToPDF }) {
     { timeoutMs: 600_000 });
 }
 
-module.exports = { FORMATS, collect, build, toMarkdown, toHtml, registerExport };
+module.exports = { FORMATS, collect, build, toMarkdown, toHtml, registerExport, markdownBlock };

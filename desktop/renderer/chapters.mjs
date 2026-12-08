@@ -17,7 +17,7 @@ const pagesOf = count => count + (count === 1 ? ' page' : ' pages');
 let hooks;
 
 // Open a menu above a footer control, so it never covers the strip it was opened from.
-export function menuAbove(anchor, sections) {
+function menuAbove(anchor, sections) {
   const box = anchor.getBoundingClientRect();
   hooks.showMenu(box.left, box.top, sections);
   const menu = get('context');
@@ -120,7 +120,7 @@ function renameBook(node) {
 
 // One chapter's own menu. inPlace: the control to rename it in (the selector); otherwise its
 // entry in the chapter list, opened again for that.
-export function openChapterMenu(chapter, event, { inPlace } = {}) {
+function openChapterMenu(chapter, event, { inPlace } = {}) {
   if (!chapter) return;
   const model = hooks.model();
   const index = model.chapters.findIndex(item => item.id === chapter.id);

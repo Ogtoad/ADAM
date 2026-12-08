@@ -456,7 +456,10 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
         const column = Math.min(8, Math.max(1, fit.column));
         const top = Math.min(1, Math.max(0, a.top ?? fit.top));
         const panel = { id, kind: 'widget', config: { title: a.title, spec, ...stamp },
-          placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', pageId: doc.pageId, column, top } };
+          // On the page the user's window shows: at the column and height asked for, or, with
+          // none asked for, after that page's text (a box in the text, window-pages.cjs).
+          placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column, top,
+            ...(a.column === undefined ? require('./window-pages.cjs').boxAfterText(doc, geometry()?.sheets) : {}) } };
         doc.panels.push(panel);
         return { panel, pageId: doc.pageId };
       }, (result) => result.unchanged);
@@ -571,8 +574,12 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
   );
   add('widget.read', { panelId: str }, ['panelId'], (a) => describe(findPanel(canvas.read(), a.panelId)),
     'Read a widget: its spec, placement, live values, progress, rows, text, status and the most recent responses.');
-  add('widget.list', {}, [], () => widgets(canvas.read()).map(describe),
-    'List the widgets currently on the canvas with their live state.');
+  add('widget.list', {}, [], () => {
+    const live = entries();
+    return widgets(canvas.read()).map(panel => ({
+      panelId: panel.id, title: panel.config.title, status: live.get(panel.id)?.status ?? '',
+    }));
+  }, 'List widget IDs, titles and status. Use widget.read for the spec, placement, live values and responses.');
   add('widget.close', { panelId: str }, ['panelId'], async (a, principal) => {
     assertOwner(findPanel(canvas.read(), a.panelId), principal);
     await change((doc) => {
@@ -644,4 +651,4 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
   return { reconcile, SOURCE_ID };
 }
 
-module.exports = { normalizeSpec, validateWidget, cleanValues, cleanPatch, describeResponse, registerWidgetCommands, ELEMENT_KINDS, SOURCE_ID, RESPONDED };
+module.exports = { normalizeSpec, validateWidget, cleanValues, cleanPatch, describeResponse, registerWidgetCommands, SOURCE_ID, RESPONDED };

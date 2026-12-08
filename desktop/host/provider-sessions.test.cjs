@@ -254,3 +254,175 @@ test('deleting a protected book removes the provider sessions it still names, re
   // The decrypted copy read for it is gone from the runtime folder.
   assert.deepEqual(fs.readdirSync(env.books.library.runtime.dir).filter((name) => name.startsWith('purge-')), []);
 });
+
+test('the sessions of a call are listed, read, steered, stopped and deleted by one id, however each started; deleting one removes what it kept with its provider', async (t) => {
+  const env = await library(t);
+  const ws = env.ws();
+  const tool = (name, args = {}) => ws.callAsVoice(name, args);
+  // One that a session started (helper.start): it has ended and kept its conversation.
+  const { id } = await tool('helper.start', { assignment: 'Draft the index page', speakResult: false });
+  const run = await until(() => ws.agents.list().find((r) => r.origin === id && ['complete', 'error', 'cancelled'].includes(r.state)));
+  const thread = run.providerSession.id;
+  assert.ok(env.store.threads.has(thread));
+  await until(async () => (await tool('helper.sessions')).sessions.find((one) => one.id === id)?.state === 'done');
+  // And two a turn of the call started, as the call names them.
+  const asked = [];
+  ws.attachVoice({
+    note: async () => {}, say: async () => {},
+    turns: () => [{ id: 'turn-1', runId: null, state: 'passed', given: 'User: Hello', did: 'Nothing in it.' }, { id: 'turn-2', runId: run.runId, state: 'running', given: 'User: Write a page' }],
+    steerTurn: (given) => { asked.push(['steer', given]); return given.id === 'turn-2' ? 'turn-3' : false; },
+    cancelTurn: (given) => { asked.push(['stop', given]); return given.id === 'turn-2'; },
+    deleteTurn: (given) => { asked.push(['delete', given]); return given.id === 'turn-1' ? { stopped: false } : null; },
+  });
+  t.after(() => ws.attachVoice(null));
+  const { sessions: list } = await tool('helper.sessions');
+  assert.deepEqual(list.map((one) => [one.id, one.started, one.state]), [['turn-1', 'by the call', 'passed'], ['turn-2', 'by the call', 'running'], [id, 'by a session (helper.start)', 'done']]);
+  assert.equal(list[0].did, 'Nothing in it.');
+  assert.equal(list[2].given, 'Draft the index page');
+  assert.ok(list[2].result);
+  // Read by the same id.
+  assert.ok((await tool('helper.read', { id })).entries.length > 0);
+  assert.ok((await tool('helper.read', { id: 'turn-2', limit: 3 })).entries.length <= 3);
+  await assert.rejects(tool('helper.read', { id: 'turn-9' }), /No session turn-9 to read\. Sessions: turn-1, turn-2, voice-tool-/);
+  // Steered: one that could not be told while it works goes on under another id.
+  const steered = await tool('helper.steer', { id: 'turn-2', text: 'In Swedish.' });
+  assert.deepEqual([steered.steered, steered.id, steered.replaces], [true, 'turn-3', 'turn-2']);
+  assert.equal(asked[0][1].text, 'In Swedish.');
+  assert.equal(typeof asked[0][1].done, 'string');
+  await assert.rejects(tool('helper.steer', { id: 'turn-1', text: 'x' }), /turn-1 is not at work any more/);
+  await assert.rejects(tool('helper.steer', { id, text: 'x' }), /has ended \(done\)\. Start the change as its follow-up: helper\.start with continues/);
+  // Stopped.
+  assert.deepEqual(await tool('helper.stop', { id: 'turn-2' }), { stopped: ['turn-2'] });
+  assert.match((await tool('helper.stop', { id })).note, /not running any more \(done\)/);
+  await assert.rejects(tool('helper.stop', { id: 'voice-tool-unknown' }), /No session voice-tool-unknown/);
+  // What is no longer in front of anyone is searched: a session by what it was given, and
+  // what a change took off the page, which is given back whole.
+  assert.equal(list[2].atWork, false);
+  assert.equal(list[1].atWork, true);
+  const past = await tool('helper.history', { text: 'index page', of: 'sessions' });
+  assert.equal(past.sessions[0].id, run.runId);
+  assert.match(past.sessions[0].given, /Draft the index page/);
+  assert.ok((await tool('helper.read', { id: run.runId })).entries.length > 0, 'read by the id the history gives');
+  const written = await tool('canvas.write', { markdown: '# Owls\n\nOwls hunt at night with silent wings.' });
+  await tool('canvas.erase', { blockIds: written.blockIds });
+  const lost = await tool('helper.history', { text: 'silent wings', of: 'changes' });
+  assert.equal(lost.sessions, undefined);
+  assert.equal(lost.changes[0].summary, 'removed 2 blocks');
+  assert.match(lost.changes[0].was, /silent wings/);
+  const whole = await tool('helper.history', { id: lost.changes[0].id });
+  assert.equal(whole.was, '# Owls\n\nOwls hunt at night with silent wings.');
+  assert.equal(whole.by, 'voice');
+  assert.match((await tool('helper.history', { text: 'no such words anywhere' })).note, /Nothing has all of those words/);
+  await assert.rejects(tool('helper.history', { id: 'change-99999' }), /No change change-99999/);
+  // Deleted: off the list, and its conversation removed at the provider, so nothing continues it.
+  assert.deepEqual(await tool('helper.delete', { id: 'turn-1' }), { deleted: 'turn-1', provider: 'It kept nothing of its own with the provider.' });
+  await assert.rejects(tool('helper.delete', { id: 'turn-9' }), /No session turn-9 to delete/);
+  assert.deepEqual(await tool('helper.delete', { id }), { deleted: id, provider: { removed: 1 } });
+  assert.equal(env.store.threads.has(thread), false);
+  assert.equal(ws.agents.get(run.runId).providerSession, undefined);
+  assert.equal((await tool('helper.sessions')).sessions.some((one) => one.id === id), false);
+  await assert.rejects(tool('helper.delete', { id }), /No session voice-tool-/);
+});
+
+test('helper.start follows a listed call turn to the latest run of its task', async (t) => {
+  const env = await library(t);
+  const ws = env.ws();
+  const first = await ws.coordinate('Draft a title', 'voice-call-a-1', undefined, undefined, undefined, 'assistant');
+  assert.equal(first.state, 'complete', first.error);
+  const turns = [{ id: 'turn-1', runId: first.runId, state: 'ended', given: first.prompt }];
+  ws.attachVoice({ turns: () => turns });
+  t.after(() => ws.attachVoice(null));
+  const [listed] = (await ws.callAsVoice('helper.sessions', {})).sessions;
+  const follow = (assignment) => ws.callAsVoice('helper.start', { assignment, continues: listed.id, speakResult: false });
+  let previous = first;
+  for (const assignment of ['Shorten the title', 'Use sentence case']) {
+    const { id } = await follow(assignment);
+    const run = await until(() => ws.agents.list().find((one) => one.origin === id && one.state !== 'running'));
+    assert.equal(run.state, 'complete', run.error);
+    assert.equal(run.continues, previous.runId);
+    assert.equal(run.taskId, first.runId);
+    previous = run;
+  }
+  turns[0] = { id: listed.id, state: 'running' };
+  await assert.rejects(follow('Too early'), /still working; use helper.steer/);
+  turns.length = 0;
+  await assert.rejects(follow('Gone'), /No helper run for turn-1/);
+});
+
+test('orchestrated workers fork a live parent at its recorded position and prune finished work', async t => {
+  const env = await library(t), ws = env.ws();
+  const reports = [];
+  ws.attachVoice({ callId: 'call-orchestrated', orchestrator: true, turns: () => [], finished: r => reports.push(r) });
+  env.store.hold = true;
+  const tool = (name, args) => ws.callAsVoice(name, args);
+  const a = await tool('helper.start', { taskKey: 'inspect', assignment: 'Inspect the receipt' });
+  const parent = await until(() => ws.agents.list().find(r => r.origin === a.id && r.providerSession));
+  const attachment = [...ws.api.grants.values()].find(grant => grant.runId === parent.runId);
+  assert.ok(attachment.descriptors.has('widget.list'));
+  for (const hidden of ['trigger.inbox', 'mcp.tools', 'mcp.call']) assert.equal(attachment.descriptors.has(hidden), false, hidden);
+  ws.agents.log(parent.runId, 'event', 'Private result from the receipt: 831');
+  const fork = await tool('helper.fork', { taskKey: 'verify', assignment: 'Verify the receipt', from: a.id });
+  assert.equal(fork.parentRun, parent.runId);
+  assert.equal(ws.agents.get(parent.runId).state, 'running');
+  ws.agents.log(parent.runId, 'event', 'Later result: 764');
+  const b = await until(() => ws.agents.list().find(r => r.origin === fork.id && r.providerSession));
+  const evidence = await ws.agents.broker({ attemptId: b.runId, operation: 'helper.read', args: { id: a.id, after: 0 } });
+  assert.match(JSON.stringify(evidence), /831/);
+  assert.doesNotMatch(JSON.stringify(evidence), /764/);
+  const nested = await tool('helper.fork', { taskKey: 'cross-check', assignment: 'Cross-check the receipt', from: fork.id });
+  const c = await until(() => ws.agents.list().find(r => r.origin === nested.id && r.providerSession));
+  const inherited = await ws.agents.broker({ attemptId: c.runId, operation: 'helper.read', args: { id: a.id, after: 0 } });
+  assert.match(JSON.stringify(inherited), /831/);
+  assert.doesNotMatch(JSON.stringify(inherited), /764/);
+  const repeat = await tool('helper.fork', { taskKey: 'verify', assignment: 'Verify the receipt', from: a.id });
+  assert.equal(repeat.id, fork.id);
+  assert.equal(ws.agents.list().filter(r => r.origin === fork.id).length, 1);
+  assert.equal((await tool('helper.sessions', {})).sessions.length, 3);
+  env.store.hold = false;
+  for (const finish of env.store.held.splice(0)) finish();
+  await until(() => reports.length === 3);
+  assert.equal((await tool('helper.sessions', {})).sessions.length, 0);
+  assert.equal((await tool('helper.sessions', {includeFinished:true})).sessions.length, 3);
+  assert.match(JSON.stringify(await tool('helper.inbox', {})), /Verify the receipt/);
+});
+
+
+test('automatic subscriptions use the creator role and stop at unsubscribe or call replacement', async t => {
+  const env = await library(t), ws = env.ws();
+  env.store.hold = true;
+  const notes = [], updates = [];
+  const relay = { callId: 'call-sub', orchestrator: true, turns: () => [], note: async v => notes.push(v),
+    sessionUpdate: v => updates.push(v), finished() {} };
+  ws.attachVoice(relay);
+  const base = relay.callId, origin = 'orchestrator-sub';
+  ws.callContext.set(origin, { base, coordinator: {end: 1}, record: ['Coordinate'] });
+  const deciding = ws.coordinate('Coordinate', origin, undefined, undefined, undefined, 'assistant');
+  const manager = await until(() => ws.agents.list().find(r => r.origin === origin));
+  const invoke = (operation, args) => ws.agents.broker({ attemptId: manager.runId, operation, args });
+  const a = await invoke('helper.start', { instruction: 'Check the index' });
+  const b = await ws.callAsVoice('voice.dispatch', { assignment: 'Check the price' });
+  await until(() => notes.some(n => n.includes(b.dispatchId)) && updates.some(u => u.id === a.id));
+  assert.ok(notes.some(n => n.includes(b.dispatchId) && n.includes('started')));
+  assert.ok(updates.some(u => u.id === a.id && u.type === 'started'));
+  assert.ok(notes.every(n => !n.includes(a.id)));
+  assert.ok(updates.every(u => u.id === a.id));
+  const child = await invoke('helper.fork', { from: a.id, instruction: 'Review the index' });
+  await until(() => updates.some(u => u.id === child.id && u.type === 'started'));
+  await assert.rejects(invoke('helper.subscribe', {id: b.dispatchId}), /created by your role/);
+  await assert.rejects(ws.callAsVoice('helper.subscribe', {id: a.id}), /created by your role/);
+  await invoke('helper.subscribe', {id: a.id, enabled:false});
+  const run = ws.agents.list().find(r => r.origin === a.id);
+  const count = updates.length;
+  ws.agents.appendOutput(run, 'unsubscribed');
+  assert.equal(updates.length, count);
+  await invoke('helper.subscribe', {id: run.runId});
+  ws.agents.appendOutput(run, 'subscribed');
+  assert.equal(updates.at(-1).text, 'subscribed');
+  ws.attachVoice({...relay, callId: 'call-second'});
+  ws.agents.appendOutput(run, 'old-call');
+  assert.equal(updates.at(-1).text, 'subscribed');
+  await assert.rejects(ws.callAsVoice('helper.subscribe', {id: b.dispatchId}), /created by your role/);
+  env.store.hold = false;
+  for (const finish of env.store.held.splice(0)) finish();
+  await deciding;
+});

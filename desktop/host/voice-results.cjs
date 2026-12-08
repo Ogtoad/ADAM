@@ -12,7 +12,7 @@ function createVoiceResults({ voice, notify = () => {} }) {
     if (!voice.active()) return false;
     try {
       // A result that arrives late is a note: the assistant decides how to bring it up.
-      const sent = report.speak && !report.error && !late ? await voice.say(report.output) : await voice.note(note(report, late));
+      const sent = report.speak && !report.error && !late ? await voice.say(report.output, report.callId) : await voice.note(note(report, late));
       return sent !== false;
     } catch { return false; }
   }
@@ -22,6 +22,8 @@ function createVoiceResults({ voice, notify = () => {} }) {
       const clean = { ...report, ...(report.output !== undefined ? { output: String(report.output || 'The work finished without output.').slice(0, LIMITS.text) } : {}),
         ...(report.error !== undefined ? { error: String(report.error || 'The work failed.').slice(0, 2000) } : {}) };
       const delivered = await hand(clean, false);
+      // Whoever manages the work on the call hears of its end too (the call's helper).
+      voice.finished?.(clean);
       if (!delivered) {
         waiting.push(clean);
         while (waiting.length > LIMITS.kept) waiting.shift();

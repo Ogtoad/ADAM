@@ -38,7 +38,7 @@ function createAccess({ commands, listSources, sourceWarnings = () => ({}), prof
       ...(book() ? { book: book() } : {}),
       canvas: {
         read: can('canvas.overview') || can('canvas.read'),
-        write: can('canvas.write') || can('canvas.edit'),
+        write: can('canvas.write') || can('canvas.revise') || can('canvas.edit'),
         widgets: can('widget.create'),
         panels: can('panel.open') || can('canvas.placePanel'),
         appearance: can('workspace.configure'),
@@ -53,7 +53,7 @@ function createAccess({ commands, listSources, sourceWarnings = () => ({}), prof
       // The book an agent works in is the one that is open; which book that is, is the user's.
       books: { list: can('book.list'), renameThisBook: can('book.rename'), switch: { permitted: false,
         why: 'Only the user opens, creates, locks, unlocks, protects, copies or imports books, from the book menu in the footer. Changing the open book closes this one, with its voice call, helper runs and processes.' } },
-      dispatch: can('voice.dispatch') || can('agent.dispatch'),
+      dispatch: can('voice.dispatch') || can('helper.start') || can('agent.dispatch'),
       mcpTools: externalTools().map(({ operation, server }) => ({ tool: operation, server, permitted: operations.has(operation),
         ...(operations.has(operation) ? { via: who === 'voice' ? 'mcp.call' : operation } : {}) })),
       tools,
@@ -74,4 +74,4 @@ function registerAccess({ add, access }) {
   );
 }
 
-module.exports = { AGENTS, createAccess, registerAccess };
+module.exports = { createAccess, registerAccess };

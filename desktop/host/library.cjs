@@ -222,4 +222,4 @@ class Library {
   }
 }
 
-module.exports = { Library, titleOf, zeroInPlace };
+module.exports = { Library, titleOf };

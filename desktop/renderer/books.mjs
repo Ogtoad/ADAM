@@ -25,7 +25,7 @@ function passwordForm(title, fields, run, setModal, submit) {
   form(title, fields.map(([key, label]) => ({ key, label, type: 'password' })), run, setModal, submit);
 }
 
-export function unlockBook(model, setModal) {
+function unlockBook(model, setModal) {
   passwordForm('Unlock “' + model.locked.title + '”', [['password', 'Password']],
     ({ password }) => call('book.unlock', { bookId: model.locked.bookId, password }), setModal, 'Unlock');
 }

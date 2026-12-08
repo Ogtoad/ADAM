@@ -4,17 +4,22 @@
 // the voice model as typed text, and prints what happened: whether the voice model handed off,
 // whether the helper on the route told the voice something, and whether it was spoken.
 // Run it by hand: ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:<model>.
+// ADAM_THINK=auto leaves the route as the book has it (Codex, its default model), to see who
+// Adam has think on this machine (host/models.cjs, thinking).
 // The helper on the route follows the call: with a recording of several things said, it shows
 // each turn of it, what it was told while it worked and what it handed to the voice
 // (ADAM_RUN_MS: listen for a fixed time; without it the experiment stops a while, ADAM_AFTER_MS,
 // after the helper's first turn has ended).
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function tryRouteThinking({ js, call, workspace }) {
-  if (process.env.ADAM_RECORD) return recordSpeech({ js, workspace });
-  const [provider, model] = String(process.env.ADAM_THINK ?? '').split(':');
+  const auto = process.env.ADAM_THINK === 'auto';
+  const [provider, model] = auto ? ['auto', 'auto'] : String(process.env.ADAM_THINK ?? '').split(':');
+  // A recording too needs the route where the call is made without the Codex program (it has no helper of Codex's own).
+  if (process.env.ADAM_RECORD) { if (provider && model && !auto) await call('models.save', { routes: { assistant: { provider, model } } }); return recordSpeech({ js, workspace }); }
   if (!provider || !model) { console.log('RESULT route thinking: set ADAM_THINK=provider:model'); return; }
   if (!(await js(`window.voice.account().catch(() => false)`))) { console.log('RESULT route thinking: not tried, Codex is not signed in'); return; }
-  await call('models.save', { routes: { assistant: { provider, model } } });
+  if (auto) console.log('who thinks: ' + JSON.stringify(await call('models.thinking')));
+  else await call('models.save', { routes: { assistant: { provider, model } } });
   const probe = `document.querySelector('.voice-control').voiceProbe`;
   await js(`(() => { globalThis.adamMarks = []; globalThis.adamT0 = performance.now(); window.voice.onEvent(e => { if (e.kind === 'mark' || e.kind === 'adamMark' || e.kind === 'wire' || e.kind === 'ended') adamMarks.push(((performance.now() - adamT0) / 1000).toFixed(1) + 's ' + ((e.kind === 'wire' ? 'wire ' + e.type : e.label) ?? e.kind)); }); })()`);
   await js(`${probe}.start()`);

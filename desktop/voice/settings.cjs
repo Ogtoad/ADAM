@@ -1,24 +1,3 @@
-const channels = ['analysis', 'commentary', 'final']
-const roles = ['user', 'assistant', 'developer']
-
-function initialItems(items) {
-  if (!Array.isArray(items) || items.length > 128) throw new Error('Initial history must be an array of at most 128 messages.')
-  return items.map(item => {
-    if (!roles.includes(item?.role) || typeof item.text !== 'string')
-      throw new Error('Each initial message needs a user, assistant or developer role and a text string.')
-    return { role: item.role, text: item.text }
-  })
-}
-
-function channelPrefixes(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Channel prefixes must be a JSON object.')
-  for (const [key, prefixes] of Object.entries(value)) {
-    if (!channels.includes(key) || !Array.isArray(prefixes) || !prefixes.every(s => typeof s === 'string' && s.length))
-      throw new Error('Use analysis, commentary or final keys with arrays of nonempty prefixes.')
-  }
-  return value
-}
-
 // The voice a call uses when the user has chosen none in Settings, Voice.
 const DEFAULT_VOICE = 'arbor'
 // Who opens the call's session (session.cjs): Codex unless the user chose to open it themselves.
@@ -67,13 +46,9 @@ function sessionOptions(input, voices) {
     result.codexResponseHandoffMode = input.codexResponseHandoffMode
   }
   if (typeof input.delegationAckFiller === 'boolean') result.delegationAckFiller = input.delegationAckFiller
-  for (const key of ['backendReasoningStatus', 'codexResponsesAsItems', 'flushTranscriptTailOnSessionEnd']) {
+  for (const key of ['backendReasoningStatus', 'flushTranscriptTailOnSessionEnd']) {
     if (input[key] === true) result[key] = true
   }
-  if (result.codexResponsesAsItems && input.codexResponseItemPrefix) result.codexResponseItemPrefix = input.codexResponseItemPrefix
-  if (result.codexResponseHandoffMode === 'bemTags' && input.codexResponseHandoffChannelPrefixes != null)
-    result.codexResponseHandoffChannelPrefixes = channelPrefixes(input.codexResponseHandoffChannelPrefixes)
-  if (input.initialItems != null) result.initialItems = initialItems(input.initialItems)
   return result
 }
 
@@ -120,11 +95,14 @@ function preferences(input, voices) {
   }
   // Starting the voice when the app opens is on unless it was switched off, so off is stored.
   if (input.autoStart === false) result.autoStart = false
+  if (input.helperMode === 'orchestrator') result.helperMode = 'orchestrator'
+  else if (input.helperMode && input.helperMode !== 'shadow') throw Error('Unknown helper mode')
   // Memory across calls is on unless switched off.
   if (input.memory === false) result.memory = false
   for (const key of ['showTranscripts', 'greetingEnabled']) {
     if (input[key] === true) result[key] = true
   }
+
   // The session Adam opens itself: stored only where it differs from the default.
   if (input.session !== undefined && input.session !== '' && !SESSION_IDS.includes(input.session)) throw new Error('Unknown session: ' + input.session)
   if (['realtime', 'pipeline'].includes(input.session)) result.session = input.session
@@ -156,4 +134,4 @@ function preferences(input, voices) {
   }
   return result
 }
-module.exports = { DEFAULT_VOICE, SESSION_IDS, REALTIME, PIPELINE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS }
+module.exports = { DEFAULT_VOICE, REALTIME, PIPELINE, sessionOptions, threadOptions, preferences, withRecentTurns, memoryLimits, MEMORY_LIMITS }

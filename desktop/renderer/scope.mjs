@@ -5,7 +5,7 @@ import { drawEye, eyeMachine, fade, prepare, pupilToward, tokenRgb } from './voi
 // When the agent speaks the waveform swells from the middle and tapers to nothing at the edges;
 // `amp` (0..1) scales it down as it settles back to the flat line. Without samples it is the
 // flat line with its centre dot, which is the listening eye shut (voice-eye.mjs).
-export function drawScope(canvas, samples, amp = 1) {
+function drawScope(canvas, samples, amp = 1) {
   if (!samples || amp <= 0) { drawEye(canvas); return }
   const w = canvas.clientWidth, h = canvas.clientHeight
   if (!w || !h) return

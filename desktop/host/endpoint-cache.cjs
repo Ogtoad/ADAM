@@ -74,4 +74,4 @@ function inputCost(profile, { inputTokens, cachedInputTokens }) {
   return inputTokens - cachedInputTokens + cachedInputTokens * profile.cachedRate;
 }
 
-module.exports = { profileFor, readUsage, inputCost, PROFILES };
+module.exports = { profileFor, readUsage, inputCost };

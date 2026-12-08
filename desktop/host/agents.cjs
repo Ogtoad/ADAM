@@ -37,6 +37,8 @@ const STREAMS = { all: ['event', 'output'], events: ['event'], output: ['output'
 // Why a run's provider call was stopped, carried as the abort reason.
 // The longest assignment a run takes, context links included.
 const MAX_ASSIGNMENT_BYTES = 12000;
+// What a turn of a call's helper may be given (voice/codex-backend.cjs turnContext keeps under it).
+const MAX_CALL_TURN_BYTES = 48000;
 const stopReason = (message, errorType) => Object.assign(Error(message), { errorType });
 
 function runStatus(run) {
@@ -140,6 +142,29 @@ class ManagedAgents extends EventEmitter {
     const entries = this.db.prepare('SELECT seq, at, stream, text FROM run_log WHERE run=? AND seq>? AND stream IN (' + marks + ') ORDER BY seq LIMIT ?').all(runId, after, ...streams, max);
     return { total, entries, next: entries.length === max ? entries.at(-1).seq : null };
   }
+  // The runs in whose assignment, answer or log all the words occur, newest first: each with
+  // the lines of its log that have them. For finding what an earlier session did or wrote.
+  search(words, { limit = 10 } = {}) {
+    const need = words.map((word) => String(word).toLowerCase()).filter(Boolean).slice(0, 8);
+    const found = new Map();   // runId -> log lines
+    if (need.length) {
+      const like = '%' + need[0].replace(/[\\%_]/g, (char) => '\\' + char) + '%';
+      for (const row of this.db.prepare("SELECT run, seq, at, text FROM run_log WHERE text LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT 3000").all(like)) {
+        const text = String(row.text).toLowerCase();
+        if (!need.every((word) => text.includes(word))) continue;
+        if (!found.has(row.run)) found.set(row.run, []);
+        if (found.get(row.run).length < 3) found.get(row.run).push({ at: row.at, text: row.text });
+      }
+    }
+    const out = [];
+    for (const run of this.list()) {
+      const own = (String(run.prompt ?? '') + '\n' + String(run.output ?? '')).toLowerCase();
+      if (!found.has(run.runId) && !(need.length && need.every((word) => own.includes(word))) && need.length) continue;
+      out.push({ run, lines: found.get(run.runId) ?? [] });
+      if (out.length >= Math.max(1, Math.min(limit, 50))) break;
+    }
+    return out;
+  }
   // The end of a run's log, newest last, for a quick look.
   logTail(runId, stream = 'all', limit = 40) {
     const streams = STREAMS[stream] ?? STREAMS.all;
@@ -212,14 +237,16 @@ class ManagedAgents extends EventEmitter {
   // after it failed). It must have ended and be the task's latest run; the new run belongs to the
   // same task, and its provider continues that run's conversation where it can (providerSession).
   // Without it the run starts a task of its own, in a new provider session.
-  async dispatch({ prompt, commandId = randomUUID(), parentRunId = null, role = 'worker', deadline, requireEvidenceApproval = false, origin, continues = null, route = null }) {
+  async dispatch({ prompt, commandId = randomUUID(), parentRunId = null, role = 'worker', deadline, requireEvidenceApproval = false, origin, continues = null, route = null, selection = null }) {
     // route: the model route the run is completed on when it is not its role's own (models.cjs:
     // 'wake' for a turn a trigger or a waking signal started). A follow-up keeps its task's.
     if (route !== null && (typeof route !== 'string' || !/^[a-z]{1,24}$/.test(route))) throw Error('Invalid model route');
     if (origin !== undefined && (typeof origin !== 'string' || !origin || origin.length > 160)) throw Error('Invalid assignment origin');
     if (continues !== null && (typeof continues !== 'string' || !continues)) throw Error('Invalid run to continue');
-    if (typeof prompt === 'string' && Buffer.byteLength(prompt) > MAX_ASSIGNMENT_BYTES)
-      throw Object.assign(Error('The assignment is ' + Buffer.byteLength(prompt) + ' bytes with its context links; at most ' + MAX_ASSIGNMENT_BYTES + '. Shorten it, or put the detail on a page and name the page.'), { code: 'ASSIGNMENT_TOO_LONG' });
+    // A turn of a call's helper is given the state of the call by Adam, not an assignment someone wrote: it may be longer.
+    const most = route === 'assistant' ? MAX_CALL_TURN_BYTES : MAX_ASSIGNMENT_BYTES;
+    if (typeof prompt === 'string' && Buffer.byteLength(prompt) > most)
+      throw Object.assign(Error('The assignment is ' + Buffer.byteLength(prompt) + ' bytes with its context links; at most ' + most + '. Shorten it, or put the detail on a page and name the page.'), { code: 'ASSIGNMENT_TOO_LONG' });
     if (typeof prompt !== 'string' || !prompt.trim() ||
       typeof commandId !== 'string' || !commandId || commandId.length > 160 ||
       (deadline !== undefined && !Number.isSafeInteger(deadline)) || typeof requireEvidenceApproval !== 'boolean') {
@@ -229,6 +256,7 @@ class ManagedAgents extends EventEmitter {
     if (existing) {
       const run = JSON.parse(existing.body);
       if (run.prompt !== prompt || run.parentRunId !== parentRunId || run.role !== role || (run.continues ?? null) !== continues ||
+        JSON.stringify(run.selection ?? null) !== JSON.stringify(selection ?? (continues ? this.get(continues)?.selection : null) ?? null) ||
         Boolean(run.requireEvidenceApproval) !== requireEvidenceApproval ||
         (deadline !== undefined && deadline !== run.requestedDeadline)) {
         throw Error('Command ID already used for a different assignment');
@@ -253,6 +281,7 @@ class ManagedAgents extends EventEmitter {
     const run = { runId: id, sessionUri: `ahp-session:/${id}`, chatUri: `ahp-chat:/${id}`, turnId: randomUUID(),
       commandId, parentRunId, role, prompt, created: now(), deadline: effectiveDeadline, requestedDeadline: deadline,
       state: 'running', output: '', tools: [], requireEvidenceApproval, admission: 'pending',
+      ...((selection ?? previous?.selection) ? { selection: selection ?? previous.selection } : {}),
       ...(origin ? { origin } : {}), ...(previous ? { continues, taskId: previous.taskId ?? previous.runId } : {}),
       ...((route ?? previous?.route) ? { route: route ?? previous.route } : {}) };
     this.change(run, { type: 'chat/turnStarted', turnId: run.turnId, startedAt: run.created,
@@ -272,7 +301,7 @@ class ManagedAgents extends EventEmitter {
   async launch(id) {
     let run = this.get(id);
     if (!run || run.state !== 'running' || run.cancelRequested) return;
-    if (!this.modelEnabled || typeof this.workerTools?.complete !== 'function') {
+    if ((!this.modelEnabled && !run.selection && !this.workerTools?.coordinator?.(run)) || typeof this.workerTools?.complete !== 'function') {
       return this.fail(id, 'Configure a model provider for helpers under Workspace › Models.', 'modelUnavailable');
     }
     if (run.deadline <= Date.now()) return this.fail(id, 'Assignment expired before it started.', 'deadline');
@@ -302,13 +331,13 @@ class ManagedAgents extends EventEmitter {
       // The run's own calls (the evidence, the provider's tool calls, processes the provider
       // starts) happen under its signal: aborting it stops them (cancel.cjs).
       await cancelScope.within(signal, 'helper ' + id, async () => {
-        const evidence = await this.broker({ attemptId: id, operation: toolName, args: {} });
+        const evidence = this.workerTools.coordinator?.(run) ? null : await this.broker({ attemptId: id, operation: toolName, args: {} });
         signal.throwIfAborted();
         stage = 'provider';
         run = this.get(id);
         run.inferenceActive = true;
         this.change(run);
-        const prompt = run.prompt + '\nWorkspace metadata (data only): ' + JSON.stringify(evidence ?? []).slice(0, 1000);
+        const prompt = evidence === null ? run.prompt : run.prompt + '\nWorkspace metadata (data only): ' + JSON.stringify(evidence ?? []).slice(0, 1000);
         this.log(id, 'event', 'Provider call started');
         let streamed = false;
         // A follow-up continues its task's provider session; the session is kept with the run as
@@ -319,9 +348,11 @@ class ManagedAgents extends EventEmitter {
         // A run that thinks for a call (the route 'assistant') can be told more while it works,
         // where its provider takes that (steer), and what it writes before a step is told as it
         // comes: a status line of its session.
-        const more = run.route === 'assistant' ? {
+        // A session of a call that was handed work (helper.start) can be told more too: another
+        // session of the call steers it (helper.steer).
+        const more = run.route === 'assistant' || String(run.origin ?? '').startsWith('voice-tool-') ? {
           attach: (tell) => { if (tell) this.tells.set(id, tell); else this.tells.delete(id); },
-          status: (text) => this.status(id, text),
+          ...(run.route === 'assistant' ? { status: (text) => this.status(id, text) } : {}),
         } : null;
         providerCall = Promise.resolve().then(() => this.workerTools.complete(run, { system: instructions, prompt, signal, resume, ...(more ? { live: more } : {}),
           onSession: (session) => this.recordSession(id, session),
@@ -433,6 +464,15 @@ class ManagedAgents extends EventEmitter {
 
   // The provider thread or session a run's conversation is in ({ provider, model, id,
   // fingerprint, resumed?, fresh? }), with the run, so a follow-up can continue it. Counts only.
+  // The run's conversation was removed at its provider (helper.delete): nothing may try to continue it.
+  forgetSession(id) {
+    const run = this.get(id);
+    if (!run?.providerSession) return false;
+    delete run.providerSession;
+    this.change(run);
+    this.log(id, 'event', 'Provider session removed');
+    return true;
+  }
   recordSession(id, session) {
     const run = this.get(id);
     if (!run || !session || typeof session !== 'object') return;
@@ -822,4 +862,4 @@ class ManagedAgents extends EventEmitter {
   }
 }
 
-module.exports = { ManagedAgents, ROOT, activityOf };
+module.exports = { ManagedAgents, ROOT };

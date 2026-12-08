@@ -1,3 +1,5 @@
+// Everything here is measured in the page's own pixels (scale.mjs): the floats are laid out in them.
+import { pageRect, unscaled } from './scale.mjs';
 // Text wrapping around the voice widget. The widget floats over the page, so nothing in the
 // columns knows it is there. Each column it reaches into gets one invisible float at its own
 // edge, shaped like the part of the widget that is really inside the column right now: the
@@ -14,7 +16,11 @@
 
 // The widget's outline as horizontal extents: for a height y (viewport px) the [left, right] it
 // covers there, or null. A circle, joined by the stem when the log has lines.
-export function outlineOf({ circle, log }, gap) {
+// `stretch`: the outline is that many times as tall, about the circle's centre. The page's lines
+// are stretched to the window's height (scale.mjs) and every height in a column with them: the
+// room kept for the widget is too, so the text beside it is the same at every stretch. The
+// caller gives the stretch over its least, so the room is never less than the widget.
+export function outlineOf({ circle, log }, gap, stretch = 1) {
   const R = circle.r + gap;
   const tail = log && { left: log.left - gap, right: log.right + gap, top: log.top - gap, bottom: log.bottom + gap, corner: Math.min(log.corner + gap, (log.right - log.left) / 2 + gap) };
   const top = circle.cy - R;
@@ -33,7 +39,9 @@ export function outlineOf({ circle, log }, gap) {
     }
     return right > left ? [left, right] : null;
   };
-  return { top, bottom, at };
+  if (stretch === 1) return { top, bottom, at };
+  const c = circle.cy;
+  return { top: c - (c - top) * stretch, bottom: c + (bottom - c) * stretch, at: y => at(c + (y - c) / stretch) };
 }
 
 // The float one column needs: which side, where it starts and how tall it is (px from the top of
@@ -106,14 +114,15 @@ export function columnFloat(outline, column, { min = 0, step = 1, line = 0 } = {
 // would re-flow on every new line. Reserved whole, it changes only when the log first gets a
 // line, when the Show level or expansion changes it, or when it empties.
 export function measure(voice) {
-  const box = voice.getBoundingClientRect();
+  const box = pageRect(voice);
   if (!box.width) return null;
   const circle = { cx: box.left + box.width / 2, cy: box.top + box.height / 2, r: box.width / 2 };
   const list = voice.querySelector('.voice-log');
   const shown = list && getComputedStyle(list).display !== 'none' && [...list.children].some((item) => item.getClientRects().length);
   if (!shown) return { circle, log: null };
-  const frame = list.getBoundingClientRect();
-  const foot = voice.querySelector('.voice-log-foot')?.getBoundingClientRect();
+  const frame = pageRect(list);
+  const footNode = voice.querySelector('.voice-log-foot');
+  const foot = footNode ? pageRect(footNode) : null;
   const bottom = Math.max(frame.bottom, foot?.height ? foot.bottom : -Infinity);
   if (bottom <= circle.cy + circle.r) return { circle, log: null };
   const corner = Number.parseFloat(getComputedStyle(voice).getPropertyValue('--voice-corner')) || 0;
@@ -138,12 +147,12 @@ export function wrapNodes(column) {
 
 // Shape every column's float to the widget as it is now. Returns how far below the circle the
 // widget reaches (its log), which the layout uses to estimate what the wrap costs a column.
-export function wrapAround(voice, columns, { gap = 6, min = 72 } = {}) {
+export function wrapAround(voice, columns, { gap = 6, min = 72, stretch = 1 } = {}) {
   const parts = voice?.dataset.floating === 'true' ? measure(voice) : null;
-  const outline = parts && outlineOf(parts, gap);
+  const outline = parts && outlineOf(parts, gap, stretch);
   for (const column of columns) {
     const [spacer, shape] = wrapNodes(column);
-    const box = column.getBoundingClientRect();
+    const box = pageRect(column);
     const style = getComputedStyle(column);
     const left = box.left + column.clientLeft + (Number.parseFloat(style.paddingLeft) || 0);
     const right = box.left + column.clientLeft + column.clientWidth - (Number.parseFloat(style.paddingRight) || 0);

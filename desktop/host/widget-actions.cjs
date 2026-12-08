@@ -100,4 +100,4 @@ async function runBinding({ binding, methods = {}, scope, act }) {
   return { ran: done.length, steps: done };
 }
 
-module.exports = { EVENTS, LIMITS, checkOn, checkMethods, checkBinding, runBinding, fill };
+module.exports = { EVENTS, LIMITS, checkOn, checkMethods, runBinding, fill };

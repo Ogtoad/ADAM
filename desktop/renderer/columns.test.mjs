@@ -3,7 +3,7 @@
 // that the key that found it there is not lost. These parts need no DOM.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { caretHome, columnClick, startColumn } from './columns.mjs';
+import { caretHome, columnClick, spansPage, startColumn } from './columns.mjs';
 
 const laid = (id, column, top, extra = {}) => ({ id, column, top, bottom: top + 40, text: true, blank: false, start: 0, ...extra });
 
@@ -56,4 +56,12 @@ test('a block starts in a column only for a whole number from 1 to 8', () => {
   assert.equal(startColumn({ column: 3 }), 3);
   for (const column of [undefined, 0, -1, 9, 2.5, '3x', null]) assert.equal(startColumn({ column }), 0);
   assert.equal(startColumn(undefined), 0);
+});
+
+test('a block spans its page when it is marked 2, and a table never does', () => {
+  assert.equal(spansPage({ kind: 'heading1', span: 2 }), true);
+  assert.equal(spansPage({ kind: 'image', span: 2 }), true);
+  for (const span of [undefined, 1, 3, '2', true]) assert.equal(spansPage({ kind: 'paragraph', span }), false);
+  assert.equal(spansPage({ kind: 'table', span: 2 }), false);
+  assert.equal(spansPage(undefined), false);
 });

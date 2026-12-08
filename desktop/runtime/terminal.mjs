@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const processes = require('../host/processes.cjs');
 const { pty, mergeEnv } = require('./platform/index.cjs');
 
-export class ByteHistory {
+class ByteHistory {
   constructor(limit = 128 * 1024) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Invalid retention limit');
     this.limit = limit;

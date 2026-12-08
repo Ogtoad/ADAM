@@ -334,4 +334,4 @@ function registerConnections({ add, connections }) {
     'Approve a connector (a command connection) so the book runs it, or take the approval back. For the user only.');
 }
 
-module.exports = { KINDS, RESTART, processIdOf, normalize, createConnections, registerConnections };
+module.exports = { KINDS, normalize, createConnections, registerConnections };

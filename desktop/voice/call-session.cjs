@@ -18,7 +18,7 @@
 // of the host. localHost() is one in memory, for a call with no AHP host behind it.
 const { randomUUID } = require('node:crypto')
 
-const WORDS = { user: 'User', voice: 'Voice', helper: 'Helper' }
+const WORDS = { user: 'User', voice: 'Voice', helper: 'Helper', worker: 'A worker' }
 const MOST = 120
 const clean = (text, max = 2000) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
 
@@ -60,6 +60,7 @@ function createCallSession({ host = localHost(), key, title = 'Voice call', now 
       if (kind === 'said' && by === 'user') read(serverSeq, 'user', 'said', action.message?.text, { voice: true, helper: false })
       else if (kind === 'said' && by === 'voice') read(serverSeq, 'voice', 'said', action.part?.content, { voice: true, helper: false })
       else if (kind === 'handoff') read(serverSeq, 'voice', 'handoff', action._meta?.['adam.asked'], { voice: true, helper: false })
+      else if (kind === 'result') read(serverSeq, 'worker', 'result', action.part?.content, { voice: true, helper: false })
       else if (kind === 'told') read(serverSeq, 'helper', 'told', action.part?.content ?? action.message?.text, { voice: true, helper: true })
       else if (kind === 'answer') read(serverSeq, 'helper', 'answer', action.result?.pastTenseMessage, { voice: true, helper: true })
     } else if (children.has(channel)) {
@@ -102,6 +103,11 @@ function createCallSession({ host = localHost(), key, title = 'Voice call', now 
       act({ type: 'chat/toolCallStart', turnId, toolCallId: handoff.toolCallId, toolName: 'helper', displayName: label, _meta: { 'adam.asked': clean(asked, 4000) } }, 'voice', 'handoff', 'the helper is working')
     },
     answered,
+    // A worker the helper dispatched ended: the helper reads it, the voice was told already.
+    reported(text) {
+      inTurn()
+      act({ type: 'chat/responsePart', turnId, part: { id: randomUUID(), kind: 'markdown', content: clean(text, 4000) } }, 'worker', 'result')
+    },
     // What the helper tells the voice itself, to keep or to pass on.
     told(text, speak) {
       inTurn()
@@ -111,7 +117,9 @@ function createCallSession({ host = localHost(), key, title = 'Voice call', now 
     // What one side has not been given yet; given(reader, list) says it now has them.
     unread: reader => entries.filter(entry => !(reader === 'voice' ? entry.voiceHas : entry.helperHas)),
     given: (reader, list) => { for (const entry of list) entry[reader === 'voice' ? 'voiceHas' : 'helperHas'] = true },
-    lines: list => list.map(entry => WORDS[entry.by] + (entry.kind === 'step' ? ' did: ' : entry.kind === 'handoff' ? ' handed this to you, and told the user you are on it: ' : ': ') + entry.text).join('\n'),
+    // The latest of what was said, handed over, told and ended on the call, oldest first.
+    recent: count => entries.filter(entry => entry.kind !== 'step' && entry.kind !== 'answer').slice(-count),
+    lines: list => list.map(entry => entry.kind === 'session' ? 'Subscribed session activity: ' + entry.text : WORDS[entry.by] + (entry.kind === 'step' ? ' did: ' : entry.kind === 'handoff' ? ' handed this to you, and told the user you are on it: ' : entry.kind === 'result' ? ' ended. ' : ': ') + entry.text).join('\n'),
     close() { off(); host.close(record.runId) },
   }
 }

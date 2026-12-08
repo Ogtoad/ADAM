@@ -53,6 +53,8 @@ function validate(canvas) {
     }
   }
   if (!canvas.pages.some((page) => page.id === canvas.pageId)) throw Error('Unknown current page');
+  // The block the reader is at, when the window has said: any block's id, or none.
+  if (canvas.blockId != null && typeof canvas.blockId !== 'string') throw Error('Invalid current block');
   for (const panel of canvas.panels) {
     identify(panel);
     if (!panel.placement || typeof panel.kind !== 'string') throw Error('Invalid panel');
@@ -94,7 +96,7 @@ class Canvas {
     const { book, chapter, pages, panels } = store.view();
     const entry = this.describe();
     return {
-      id: 'workspace', revision: book.revision, pageId: pages.some((page) => page.id === chapter.pageId) ? chapter.pageId : pages[0].id, pages, panels,
+      id: 'workspace', revision: book.revision, pageId: pages.some((page) => page.id === chapter.pageId) ? chapter.pageId : pages[0].id, blockId: chapter.blockId ?? null, pages, panels,
       bookId: entry.id, chapterId: chapter.id,
       book: { id: entry.id, title: entry.title, protected: Boolean(entry.protected) },
       chapters: store.chapters().map(({ id, title, number, pages }) => ({ id, title, number, pages, current: id === chapter.id })),
@@ -125,7 +127,27 @@ class Canvas {
       const elsewhere = new Set(store.allPanels().map((panel) => panel.id).filter((id) => !shown.has(id)));
       const clash = canvas.panels.find((panel) => elsewhere.has(panel.id));
       if (clash) throw Object.assign(Error('A panel with id ' + clash.id + ' already exists in another chapter of the book. Nothing was saved; use another id.'), { code: 'PANEL_ID_TAKEN' });
-      store.writeChapter(book.chapterId, canvas.pages, canvas.pageId, canvas.panels);
+      // A panel on the text is anchored to a block (placement.blockId) and is on that block's
+      // page, wherever the block has gone. When its block is gone, it is anchored to the block
+      // that stood before it; with none, it is on its page from the top.
+      const before = store.pages(book.chapterId).flatMap((page) => page.blocks.map((block) => block.id));
+      const home = new Map(canvas.pages.flatMap((page) => page.blocks.map((block) => [block.id, page.id])));
+      for (const panel of canvas.panels) {
+        const placement = panel.placement;
+        if (placement.kind !== 'page' || !placement.blockId || !pages.has(placement.pageId)) continue;
+        let anchor = placement.blockId;
+        if (!home.has(anchor)) {
+          let at = before.indexOf(anchor);
+          anchor = undefined;
+          while (at > 0 && !anchor) if (home.has(before[--at])) anchor = before[at];
+        }
+        panel.placement = { ...placement, blockId: anchor, pageId: anchor ? home.get(anchor) : placement.pageId };
+        if (!anchor) delete panel.placement.blockId;
+        // A box in the text (renderer/anchors.mjs) that stood before the block that is gone
+        // comes after the one it is anchored to now, which is the same place in the text.
+        else if (anchor !== placement.blockId && placement.flow === 'before') panel.placement.flow = 'after';
+      }
+      store.writeChapter(book.chapterId, canvas.pages, canvas.pageId, canvas.panels, canvas.blockId ?? null);
       store.bump(result.revision);
       return result;
     });

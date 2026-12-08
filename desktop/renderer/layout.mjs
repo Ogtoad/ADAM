@@ -1,3 +1,4 @@
+import { pageRect, unscaled } from './scale.mjs';
 // Layout containers: how wide a panel is in columns, how its size and padding are painted, and
 // how the workspace's container settings (page width and margin, column gap and padding) are
 // applied to the canvas. Pure helpers here; the interactions are in resize.mjs and outlines.mjs.
@@ -46,7 +47,7 @@ export function draggedHeight(start, delta, { min = 60, max = 1600 } = {}) {
 
 // How tall a scripted frame is: its content's height, at least the height its spec asks for,
 // within what a frame may be.
-export const FRAME_HEIGHT = { min: 24, max: 4000 };
+const FRAME_HEIGHT = { min: 24, max: 4000 };
 export function frameHeight(content, asked) {
   const least = Number.isFinite(asked) ? asked : 0;
   return Math.max(FRAME_HEIGHT.min, Math.min(FRAME_HEIGHT.max, Math.max(least, Math.ceil(content))));
@@ -76,18 +77,22 @@ export function needsCap(natural, capacity, margin = 0) {
 // Cap a panel at its column's height, or let it go again when its content fits. The natural
 // height is what it would be uncapped: its chrome plus its body's whole content (or the body's
 // own set height). Returns whether that changed.
-export function capPanel(node, capacity) {
+export function capPanel(node, capacity, room = 0) {
   const body = node.querySelector(':scope > .panel-body');
   if (!body || node.classList.contains('voice')) return false;
-  const margin = Number.parseFloat(getComputedStyle(node).marginBottom) || 0;
+  // Under a stretch (scale.mjs) a panel has room around it, `room` times its height (--box, set
+  // when it is measured): what it needs is counted so whether that room is there yet
+  // or not, or it would be capped and let go in turns.
+  const style = getComputedStyle(node);
+  const margin = (Number.parseFloat(style.marginBottom) || 0) - (node.dataset.capped === 'true' ? 0 : room * (Number.parseFloat(style.getPropertyValue('--box')) || 0));
   const set = node.dataset.sized === 'true' ? Number.parseFloat(node.style.getPropertyValue('--panel-body-height')) : NaN;
   const natural = node.offsetHeight - body.offsetHeight + (Number.isFinite(set) ? set : body.scrollHeight);
   // A panel that something floating in its column pushed down (the voice widget's wrap, when too
   // little width is left beside it) has only the rest of the column below that.
-  const room = roomBelowFloat(node, capacity);
-  const capped = needsCap(natural, room, margin);
+  const left = roomBelowFloat(node, capacity);
+  const capped = needsCap(natural * (1 + room), left, margin);
   const before = node.style.getPropertyValue('--panel-room');
-  const now = room < capacity ? Math.round(room) + 'px' : '';
+  const now = left < capacity ? Math.round(left) + 'px' : '';
   if (now) node.style.setProperty('--panel-room', now); else node.style.removeProperty('--panel-room');
   if (capped === (node.dataset.capped === 'true')) return now !== before;
   if (capped) node.dataset.capped = 'true';
@@ -101,7 +106,7 @@ const LEAST_ROOM = 120;
 
 // The height left for a panel in its column: all of it, or, when the panel starts lower than the
 // end of what comes before it (it was moved below a float), what is left from where it starts.
-export function roomBelowFloat(panel, capacity) {
+function roomBelowFloat(panel, capacity) {
   // A panel over several columns is laid over them; its place in the text is the slot kept for it
   // in its first column (.panel-space), and that slot is what has room or not.
   const node = panel.parentElement?.classList?.contains('column') ? panel
@@ -111,10 +116,10 @@ export function roomBelowFloat(panel, capacity) {
   const flow = (item) => item && !item.hidden && !/\bvoice-wrap(-spacer)?\b/.test(item.className);
   let before = node.previousElementSibling;
   while (before && !flow(before)) before = before.previousElementSibling;
-  const columnBox = column.getBoundingClientRect();
+  const columnBox = pageRect(column);
   const start = columnBox.top + column.clientTop + (Number.parseFloat(getComputedStyle(column).paddingTop) || 0) - column.scrollTop;
-  const expected = before ? before.getBoundingClientRect().bottom + (Number.parseFloat(getComputedStyle(before).marginBottom) || 0) : start;
-  const top = node.getBoundingClientRect().top;
+  const expected = before ? pageRect(before).bottom + (Number.parseFloat(getComputedStyle(before).marginBottom) || 0) : start;
+  const top = pageRect(node).top;
   if (top - expected > 2) return Math.max(LEAST_ROOM, capacity - (top - start));
   // Text above it in the column: it has what is left below the text.
   return top - start > 2 ? Math.max(LEAST_ROOM, capacity - (top - start)) : capacity;
@@ -130,16 +135,22 @@ export function paintLayout(canvas, config) {
   canvas.dataset.ctrlScroll = config.ctrlScrollAdjusts ?? 'size';
 }
 
-// What Ctrl+scroll changes, by container and by the workspace's ctrlScrollAdjusts switch. Each
-// entry names the setting, where it is kept (the workspace config or the panel's placement),
-// its step per wheel notch, its range, and how it reads.
+// What the wheel changes while the layout key is held, by the region under the pointer
+// (outlines.mjs regionAt). Over content it scales it (`size`): the page as it is drawn, from the
+// room beside it; the document's text, over a column; a panel's content region. Over the room
+// around content it changes that room (`padding`): the page's margin, a column's padding, a
+// panel's padding; and over the gap between two columns, the gap (`gap`). Text is the document's
+// as a whole: one paragraph is not scaled by itself. Each entry names the setting, where it is
+// kept (the workspace config or the panel's placement), its step per wheel notch, its range, and
+// how it reads.
 export const ADJUSTERS = {
   page: {
-    size: { key: 'pageWidth', store: 'config', step: 2, min: 40, max: 100, label: 'Page width', show: v => Math.round(v) + '%' },
+    size: { key: 'pageWidth', store: 'config', step: 2, min: 40, max: 100, label: 'Page scale', show: v => Math.round(v) + '% of the window' },
     padding: { key: 'pageMargin', store: 'config', step: .1, min: 0, max: 4, label: 'Page margin', show: v => v.toFixed(1) + '×' },
   },
   column: {
-    size: { key: 'columnGap', store: 'config', step: .1, min: 0, max: 4, label: 'Column gap', show: v => v.toFixed(1) + '×' },
+    size: { key: 'fontSize', store: 'config', step: 1, min: 11, max: 28, label: 'Text size', show: v => Math.round(v) + 'px' },
+    gap: { key: 'columnGap', store: 'config', step: .1, min: 0, max: 4, label: 'Column gap', show: v => v.toFixed(1) + '×' },
     padding: { key: 'columnPadding', store: 'config', step: 2, min: 0, max: 80, label: 'Column padding', show: v => Math.round(v) + 'px' },
   },
   panel: {

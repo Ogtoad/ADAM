@@ -47,4 +47,4 @@ function createExporter({ window, app, dialog, BrowserWindow, session, verifyDir
   };
 }
 
-module.exports = { createExporter, fileName };
+module.exports = { createExporter };

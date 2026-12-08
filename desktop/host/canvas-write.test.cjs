@@ -15,9 +15,9 @@ test('markdown becomes canvas blocks with marks and links', () => {
   assert.deepEqual(markdownToBlocks('  \n\n'), []);
 });
 
-function fixture() {
+function fixture({ sheets, blocks: given } = {}) {
   const block = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: text ? [{ text, marks: [] }] : [] });
-  let doc = { id: 'workspace', revision: 1, pageId: 'p1', pages: [{ id: 'p1', blocks: [block('a', 'Alpha'), block('b', 'Beta'), block('z', '')] }], panels: [] };
+  let doc = { id: 'workspace', revision: 1, pageId: 'p1', pages: [{ id: 'p1', blocks: given ? given.map((id) => block(id, 'Text ' + id)) : [block('a', 'Alpha'), block('b', 'Beta'), block('z', '')] }], panels: [] };
   const commands = new Map();
   const effects = [];
   let conflicts = 0;
@@ -31,7 +31,7 @@ function fixture() {
       return doc;
     },
     effect: (element, action) => effects.push({ element, action }),
-    geometry: () => ({ revision: doc.revision, height: 700, columns: [{ column: 1, occupied: 600, available: 100 }, { column: 3, occupied: 70, available: 630 }] }),
+    geometry: () => ({ revision: doc.revision, sheets, height: 700, columns: [{ column: 1, occupied: 600, available: 100 }, { column: 3, occupied: 70, available: 630 }] }),
     catalog: () => [{ id: 'workspace.processes', fields: { process: { required: ['label', 'runState', 'cleanup'], optional: [] } } }],
   });
   const texts = () => doc.pages.find((p) => p.id === doc.pageId).blocks.map((b) => b.runs.map((r) => r.text).join(''));
@@ -56,6 +56,45 @@ test('canvas.write appends before the trailing empty line, inserts, replaces, an
   await assert.rejects(f.call('canvas.write', { markdown: '   ' }), /Nothing to write/);
 });
 
+test('canvas.revise changes text where it stands: a wording, a sentence put in, a block said anew, several at once; the block keeps its id, kind and marks', async () => {
+  const f = fixture();
+  await f.call('canvas.write', { markdown: '## A heading\n\nThe set **P** holds the premises. We reason from them.', replace: 'b' });
+  const [heading, para] = f.doc().pages[0].blocks.filter((b) => b.id !== 'a' && b.id !== 'z');
+  const before = f.doc().pages[0].blocks.map((b) => b.id);
+  const out = await f.call('canvas.revise', { edits: [
+    { blockId: 'a', find: 'Alpha', with: 'Alpha, revised' },
+    // A sentence worked in after the words before its place, with maths.
+    { blockId: para.id, find: 'holds the premises.', with: 'holds the premises. Membership is written $p \\in P$.' },
+    // The whole block anew.
+    { blockId: heading.id, with: 'Sets and premises' },
+  ] });
+  assert.deepEqual(out.revised.map((one) => one.blockId), ['a', para.id, heading.id]);
+  assert.deepEqual(f.doc().pages[0].blocks.map((b) => b.id), before, 'the same blocks in the same places');
+  assert.equal(f.texts()[0], 'Alpha, revised');
+  const now = f.doc().pages[0].blocks.find((b) => b.id === para.id);
+  assert.deepEqual(now.runs.map((r) => [r.text, r.marks.join()]), [['The set ', ''], ['P', 'bold'], [' holds the premises. Membership is written ', ''], ['p \\in P', 'math'], ['. We reason from them.', '']]);
+  assert.equal(f.doc().pages[0].blocks.find((b) => b.id === heading.id).kind, 'heading2');
+  assert.equal(f.doc().pages[0].blocks.find((b) => b.id === heading.id).runs[0].text, 'Sets and premises');
+  // What cannot be done says why, with the block whole so the next try can be right; nothing is saved.
+  const revision = f.doc().revision;
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', find: 'Beta', with: 'x' }] }), /The text to find is not in block a as it stands\. The block says, whole: Alpha, revised/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', find: 'e', with: 'x' }] }), /occurs 2 times in block a: give more of the text around the place\. The block says, whole: Alpha, revised/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', with: 'One.\n\nTwo.' }] }), /stays inside its block[\s\S]*canvas\.write with after a/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', with: '  ' }] }), /canvas\.erase/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'nope', with: 'x' }] }), /Unknown block nope/);
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', find: 'Alpha', with: 'Changed' }, { blockId: 'nope', with: 'x' }] }), /Unknown block/);
+  await assert.rejects(f.call('canvas.revise', { edits: [] }), /one to sixty/);
+  assert.equal(f.doc().revision, revision);
+  assert.equal(f.texts()[0], 'Alpha, revised', 'an edit beside a failed one is not made');
+  // A block whose own characters would be read as formatting is said anew whole, not edited in part.
+  f.doc().pages[0].blocks[0].runs = [{ text: 'Type *args* here', marks: [] }];
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: 'a', find: 'here', with: 'there' }] }), /would be read as formatting[\s\S]*find left out/);
+  // A table is replaced whole.
+  await f.call('canvas.write', { markdown: '| a | b |\n| --- | --- |\n| 1 | 2 |' });
+  const table = f.doc().pages[0].blocks.find((b) => b.kind === 'table');
+  await assert.rejects(f.call('canvas.revise', { edits: [{ blockId: table.id, with: 'x' }] }), /is a table, not text to revise/);
+});
+
 test('erase, pages and panels', async () => {
   const f = fixture();
   await f.call('canvas.erase', { blockIds: ['a', 'b', 'z'] });
@@ -72,7 +111,11 @@ test('erase, pages and panels', async () => {
   const panel = f.doc().panels.find((p) => p.id === source.panelId);
   assert.equal(panel.kind, 'source');
   assert.deepEqual(panel.config.fields, ['label', 'runState', 'cleanup']);
-  assert.deepEqual(panel.placement, { kind: 'page', pageId: 'p1', column: 3, top: 0.1 }, 'placed in the roomiest column');
+  // A panel opened with no place named is a box in the text: after the last block of the page
+  // showing that has something in it (the roomiest column is kept for an older Adam).
+  const shownBlocks = f.doc().pages[0].blocks;
+  const lastFilled = shownBlocks.findLast((block) => (block.runs ?? []).some((run) => run.text)) ?? shownBlocks.at(-1);
+  assert.deepEqual(panel.placement, { kind: 'page', pageId: 'p1', blockId: lastFilled.id, column: 3, top: 0.1, flow: 'after', rank: 0 }, 'after the text of the page showing');
   const browser = await f.call('panel.open', { url: 'https://example.com', column: 2, top: 0.5, pinned: true });
   assert.deepEqual(f.doc().panels.find((p) => p.id === browser.panelId).placement, { kind: 'workspace', column: 2, top: 0.5 });
   await assert.rejects(f.call('panel.open', {}), /either a sourceId or a url/);
@@ -153,7 +196,7 @@ test('pages can be listed and searched, and blocks and panels moved between them
   assert.equal((await call('canvas.move', { panelId, toPage: 1 })).page, 1);
   assert.equal(doc().panels[0].placement.pageId, doc().pages[0].id);
   await assert.rejects(call('canvas.move', { blockIds: ['nope'], toPage: 1 }), /Unknown block nope/);
-  await assert.rejects(call('canvas.move', { blockIds: [first.blockId], toPage: 9 }), /Unknown page 9\. The document has 2 pages/);
+  await assert.rejects(call('canvas.move', { blockIds: [first.blockId], toPage: 9 }), /Unknown page 9\. The chapter showing has 2 pages/);
   await assert.rejects(call('canvas.move', { toPage: 1 }), /give either blockIds or a panelId/);
 });
 
@@ -358,4 +401,45 @@ test('search resolves a saved match after reflow and helper edits consume the wh
   split();
   await f.call('canvas.erase',{blockIds:['tail','a']});
   assert(!f.doc().pages.some(p=>p.blocks.some(b=>b.id==='a'||b.logicalId==='a')));
+});
+
+test('a page number is the window\'s: a stored page that takes three screens is pages 1 to 3 for every command', async () => {
+  // The window shows p1 as three pages: a b | c d | e.
+  const f = fixture({ blocks: ['a', 'b', 'c', 'd', 'e'], sheets: [{ pageId: 'p1', first: 'a' }, { pageId: 'p1', first: 'c' }, { pageId: 'p1', first: 'e' }] });
+  const list = await f.call('page.list', {});
+  assert.deepEqual(list.map((page) => [page.number, page.pageId, page.blockId, page.current, page.title, page.blocks]), [[1, 'p1', 'a', true, 'Text a', 2], [2, 'p1', 'c', false, 'Text c', 2], [3, 'p1', 'e', false, 'Text e', 1]]);
+  // Reading a page by number gives what the window shows on it; by id, the whole stored page.
+  const second = await f.call('page.read', { number: 2 });
+  assert.deepEqual([second.number, second.blockId, second.blocks.map((block) => block.id)], [2, 'c', ['c', 'd']]);
+  const whole = await f.call('page.read', { pageId: 'p1' });
+  assert.deepEqual([whole.number, whole.pages, whole.blocks.length], [1, [1, 2, 3], 5]);
+  // Showing page 3 takes the reader to the block it begins with; the stored page is the same.
+  assert.deepEqual(await f.call('page.show', { number: 3 }), { pageId: 'p1', number: 3, blockId: 'e', revision: 2 });
+  assert.deepEqual([f.doc().pageId, f.doc().blockId], ['p1', 'e']);
+  assert.deepEqual((await f.call('page.list', {})).map((page) => page.current), [false, false, true]);
+  assert.equal((await f.call('page.read', {})).number, 3, 'with nothing named, the page the window shows');
+  // Going to a block says which of the window's pages it is on.
+  { const { revision, ...went } = await f.call('canvas.goto', { blockId: 'd' }); assert.deepEqual(went, { pageId: 'p1', page: 2, blockId: 'd' }); }
+  assert.equal(f.doc().blockId, 'd');
+  { const { revision, ...went } = await f.call('canvas.goto', { page: 1 }); assert.deepEqual(went, { pageId: 'p1', page: 1 }); }
+  // A search hit is on the window's page that holds its block.
+  const found = await f.call('canvas.search', { text: 'text' });
+  assert.deepEqual([found.pages, found.currentPage, found.results.map((hit) => [hit.blockId, hit.page])], [3, 1, [['a', 1], ['b', 1], ['c', 2], ['d', 2], ['e', 3]]]);
+  assert.deepEqual((await f.call('canvas.search', { text: 'text', page: 2 })).results.map((hit) => hit.blockId), ['c', 'd']);
+  // Blocks moved to page 1 go to the end of what it shows: before the block page 2 begins with.
+  const moved = await f.call('canvas.move', { blockIds: ['e'], toPage: 1 });
+  assert.deepEqual([moved.pageId, f.doc().pages[0].blocks.map((block) => block.id)], ['p1', ['a', 'b', 'e', 'c', 'd']]);
+  // A panel opened while the reader is at a block is anchored to it, and is on that page.
+  await f.call('canvas.goto', { blockId: 'd' });
+  const opened = await f.call('panel.open', { sourceId: 'workspace.processes' });
+  assert.equal(f.doc().panels.find((panel) => panel.id === opened.panelId).placement.blockId, 'd');
+  // (The window's last report still begins a page at e: a b / e / c d, until it measures again.)
+  assert.deepEqual((await f.call('page.list', {})).map((page) => page.panels), [0, 0, 1]);
+  // Text written with no place named goes to the end of what the page showing shows.
+  await f.call('page.show', { number: 1 });
+  const written = await f.call('canvas.write', { markdown: 'Written here' });
+  assert.deepEqual(f.doc().pages[0].blocks.map((block) => block.id), ['a', 'b', written.blockIds[0], 'e', 'c', 'd']);
+  // A new page is a page break: a stored page of its own, numbered after the window's pages.
+  const fresh = await f.call('page.new', {});
+  assert.deepEqual([fresh.number, f.doc().pages.length, f.doc().blockId], [4, 2, null]);
 });

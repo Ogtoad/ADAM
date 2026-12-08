@@ -16,7 +16,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS book (id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL,
     chapter_id TEXT NOT NULL, created TEXT NOT NULL, modified TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL,
-    page_id TEXT NOT NULL, reading_block TEXT, reading_offset INTEGER NOT NULL DEFAULT 0);
+    page_id TEXT NOT NULL, block_id TEXT, reading_block TEXT, reading_offset INTEGER NOT NULL DEFAULT 0);
   ${flow.schema}
   CREATE TABLE IF NOT EXISTS widget (id TEXT PRIMARY KEY, kind TEXT NOT NULL, page_id TEXT, position INTEGER NOT NULL,
     placement TEXT NOT NULL, definition TEXT, settings TEXT NOT NULL, state TEXT, extra TEXT,
@@ -46,11 +46,79 @@ function panelOf(row) {
   return { id: row.id, kind: row.kind, ...(config === null ? {} : { config }), placement: JSON.parse(row.placement), ...(row.extra ? JSON.parse(row.extra) : {}) };
 }
 
+const textOf = (pages) => {
+  const blocks = [], cuts = [];
+  for (const page of pages) { cuts.push({ id: page.id, at: blocks.length }); blocks.push(...page.blocks); }
+  return { blocks, cuts };
+};
+const pagesOf = ({ blocks, cuts }) => cuts.map((cut, index) => ({ id: cut.id, blocks: blocks.slice(cut.at, cuts[index + 1]?.at ?? blocks.length) }));
+
+// Format 2 (librorum-file.cjs MIGRATIONS): each chapter's page rows become its one text and its
+// cuts. Nothing is lost or joined: the pages read back from the new columns are compared with
+// the rows before the rows are dropped, and a difference fails the step, which leaves the file
+// as it was. A book made in format 2 has no page rows and is left alone.
+function toText(db) {
+  const columns = new Set(db.prepare('PRAGMA table_info(chapter)').all().map((column) => column.name));
+  if (!columns.has('blocks')) db.exec("ALTER TABLE chapter ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]'");
+  if (!columns.has('cuts')) db.exec("ALTER TABLE chapter ADD COLUMN cuts TEXT NOT NULL DEFAULT '[]'");
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'page'").get()) return;
+  const write = db.prepare('UPDATE chapter SET blocks = ?, cuts = ? WHERE id = ?');
+  const read = db.prepare('SELECT blocks, cuts FROM chapter WHERE id = ?');
+  for (const { id } of db.prepare('SELECT id FROM chapter').all()) {
+    const pages = db.prepare('SELECT id, blocks FROM page WHERE chapter_id = ? ORDER BY position').all(id).map((row) => ({ id: row.id, blocks: JSON.parse(row.blocks) }));
+    const text = textOf(pages);
+    write.run(JSON.stringify(text.blocks), JSON.stringify(text.cuts), id);
+    const back = read.get(id);
+    if (JSON.stringify(pagesOf({ blocks: JSON.parse(back.blocks), cuts: JSON.parse(back.cuts) })) !== JSON.stringify(pages))
+      throw Error('chapter ' + id + ' did not read back as it was');
+  }
+  db.exec('DROP INDEX IF EXISTS page_by_chapter; DROP TABLE page;');
+}
+
+// Format 3: the cuts that the page-by-page layout made go, and the text flows (chapter-flow.cjs
+// has the rules). A panel that was on a page is anchored to the block that page began with, and
+// the chapter remembers the block the reader was at.
+function toFlow(db) {
+  const { flow } = require('./chapter-flow.cjs');
+  const columns = new Set(db.prepare('PRAGMA table_info(chapter)').all().map((column) => column.name));
+  if (!columns.has('block_id')) db.exec('ALTER TABLE chapter ADD COLUMN block_id TEXT');
+  const widgets = db.prepare('SELECT id, page_id, placement FROM widget WHERE page_id IS NOT NULL').all();
+  const place = db.prepare('UPDATE widget SET page_id = ?, placement = ? WHERE id = ?');
+  const write = db.prepare('UPDATE chapter SET blocks = ?, cuts = ?, page_id = ?, block_id = ? WHERE id = ?');
+  for (const row of db.prepare('SELECT id, page_id, blocks, cuts FROM chapter').all()) {
+    const pages = pagesOf({ blocks: JSON.parse(row.blocks), cuts: JSON.parse(row.cuts) });
+    if (!pages.length) continue;
+    const ids = new Set(pages.map((page) => page.id));
+    const mine = widgets.filter((widget) => ids.has(widget.page_id)).map((widget) => ({ ...widget, placement: JSON.parse(widget.placement) }));
+    const result = flow(pages, { panels: mine.map((widget) => ({ id: widget.id, pageId: widget.page_id, blockId: widget.placement.blockId })), pageId: ids.has(row.page_id) ? row.page_id : pages[0].id });
+    const text = textOf(result.pages);
+    write.run(JSON.stringify(text.blocks), JSON.stringify(text.cuts), result.pageId, result.blockId, row.id);
+    for (const moved of result.panels) {
+      const widget = mine.find((item) => item.id === moved.id);
+      place.run(moved.pageId, JSON.stringify({ ...widget.placement, pageId: moved.pageId, ...(moved.blockId ? { blockId: moved.blockId } : {}) }), moved.id);
+    }
+  }
+}
+
 class BookStore {
   // db: an open DatabaseSync holding (or about to hold) one book. readOnly: another book read for
   // an import or a check; its schema is not touched.
   constructor(db, { readOnly = false } = {}) {
     this.db = db;
+    if (readOnly) {
+      const columns = db.prepare('PRAGMA table_info(chapter)').all().map(row => row.name);
+      this.legacyReading = !columns.includes('block_id');
+      if (columns.includes('cuts')) {
+        // Old JSON books expose the same page projection without touching the source file.
+        db.exec(`CREATE TEMP VIEW IF NOT EXISTS page AS
+          SELECT json_extract(cut.value,'$.id') AS id, c.id AS chapter_id, cut.key AS position,
+            (SELECT json_group_array(json(part.value)) FROM json_each(c.blocks) AS part
+              WHERE part.key >= json_extract(cut.value,'$.at')
+              AND part.key < coalesce(json_extract(c.cuts,'$[' || (cut.key+1) || '].at'), json_array_length(c.blocks))) AS blocks
+          FROM chapter AS c, json_each(c.cuts) AS cut`);
+        return;
+      }
+    }
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page'").get()) {
       if (readOnly) return;
       db.exec('SAVEPOINT migrate_content');
@@ -64,8 +132,24 @@ class BookStore {
       }
       catch (error) { db.exec('ROLLBACK TO migrate_content; RELEASE migrate_content'); throw error; }
     }
-    if (!readOnly) db.exec(SCHEMA);
+    if (!readOnly) {
+      db.exec(SCHEMA);
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('chapter') WHERE name='block_id'").get()) db.exec('ALTER TABLE chapter ADD COLUMN block_id TEXT');
+    }
     flow.openProjection(db);
+  }
+  static toText(db) { toText(db); }
+  static toFlow(db) { toFlow(db); }
+  static toOrderedBlocks(db) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('chapter') WHERE name='cuts'").get()) return;
+    db.exec(V1);
+    const put = db.prepare('INSERT INTO main.page VALUES(?,?,?,?)');
+    for (const row of db.prepare('SELECT id,blocks,cuts FROM chapter').all()) {
+      pagesOf({ blocks: JSON.parse(row.blocks), cuts: JSON.parse(row.cuts) })
+        .forEach((page, index) => put.run(page.id, row.id, index, JSON.stringify(page.blocks)));
+    }
+    flow.migrate(db);
+    db.exec('ALTER TABLE chapter DROP COLUMN cuts; ALTER TABLE chapter DROP COLUMN blocks');
   }
   static legacySchema() { return V1; }
   exists() { return Boolean(this.db.prepare('SELECT 1 FROM book').get()); }
@@ -109,7 +193,7 @@ class BookStore {
   }
   book() { return this.db.prepare('SELECT id, title, revision, chapter_id AS chapterId FROM book').get(); }
   chapters() {
-    return this.db.prepare(`SELECT c.id, c.title, c.page_id AS pageId, (SELECT count(*) FROM page p WHERE p.chapter_id = c.id) AS pages
+    return this.db.prepare(`SELECT c.id, c.title, c.page_id AS pageId, ${this.legacyReading ? 'NULL' : 'c.block_id'} AS blockId, (SELECT count(*) FROM page p WHERE p.chapter_id = c.id) AS pages
       FROM chapter c ORDER BY c.position`).all().map((row, index) => ({ ...row, number: index + 1 }));
   }
   chapter(ref) {
@@ -118,9 +202,16 @@ class BookStore {
     if (!found) throw Error('Unknown chapter ' + ref + '. The book has ' + list.length + (list.length === 1 ? ' chapter' : ' chapters') + '; use chapter.list.');
     return found;
   }
+  text(chapterId) {
+    const row = this.db.prepare('SELECT blocks,cuts FROM chapter WHERE id=?').get(chapterId);
+    return { blocks: JSON.parse(row.blocks), cuts: JSON.parse(row.cuts) };
+  }
   pages(chapterId) {
     return this.db.prepare('SELECT id, blocks FROM page WHERE chapter_id = ? ORDER BY position').all(chapterId)
       .map((row) => ({ id: row.id, blocks: JSON.parse(row.blocks) }));
+  }
+  pageIds() {
+    return new Map(this.db.prepare('SELECT id, chapter_id FROM page').all().map(row => [row.id, row.chapter_id]));
   }
   pageChapter(pageId) { return this.db.prepare('SELECT chapter_id AS chapterId FROM page WHERE id = ?').get(pageId)?.chapterId; }
   // The panels shown with a chapter: those on its pages, those pinned to the workspace, and any whose
@@ -143,7 +234,7 @@ class BookStore {
     this.db.prepare('UPDATE book SET revision = ?, modified = ?').run(revision, now());
   }
   // Replace the chapter's pages and the panels shown with it by the given ones.
-  writeChapter(chapterId, pages, pageId, panels) {
+  writeChapter(chapterId, pages, pageId, panels, blockId = null) {
     const before = this.pages(chapterId).map((page) => page.id);
     const keep = new Set(pages.map((page) => page.id));
     for (const page of pages) {
@@ -155,7 +246,7 @@ class BookStore {
     const upsert = this.db.prepare(`INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET position = excluded.position, blocks = excluded.blocks WHERE position <> excluded.position OR blocks <> excluded.blocks`);
     pages.forEach((page, position) => upsert.run(page.id, chapterId, position, JSON.stringify(page.blocks)));
-    this.db.prepare('UPDATE chapter SET page_id = ? WHERE id = ?').run(pageId, chapterId);
+    this.db.prepare('UPDATE chapter SET page_id = ?, block_id = ? WHERE id = ?').run(pageId, blockId, chapterId);
     const shown = new Set(this.panels(new Set(before)).map((row) => row.id));
     this.writePanels(panels, shown);
   }
@@ -266,7 +357,8 @@ class BookStore {
       for (const page of this.pages(chapter.id))
         if (page.id === id || page.blocks.some((block) => block.id === id)) return { chapterId: chapter.id, pageId: page.id };
     }
-    const alias = this.db.prepare('SELECT * FROM content_alias WHERE id=?').get(id);
+    const hasAliases = this.db.prepare("SELECT 1 FROM main.sqlite_master WHERE name='content_alias'").get();
+    const alias = hasAliases && this.db.prepare('SELECT * FROM content_alias WHERE id=?').get(id);
     if (alias) {
       const hit = require('../renderer/chapter-flow.mjs').locateOffset(this.pages(alias.chapter_id), alias.block_id, alias.text_offset);
       if (hit) return { chapterId: alias.chapter_id, pageId: hit.page.id, fragmentId: hit.block.id };

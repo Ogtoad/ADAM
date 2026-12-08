@@ -75,5 +75,5 @@ test('the overview can be narrowed to a page, to kinds of block, and to shorter 
   assert.deepEqual(second.pages.map((page) => [page.number, page.blocks.length]), [[2, 1]]);
   assert.deepEqual(overviewOf(doc, geometry, null, 'primary', { pageId: 'p1', preview: 6 }).pages[0].blocks.map((b) => b.text), ['Worki…', 'A lon…', 'Secon…']);
   assert.equal(overviewOf(doc, geometry, null, 'primary', { preview: 0 }).pages[0].blocks[0].text, undefined);
-  assert.throws(() => overviewOf(doc, geometry, null, 'primary', { page: 9 }), /unknown page 9\. The document has 2 pages/);
+  assert.throws(() => overviewOf(doc, geometry, null, 'primary', { page: 9 }), /unknown page 9\. The chapter showing has 2 pages/);
 });

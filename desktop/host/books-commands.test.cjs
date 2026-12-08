@@ -158,5 +158,5 @@ test('deleting a chapter takes its pages and widgets with it and ends their proc
   assert.deepEqual(after.chapters.map((chapter) => [chapter.title, chapter.current]), [['Chapter 1', true]], 'the chapter before it shows');
   assert.deepEqual(canvas.panels().map((panel) => panel.id), ['panel.pinned'], 'only the pinned panel is left');
   assert.equal((await call('canvas.search', { text: 'doomed' })).matches, 0);
-  assert.equal(canvas.db.prepare('SELECT count(*) AS n FROM page').get().n, 1);
+  assert.equal(canvas.store.pageIds().size, 1);
 });

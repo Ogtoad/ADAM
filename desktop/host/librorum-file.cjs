@@ -36,7 +36,15 @@ const MIGRATIONS = [
     CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, bytes BLOB NOT NULL, size INTEGER NOT NULL,
       hash TEXT NOT NULL, modified TEXT NOT NULL);
     ${BookStore.legacySchema()}`) },
-  { version: 2, what: 'chapter-owned ordered blocks', up: require('./chapter-blocks.cjs').migrate },
+  { version: 2, what: 'each chapter as one text', up: (db) => BookStore.toText(db) },
+  { version: 3, what: 'flowing text: the page cuts that layout made are dropped', up: (db) => {
+    if (db.prepare("SELECT 1 FROM pragma_table_info('chapter') WHERE name='cuts'").get()) BookStore.toFlow(db);
+  } },
+  { version: 4, what: 'ordered chapter blocks and reading positions', up: (db) => {
+    BookStore.toOrderedBlocks(db);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('chapter') WHERE name='block_id'").get())
+      db.exec('ALTER TABLE chapter ADD COLUMN block_id TEXT; UPDATE chapter SET block_id=reading_block');
+  } },
 ];
 const FORMAT = MIGRATIONS.at(-1).version;
 
@@ -140,7 +148,7 @@ function ready(db, { label, readOnly = false, create = false, id, title, appVers
   } else if (application !== APPLICATION_ID) throw named(label + ' is a SQLite database but not an Adam book', 'NOT_A_LIBRORUM');
   if (version > FORMAT) throw named(label + ' is in format ' + version + ', newer than this Adam reads (' + FORMAT + '). Update Adam to open it.', 'NEWER_FORMAT');
   if (version < FORMAT) {
-    if (readOnly && version === 1) return db;
+    if (readOnly && version >= 1) return db;
     if (readOnly) throw named(label + ' is in an older format (' + version + '); open it once in Adam to update it', 'OLDER_FORMAT');
     migrate(db, version);
   }
@@ -324,5 +332,5 @@ function copyTo(db, target) {
 
 function integrity(db) { return db.prepare('PRAGMA integrity_check').all().map((row) => Object.values(row)[0]); }
 
-module.exports = { APPLICATION_ID, FORMAT, MIGRATIONS, EXTENSION, SEALED_MAGIC, kindOf, openBook, openImage, imageOf, closeBook, inspect, meta, setMeta,
+module.exports = { APPLICATION_ID, FORMAT, EXTENSION, SEALED_MAGIC, kindOf, openBook, openImage, imageOf, closeBook, inspect, meta, setMeta,
   documents, fileDocument, documentOf, files, folderFiles, within, copyTo, integrity, sha256 };

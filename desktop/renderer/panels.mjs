@@ -67,10 +67,6 @@ export async function catalog(refresh = false) {
   return sourceDefinitions;
 }
 
-export function sourceEntries(sourceId) {
-  return records.get(sourceId)?.entries || [];
-}
-
 async function refreshSource(sourceId) {
   const record = records.get(sourceId);
   if (!record) return;

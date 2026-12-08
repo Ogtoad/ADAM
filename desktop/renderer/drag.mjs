@@ -154,7 +154,7 @@ function scroller(node) {
 
 // kinds: [{ name, grab(event) → source | null, targets: [{ accept(source, point) → drop | null,
 // drop(source, drop) }], ghost?: false (no copy follows the pointer), start?(source),
-// end?(source) }]. A source is { node, ... }; a drop may carry mark: { node, at, axis }, onto: node,
+// end?(source) }]. A source is { node, count?, ... } (count: how many things move with it); a drop may carry mark: { node, at, axis }, onto: node,
 // spring: { key, run }. Returns { active() } (whether a drag is under way) and cancel().
 export function installDrag({ kinds }) {
   let active = null;
@@ -195,6 +195,8 @@ export function installDrag({ kinds }) {
       ghost = document.createElement('div');
       ghost.className = 'drag-ghost';
       ghost.dataset.kind = kind.name;
+      // More than the thing under the pointer moves (a heading's part, a selection): the copy says how many.
+      if (source.count > 1) ghost.dataset.count = String(source.count);
       ghost.setAttribute('aria-hidden', 'true');
       ghost.inert = true;
       ghost.style.width = box.width + 'px';

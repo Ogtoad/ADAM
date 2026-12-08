@@ -65,9 +65,25 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   }
   // ADAM_CHECK_ONLY=voice-widget: the card alone (its wrap, the eye, what it looks at, arrivals).
   if (process.env.ADAM_CHECK_ONLY === 'voice-widget') { await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call }); return; }
+  // ADAM_CHECK_ONLY=moves: the footer controls and Ctrl-dragging alone.
+  if (process.env.ADAM_CHECK_ONLY === 'moves') { await require('./moves-check.cjs').verifyMoves({ window, call }); return; }
+  // ADAM_CHECK_ONLY=libraries: the widget libraries check alone.
+  if (process.env.ADAM_CHECK_ONLY === 'libraries') { await require('./libraries-check.cjs').verifyLibraries({ window, call, workspace, wait }); return; }
+  // ADAM_CHECK_ONLY=undo: the undo check alone.
+  if (process.env.ADAM_CHECK_ONLY === 'undo') { await require('./undo-check.cjs').verifyUndo({ window, call }); return; }
+  // ADAM_CHECK_ONLY=layout: the layout containers alone (widths, heights, Ctrl+wheel, the outlines).
+  if (process.env.ADAM_CHECK_ONLY === 'layout') { await require('./layout-check.cjs').verifyLayout({ window, call }); return; }
+  // ADAM_CHECK_ONLY=spanning: a block made as wide as its page, alone.
+  if (process.env.ADAM_CHECK_ONLY === 'spanning') { await require('./spanning-check.cjs').verifySpanning({ window, call }); return; }
+  // ADAM_CHECK_ONLY=anchored: a panel as a box in the text, after its paragraph, alone.
+  if (process.env.ADAM_CHECK_ONLY === 'anchored') { await require('./anchored-check.cjs').verifyAnchored({ window, call }); return; }
+  // ADAM_CHECK_ONLY=fit: the page fitted to the window (pages across, the stretch of the lines), alone.
+  if (process.env.ADAM_CHECK_ONLY === 'fit') { await require('./fit-check.cjs').verifyFit({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-session-update') { await require('./codex-session-update.cjs').tryCodexSessionUpdate({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-route-thinking') { await require('./codex-route-thinking.cjs').tryRouteThinking({ js, call, workspace }); return; }
+  // ADAM_CHECK_ONLY=codex-embedded: the setting for the Codex call made by Adam's own module (no call is made).
+  if (process.env.ADAM_CHECK_ONLY === 'codex-embedded') { await require('./codex-embedded-check.cjs').verifyCodexEmbedded({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'voice-session') { await require('./voice-session-check.cjs').verifyVoiceSession({ window, js, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }
@@ -124,6 +140,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
   await verifyThemes({ window, js, call });
   await require('./layout-check.cjs').verifyLayout({ window, call });
+  await require('./spanning-check.cjs').verifySpanning({ window, call });
+  await require('./anchored-check.cjs').verifyAnchored({ window, call });
+  await require('./fit-check.cjs').verifyFit({ window, call });
   await require('./keys-check.cjs').verifyKeys({ window, call });
   if (process.env.ADAM_CHECK_SIZE) console.log('CONFIG ' + JSON.stringify(await call('workspace.config', {})));
   await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call });
@@ -227,8 +246,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   const widgetFrame = await wait(() => window.webContents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/panel.widget.scripted/')));
   const inFrame = (source) => widgetFrame.executeJavaScript(source, true);
   // The page count is read fresh: the renderer may still be flowing the long text written above
-  // onto more pages when the widget first asks.
-  const pageCount = () => call('canvas.read', {}).then((doc) => doc.pages.length);
+  // onto more pages when the widget first asks. It is page.list's, as the widget's own is: the
+  // pages the window shows, which a long stored page has several of.
+  const pageCount = () => call('page.list', {}).then((pages) => pages.length);
   await wait(async () => {
     if ((await inFrame('document.querySelector("#out").textContent').catch(() => '')) === 'pages:' + await pageCount()) return true;
     await inFrame('document.querySelector("#out").dispatchEvent(new Event("refresh"))').catch(() => {});
@@ -239,7 +259,15 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   const beforeClick = await pageCount();
   await inFrame('document.querySelector("#add").click()');
   await wait(() => pageCount().then((count) => count >= beforeClick + 1));
-  await wait(async () => (await inFrame('document.querySelector("#out").textContent + "|" + document.getElementById("root").dataset.status').catch(() => '')) === 'pages:' + await pageCount() + '|added');
+  // (Read fresh here too: the widget counted the pages the moment page.new answered, and the
+  // window may report the new page's own pages a little after that.)
+  let counted = '';
+  await wait(async () => {
+    counted = (await inFrame('document.querySelector("#out").textContent + "|" + document.getElementById("root").dataset.status').catch(() => '')) + ' / pages:' + await pageCount() + '|added';
+    if (counted.split(' / ')[0] === counted.split(' / ')[1]) return true;
+    await inFrame('document.querySelector("#out").dispatchEvent(new Event("refresh"))').catch(() => {});
+    await delay(300);
+  }).catch((error) => { throw Error(error.message + ' — the widget showed / the window has: ' + counted); });
   // The page turned and the canvas was laid out again; the frame was moved, not reloaded.
   assert.equal(window.webContents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/panel.widget.scripted/')), widgetFrame, 'the widget kept running through a re-render');
   await call('widget.close', { panelId: scripted.panelId });
@@ -349,19 +377,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     console.log('PASS real microphone and local output path', JSON.stringify(observation));
   }
   await require('./mcp-check.cjs').verifyMcp({ js, workspace, call, stateDir });
-  if (
-    process.argv.includes('--verify-live-voice') ||
-    process.argv.includes('--verify-voice-conversation') ||
-    process.argv.includes('--verify-voice-cancellation')
-  ) {
-    await verifyVoice({
-      js,
-      workspace,
-      call,
-      conversation: process.argv.includes('--verify-voice-conversation'),
-      cancellation: process.argv.includes('--verify-voice-cancellation'),
-    });
-  } else if (model) {
+  if (model) {
     let child;
     const observe = (run) => {
       if (run.role === 'worker') child = run;
@@ -605,7 +621,8 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
   await call('book.open', { bookId: opened });
   await wait(() => js('!!document.getElementById("chapter")'));
   const chapterLabel = () => js('document.getElementById("chapter")?.textContent');
-  const pageCount = () => js('document.querySelectorAll("#pages ol li").length - 1');
+  // The numbers in the strip: the window's pages, which is what page.list lists.
+  const pageCount = () => js('document.querySelectorAll("#pages ol button[data-page-id]").length');
   const menuEntry = (label) => js(`(()=>{const item=[...document.querySelectorAll('#context button')].find(node=>node.firstChild?.textContent===${JSON.stringify(label)}); if(!item) return false; item.click(); return true})()`);
   // Opening another book reloads the window: the controls are there once it has loaded the book.
   // openMenu: the book's menu; openChapters: the chapter list.
@@ -921,149 +938,6 @@ async function verifyImport({ js, call, books, fill, dialogError, menuEntry, ope
   console.log('PASS import from a protected book through the menu: wrong password refused, a page with its widget and a saved login imported, the temporary copy removed');
 }
 
-async function verifyVoice({ js, workspace, call, conversation, cancellation }) {
-  const beforeRunIds = new Set(workspace.agents.list().map((run) => run.runId));
-  const newRuns = () => workspace.agents.list().filter((run) => !beforeRunIds.has(run.runId));
-  const started = await js(`(async () => {
-    const card = document.querySelector('.voice-control');
-    const proof = globalThis.voiceProof = {kinds: [], routes: [], playbackTransitions: 0};
-    new MutationObserver(() => {
-      const playing = card.dataset.input === 'playback';
-      if (playing && !proof.playing) {
-        proof.playbackTransitions++;
-        if (proof.speechSubmitted) proof.resultPlayback = true;
-      }
-      proof.playing = playing;
-      if (playing && proof.userTranscript) proof.conversationPlayback = true;
-    }).observe(card, {attributes: true, attributeFilter: ['data-input']});
-    if (!await window.voice.account()) return false;
-    window.voice.onEvent(event => {
-      const label = event.label ?? '';
-      if (event.kind === 'answer') proof.answer = true;
-      if (event.kind === 'ended') proof.ended = label;
-      if (event.kind === 'wire') proof.kinds.push(event.type);
-      if (event.kind === 'routing') proof.routes.push({decision: event.decision, origin: event.origin, turnId: event.turnId});
-      if (label.startsWith('User transcript final')) proof.userTranscript = true;
-      if (label.startsWith('Assistant transcript final') && proof.userTranscript) {
-        proof.assistantTranscript = true;
-        if (proof.speechSubmitted && label.startsWith('Assistant transcript final · ')) {
-          (proof.postResultTranscripts ??= []).push(label.slice('Assistant transcript final · '.length));
-        }
-      }
-      if (label === 'Adam reply submitted for speech') proof.speechSubmitted = true;
-    });
-    // The card has no buttons; its actions are in its context menu.
-    card.querySelector('.voice-scope').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 8, clientY: 8}));
-    [...document.querySelectorAll('#context button')].find((item) => item.textContent === 'Start voice').click();
-    return true;
-  })()`);
-  assert(started, 'ChatGPT sign-in required');
-  async function voiceProof() {
-    const state = await js('voiceProof');
-    if (state.ended) throw Error(state.ended);
-    const message = await js('document.querySelector("#message").textContent');
-    if (/sign in|could not|denied|invalid|timed out/i.test(message)) throw Error(message);
-    return state;
-  }
-  try {
-    await wait(async () => {
-      const state = await voiceProof();
-      return state.answer && state.userTranscript;
-    }, 65000);
-    if (conversation || cancellation) {
-      await wait(async () => {
-        const state = await voiceProof();
-        if (cancellation) return state.routes.some((route) => route.decision === 'cancel');
-        return state.assistantTranscript && state.conversationPlayback;
-      }, 45000);
-      const until = Date.now() + 12000;
-      while (Date.now() < until) {
-        assert.deepEqual(
-          newRuns(),
-          [],
-          'A conversation or inline cancellation dispatched a model run',
-        );
-        const state = await voiceProof();
-        assert(
-          !state.speechSubmitted,
-          'A conversation or inline cancellation submitted a worker result',
-        );
-        await delay(100);
-      }
-      console.log(
-        cancellation
-          ? 'PASS authenticated inline cancellation left zero local runs'
-          : 'PASS authenticated ordinary conversation received reply audio with zero local runs',
-      );
-      return;
-    }
-    const worker = await wait(async () => {
-      await voiceProof();
-      return newRuns().find((run) => run.role === 'worker');
-    }, 120000);
-    console.log('PASS authenticated voice request dispatched a managed worker');
-    const panel = await wait(() =>
-      call('canvas.read', {}).then((doc) =>
-        doc.panels.find((item) => item.config?.runId === worker.runId),
-      ),
-    );
-    const before = await call('canvas.read', {});
-    await js('document.querySelector("[aria-label=\'New page\']").click()');
-    const next = await wait(() =>
-      call('canvas.read', {}).then((doc) => doc.pages.length > before.pages.length && doc),
-    );
-    assert.equal(
-      next.panels.find((item) => item.id === panel.id)?.placement.pageId,
-      next.pageId,
-      'Running panel must carry forward',
-    );
-    const completed = await wait(() => {
-      const run = workspace.agents.get(worker.runId);
-      if (['error', 'cancelled'].includes(run.state)) throw Error(run.error || run.state);
-      return run.state === 'complete' && run;
-    }, 120000);
-    assert(completed.output.trim());
-    const chat = workspace.agents.snapshot(completed.chatUri);
-    const turn = chat.state.turns.find((item) => item.id === completed.turnId);
-    assert(turn?.responseParts.some((part) => part.kind === 'toolCall' && part.toolCall.success));
-    assert(
-      turn.responseParts.some(
-        (part) => part.kind === 'markdown' && part.content === completed.output,
-      ),
-    );
-    await wait(async () => {
-      const state = await voiceProof();
-      return state.speechSubmitted && state.resultPlayback;
-    }, 45000);
-    // Playback activity can arrive before the final transcript notification.
-    for (
-      let elapsed = 0;
-      elapsed < 4000 && !(await voiceProof()).postResultTranscripts?.length;
-      elapsed += 200
-    ) {
-      await delay(200);
-    }
-    assert.equal(newRuns().length, 1, 'one run does the assignment');
-    console.log(
-      'PASS real model completed, AHP output and tool result observed, panel carried forward',
-      worker.runId,
-    );
-    console.log('PASS submitted model result for speech and observed subsequent WebRTC playback');
-    console.log(
-      'Voice lifecycle',
-      JSON.stringify({
-        workerId: worker.runId,
-        chatUri: worker.chatUri,
-        output: completed.output,
-      }),
-    );
-  } finally {
-    console.log('Voice observations', await js('JSON.stringify(voiceProof)'));
-    await js('window.voice.stop()');
-  }
-}
-
-// Exercise the real footer, column measurement and automatic overflow IDs.
 async function verifyBookFollowups({window,call,js}) {
   await call('workspace.configure',{columns:1,fontSize:18});
   await call('chapter.create',{title:'Field notes'});
@@ -1144,13 +1018,18 @@ async function verifyChapterFlow({ window, js, call }) {
   }
   const printCount = await printedPages();
   assert(printCount > 0);
-  window.setContentSize(1450,980);
-  const larger = await wait(async () => {
+  const view = window.webContents.debugger;
+  view.attach();
+  await view.sendCommand('Emulation.setDeviceMetricsOverride', {
+    width: 540, height: 620, deviceScaleFactor: 1, mobile: false,
+  });
+  const reflowed = await wait(async () => {
     const d = await call('canvas.read',{});
-    return d.pages.length < small.pages.length && d.pages.length >= 2 && d;
+    return d.pages.length >= 2 && d.pages[1].blocks.some(b => b.id === first.id &&
+      b.runs.map(r => r.text).join('') !== first.runs.map(r => r.text).join('')) && d;
   });
   assert.equal((await call('read.block',{blockId:first.id})).text,passage);
-  assert.equal(larger.pageId,larger.pages.at(-1).id);
+  assert.equal(reflowed.pageId,reflowed.pages.at(-1).id);
   assert.equal(await printedPages(),printCount);
   // Undo the original typing after the fragment IDs and page count have changed.
   window.focus();
@@ -1168,10 +1047,12 @@ async function verifyChapterFlow({ window, js, call }) {
     const b = document.querySelector('[data-block-id="${first.id}"]');
     const col = b?.closest('.column');
     if (!col) return false;
-    return (b.getBoundingClientRect().top-col.getBoundingClientRect().top)/col.clientHeight;
+    return (b.getBoundingClientRect().top-col.getBoundingClientRect().top)/col.getBoundingClientRect().height;
   })()`));
-  assert(fraction >= .60, 'the first typed line stays near the click: '+JSON.stringify({fraction, top:first.top, flowTop:larger.pages[1].blocks[0]?.flowTop, style:await js("document.querySelector('.column .block')?.style.cssText")}));
-  await call('workspace.configure', { columns:3, fontSize:18 });
+  assert(fraction >= .60, 'the first typed line stays near the click: '+JSON.stringify({fraction, top:first.top, flowTop:reflowed.pages[1].blocks[0]?.flowTop, style:await js("document.querySelector('.column .block')?.style.cssText")}));
+  await view.sendCommand('Emulation.clearDeviceMetricsOverride');
+  view.detach();
+  await call('workspace.configure', { columns:2, autoColumns:false, fontSize:18 });
   const {panelId} = await call('panel.open', {sourceId:'workspace.processes',pinned:true,column:2,top:.45,title:'Pinned across columns'});
   await call('panel.arrange', {panelId,column:2,top:.45,columnSpan:2,height:110});
   for (const number of [2,3]) {
@@ -1179,7 +1060,7 @@ async function verifyChapterFlow({ window, js, call }) {
     const target = await call('page.show',{number});
     await wait(async () => {
       const g = await call('canvas.geometry',{});
-      if (!g.measured || g.pageId !== target.pageId || g.columns?.length !== 3) return false;
+      if (!g.measured || g.pageId !== target.pageId || g.columns?.length !== 2) return false;
       const touched = g.columns.filter(c=>c.items.some(i=>i.id===panelId));
       if (touched.length !== 2) return false;
       return touched.every(c=>{
@@ -1192,7 +1073,7 @@ async function verifyChapterFlow({ window, js, call }) {
         boxes:g.columns?.map(c=>c.items.map(i=>[i.id===panelId?'pin':i.kind,i.top,i.height]))}));
     });
   }
-  console.log('PASS blank click, sentence overflow, caret following, stable paragraph, wider viewport and a two-column pin across page turns');
+  console.log('PASS blank click, sentence overflow, caret following, stable paragraph, viewport reflow and a two-column pin across page turns');
 }
 
 async function verifyPageReference({ call, workspace, js }) {
@@ -1201,20 +1082,22 @@ async function verifyPageReference({ call, workspace, js }) {
   await wait(async () => (await call('canvas.geometry', {})).pageId === second.pageId);
   const written = await call('canvas.write', { markdown: 'A new sentence about the telescope. '.repeat(220).trim() });
   const blockId = written.blockIds[0];
-  const third = await wait(async () => {
-    const pages = await call('page.list', {});
-    return pages[2];
-  });
   const { panelId } = await call('panel.open', { sourceId: 'workspace.processes', title: 'Pinned processes', pinned: true });
+  const third = await wait(async () => {
+    const doc = await call('canvas.read', {});
+    const geometry = await call('canvas.geometry', {});
+    if (doc.pages.length < 3 || !geometry.measured || geometry.revision !== doc.revision) return;
+    return (await call('page.list', {}))[2];
+  });
   const before = await js("document.querySelector('#pages [aria-current=page]').dataset.pageId");
   const remote = await call('read.page', { number: 3 });
   assert.equal(remote.pageId, third.pageId);
   assert(remote.items.some(item => item.blockId === blockId && item.start > 0));
   assert.equal(await js("document.querySelector('#pages [aria-current=page]').dataset.pageId"), before);
-  await call('page.show', { pageId: third.pageId });
+  await call('page.show', { number: third.number });
   const measured = await wait(async () => {
     const result = await call('read.page', {});
-    return result.layout === 'measured' && result.pageId === third.pageId && result;
+    return result.layout === 'measured' && result.number === third.number && result.pageId === third.pageId && result;
   });
   const hit = measured.items.find(item => item.blockId === blockId);
   assert(hit && hit.text && hit.start > 0);

@@ -6,6 +6,8 @@
 const { randomUUID } = require('node:crypto');
 
 const ROLES = ['user', 'assistant', 'action'];
+// How many events of calls are kept (voice_events).
+const EVENTS = 20000;
 const LIMITS = { turns: 3000, turnChars: 4000, notes: 100, noteChars: 600, briefingTurns: 30, briefingTurnChars: 320, briefingChars: 6000, results: 20 };
 // The recap leaves this much of the briefing to the workspace snapshot, whatever the snapshot's
 // own length, so the same history always gives the same recap.
@@ -17,7 +19,10 @@ const WHO = { user: 'User', assistant: 'You said', action: 'You did' };
 function createVoiceMemory({ db, redact = (text) => text, now = () => new Date(), helperDoc = null }) {
   db.exec(`CREATE TABLE IF NOT EXISTS voice_turns (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, call TEXT, role TEXT NOT NULL, text TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS voice_notes (id TEXT PRIMARY KEY, text TEXT NOT NULL, at TEXT NOT NULL, updated TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS voice_calls (call TEXT PRIMARY KEY, at TEXT NOT NULL, tools TEXT NOT NULL)`);
+    CREATE TABLE IF NOT EXISTS voice_calls (call TEXT PRIMARY KEY, at TEXT NOT NULL, tools TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS voice_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, call TEXT, source TEXT NOT NULL, type TEXT NOT NULL, detail TEXT NOT NULL)`);
+  const insertEvent = db.prepare('INSERT INTO voice_events (at, call, source, type, detail) VALUES (?, ?, ?, ?, ?)');
+  let eventsSince = 0;
   const insert = db.prepare('INSERT INTO voice_turns (at, call, role, text) VALUES (?, ?, ?, ?)');
   const count = () => db.prepare('SELECT COUNT(*) AS n, MIN(at) AS since FROM voice_turns').get();
   const lastTurns = (limit) => db.prepare('SELECT at, call, role, text FROM voice_turns ORDER BY id DESC LIMIT ?').all(limit).reverse();
@@ -36,6 +41,16 @@ function createVoiceMemory({ db, redact = (text) => text, now = () => new Date()
       insert.run(now().toISOString(), call, role, clean);
       const { n } = count();
       if (n > LIMITS.turns + 200) db.prepare('DELETE FROM voice_turns WHERE id IN (SELECT id FROM voice_turns ORDER BY id LIMIT ?)').run(n - LIMITS.turns);
+      return true;
+    },
+    // One event of a call as its session sent it, for whoever asks afterwards what happened on
+    // it: source is the channel it came on ('sideband': through the call's module or app-server;
+    // 'page': the page's own data channel, unparsed; 'adam': what Adam did with it). Not read by
+    // any model. The oldest are dropped past EVENTS.
+    event({ call = null, source, type, detail = '' }) {
+      if (typeof source !== 'string' || typeof type !== 'string' || !source || !type) return false;
+      insertEvent.run(now().toISOString(), call, source.slice(0, 40), type.slice(0, 120), redact(String(detail ?? '')).slice(0, 600));
+      if (++eventsSince >= 500) { eventsSince = 0; db.prepare('DELETE FROM voice_events WHERE id <= (SELECT MAX(id) FROM voice_events) - ?').run(EVENTS); }
       return true;
     },
     // The tools a call started with, by name: the transcript says which tools were used, this
@@ -134,7 +149,7 @@ function createVoiceMemory({ db, redact = (text) => text, now = () => new Date()
     summary: () => ({ notes: notes(), turns: count().n, since: count().since, capacity: { turns: LIMITS.turns, turnChars: LIMITS.turnChars, notes: LIMITS.notes, noteChars: LIMITS.noteChars } }),
     clear(what = 'history') {
       if (!['history', 'notes', 'all'].includes(what)) throw Error('memory.clear: what is history, notes or all');
-      if (what !== 'notes') db.exec('DELETE FROM voice_turns; DELETE FROM voice_calls');
+      if (what !== 'notes') db.exec('DELETE FROM voice_turns; DELETE FROM voice_calls; DELETE FROM voice_events');
       if (what !== 'history') db.exec('DELETE FROM voice_notes');
       // The helper thread holds the conversation too: the next call starts a fresh one, and the
       // old one is deleted from the Codex profile then.

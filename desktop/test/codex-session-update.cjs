@@ -3,6 +3,10 @@
 // account (so it needs that sign-in and the network), one per shape of update, since a refused
 // update ends the call, and prints what the session answered to each.
 // Run it by hand: ADAM_CHECK_ONLY=codex-session-update.
+// What it shows is narrow: the update goes out on the page's data channel, mid-call, in the
+// public Realtime API's wording. On 2026-12-03 every try ended the call, the one that only
+// changed the instructions too; the answers printed were not kept. It says nothing of a key
+// added to the request that opens the call, nor of the sideband (see voice/session.cjs).
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The shapes a session of this kind may take: the documented one, and the earlier flat one.
 const TRIES = [

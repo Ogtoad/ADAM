@@ -1,5 +1,6 @@
 // A page number is meaningful inside one view of one chapter. Keep a request's
 // document and measured geometry together, even if the user later turns the page.
+const { windowPages } = require('./window-pages.cjs');
 const { tablePlain } = require('./tables.cjs');
 
 function blockContent(block) {
@@ -72,11 +73,16 @@ function pageReference(doc, geometry, widgets = []) {
     if (!block) throw Error('Unknown block in the captured chapter: ' + id);
     return { ...identity, ...block };
   }
-  function readPage(number = doc.pages.findIndex(page => page.id === showing) + 1) {
-    const page = doc.pages[number - 1];
-    if (!page) throw Error('Unknown page ' + number + ' in captured chapter ' + chapter.title + ' (' + doc.pages.length + ' pages).');
-    const onScreen = measured?.pageId === page.id;
-    const blocks = new Map(page.blocks.map(block => [block.id, block]));
+  const sheets = windowPages(doc, measured?.sheets);
+  const showingSheet = sheets.find(sheet => sheet.current && sheet.pageId === showing) ?? sheets.find(sheet => sheet.pageId === showing);
+  function readPage(number = showingSheet?.number) {
+    const sheet = sheets[number - 1];
+    if (!sheet) throw Error('Unknown page ' + number + ' in captured chapter ' + chapter.title + ' (' + sheets.length + ' pages).');
+    const page = sheet.page;
+    const onScreen = Boolean(measured && sheet === showingSheet);
+    const blocks = new Map(sheet.blocks.map(block => [block.id, block]));
+    const ownsPanel = panel => panel?.placement.pageId === page.id &&
+      (panel.placement.blockId ? blocks.has(panel.placement.blockId) : sheet.start === 0);
     const items = [];
     if (onScreen) {
       const seen = new Set();
@@ -92,15 +98,15 @@ function pageReference(doc, geometry, widgets = []) {
             items.push({ ...content, column: column.column });
           } else {
             const panel = panels.get(item.id);
-            if (panel?.placement.pageId !== page.id || seen.has(item.id)) continue;
+            if (!ownsPanel(panel) || seen.has(item.id)) continue;
             seen.add(item.id);
             items.push({ ...describePanel(panel), column: column.column });
           }
         }
       }
     } else {
-      for (const block of page.blocks) items.push({ ...excerpt(block), ...(block.flowColumn && { column: block.flowColumn }) });
-      for (const panel of doc.panels) if (panel.placement.pageId === page.id) items.push(describePanel(panel));
+      for (const block of sheet.blocks) items.push({ ...excerpt(block), ...(block.flowColumn && { column: block.flowColumn }) });
+      for (const panel of doc.panels) if (ownsPanel(panel)) items.push(describePanel(panel));
     }
     return { ...identity, number, pageId: page.id, layout: onScreen ? 'measured' : 'chapter-page', items, pinned };
   }

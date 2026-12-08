@@ -144,13 +144,15 @@ test('Windows terminal: input, output, measured resize through ConPTY, Ctrl+C, a
   const sessions = new TerminalSessions({ shell: process.env.ComSpec });
   t.after(() => sessions.close());
   const text = (id) => Buffer.from(sessions.read(id).data, 'base64').toString();
-  const until = async (check) => { for (let n = 0; n < 400; n++) { if (check()) return; await delay(30); } assert.fail('not seen; output: ' + JSON.stringify(text(sessionId).slice(-500))); };
+  const until = async (check, tries = 400) => { for (let n = 0; n < tries; n++) { if (check()) return; await delay(30); } assert.fail('not seen; output: ' + JSON.stringify(text(sessionId).slice(-500))); };
   const { sessionId } = await sessions.start();
   sessions.input(sessionId, 'echo marker-%OS%\r');
   await until(() => text(sessionId).includes('marker-Windows_NT'));
   sessions.resize(sessionId, 33, 101);
   sessions.input(sessionId, 'powershell -NoLogo -NoProfile -Command "\'SIZE=\' + [Console]::WindowWidth + \'x\' + [Console]::WindowHeight"\r');
-  await until(() => text(sessionId).includes('SIZE=101x33'));
+  // (PowerShell's first start on a build machine can take longer than the twelve seconds the
+  // other steps are given: it was still starting when this gave up.)
+  await until(() => text(sessionId).includes('SIZE=101x33'), 2000);
   sessions.input(sessionId, 'ping -n 100 127.0.0.1\r');
   await delay(1500);
   sessions.input(sessionId, '\x03');

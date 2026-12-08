@@ -70,7 +70,7 @@ Field names are checked against the source's catalog (`sources.list`).
   ```
 - `widget.replace { panelId, title?, spec?, state? }`: change the structure.
 - `widget.read { panelId }`: spec, placement, live values and the most recent responses.
-- `widget.list {}`: the widgets on the canvas with their live state.
+- `widget.list {}`: widget IDs, titles and status. Use `widget.read` for full details.
 - `widget.close { panelId }`.
 
 A widget on a page of another chapter cannot be changed from here; the refusal names the widget and its chapter. Open that chapter first.

@@ -26,4 +26,4 @@ function checkColour(name) {
   if (typeof name !== 'string' || !known(name)) throw unknownColour(name);
   return name;
 }
-module.exports = { palette, names, known, checkColour, unknownColour };
+module.exports = { palette, names, known, checkColour };

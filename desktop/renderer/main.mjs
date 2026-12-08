@@ -24,9 +24,12 @@ import { History, apply as applyChange, capture, diff, pageOf } from './history.
 import { branches, levelOf, paintBranches } from './lists.mjs';
 import { anchorPlacement, passageAt } from './panel-anchor.mjs';
 import { decodeAddress, freeRegions, locateOffset, paginate, passagePoint, sections } from './chapter-flow.mjs';
-import { caretHome, columnClick, startColumn } from './columns.mjs';
+import { caretHome, columnClick, spansPage, startColumn } from './columns.mjs';
+import { installSpanning } from './spanning.mjs';
+import { anchorFor, flowItems, flows, rankAmong } from './anchors.mjs';
 import { estimateTableHeight, estimateTableWidth, indentItems, installTables, measureTable, newTable, renderTable, tableEntries } from './page-blocks.mjs';
 import { attachScrollbar, scrollbarOf } from './scrollbar.mjs';
+import { PER_PAGE, STRETCH, bestFit, fitFor, pageRect, stretchFor, pageSize, scale, setScale, unscaled } from './scale.mjs';
 import { appendRun, colourOf, colourRuns, cursorOffset, inputEffect, isBlank, length, linkUrl, newBlock, offsetWhere, pasteLines, placeCursor, readRuns, renderMath, selectAcross, selectionFor, splitRuns, textColours, writeRuns } from './document.mjs';
 
 const canvas = get('canvas');
@@ -36,13 +39,23 @@ const mounted = new Map();
 const blocks = new Map();
 // Pages that got something new from somebody else while another page was showing (see announce).
 const arrivedPages = new Set();
+// Blocks put on a page that was not in view, to be marked as new when they are first shown.
+const arrivedBlocks = new Set();
 const heights = new Map();
+// The blocks of text taller than a column: each is set in two columns across its page (render).
+const halved = new Set();
 const estimates = new Map();
 const tableWidths = new Map();   // each table's natural width, as last measured
 let pendingReflow = false;
 const seenEffects = new Set();
 let model;
 let viewPageId;
+// A stored page is shown one screenful at a time: its sheets, worked out by render() from what
+// fits this window. Nothing of them is saved.
+let viewBlock = null;   // a block of the sheet showing (null: the page's first sheet)
+let sheets = [];        // the chapter's sheets in order: { pageId, start, end, first, next, panels }
+let shown = null;       // the sheet showing: the page the reader is at
+let spread = [];        // the pages in view: `shown` and the ones beside it
 let revision;
 let newestRevision = 0;
 let reading = false;
@@ -50,7 +63,6 @@ let queue = [];
 let saving = false;
 let saveTimer;
 let measurementFrame;
-let pageFrame;
 let geometryFrame;
 let sourceRows = [];
 let modal = false;
@@ -76,7 +88,27 @@ const VOICE_GAP = 6; // clear space between the voice widget and the text wrappi
 const VOICE_MIN_TEXT = 96; // the narrowest strip beside the voice widget worth setting text in (a dozen letters)
 let voiceTail = 0; // how far below its circle the widget's log reached when last measured
 const isNarrow = () => window.innerWidth <= 680;
-const columnCount = () => isNarrow() ? 1 : config.columns;
+// A page is two columns of a fixed size (scale.mjs); the column count is how many the window
+// shows, two to a page. A narrow window still has the old single column, sized by the window.
+const perPage = () => isNarrow() ? 1 : PER_PAGE;
+// How the page is fitted to the window (fitPage, scale.mjs): the pages side by side it chose
+// (when the window chooses: config.autoColumns), the stretch of the line spacing, and the room
+// added between pages.
+let fitted = { across: 0, r: 1, gap: 0 };
+const stretch = () => isNarrow() ? 1 : fitted.r;
+// The room kept in the text for the voice widget is stretched with the lines (voice-wrap.mjs
+// outlineOf): by the stretch over its least, so it is never less than the widget itself.
+// What has a height of its own cannot be made lower: it is as tall as it is at the tightest
+// stretch and gets room around it above that, this many times its height (canvas.css --room).
+const ownRoom = () => isNarrow() || config.stretchLines === false ? 0 : fitted.r / STRETCH.min - 1;
+const voiceStretch = () => isNarrow() || config.stretchLines === false ? 1 : fitted.r / STRETCH.min;
+const pagesAcross = () => isNarrow() ? 1 : (config.autoColumns !== false && fitted.across) || Math.max(1, Math.round(config.columns / PER_PAGE));
+const columnCount = () => perPage() * pagesAcross();
+// The height a column holds: the page's own, whatever the window's.
+// The width the page is laid out in: its own, not the window's, once it has one.
+const layoutWidth = () => isNarrow() ? window.innerWidth : canvas.offsetWidth || window.innerWidth;
+// (Stretched with the line spacing: every height in it is, so it holds the same.)
+const columnCapacity = () => isNarrow() ? Math.max(110, window.innerHeight - 136) : pageSize(config).columnHeight * stretch();
 const key = () => crypto.randomUUID();
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isImage = block => block?.kind === 'image';
@@ -93,8 +125,16 @@ const renderedPage = () => viewPageId && pageById(viewPageId) ? viewPageId : mod
 const activePage = () => pageById(renderedPage());
 const panelById = id => model.panels.find(panel => panel.id === id);
 // A panel sits in a column at a vertical offset (0..1 of the column height); text flows above and below it.
-const placement = (pageId, column = 1, top = 0) => ({ kind: 'page', pageId, column, top });
-const panelColumn = panel => Math.min(config.columns, Math.max(1, Number(panel.placement.column) || (panel.id === voiceId ? 2 : 1)));
+// On a page, at the sheet showing: anchored to the block that sheet begins with.
+// `column` is a column of the view: the panel goes on the page in view that owns it, in that
+// page's column, anchored to the block the page begins with.
+const placement = (pageId, column = 1, top = 0) => {
+  const sheet = shown ? sheetAt(column) : null;
+  return { kind: 'page', pageId: sheet?.pageId ?? pageId, column: sheet ? pageColumn(column) : column, top, ...(sheet?.first ? { blockId: sheet.first } : {}) };
+};
+// A panel's column on its page (a column past the page's, from when a page was as wide as the
+// window, counts on from the first again).
+const panelColumn = panel => ((Math.max(1, Number(panel.placement.column) || (panel.id === voiceId ? 2 : 1)) - 1) % perPage()) + 1;
 const panelTop = panel => Math.min(1, Math.max(0, Number(panel.placement.top) || 0));
 const findBlock = (state, id) => {
   for (const page of state.pages) {
@@ -207,8 +247,11 @@ function undo(redo = false) {
   }
   history.applied(step, redo);
   const pageId = pageOf(step.change, side);
-  if (pageId && pageById(pageId) && pageId !== renderedPage()) jump(pageId, null, true);
-  putSelection(redo ? step.after : step.before);
+  // Where the change was: its page, and on it the sheet that holds what was selected.
+  const mark = redo ? step.after : step.before;
+  const at = [mark?.start?.[0], mark?.end?.[0]].find(id => id && findBlock(model, id).page?.id === (pageId ?? renderedPage())) ?? null;
+  if (pageId && pageById(pageId) && (pageId !== renderedPage() || (at && sheetOf(pageId, at) !== shown))) jump(pageId, null, true, at);
+  putSelection(mark);
 }
 // The page's own keys: not a field, a terminal, a widget or a dialog, which keep their own undo.
 const ownsUndo = event => !get('dialog').open && (event.target === canvas || !event.target.closest?.('input, textarea, select, [contenteditable="true"], .panel, dialog, #search'));
@@ -312,6 +355,9 @@ async function syncCanvas() {
       // The workspace's current page was changed from outside (an agent, a jump to a search
       // result): go there, rather than stay on a page that was only being looked at.
       if (model && next.pageId !== model.pageId) viewPageId = null;
+      // The place was changed from outside too (an agent showed a page of the window's): the
+      // sheet that holds that block is shown.
+      if (model && (next.pageId !== model.pageId || (next.blockId ?? null) !== (model.blockId ?? null))) { viewBlock = next.blockId ?? null; lastEdit = null; }
       model = next;
       lastPagination = null;
       revision = next.revision;
@@ -354,6 +400,9 @@ function splitBlock(node, offsets) {
     ...newBlock(), kind: before.kind === 'listItem' && head.length ? 'listItem' : 'paragraph',
     align: before.align, runs: tail, ...(before.kind === 'listItem' && head.length && before.level ? { level: before.level } : {}),
   };
+  // Set before the redraw, which shows the sheet of the block written in: the caret may go on
+  // to the next sheet.
+  lastEdit = continued.id;
   queueOperation(state => {
     const old = findBlock(state, before.id);
     if (!equal(old.block, before)) return false;
@@ -367,7 +416,6 @@ function splitBlock(node, offsets) {
     }
     return true;
   }, true);
-  lastEdit = continued.id;
   const next = blocks.get(continued.id);
   if (next?.isConnected) placeCursor(next, 0);
 }
@@ -380,6 +428,7 @@ function joinPrevious(node) {
   if (isIsland(current) || isIsland(previous)) return true;   // text does not merge into an image or a formula
   const runs = structuredClone(previous.runs);
   for (const run of current.runs) appendRun(runs, structuredClone(run));
+  lastEdit = previous.id;
   queueOperation(state => {
     const target = findBlock(state, current.id);
     if (!equal(target.block, current) || !equal(target.page.blocks[target.index - 1], previous)) return false;
@@ -514,14 +563,22 @@ function joinNext(node) {
 
 // The page's blocks as they are laid out now, for columns.mjs: the column each is in and where.
 // A table laid over several columns is in the first of them, where its slot is.
-function laidBlocks() {
+// Of one page in view (`sheet`), with its columns counted on that page: 1 and 2.
+// The page in view that a column of the view belongs to (the view's columns are numbered across
+// its pages), and that column's number on its page.
+const sheetAt = column => spread[Math.floor((Math.max(1, column) - 1) / perPage())] ?? shown;
+const pageColumn = column => ((Math.max(1, column) - 1) % perPage()) + 1;
+const sheetBlocks = (sheet = shown) => sheet ? sheet.source.blocks.slice(sheet.start, sheet.end) : activePage().blocks;
+function laidBlocks(sheet = shown) {
   const slots = [...canvas.querySelectorAll('.panel-space')];
-  return activePage().blocks.map(block => {
+  const first = (sheet?.slot ?? 0) * perPage();
+  return sheetBlocks(sheet).map(block => {
     const node = blocks.get(block.id);
     const held = node?.parentElement === canvas ? slots.find(slot => slot.dataset.spaceFor === block.id) : node;
     const box = node?.isConnected ? node.getBoundingClientRect() : { top: 0, bottom: 0 };
-    return { id: block.id, column: Number(held?.closest('.column')?.dataset.column) || 0, top: box.top, bottom: box.bottom,
-      text: Boolean(node?.isConnected) && !isIsland(block), blank: isBlank(block), start: startColumn(block) };
+    return { id: block.id, column: Math.max(0, (Number(held?.closest('.column')?.dataset.column) || 0) - first), top: box.top, bottom: box.bottom,
+      text: Boolean(node?.isConnected) && !isIsland(block), blank: isBlank(block), start: startColumn(block) ? pageColumn(startColumn(block)) : 0,
+      wide: (spansPage(block) || halved.has(block.id)) && node?.dataset.wide === 'true' };
   });
 }
 
@@ -530,7 +587,8 @@ function laidBlocks() {
 function parkCaret() {
   const anchor = getSelection()?.anchorNode;
   const column = (anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement)?.closest?.('.column');
-  const home = blocks.get(caretHome(laidBlocks(), Number(column?.dataset.column) || 0));
+  const at = Number(column?.dataset.column) || 0;
+  const home = blocks.get(caretHome(laidBlocks(at ? sheetAt(at) : shown), at ? pageColumn(at) : 0));
   if (home) placeCursor(home, home.textContent.length);
 }
 
@@ -550,10 +608,12 @@ function writeInColumn(event) {
   if (!writable() || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
   const selection = getSelection();
   if (selection?.rangeCount && !selection.isCollapsed) return;
-  const column = Number(columnAt(event)?.dataset.column) || 0;
-  if (!column) return;
-  pendingSpot = null;
-  const laid = laidBlocks();
+  const viewColumn = Number(columnAt(event)?.dataset.column) || 0;
+  if (!viewColumn) return;
+  // The page in view that was clicked, and the column on it.
+  const sheet = sheetAt(viewColumn);
+  const column = pageColumn(viewColumn);
+  const laid = laidBlocks(sheet);
   const here = laid.filter(block => block.column === column);
   const emptySpot = !here.some(block => event.clientY >= block.top - 6 && event.clientY <= block.bottom + 6);
   if (!editing && !emptySpot && here.some(block => !block.blank)) return;
@@ -562,6 +622,7 @@ function writeInColumn(event) {
   const later = laid.findIndex(block => block.column > column || (block.column === column && block.top > event.clientY));
   const found = emptySpot ? { insert: later < 0 ? laid.length : later, start: column,
     drop: here.filter(b => b.blank).map(b => b.id) } : columnClick(laid, column, event.clientY);
+
   if (found.caret) {
     const node = blocks.get(found.caret);
     if (!editing) startEditing(node);
@@ -570,10 +631,12 @@ function writeInColumn(event) {
     lastEdit = found.caret;
     return;
   }
-  const page = activePage();
-  const pageId = page.id;
-  const before = page.blocks[found.insert]?.id ?? null;
+  const pageId = sheet.pageId;
+  // found.insert counts in that page's blocks; past its last, the new block goes before the block
+  // the next page begins with.
+  const before = sheetBlocks(sheet)[found.insert]?.id ?? sheet.next ?? null;
   const next = { ...newBlock(), ...(found.start && { column: found.start }), ...(emptySpot && { top }) };
+  lastEdit = next.id;
   const drop = new Set(found.drop);
   const insert = state => {
     const target = state.pages.find(item => item.id === pageId);
@@ -659,6 +722,7 @@ function putText(node, from, to, text) {
   const follow = before => ({ ...newBlock(), kind: before.kind === 'listItem' ? 'listItem' : 'paragraph', align: before.align,
     ...(before.kind === 'listItem' && before.level ? { level: before.level } : {}) });
   const { blocks: next, caret } = pasteLines(previous, from, to, text, follow);
+  lastEdit = next.at(-1).id;
   const done = queueOperation(state => {
     const old = findBlock(state, previous.id);
     if (!equal(old.block, previous)) return false;
@@ -693,14 +757,19 @@ function reportSelection() {
     const ends = selectionEnds();
     const s = getSelection();
     let report = { pageId: renderedPage(), blocks: [], text: '' };
-    if (ends && s && !s.isCollapsed) {
-      const nodes = selectedBlocks();
-      report.blocks = nodes.map((node, index) => ({
+    if (s?.rangeCount && !s.isCollapsed) {
+      // What the highlight covers of each block it reaches. An end of it may lie outside every
+      // block (a drag begun beside a paragraph, in the bare column): the block is then taken
+      // from its first character, or to its last.
+      const range = s.getRangeAt(0);
+      report.blocks = [...canvas.querySelectorAll('.block[data-block-id]')].filter(node => range.intersectsNode(node)).map(node => ({
         id: node.dataset.blockId,
-        start: index === 0 ? ends.startOffset : 0,
-        end: index === nodes.length - 1 ? ends.endOffset : node.textContent.length,
-      }));
-      report.text = s.toString().slice(0, 16000);
+        start: node.contains(range.startContainer) ? cursorOffset(range.startContainer, range.startOffset, node) : 0,
+        end: node.contains(range.endContainer) ? cursorOffset(range.endContainer, range.endOffset, node) : node.textContent.length,
+      })).filter((block, index, all) => block.end > block.start || all.length === 1);
+      if (report.blocks.length) report.text = s.toString().slice(0, 16000);
+      // The view may show pages of more than one stored page: the selection is on its block's.
+      if (report.blocks.length) report.pageId = findBlock(model, report.blocks[0].id).page?.id ?? report.pageId;
     } else if (ends) {
       report.blocks = [{ id: ends.start.dataset.blockId, start: ends.startOffset, end: ends.endOffset }];
     }
@@ -720,12 +789,7 @@ function onInput(event) {
   const deleting = event.inputType?.startsWith('delete');
   intend({ group: (deleting ? 'deleting:' : 'typing:') + node.dataset.blockId, label: deleting ? 'delete' : 'typing' });
   changeBlock(node, readRuns(node));
-  // A continuous typing burst can outlast the autosave delay. Follow its caret
-  // as soon as the edited column overflows, using the pending local document.
-  const column = node.closest('.column');
-  if (!event.isComposing && column && column.scrollHeight > column.clientHeight + 2 && !pageFrame) {
-    pageFrame = requestAnimationFrame(() => { pageFrame = null; if (editing && currentBlock()) repaginate(); });
-  }
+
 }
 
 const KINDS = [['Text', 'paragraph'], ['Title', 'heading1'], ['Heading', 'heading2'], ['List', 'listItem'], ['Code', 'code']];
@@ -740,6 +804,62 @@ function setKind(nodes, kind) {
 }
 function setAlign(nodes, align) {
   for (const node of nodes) { node.dataset.align = align; changeBlock(node, readRuns(node), { align }); }
+}
+// Whether blocks span both columns of their page (columns.mjs spansPage).
+function setSpan(ids, wide) {
+  const wanted = new Set(ids);
+  // Their heights were measured at the other width.
+  for (const id of wanted) heights.delete(id);
+  intend({ label: 'layout' });
+  queueOperation(state => {
+    let changed = false;
+    for (const page of state.pages) for (const block of page.blocks) {
+      if (!wanted.has(block.id) || isTable(block) || spansPage(block) === wide) continue;
+      if (wide) block.span = 2; else delete block.span;
+      changed = true;
+    }
+    return changed;
+  }, true);
+}
+const spanEntry = node => {
+  if (perPage() < 2 || node.dataset.kind === 'table') return [];
+  const wide = spansPage(findBlock(model, node.dataset.blockId).block);
+  return [{ label: wide ? 'Keep to one column' : 'Span both columns', run: () => setSpan([node.dataset.blockId], !wide) }];
+};
+// Up and down between a block that spans the page and the text above and below it. The
+// spanning block is laid over the columns, outside them, so the browser's own caret does not
+// find the way: from the last line of a block the caret goes into the next block of the text,
+// and from the first line into the one before, when either of the two spans the page.
+function crossSpan(event) {
+  const down = event.key === 'ArrowDown';
+  if (!editing || (!down && event.key !== 'ArrowUp') || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
+  const selection = getSelection();
+  const node = currentBlock();
+  if (!selection?.rangeCount || !selection.isCollapsed || !node || islandNode(node)) return false;
+  const match = findBlock(model, node.dataset.blockId);
+  const other = match.page?.blocks[match.index + (down ? 1 : -1)];
+  const across = block => spansPage(block) || halved.has(block.id);
+  if (!other || isIsland(other) || !(across(match.block) || across(other))) return false;
+  const target = blocks.get(other.id);
+  if (!target?.isConnected) return false;
+  const k = scale();
+  const inner = item => {
+    const style = getComputedStyle(item);
+    const box = item.getBoundingClientRect();
+    const line = (Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.4 || 20) * k;
+    return { top: box.top + (Number.parseFloat(style.paddingTop) || 0) * k, bottom: box.bottom - (Number.parseFloat(style.paddingBottom) || 0) * k, left: box.left, line };
+  };
+  const here = inner(node);
+  const range = selection.getRangeAt(0);
+  const caret = range.getClientRects()[0] ?? null;
+  // No caret rectangle (an empty block): it is on the block's only line.
+  if (caret && (down ? here.bottom - caret.bottom > here.line * .6 : caret.top - here.top > here.line * .6)) return false;
+  if (!caret && here.bottom - here.top > here.line * 1.5) return false;
+  const there = inner(target);
+  event.preventDefault();
+  placeCursor(target, offsetAtPoint(target, { x: caret?.left ?? here.left, y: down ? there.top + there.line / 2 : there.bottom - there.line / 2 }));
+  lastEdit = other.id;
+  return true;
 }
 // Marks go through the browser's own editing command, which needs an editable host for a moment.
 function markSelection(command) {
@@ -920,9 +1040,11 @@ function removeBlock(node) {
 function writeAtEnd() {
   const page = activePage();
   const last = page.blocks.at(-1);
-  if (last && isBlank(last)) { startEditing(blocks.get(last.id)); return; }
+  // The view follows to the sheet that holds it (render() shows the sheet of the block written in).
+  if (last && isBlank(last)) { lastEdit = last.id; if (!blocks.get(last.id)?.isConnected) render(); startEditing(blocks.get(last.id)); return; }
   const next = newBlock();
   const pageId = page.id;
+  lastEdit = next.id;
   const done = queueOperation(state => {
     const target = state.pages.find(item => item.id === pageId);
     if (!target) return false;
@@ -1090,7 +1212,7 @@ function placeAt(event, node) {
   const column = columnAt(event, node);
   if (!column) return undefined;
   const rect = column.getBoundingClientRect();
-  const y = (node ? node.getBoundingClientRect().bottom : event.clientY) - rect.top + column.scrollTop;
+  const y = unscaled((node ? node.getBoundingClientRect().bottom : event.clientY) - rect.top) + column.scrollTop;
   const top = Math.max(0, Math.min(.95, y / (metrics?.capacity ?? rect.height)));
   return { column: Number(column.dataset.column) || 1, top: Math.round(top * 1000) / 1000 };
 }
@@ -1146,24 +1268,6 @@ function spellingEntries(node, point) {
   ];
 }
 
-function spanEntry(node) {
-  if (!node || columnCount() < 2) return [];
-  const block = findBlock(model,node.dataset.blockId).block;
-  if (!block) return [];
-  const root = block.logicalId ?? block.id;
-  const wide = block.span === 2;
-  return [{ label: wide ? 'Use one column' : 'Span two columns', run: () => queueOperation(state => {
-    let found = false;
-    for (const page of state.pages) for (const part of page.blocks) {
-      if ((part.logicalId ?? part.id) !== root) continue;
-      if (wide) delete part.span;
-      else part.span = 2;
-      found = true;
-    }
-    return found;
-  },true) }];
-}
-
 function openPageMenu(event, node) {
   const place = placeAt(event, node);
   const s = getSelection();
@@ -1193,8 +1297,8 @@ function openPageMenu(event, node) {
       ...(node.dataset.kind === 'math' ? [{ label: 'Edit formula…', run: () => editFormula(node) }, { label: 'Copy TeX', run: () => copyText(node.dataset.tex ?? '') }] : []),
       ...(node.dataset.kind === 'table' ? tableEntries(node, event.target, { model: () => model, findBlock, queueOperation }) : []),
       { label: 'Insert below', run: () => insertBelow(node) },
-      ...spanEntry(node),
       { row: ALIGNS.map(([label, align]) => ({ label, run: () => setAlign([node], align), current: node.dataset.align === align })) },
+      ...spanEntry(node),
       { label: 'Delete', run: () => removeBlock(node) },
     ]);
     sections.push([{ title: 'Add here' }, { row: adding }]);
@@ -1203,7 +1307,6 @@ function openPageMenu(event, node) {
     sections.push([
       editing ? { label: 'Done editing', run: stopEditing, hint: 'Esc' } : { label: 'Edit', run: () => startEditing(node, point), hint: 'double-click' },
       { label: 'Insert below', run: () => insertBelow(node) },
-      ...spanEntry(node),
       ...(formula ? [{ label: 'Edit formula…', run: () => editFormula(node, formula) }] : []),
       { label: editing && currentBlock() === node ? 'Insert formula here…' : 'Insert formula below…', run: () => insertFormula(node, editing && currentBlock() === node) },
       { label: 'Insert table below', run: () => insertBelow(node, newTable()) },
@@ -1216,6 +1319,7 @@ function openPageMenu(event, node) {
       ...(editing && currentBlock() === node ? [{ row: MARKS.map(([label, command]) => ({ label, run: () => document.execCommand(command, false), current: document.queryCommandState(command) })) }] : []),
       { row: KINDS.map(([label, kind]) => ({ label, run: () => setKind([node], kind), current: node.dataset.kind === kind })) },
       { row: ALIGNS.map(([label, align]) => ({ label, run: () => setAlign([node], align), current: node.dataset.align === align })) },
+      ...spanEntry(node),
     ]);
     sections.push([
       { label: 'Copy text', run: () => copyText(node.textContent) },
@@ -1227,7 +1331,7 @@ function openPageMenu(event, node) {
   } else {
     sections.push([
       editing ? { label: 'Done editing', run: stopEditing, hint: 'Esc' } : { label: 'Write', run: writeAtEnd, hint: 'Enter' },
-      { label: 'New page', run: () => { lastEdit = null; newPage({ focus: false }); writeAtEnd(); } },
+      { label: 'New page', run: () => { newPage(); writeAtEnd(); } },
       { label: 'Export…', run: () => exportDocument({ what: 'page', pageId: renderedPage(), setModal }) },
       { label: 'Import from another book…', run: () => importFromBook({ setModal }).catch(notice) },
     ]);
@@ -1262,47 +1366,90 @@ function running(run) {
   return ['queued', 'running', 'starting', 'cancelling'].includes(run?.runState ?? run?.state ?? run?.status);
 }
 
-// A deliberately opened blank writing surface has an authored anchor.
-function newPage({ focus = true } = {}) {
-  const prior = activePage().id;
-  const page = { id: key(), blocks: [newBlock()] };
-  if (!queueOperation(state => {
-    const index = state.pages.findIndex(p => p.id === prior);
-    if (index < 0) return false;
-    state.pages.splice(index + 1, 0, structuredClone(page));
-    state.pageId = page.id;
+// A new, empty page after what is showing, and the view on it. Text never runs over into a page
+// of its own (it goes on, on the next sheet): a page is only made when it is asked for. Asked for
+// on a sheet that is not the last of its stored page, the text after that sheet becomes a page
+// of its own after the new one, with the panels anchored in it.
+function newPage() {
+  const previous = activePage().id;
+  const committedPage = model.pageId;
+  const blank = newBlock();
+  const next = { id: key(), blocks: [blank] };
+  const rest = { id: key(), from: shown?.next ?? null };
+  const carried = model.panels.filter(panel =>
+    panel.placement.kind === 'page' && panel.placement.pageId === previous && !panel.leaveBehind &&
+    panel.config?.runId && running(findRun(panel.config.runId))).map(panel => panel.id);
+  const operation = state => {
+    const oldPage = state.pages.find(page => page.id === previous);
+    if (!oldPage || state.pageId !== committedPage) return false;
+    const at = rest.from ? oldPage.blocks.findIndex(block => block.id === rest.from) : -1;
+    if (rest.from && at < 1) return false;
+    const after = at > 0 ? { id: rest.id, blocks: oldPage.blocks.splice(at) } : null;
+    // Straight after the page it continues, wherever that page is in the document.
+    state.pages.splice(state.pages.indexOf(oldPage) + 1, 0, structuredClone(next), ...(after ? [after] : []));
+    state.pageId = next.id;
+    const moved = new Set(after?.blocks.map(block => block.id));
     for (const panel of state.panels) {
-      if (panel.placement.pageId === prior && !panel.leaveBehind && panel.config?.runId && running(findRun(panel.config.runId)))
-        panel.placement.pageId = page.id;
+      if (panel.placement.kind !== 'page' || panel.placement.pageId !== previous) continue;
+      if (carried.includes(panel.id) && !panel.leaveBehind) panel.placement = { ...panel.placement, pageId: next.id, blockId: undefined };
+      else if (moved.has(panel.placement.blockId)) panel.placement = { ...panel.placement, pageId: after.id };
     }
     return true;
-  })) return;
+  };
+  if (!queueOperation(operation)) return;
   viewPageId = null;
+  viewBlock = null;
+  lastEdit = null;
   render();
-  if (focus) restoreSelection({ id: page.blocks[0].id, offsets: [0,0] });
 }
 
 // Show a page. The page the window shows is the document's current page: it is saved as such, so
 // the host, and every assistant asking where the user is, has the page the user is looking at.
 // brought: the window was taken there (an agent pointed at something on it, an undo showed where
 // its change was), not turned there by the user: the page is current all the same, but it is not
-// a step of the user's to undo.
-function jump(pageId, bookmark = null, brought = false) {
+// a step of the user's to undo. at: a block of the page: the sheet that holds it is shown
+// (without one, the page's first sheet).
+function jump(pageId, bookmark = null, brought = false, at = null) {
   const priorView = renderedPage();
+  const priorSheet = shown;
   viewPageId = null;
+  // Brought to the page that is showing with no block named: the sheet showing stays.
+  viewBlock = at ?? (pageId === priorView ? viewBlock : null);
+  lastEdit = null;
   if (model.pageId === pageId) {
-    if (priorView !== pageId) render(bookmark);
+    if (priorView !== pageId || !priorSheet || priorSheet !== sheetOf(pageId, viewBlock)) render(bookmark);
     return;
   }
   const previous = model.pageId;
   const turned = queueOperation(state => {
     if (state.pageId !== previous || !state.pages.some(page => page.id === pageId)) return false;
     state.pageId = pageId;
+    state.blockId = at;
     return true;
   }, false, !brought);
   // A book that cannot be written to (locked): the page is shown in this window only.
   if (!turned && pageById(pageId)) viewPageId = pageId;
   render(bookmark);
+}
+// The sheet of a stored page that holds a block (without one, or with one that is not there: its
+// first), among the sheets as last worked out.
+function sheetOf(pageId, blockId) {
+  const mine = sheets.filter(sheet => sheet.pageId === pageId);
+  const at = blockId ? pageById(pageId)?.blocks.findIndex(block => block.id === blockId) ?? -1 : -1;
+  return mine.find(sheet => at >= sheet.start && at < sheet.end) ?? mine[0] ?? null;
+}
+// Show the sheet that holds a block, on whichever page of the chapter it is.
+function showBlock(id, bookmark = null, brought = true) {
+  const found = findBlock(model, id);
+  if (found.page) jump(found.page.id, bookmark, brought, id);
+}
+// Turn to the sheet before or after the one showing (-1, 1), across the chapter's stored pages.
+function turnSheet(by) {
+  if (!shown) return;
+  // By as many pages as the window shows across: to the leftmost of the next ones.
+  const leftmost = sheets.indexOf(shown) - shown.slot;
+  const next = sheets[leftmost + by * Math.max(1, spread.length)] ?? (by > 0 ? null : sheets[0]);
+  if (next && next !== shown) jump(next.pageId, null, false, next.first);
 }
 
 // What the footer controls (chapters.mjs) need of this window.
@@ -1325,17 +1472,27 @@ function renderPages() {
     const pageId = panel.placement.pageId ?? panel.placement.originPageId;
     if (id && pageId) pageForRun.set(id, pageId);
   }
-  for (const [index, page] of model.pages.entries()) {
+  // One number for each sheet of the chapter: what the window shows as a page. A stored page
+  // that takes several screens has several, which carry its id (data-page-id); data-start is the
+  // sheet's first block and data-next the block after its last.
+  for (const [index, sheet] of sheets.entries()) {
+    const page = { id: sheet.pageId };
+    const current = sheet === shown;
+    const leads = sheet.start === 0;
     const nav = button(String(index + 1), () => {
-      if (page.id !== renderedPage()) stopEditing();
-      jump(page.id);
+      if (!current) stopEditing();
+      jump(sheet.pageId, null, false, sheet.first);
     });
     nav.setAttribute('aria-label', 'Page ' + (index + 1));
     nav.dataset.pageId = page.id;
-    if (page.id === renderedPage()) { nav.setAttribute('aria-current', 'page'); arrivedPages.delete(page.id); }
+    if (sheet.first) nav.dataset.start = sheet.first;
+    if (sheet.next) nav.dataset.next = sheet.next;
+    if (current) nav.setAttribute('aria-current', 'page');
+    else if (spread.includes(sheet)) nav.dataset.inView = 'true';
+    if (page.id === renderedPage()) arrivedPages.delete(page.id);
     // Something was put on this page while another was showing.
-    else if (arrivedPages.has(page.id)) { nav.dataset.arrived = 'true'; nav.title = 'New on this page'; }
-    const runs = [...pageForRun].filter(([, pageId]) => pageId === page.id).map(([id]) => id);
+    else if (leads && arrivedPages.has(page.id)) { nav.dataset.arrived = 'true'; nav.title = 'New on this page'; }
+    const runs = leads ? [...pageForRun].filter(([, pageId]) => pageId === page.id).map(([id]) => id) : [];
     if (runs.length) {
       nav.dataset.active = String(runs.some(id => running(findRun(id))));
       nav.dataset.finished = String(runs.some(id => findRun(id) && !running(findRun(id))));
@@ -1348,11 +1505,11 @@ function renderPages() {
     marker.id = 'page-boundary';
     get('strip').append(marker);
   }
-  marker.textContent = String(model.pages.findIndex(p => p.id === renderedPage()) + 1);
+  marker.textContent = String(sheets.indexOf(shown) + 1);
   marker.setAttribute('aria-label', 'End of page ' + marker.textContent);
   const end = [...canvas.querySelectorAll(':scope > .column')].at(-1)?.getBoundingClientRect().right;
   if (end) marker.style.right = Math.max(0, window.innerWidth - end) + 'px';
-  const more = button('+', () => { lastEdit = null; newPage({ focus: false }); writeAtEnd(); });
+  const more = button('+', () => { newPage(); writeAtEnd(); });
   more.setAttribute('aria-label', 'New page');
   pages.append(listItem(more));
 }
@@ -1360,6 +1517,8 @@ function renderPages() {
 async function savePanel(previous, next, { redraw = true, show = true, record = true } = {}) {
   if (next) anchorPlacement(model.pages, next.placement, previous?.placement, measuredPage);
   const selectPage = show && next?.placement.kind === 'page' && !viewPageId;
+  // The view goes to the sheet the panel is on, when that is on another page.
+  if (selectPage && next.placement.pageId !== renderedPage()) { viewBlock = next.placement.blockId ?? null; lastEdit = null; }
   return queueOperation(state => {
     const index = state.panels.findIndex(panel => panel.id === (previous?.id || next?.id));
     if (!previous && index !== -1) return false;
@@ -1379,6 +1538,7 @@ function changePanel(id, update, options) {
 }
 
 function columnWidth() {
+  if (!isNarrow()) return pageSize(config).columnWidth;
   const style = getComputedStyle(canvas);
   const gutter = Number.parseFloat(style.columnGap) || 20;
   const columns = columnCount();
@@ -1403,20 +1563,57 @@ function reflowSoon() {
 function estimatedPanelHeight(panel, node) {
   if (heights.has(panel.id)) return heights.get(panel.id);
   const declared = Number.parseFloat(node.style.getPropertyValue('--panel-height'));
-  const guess = panel.guess ?? (panel.kind === 'voice' ? 230 : (Number.isFinite(declared) ? declared : 120) + 48);
+  const guess = panel.guess ?? (panel.kind === 'voice' ? 230 : (Number.isFinite(declared) ? declared : 120) + 48) * stretch();
   estimates.set(panel.id, guess);
   return guess;
 }
 
-function dropPanel(panel, { column, top }) {
+// Where a panel put at a height (on the screen) of a column of the view comes as a box in the
+// text (anchors.mjs): anchored to the last paragraph that starts at or above the place, after
+// the boxes that paragraph already has above or left of it, and starting the column when the
+// text has not reached it. Also where a line is drawn to show that: under what it will come
+// after. Null in a column past the chapter's last page. `skip`: the panel being placed.
+function boxPlace(viewColumn, y, skip = null) {
+  const sheet = spread[Math.floor((Math.max(1, viewColumn) - 1) / perPage())];
+  if (!sheet) return null;
+  const col = pageColumn(viewColumn);
+  const first = sheet.slot * perPage();
+  const laid = laidBlocks(sheet);
+  const anchor = anchorFor(laid, col, y);
+  // In a column the text has not reached it starts that column, as a block does.
+  const starts = laid.some(block => block.column >= col) ? {} : { starts: col };
+  const siblings = model.panels.filter(item => item.id !== skip && flows(item.placement) &&
+    (item.placement.blockId ?? null) === (anchor.blockId ?? null) && item.placement.flow === anchor.flow).map(item => {
+    const node = mounted.get(item.id)?.node;
+    const on = node?.isConnected ? (Number(node.dataset.start) || 0) - first : 0;
+    return { node, rank: item.placement.rank, column: on >= 1 && on <= perPage() ? on : 0, top: node?.isConnected ? node.getBoundingClientRect().top : 0 };
+  });
+  const rank = rankAmong(siblings, col, y);
+  const columns = [...canvas.querySelectorAll(':scope > .column')];
+  // What is laid over the columns has its place in them as a slot.
+  const inColumn = node => node?.parentElement === canvas
+    ? [...canvas.querySelectorAll(':scope > .column > .panel-space')].find(slot => slot.dataset.spaceFor === (node.dataset.blockId ?? node.dataset.panelId)) : node;
+  const before = siblings.filter(item => item.column && (item.rank ?? 0) < rank).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)).at(-1)?.node;
+  const under = starts.starts ? null : inColumn(before ?? (anchor.flow === 'after' ? blocks.get(anchor.blockId) : null));
+  const column = under?.closest('.column') ?? columns[first + (starts.starts ?? 1) - 1] ?? columns[first];
+  const mark = { node: column, axis: 'y', at: under?.isConnected ? Math.round(pageRect(under).bottom - pageRect(column).top + 3) : 2 };
+  return { placement: { pageId: sheet.pageId, column: col, ...anchor, rank, ...starts }, mark };
+}
+
+// A panel dropped on a page becomes a box in the text (boxPlace). Where it was dropped decides
+// that once; a pinned panel is the view's and keeps its height in its column. `y`: the drop's
+// height on the screen.
+function dropPanel(panel, { column, top, y }) {
   const col = Number(column.dataset.column) || 1;
   const rounded = Math.round(top * 1000) / 1000;
-  changePanel(panel.id, item => ({
-    ...item,
-    placement: item.placement.kind === 'workspace'
-      ? { ...item.placement, column: col, top: rounded }
-      : { ...item.placement, pageId: renderedPage(), column: col, top: rounded },
-  }));
+  const place = boxPlace(col, y ?? column.getBoundingClientRect().top + top * columnCapacity() * scale(), panel.id);
+  // A column of the view past the chapter's last page: there is no page there to drop on.
+  if (!place) return;
+  changePanel(panel.id, item => {
+    if (item.placement.kind === 'workspace') return { ...item, placement: { ...item.placement, column: pageColumn(col), top: rounded } };
+    const { blockId: _blockId, starts: _starts, ...rest } = item.placement;
+    return { ...item, placement: { ...rest, top: rounded, ...place.placement } };
+  });
 }
 
 function panelHooks(panel) {
@@ -1524,11 +1721,18 @@ function updatePanelTools(panel, mount, definition) {
   controls.replaceChildren();
   // Dragged through the one drag mechanism (moves.mjs), as is the header with Ctrl held.
   const pinned = panel.placement.kind === 'workspace';
-  controls.append(button(pinned ? 'Unpin' : 'Pin', () => changePanel(panel.id, item => ({
-    ...item, placement: { ...item.placement, kind: pinned ? 'page' : 'workspace',
-      pageId: pinned ? renderedPage() : undefined,
-      originPageId: pinned ? undefined : item.placement.pageId },
-  }))));
+  // Unpinned, it is a box in the text where it stands (boxPlace); pinned, it is the view's, at
+  // its height in its column, and no paragraph's.
+  controls.append(button(pinned ? 'Unpin' : 'Pin', () => {
+    const node = mounted.get(panel.id)?.node;
+    const place = pinned && node?.isConnected ? boxPlace(Number(node.dataset.start) || 1, node.getBoundingClientRect().top + 1, panel.id) : null;
+    changePanel(panel.id, item => {
+      const { flow: _flow, rank: _rank, starts: _starts, ...kept } = item.placement;
+      return { ...item, placement: { ...kept, kind: pinned ? 'page' : 'workspace',
+        pageId: pinned ? renderedPage() : undefined, blockId: pinned ? shown?.first ?? undefined : undefined,
+        originPageId: pinned ? undefined : item.placement.pageId, ...place?.placement } };
+    });
+  }));
   if (panel.config?.runId && !pinned) controls.append(button(panel.leaveBehind ? 'Carry' : 'Leave', () =>
     changePanel(panel.id, item => ({ ...item, leaveBehind: !item.leaveBehind }))));
   const close = button('×', () => savePanel(structuredClone(panelById(panel.id)), null));
@@ -1545,13 +1749,14 @@ function blockSpan(block, width, gutter, columns) {
 
 function estimatedHeight(block, width) {
   if (heights.has(block.id)) return heights.get(block.id);
-  if (isImage(block)) { estimates.set(block.id, width * .6); return width * .6; }
-  if (isFormula(block)) { estimates.set(block.id, 72); return 72; }
-  if (isTable(block)) { const guess = estimateTableHeight(block, width, config.fontSize, config.lineHeight); estimates.set(block.id, guess); return guess; }
+  const s = stretch();
+  if (isImage(block)) { estimates.set(block.id, width * .6 * s); return width * .6 * s; }
+  if (isFormula(block)) { estimates.set(block.id, 72 * s); return 72 * s; }
+  if (isTable(block)) { const guess = estimateTableHeight(block, width, config.fontSize, config.lineHeight) * s; estimates.set(block.id, guess); return guess; }
   const letters = Math.max(12, Math.floor(width / (config.fontSize * (config.font === 'mono' ? .6 : .5))));
   const wrapped = block.runs.reduce((text, run) => text + run.text, '').split('\n')
     .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / letters)), 0);
-  const guess = wrapped * config.fontSize * config.lineHeight + config.fontSize * config.paragraphSpacing;
+  const guess = (wrapped * config.fontSize * config.lineHeight + config.fontSize * config.paragraphSpacing) * s;
   estimates.set(block.id, guess);
   return guess;
 }
@@ -1565,7 +1770,7 @@ function placeVoice(node, count, capacity, width, panel) {
   const padding = Number.parseFloat(style.paddingLeft) || 0;
   const paddingTop = Number.parseFloat(style.paddingTop) || 0;
   // Big enough to hold the state above the line, and no bigger; the log hangs below it.
-  const size = voiceSize(window.innerWidth);
+  const size = voiceSize(layoutWidth());
   const gap = VOICE_GAP;
   node.dataset.floating = 'true';
   const shape = voiceShape(size, { expanded: panel?.config?.logExpanded === true, show: panel?.config?.show, room: capacity - 2 * gap });
@@ -1574,7 +1779,8 @@ function placeVoice(node, count, capacity, width, panel) {
   const below = radius + shape.tail; // from the centre to the foot of the log
   // What the wrap is likely to cost a column: the circle and the log as last measured (the real
   // shape is measured after layout, see wrapVoice).
-  const holeHeight = size + voiceTail + 2 * gap;
+  const tall = voiceStretch();
+  const holeHeight = (size + voiceTail + 2 * gap) * tall;
   // Where the centre of the circle is. By default on a gutter at mid-height (the middle gutter,
   // or the one just left of the middle column when there is none); the user can drag it anywhere.
   const left = Math.max(0, Math.floor(count / 2) - 1);
@@ -1586,7 +1792,7 @@ function placeVoice(node, count, capacity, width, panel) {
   node.style.left = Math.round(cx) + 'px';
   node.style.top = Math.round(paddingTop + cy) + 'px';
   voiceSpot = { cx, cy, radius, below, capacity, span, paddingTop };
-  const holeTop = Math.max(0, Math.round(cy - radius));
+  const holeTop = Math.max(0, Math.round(cy - radius * tall));
   const holes = new Map();
   if (!VOICE_WRAP) return { holes, holeTop, holeHeight };
   // Every column the circle reaches into loses a slice of it, on the side the centre is nearer,
@@ -1620,8 +1826,9 @@ function dragVoice(event, node) {
   let at = null;
   const move = ev => {
     if (ev.pointerId !== pointerId) return;
-    const dx = ev.clientX - origin.x;
-    const dy = ev.clientY - origin.y;
+    // The card's place is in the page's own pixels; the pointer moves in the screen's.
+    const dx = unscaled(ev.clientX - origin.x);
+    const dy = unscaled(ev.clientY - origin.y);
     if (!dragging) {
       if (Math.hypot(dx, dy) < 5) return;
       dragging = true;
@@ -1656,7 +1863,7 @@ let wrapFrame = null;
 function wrapVoice() {
   wrapFrame = null;
   const voice = canvas.querySelector(':scope > .voice');
-  const tail = wrapAround(voice, [...canvas.querySelectorAll(':scope > .column')], { gap: VOICE_GAP, min: VOICE_MIN_TEXT });
+  const tail = wrapAround(voice, [...canvas.querySelectorAll(':scope > .column')], { gap: VOICE_GAP, min: VOICE_MIN_TEXT, stretch: voiceStretch() });
   // A log that grew or emptied changes what a column can hold: lay the page out again for it.
   const changed = Math.abs(tail - voiceTail) > 12;
   voiceTail = tail;
@@ -1708,8 +1915,10 @@ function spaceFor(panelId, index) {
 // Lay each wide panel over its slots: as wide as its columns' content, at its slot's height.
 function layWide(wide, columnNodes) {
   for (const { panel, node, start, span, slots } of wide) {
-    const height = Math.max(0, estimatedPanelHeight(panel, node) - (Number.parseFloat(getComputedStyle(node).marginBottom) || 0));
-    for (const slot of slots) slot.style.height = height + 'px';
+    // A block that spans its page keeps the room below it in its slots, which have none of their own.
+    const own = node.dataset.wide === 'true';
+    const height = Math.max(0, estimatedPanelHeight(panel, node) - (own ? 0 : Number.parseFloat(getComputedStyle(node).marginBottom) || 0));
+    for (const slot of slots) { slot.style.height = height + 'px'; if (own) slot.style.marginBottom = '0'; }
     const first = columnNodes[start];
     const last = columnNodes[start + span - 1];
     const firstStyle = getComputedStyle(first);
@@ -1718,7 +1927,8 @@ function layWide(wide, columnNodes) {
     node.style.marginTop = '';
     node.style.left = left + 'px';
     node.style.width = (right - left) + 'px';
-    node.style.top = (first.offsetTop + slots[0].offsetTop - first.scrollTop) + 'px';
+    // (In the middle of the room its slots keep for it, which under a stretch is more than its height.)
+    node.style.top = (first.offsetTop + slots[0].offsetTop - first.scrollTop + (own ? 0 : Math.max(0, (height - node.offsetHeight) / 2))) + 'px';
   }
   // A panel back in a single column is laid out by the column again.
   for (const mount of mounted.values()) {
@@ -1735,185 +1945,422 @@ function render(bookmark = rememberSelection()) {
   // The undo stack is the open book's and chapter's; another one, or a lock, starts it again.
   history.scope(model.locked ? null : model.bookId + '/' + model.chapterId);
   pendingReflow = false;
-  let page = activePage();
-  if (pendingSpot && pendingSpot.pageId === page?.id) {
-    const draft = { pages: [{ ...page, blocks: page.blocks.slice() }] };
+  const displayPages = model.pages.map(source => {
+    if (pendingSpot?.pageId !== source.id) return source;
+    const draft = { pages: [{ ...source, blocks: source.blocks.slice() }] };
     pendingSpot.insert(draft);
-    page = draft.pages[0];
-  } else pendingSpot = null;
+    return draft.pages[0];
+  });
+  const page = displayPages.find(source => source.id === activePage()?.id);
   for (const [id, mount] of mounted) {
     if (!panelById(id)) { mount.view.dispose?.(); mount.sizes?.disconnect(); mounted.delete(id); spaces.delete(id); }
   }
   // A locked book shows no pages until it is unlocked; every book has the voice card.
   if (model.locked) { blocks.clear(); renderLocked(canvas, model, setModal); renderPages(); return; }
   if (!panelById(voiceId)) setTimeout(() => ensureVoice(true));
-  const blockIds = new Set(page.blocks.map(block => block.id));
-  const layoutColumns = columnCount();
-  const queued = Array.from({ length: layoutColumns }, () => []);
-  let voiceNode = null;
-  for (const panel of model.panels) {
-    const p = panel.placement;
-    if (p.kind !== 'workspace' && p.pageId !== page.id) continue;
-    const node = getPanel(panel);
-    if (!node) continue;
-    if (panel.id === voiceId && layoutColumns > 1) { voiceNode = node; continue; }
-    // In a single column the voice widget is an ordinary item in the flow.
-    if (panel.id === voiceId) { delete node.dataset.floating; node.style.removeProperty('left'); node.style.removeProperty('top'); voiceSpot = null; applyVoiceShape(node, voiceShape(voiceSize(window.innerWidth), { expanded: panel.config?.logExpanded === true, show: panel.config?.show })); }
-    // A panel wider than one column starts far enough left to fit (see layout.mjs).
-    const span = spanOf(panel.placement, layoutColumns);
-    const column = layoutColumns === 1 ? 0 : startOf(panelColumn(panel), span, layoutColumns) - 1;
-    placeHandle(node, column + 1, span, layoutColumns);
-    queued[column].push({ panel, node, top: panelTop(panel), span });
-  }
-  for (const list of queued) list.sort((a, b) => a.top - b.top);
+  // The view shows whole pages side by side, which may be of different stored pages: every
+  // block of the chapter can have a node.
+  const blockIds = new Set(displayPages.flatMap(item => item.blocks.map(block => block.id)));
+  // How the window fits the page says how many pages stand side by side and how tall a column is.
+  canvas.dataset.fixed = String(!isNarrow());
+  fitPage();
+  const per = perPage();
+  const across = pagesAcross();
+  const layoutColumns = per * across;
+  canvas.style.setProperty('--column-width', pageSize(config).columnWidth + 'px');
+  // Beside several columns the voice widget floats over them; in a single column it is an
+  // ordinary item in the flow.
+  const voicePanel = layoutColumns > 1 ? model.panels.find(panel => panel.id === voiceId && (panel.placement.kind === 'workspace' || panel.placement.pageId === page.id)) : null;
+  const voiceNode = voicePanel ? getPanel(voicePanel) : null;
   for (const id of blocks.keys()) if (!blockIds.has(id)) blocks.delete(id);
   canvas.dataset.pageId = page.id;
   canvas.style.setProperty('--columns', String(layoutColumns));
   canvas.dataset.columns = String(layoutColumns);
   const columnNodes = [];
   // Leave a little slack for sub-pixel rounding and the first item's top margin.
-  const capacity = metrics?.capacity ?? window.innerHeight - 148;
+  const capacity = columnCapacity();
   const available = Math.max(120, capacity - 10);
   const width = columnWidth();
+  // A block of text taller than a column does not fit one, and is not cut off at its foot: it is
+  // set in two columns across its page, half in each, as a block that spans the page is laid
+  // (layout.css data-halved). It is one column wide again when it would fit one with a line to
+  // spare. The height kept for it is of the way it is set: half, or twice, when that changes.
+  if (per > 1) {
+    for (const source of model.pages) for (const block of source.blocks) {
+      if (isIsland(block)) continue;
+      const known = heights.get(block.id);
+      if (!halved.has(block.id)) {
+        if (estimatedHeight(block, width) <= available) continue;
+        halved.add(block.id);
+        if (known) heights.set(block.id, known / 2);
+      } else if (known ? known * 2 < available - 40 : estimatedHeight(block, width) <= available) {
+        halved.delete(block.id);
+        if (known) heights.set(block.id, known * 2);
+      }
+    }
+    for (const id of halved) if (!blockIds.has(id)) halved.delete(id);
+  } else halved.clear();
   // The column elements are kept from one render to the next, so what is in them can stay put.
   const standing = [...canvas.querySelectorAll(':scope > .column')];
   for (let index = 0; index < layoutColumns; index++) {
     const column = standing[index] ?? element('section', 'column');
     column.dataset.column = String(index + 1);
     column.setAttribute('aria-label', 'Column ' + (index + 1));
+    // The first column of a page that stands beside another.
+    column.dataset.pageStart = String(index > 0 && index % per === 0);
     delete column.dataset.drop;
     columnNodes.push(column);
   }
-  const wantedNodes = columnNodes.map(() => []);
-  const voice = voiceNode ? placeVoice(voiceNode, layoutColumns, capacity, width, panelById(voiceId)) : null;
-  const wrapped = new Set();
-  const wide = [];
-  let ci = 0;
-  let occupied = 0;
-  const wrapVoice = wanted => {
-    const hole = voice?.holes.get(ci);
-    if (!hole || wrapped.has(ci) || occupied + wanted <= voice.holeTop || occupied >= voice.holeTop + voice.holeHeight) return 0;
-    wrapped.add(ci);
-    return hole.loss;
-  };
-  // Put a panel at its vertical target, leaving whatever gap the text above it did not fill.
-  const settle = ({ panel, node, top, span = 1, slot, fixed }) => {
-    // A panel sits at its own height in the column, but never so low that it, or the panels
-    // after it, would run past the bottom when there is room above.
-    const rest = queued[ci].reduce((sum, item) => sum + estimatedPanelHeight(item.panel, item.node), 0);
-    const latest = Math.max(occupied, available - estimatedPanelHeight(panel, node) - rest);
-    let target = fixed ?? Math.min(Math.round(top * capacity), latest);
-    // A wide panel also clears the panels already placed higher in the other columns it covers.
-    for (let k = 1; k < span; k++) {
-      for (const item of queued[ci + k]) {
-        const from = Math.round(item.top * capacity);
-        if (from <= Math.max(target, occupied)) target = Math.max(target, from + estimatedPanelHeight(item.panel, item.node));
-      }
-    }
-    // …but it is not pushed off the bottom: when there is no room, it overlaps rather than vanishes.
-    if (span > 1) target = Math.min(target, latest);
-    const gap = Math.max(0, target - occupied);
-    // A wide panel leaves an empty slot in each column it covers, all at the height it got in
-    // its first column; the panel itself is laid over them once the columns are filled.
-    const placed = slot ?? (span > 1 ? spaceFor(panel.id, ci) : node);
-    placed.style.marginTop = gap ? gap + 'px' : '';
-    wantedNodes[ci].push(placed);
-    if (span > 1) {
-      const at = occupied + gap;
-      const entry = { panel, node, start: ci, span, slots: [placed] };
-      wide.push(entry);
-      for (let k = 1; k < span; k++) {
-        const later = { panel, node, top: at / capacity, slot: spaceFor(panel.id, ci + k), fixed: at };
-        entry.slots.push(later.slot);
-        const list = queued[ci + k];
-        const index = list.findIndex(item => item.top * capacity > at);
-        list.splice(index === -1 ? list.length : index, 0, later);
-      }
-    }
-    occupied += gap + estimatedPanelHeight(panel, node);
-  };
-  // Panels whose target the next block would cross go in first; the block follows them.
-  const settleDue = wanted => {
-    const list = queued[ci];
-    while (list.length && list[0].top * capacity < occupied + wanted) settle(list.shift());
-  };
-  const settleRest = () => { while (queued[ci].length) settle(queued[ci].shift()); };
-  // Would this column still hold its remaining panels if a block of this height went in now?
-  // Panels slide up to sit right under the text when their own place is taken, so what matters
-  // is the total: the text so far, this block, and every panel still to come in the column.
-  const fitsWithPanels = wanted => occupied + wanted +
-    queued[ci].reduce((sum, item) => sum + estimatedPanelHeight(item.panel, item.node), 0) <= available;
-  const place = (node, wanted, projected = false) => {
-    if (projected) {
-      wantedNodes[ci].push(node);
-      occupied += wanted;
-      return;
-    }
-    let extra = wrapVoice(wanted);
-    settleDue(wanted + extra);
-    // Text fills the room around a column's widgets and moves on when it would push them, or
-    // itself, past the bottom: widgets take real space in the layout. A block is only forced
-    // into a column that has nothing else in it, so one taller than a column still lands.
-    if ((occupied > 0 || queued[ci].length) && !fitsWithPanels(wanted + extra) && ci < layoutColumns - 1) {
-      settleRest();
-      ci++;
-      occupied = 0;
-      extra = wrapVoice(wanted);
-      settleDue(wanted + extra);
-    }
-    wantedNodes[ci].push(node);
-    occupied += wanted + extra;
-  };
-  // A block that says which column it starts in (columns.mjs) ends the text before it where it
-  // is: the columns up to its own are closed, with their panels, and it begins at the top of it.
-  const startIn = block => {
-    const wanted = Math.min(layoutColumns, block.flowColumn ?? startColumn(block)) - 1;
-    for (; ci < wanted; ci++, occupied = 0) settleRest();
-  };
-  const blank = page.blocks.every(isBlank);
-  // A blank page says how to begin; once the user is writing, the caret says where.
-  const hint = !editing && blank ? 'Click to write' : '';
-  // A table wider than a column spans the adjacent columns it needs: it is laid over them like
-  // a wide panel (settle, layWide), at the place in the text it has reached.
+  const voice = voiceNode ? placeVoice(voiceNode, layoutColumns, capacity, width, voicePanel) : null;
   const gutterWidth = Number.parseFloat(getComputedStyle(canvas).columnGap) || 20;
-  const placeWide = (node, block, wanted) => {
-    node.style.removeProperty('left'); node.style.removeProperty('top'); node.style.removeProperty('width');
-    const span = blockSpan(block, width, gutterWidth, layoutColumns);
-    node.dataset.wants = String(span);
-    node.dataset.span = '1';
-    if (span < 2) { place(node, wanted); return; }
-    let extra = wrapVoice(wanted);
-    settleDue(wanted + extra);
-    if ((occupied > 0 || queued[ci].length) && !fitsWithPanels(wanted + extra) && ci < layoutColumns - 1) {
-      settleRest(); ci++; occupied = 0; extra = wrapVoice(wanted); settleDue(wanted + extra);
-    }
-    // In the last column there is nothing to span: the table scrolls sideways in its column.
-    const room = Math.min(span, layoutColumns - ci);
-    if (room < 2) { wantedNodes[ci].push(node); occupied += wanted + extra; return; }
-    node.dataset.span = String(room);
-    settle({ panel: { id: block.id, guess: wanted }, node, top: occupied / capacity, span: room, fixed: occupied });
+  // A blank page says how to begin; once the user is writing, the caret says where.
+  const hintFor = source => !editing && source.blocks.every(isBlank) ? 'Click to write' : '';
+  // Fill one page (its `per` columns) with the blocks of a stored page from block `start` on,
+  // and the panels of that page (`own`: the ids of the stored page's panels on it; pinned panels
+  // are on every page), until its last column is full. `slot` is where the page stands in the
+  // view (0: leftmost): its columns are the view's columns from slot * per on, which matters
+  // only for what belongs to the view (the voice widget the text wraps around, the nodes).
+  // Returns what goes in each of its columns and `end`, the block the next page begins with.
+  // live: the nodes are made and placed; otherwise it only counts, with the same heights, so
+  // the pages it finds are the ones a live fill would show.
+  // The boxes in the text (anchors.mjs) belong to the stored page their paragraph is on. Every
+  // stored page as the fill goes through it: its blocks, with the boxes anchored to each.
+  const blockHome = new Map(model.pages.flatMap(item => item.blocks.map(block => [block.id, item.id])));
+  const inText = panel => panel !== voicePanel && flows(panel.placement) && Boolean(definitions[panel.kind]?.validate(panel.config));
+  const flowing = new Map();
+  const itemsOf = source => {
+    if (!flowing.has(source.id)) flowing.set(source.id, flowItems(source.blocks, model.panels.filter(panel =>
+      inText(panel) && (blockHome.get(panel.placement.blockId) ?? panel.placement.pageId) === source.id)));
+    return flowing.get(source.id);
   };
-  const branched = branches(page.blocks.map(levelOf));
-  page.blocks.forEach((block, index) => {
-    const node = renderBlock(block, hint);
-    paintBranches(node, branched[index]);
-    startIn(block);
-    const at = block.flowTop ?? (block.top ?? 0) * capacity;
-    if (block.flowColumn) {
-      while (queued[ci].length && queued[ci][0].top * capacity < at) settle(queued[ci].shift());
+  const ghost = { style: { removeProperty() {}, setProperty() {}, getPropertyValue: () => '' }, dataset: {} };
+  const fill = (source, from, own, live, slot = 0) => {
+    const base = slot * per;
+    const items = itemsOf(source);
+    const hint = live ? hintFor(source) : '';
+    const queued = Array.from({ length: per }, () => []);
+    for (const panel of model.panels) {
+      const p = panel.placement;
+      if (panel === voicePanel || inText(panel)) continue;
+      if (p.kind !== 'workspace' && !(p.pageId === source.id && own.has(panel.id))) continue;
+      const node = live ? getPanel(panel) : mounted.get(panel.id)?.node ?? ghost;
+      if (!node) continue;
+      if (live && panel.id === voiceId) { delete node.dataset.floating; node.style.removeProperty('left'); node.style.removeProperty('top'); voiceSpot = null; applyVoiceShape(node, voiceShape(voiceSize(layoutWidth()), { expanded: panel.config?.logExpanded === true, show: panel.config?.show })); }
+      // A panel wider than one column starts far enough left to fit (see layout.mjs).
+      const span = spanOf(panel.placement, per);
+      const column = per === 1 ? 0 : startOf(panelColumn(panel), span, per) - 1;
+      if (live) placeHandle(node, base + column + 1, span, layoutColumns, per);
+      queued[column].push({ panel, node, top: panelTop(panel), span });
     }
-    const gap = Math.max(0, at - occupied);
-    node.style.marginTop = gap ? gap + 'px' : '';
-    if (gap) {
-      settleDue(gap);
-      const remaining = Math.max(0, at - occupied);
-      node.style.marginTop = remaining ? remaining + 'px' : '';
-      occupied += remaining;
+    for (const list of queued) list.sort((a, b) => a.top - b.top);
+    const wantedNodes = Array.from({ length: per }, () => []);
+    const wrapped = new Set();
+    const wide = [];
+    let ci = 0;
+    let occupied = 0;
+    // A page is a stack of bands: two columns of text, then a block that spans both, then two
+    // columns again. `floor` is where the band being filled begins (under the last spanning
+    // block), `reach` how far down each column has got in it, and `limit` the foot the band is
+    // given while the text above a spanning block is spread evenly over the columns (null: the
+    // page's own foot). `strict`: nothing is forced into a column that cannot hold it.
+    let floor = 0;
+    let limit = null;
+    let strict = false;
+    const reach = Array.from({ length: per }, () => 0);
+    const wrapVoice = wanted => {
+      const hole = voice?.holes.get(base + ci);
+      if (!hole || wrapped.has(ci) || occupied + wanted <= voice.holeTop || occupied >= voice.holeTop + voice.holeHeight) return 0;
+      wrapped.add(ci);
+      return hole.loss;
+    };
+    // Put a panel at its vertical target, leaving whatever gap the text above it did not fill.
+    const settle = ({ panel, node, top, span = 1, slot, fixed }) => {
+      // A panel sits at its own height in the column, but never so low that it, or the panels
+      // after it, would run past the bottom when there is room above.
+      const rest = queued[ci].reduce((sum, item) => sum + estimatedPanelHeight(item.panel, item.node), 0);
+      const latest = Math.max(occupied, available - estimatedPanelHeight(panel, node) - rest);
+      let target = fixed ?? Math.min(Math.round(top * capacity), latest);
+      // A wide panel also clears the panels already placed higher in the other columns it covers.
+      for (let k = 1; k < span; k++) {
+        for (const item of queued[ci + k]) {
+          const from = Math.round(item.top * capacity);
+          if (from <= Math.max(target, occupied)) target = Math.max(target, from + estimatedPanelHeight(item.panel, item.node));
+        }
+      }
+      // …but it is not pushed off the bottom: when there is no room, it overlaps rather than vanishes.
+      if (span > 1) target = Math.min(target, latest);
+      const gap = Math.max(0, target - occupied);
+      // A wide panel leaves an empty slot in each column it covers, all at the height it got in
+      // its first column; the panel itself is laid over them once the columns are filled.
+      const placed = slot ?? (span > 1 ? (live ? spaceFor(panel.id, base + ci) : ghost) : node);
+      placed.style.marginTop = gap ? gap + 'px' : '';
+      wantedNodes[ci].push(placed);
+      if (span > 1) {
+        const at = occupied + gap;
+        const entry = { panel, node, start: base + ci, span, slots: [placed] };
+        wide.push(entry);
+        for (let k = 1; k < span; k++) {
+          const later = { panel, node, top: at / capacity, slot: live ? spaceFor(panel.id, base + ci + k) : ghost, fixed: at };
+          entry.slots.push(later.slot);
+          const list = queued[ci + k];
+          const index = list.findIndex(item => item.top * capacity > at);
+          list.splice(index === -1 ? list.length : index, 0, later);
+        }
+      }
+      occupied += gap + estimatedPanelHeight(panel, node);
+    };
+    // Panels whose target the next block would cross go in first; the block follows them.
+    const settleDue = wanted => {
+      const list = queued[ci];
+      while (list.length && list[0].top * capacity < occupied + wanted) settle(list.shift());
+    };
+    const settleRest = () => { while (queued[ci].length) settle(queued[ci].shift()); };
+    // A column is done with: its panels go in. In a band that a spanning block ends, only the
+    // ones that belong above the band's foot; the rest are for the bands below.
+    const closeColumn = () => {
+      if (limit === null) settleRest();
+      else while (queued[ci].length && queued[ci][0].top * capacity < limit) settle(queued[ci].shift());
+      reach[ci] = occupied;
+    };
+    const nextColumn = () => { closeColumn(); ci++; occupied = floor; };
+    // Would this column still hold its remaining panels if a block of this height went in now?
+    // Panels slide up to sit right under the text when their own place is taken, so what matters
+    // is the total: the text so far, this block, and every panel still to come in the column.
+    const fitsWithPanels = wanted => occupied + wanted +
+      queued[ci].reduce((sum, item) => sum + (limit === null || item.top * capacity < limit ? estimatedPanelHeight(item.panel, item.node) : 0), 0) <= (limit === null ? available : limit + .5);
+    // The sheet is full when the next block would have to be forced into its last column beside
+    // what is already there: that block begins the next sheet (`more`: the sheet has a block).
+    const full = wanted => ci === per - 1 && (occupied > 0 || queued[ci].length) && !fitsWithPanels(wanted);
+    const place = (node, wanted, more) => {
+      let extra = wrapVoice(wanted);
+      settleDue(wanted + extra);
+      // Text fills the room around a column's widgets and moves on when it would push them, or
+      // itself, past the bottom: widgets take real space in the layout. A block is only forced
+      // into a column that has nothing else in it, so one taller than a column still lands.
+      if ((occupied > 0 || queued[ci].length) && !fitsWithPanels(wanted + extra) && ci < per - 1) {
+        nextColumn();
+        extra = wrapVoice(wanted);
+        settleDue(wanted + extra);
+      }
+      if (more && full(wanted + extra)) return false;
+      wantedNodes[ci].push(node);
+      occupied += wanted + extra;
+      return true;
+    };
+    // A block that says which column it starts in (columns.mjs) ends the text before it where it
+    // is: the columns up to its own are closed, with their panels, and it begins at the top of it.
+    const startIn = block => {
+      // (A mark past the page's columns, from when a page was as wide as the window, counts on
+      // from the first again.)
+      const wanted = startColumn(block) ? (startColumn(block) - 1) % per : -1;
+      while (ci < wanted) nextColumn();
+    };
+    // A table wider than a column spans the adjacent columns it needs: it is laid over them like
+    // a wide panel (settle, layWide), at the place in the text it has reached.
+    const placeWide = (node, block, wanted, more) => {
+      node.style.removeProperty('left'); node.style.removeProperty('top'); node.style.removeProperty('width');
+      const span = spanFor(tableWidths.get(block.id) ?? estimateTableWidth(block, config.fontSize), width, gutterWidth, per);
+      node.dataset.wants = String(span);
+      node.dataset.span = '1';
+      if (span < 2) return place(node, wanted, more);
+      let extra = wrapVoice(wanted);
+      settleDue(wanted + extra);
+      if ((occupied > 0 || queued[ci].length) && !fitsWithPanels(wanted + extra) && ci < per - 1) {
+        nextColumn(); extra = wrapVoice(wanted); settleDue(wanted + extra);
+      }
+      if (more && full(wanted + extra)) return false;
+      // In the last column there is nothing to span: the table scrolls sideways in its column.
+      const room = Math.min(span, per - ci);
+      if (room < 2) { wantedNodes[ci].push(node); occupied += wanted + extra; return true; }
+      node.dataset.span = String(room);
+      settle({ panel: { id: block.id, guess: wanted }, node, top: occupied / capacity, span: room, fixed: occupied });
+      return true;
+    };
+    const branched = live ? branches(source.blocks.map(levelOf)) : null;
+    // `index` here and below counts the page's items (flowItems): its blocks in order, with the
+    // boxes anchored to each.
+    const nodeFor = index => {
+      const { block, panel, index: own } = items[index];
+      if (panel) return live ? getPanel(panel) : mounted.get(panel.id)?.node ?? ghost;
+      const node = live ? renderBlock(block, hint) : ghost;
+      if (live) paintBranches(node, branched[own]);
+      return node;
+    };
+    const heightOf = (index, across) => items[index].block ? estimatedHeight(items[index].block, across) : estimatedPanelHeight(items[index].panel, nodeFor(index));
+    const spans = index => per > 1 && (items[index].block ? spansPage(items[index].block) || halved.has(items[index].block.id) : spanOf(items[index].panel.placement, per) > 1);
+    // One item into the columns, after the ones before it. False: the page is full before it.
+    const put = index => {
+      const { block, panel } = items[index];
+      const node = nodeFor(index);
+      if (panel) {
+        // A box in the text: where the text has got to, as tall as it is.
+        node.style.marginTop = '';
+        const wanted = Number.isInteger(panel.placement.starts) ? (panel.placement.starts - 1) % per : -1;
+        while (ci < wanted) nextColumn();
+        if (!place(node, heightOf(index), strict || index > from)) return false;
+        if (live) placeHandle(node, base + ci + 1, 1, layoutColumns, per);
+        return true;
+      }
+      if (live && !isTable(block) && node.dataset.wide) {
+        // It spanned the columns before: its column lays it out again.
+        delete node.dataset.wide;
+        delete node.dataset.halved;
+        for (const name of ['left', 'top', 'width']) node.style.removeProperty(name);
+      }
+      startIn(block);
+      const wanted = estimatedHeight(block, width);
+      const more = strict || index > from;
+      return isTable(block) ? placeWide(node, block, wanted, more) : place(node, wanted, more);
+    };
+    // What laying a band out changes, to try it again another way.
+    const keep = () => ({ ci, occupied, queued: queued.map(list => [...list]), counts: wantedNodes.map(list => list.length),
+      wide: wide.length, wrapped: [...wrapped], reach: [...reach] });
+    const back = kept => {
+      ci = kept.ci; occupied = kept.occupied;
+      kept.queued.forEach((list, at) => { queued[at] = [...list]; });
+      wantedNodes.forEach((list, at) => { list.length = kept.counts[at]; });
+      wide.length = kept.wide;
+      wrapped.clear();
+      for (const column of kept.wrapped) wrapped.add(column);
+      kept.reach.forEach((value, at) => { reach[at] = value; });
+    };
+    // A block that spans the page's columns (spanning.mjs): the text of the band above it, from
+    // block `from` on and laid out as usual so far (`kept`: as things stood before it), is spread
+    // over the columns so that they end level, and the block goes under them at full width, with
+    // a slot kept for it in each column (laid over them by layWide, like a wide panel). The text
+    // after it begins a new band under it. False: there is no room for it under the text, which
+    // stays as it was, and the next page begins with it.
+    const pageWide = per * width + (per - 1) * gutterWidth;
+    const placeSpan = (index, since, kept) => {
+      const { block, panel } = items[index];
+      const id = (block ?? panel).id;
+      const node = nodeFor(index);
+      const wanted = heightOf(index, pageWide);
+      const usual = () => { back(kept); for (let at = since; at < index; at++) put(at); };
+      if (index > since) {
+        // The band's foot is tried at each height its first column could end at, from an even
+        // split down; the first that holds all of the text is the one.
+        const sums = [];
+        for (let at = since, sum = 0; at < index; at++) sums.push(sum += heightOf(at, width));
+        const total = sums.at(-1);
+        let level = false;
+        for (const sum of sums) {
+          if (sum < total / 2 - .5 || floor + sum > available) continue;
+          back(kept);
+          limit = floor + sum;
+          strict = true;
+          let at = since;
+          while (at < index && put(at)) at++;
+          level = at === index;
+          if (level) break;
+          limit = null;
+          strict = false;
+        }
+        // (Not while `limit` stands: the panels below the band stay for the bands below.)
+        if (!level) usual();
+      }
+      if (limit === null) reach[ci] = occupied;
+      else closeColumn();
+      limit = null;
+      strict = false;
+      // Panels that belong above where the block will be go in above it, in each column.
+      let top;
+      do {
+        top = Math.max(...reach);
+        for (let column = 0; column < per; column++) {
+          ci = column;
+          occupied = reach[column];
+          while (queued[column].length && queued[column][0].top * capacity < top) settle(queued[column].shift());
+          reach[column] = occupied;
+        }
+      } while (Math.max(...reach) > top);
+      // It does not run under the voice widget: it starts below it.
+      // (Unless it would not fit the page from there and does from where the text ends: then it
+      // stays, and the widget stands over it until it is moved away.)
+      if (voice && [...voice.holes.keys()].some(column => column >= base && column < base + per) &&
+        top < voice.holeTop + voice.holeHeight && top + wanted > voice.holeTop &&
+        (voice.holeTop + voice.holeHeight + wanted <= available || top + wanted > available)) top = voice.holeTop + voice.holeHeight;
+      if (index > from && top + wanted > available) { usual(); return false; }
+      const slots = reach.map((reached, column) => {
+        const slot = live ? spaceFor(id, base + column) : ghost;
+        slot.style.marginTop = top - reached > 0 ? (top - reached) + 'px' : '';
+        wantedNodes[column].push(slot);
+        return slot;
+      });
+      if (live && block) { node.dataset.wide = 'true'; if (halved.has(id)) node.dataset.halved = 'true'; else delete node.dataset.halved; }
+      if (live && panel) placeHandle(node, base + 1, per, layoutColumns, per);
+      wide.push({ panel: panel ?? { id, guess: wanted }, node, start: base, span: per, slots });
+      floor = top + wanted;
+      reach.fill(floor);
+      ci = 0;
+      occupied = floor;
+      return true;
+    };
+    let to = from;
+    let band = { from, kept: keep() };
+    for (let index = from; index < items.length; index++) {
+      if (spans(index)) {
+        if (!placeSpan(index, band.from, band.kept)) break;
+        band = { from: index + 1, kept: keep() };
+      } else if (!put(index)) break;
+      to = index + 1;
     }
-    if (isTable(block) || block.span > 1) placeWide(node, block, estimatedHeight(block, width));
-    else place(node, estimatedHeight(block, width), Boolean(block.flowColumn));
-  });
-  for (; ci < layoutColumns; ci++, occupied = 0) settleRest();
+    for (; ci < per; ci++, occupied = floor) settleRest();
+    // `to`: the item the next page begins with; `end`: the block it begins with, or that follows
+    // the boxes it begins with.
+    return { to, end: items[to]?.index ?? source.blocks.length, wantedNodes, wide };
+  };
+  // The pages of a stored page: two columns after two columns, each as much as fits. A panel of
+  // the stored page is on the page that holds the block it is anchored to (placement.blockId;
+  // without one, its first block). Counting it in can push that block off the page: the panel
+  // stays on the page that took it. `from`: how many pages of the chapter come before, which
+  // says where in the view each one stands.
+  const sheetsOf = (source, from) => {
+    const items = itemsOf(source);
+    const anchored = model.panels.filter(panel => panel !== voicePanel && !inText(panel) && panel.placement.kind === 'page' && panel.placement.pageId === source.id)
+      .map(panel => ({ id: panel.id, at: Math.max(0, source.blocks.findIndex(block => block.id === panel.placement.blockId)) }));
+    const taken = new Set();
+    const out = [];
+    // A page begins with an item: a block, or a box that did not fit under its paragraph on the
+    // page before (`at`); `start` and `end` are the blocks it holds.
+    let at = 0;
+    do {
+      const own = new Set();
+      const slot = (from + out.length) % across;
+      let end, to;
+      for (;;) {
+        ({ end, to } = fill(source, at, own, false, slot));
+        const more = anchored.filter(item => !taken.has(item.id) && !own.has(item.id) && (item.at < end || !source.blocks.length));
+        if (!more.length) break;
+        for (const item of more) own.add(item.id);
+      }
+      for (const id of own) taken.add(id);
+      for (const item of items.slice(at, to)) if (item.panel) own.add(item.panel.id);
+      const start = items[at]?.index ?? 0;
+      out.push({ pageId: source.id, source, slot, at, start, end, first: source.blocks[start]?.id ?? null, next: source.blocks[end]?.id ?? null, panels: own });
+      at = to;
+    } while (at < items.length);
+    return out;
+  };
+  sheets = [];
+  for (const source of displayPages) sheets.push(...sheetsOf(source, sheets.length));
+  // The page showing is the one that holds the block the reader is at: the block being written
+  // in, otherwise the block the view was last turned to. The view shows it with the pages that
+  // stand beside it: the chapter's pages go by as many as the window shows across.
+  if (lastEdit && page.blocks.some(block => block.id === lastEdit)) viewBlock = lastEdit;
+  const mine = sheets.filter(sheet => sheet.pageId === page.id);
+  const at = page.blocks.findIndex(block => block.id === viewBlock);
+  shown = mine.find(sheet => at >= sheet.start && at < sheet.end) ?? mine[0];
+  const leftmost = sheets.indexOf(shown) - shown.slot;
+  spread = sheets.slice(leftmost, leftmost + across);
+  canvas.dataset.sheet = String(sheets.indexOf(shown) + 1);
+  const wantedNodes = columnNodes.map(() => []);
+  const wide = [];
+  for (const sheet of spread) {
+    const filled = fill(sheet.source, sheet.at, sheet.panels, true, sheet.slot);
+    filled.wantedNodes.forEach((list, index) => { wantedNodes[sheet.slot * per + index] = list; });
+    wide.push(...filled.wide);
+  }
   // Put every node where it belongs without taking it out of the page first. A node that is
   // removed and re-inserted is reset by the browser (a widget's frame reloads and its script
   // starts over; a terminal loses its scroll), so nodes that stay are left alone and nodes
@@ -1945,6 +2392,18 @@ function render(bookmark = rememberSelection()) {
   setModal(modal);
   renderPages();
   restoreSelection(bookmark);
+  // What arrived while its page was not in view is marked now that it is.
+  for (const id of arrivedBlocks) {
+    const node = blocks.get(id);
+    if (node?.isConnected) { arrivedBlocks.delete(id); markArrived(node); }
+    else if (!blockIds.has(id)) arrivedBlocks.delete(id);
+  }
+  // The place the reader is at is kept with the chapter, as a block: the one the sheet showing
+  // begins with, written when the view has gone to another sheet than the one it names.
+  if (writable() && page.id === model.pageId && sheetOf(page.id, model.blockId ?? null) !== shown) {
+    const at = shown.first;
+    queueOperation(state => { if (state.pageId !== page.id) return false; state.blockId = at; return true; }, false, false);
+  }
   scheduleMeasure();
   scheduleWrap();
 }
@@ -1962,96 +2421,190 @@ function geometry() {
   });
 }
 
-function scheduleMeasure() {
-  if (!model || measurementFrame) return;
-  measurementFrame = requestAnimationFrame(() => {
-    measurementFrame = null;
-    const capacity = Math.max(110, window.innerHeight - 136);
-    canvas.style.setProperty('--column-height', capacity + 'px');
-    metrics = { capacity };
-    const columns = [...canvas.querySelectorAll(':scope > .column')];
-    if (!columns.length) return;
-    // No panel is taller than its column: past it, it is capped and its body scrolls.
-    for (const mount of mounted.values()) if (mount.node.isConnected && capPanel(mount.node, capacity)) pendingReflow = true;
-    const facts = columns.map((column, index) => {
-      const overflow = column.scrollHeight - column.clientHeight > 3;
-      column.dataset.overflow = String(overflow);
-      const rect = column.getBoundingClientRect();
-      const items = [];
-      for (const node of column.querySelectorAll(':scope > .block, :scope > .panel, :scope > .panel-space')) {
-        const id = node.dataset.blockId ?? node.dataset.panelId ?? node.dataset.spaceFor;
-        const slot = node.classList.contains('panel-space');
-        const sized = slot ? mounted.get(id)?.node ?? blocks.get(id) ?? node : node;
-        const box = slot ? { top: node.getBoundingClientRect().top, height: sized.getBoundingClientRect().height } : node.getBoundingClientRect();
-        const measured = box.height + (Number.parseFloat(getComputedStyle(sized).marginBottom) || 0);
-        if (estimates.has(id)) {
-          if (Math.abs(measured - estimates.get(id)) > 12) pendingReflow = true;
-          estimates.delete(id);
-        }
-        heights.set(id, measured);
-        const top = node.getBoundingClientRect().top;
-        const bottom = top + box.height;
-        const visible = bottom > rect.top && top < rect.bottom;
-        const item = { kind: blocks.has(id) ? 'block' : 'panel', id, visible,
-          top: Math.round(box.top - rect.top + column.scrollTop), height: Math.round(box.height) };
-        if (visible && item.kind === 'block' && !slot && !['image', 'math', 'table'].includes(node.dataset.kind)
-            && (top < rect.top || bottom > rect.bottom)) {
-          item.start = top < rect.top ? offsetWhere(node, range => range.getBoundingClientRect().bottom <= rect.top) : 0;
-          item.end = offsetWhere(node, range => range.getBoundingClientRect().bottom <= rect.bottom + 1);
-        }
-        items.push(item);
-      }
-      // The floating voice card takes room in the columns it reaches into (its wrap float there):
-      // that room is taken, so nothing new is placed under or against the card.
-      const float = column.querySelector(':scope > .voice-wrap:not([hidden])')?.getBoundingClientRect();
-      if (float?.height) items.push({ kind: 'panel', id: voiceId, top: Math.round(float.top - rect.top + column.scrollTop), height: Math.round(float.height) });
-      // Columns stretch to full height, so occupancy comes from the last item's bottom edge.
-      const regions = freeRegions(items, capacity);
-      const free = regions.reduce((sum,r) => sum+r.height, 0);
-      const largest = regions.reduce((a,b) => a.height >= b.height ? a : b, { top: 0, height: 0 });
-      return { column: index + 1, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-        available: free, occupied: capacity-free, freeRegions: regions, largestFree: largest, overflow, items };
-    });
-    const layout = {
-      revision, pageId: renderedPage(), columns: facts, overflow: facts.some(value => value.overflow),
-      freeSpace: facts.reduce((sum, column) => sum + column.available, 0),
-      height: capacity, width: columnWidth() * columns.length,
-    };
-    // A table spans the columns its content asks for, measured now that it is on the page.
-    for (const node of canvas.querySelectorAll('.block[data-kind="table"]')) {
-      const natural = measureTable(node);
-      if (!natural) continue;
-      tableWidths.set(node.dataset.blockId, natural);
-      if (spanFor(natural, columnWidth(), Number.parseFloat(getComputedStyle(canvas).columnGap) || 20, columnCount()) !== Number(node.dataset.wants)) pendingReflow = true;
-    }
-    if (pendingReflow && !queue.length && !saving) {
-      pendingReflow = false;
-      render();
-      return;
-    }
-    measuredPage = layout;
-    if (!queue.length && !saving) {
-      call('canvas.measure', layout).then(result => {
-        const sameView = layout.revision === revision && layout.pageId === renderedPage();
-        if (!result.authority || !sameView || queue.length || saving) return;
-        // Whatever made the page too long (typing, an agent writing, a widget growing), what does
-        // not fit goes to a page of its own rather than scrolling out of sight.
-        if (pageFrame) return;
-        pageFrame = requestAnimationFrame(() => {
-          pageFrame = null;
-          if (layout.revision === revision && layout.pageId === renderedPage() && !queue.length && !saving) {
-            repaginate();
-          }
-        });
-      }).catch(() => {});
-    }
-    geometry();
-  });
+// Draw the page at the size that fits the window: laid out at its own size (scale.mjs), scaled
+// by a transform and centred. The page width setting is how much of the room it takes. The
+// window's width chooses the scale, and how many pages stand side by side when that is the
+// window's to choose; its height is met by stretching the line spacing a little, and every
+// height on the page with it, so the page holds the same and fills the window. A narrow window's
+// single column is not a fixed page and is not scaled. True: the page has to be laid out again
+// (other pages across, or another stretch).
+function fitPage() {
+  const style = canvas.style;
+  if (isNarrow()) {
+    setScale(1);
+    for (const name of ['transform', 'margin-right', 'margin-bottom', '--page-scale', '--stretch', '--room', '--page-gap']) style.removeProperty(name);
+    return false;
+  }
+  // Not while something is dragged to a size or a place: it has what the drag gives it, and a
+  // page laid out again would take that away. The drop lays the page out, and fits it.
+  if (fitted.across && (document.body.classList.contains('resizing') || document.body.classList.contains('dragging'))) return false;
+  // The page's own size, from its columns and its spacing and not from the room the window
+  // gives it. (Taken from the room, the scale fed itself: the margins below change the room,
+  // and with every pass the page was drawn a little smaller.)
+  const set = getComputedStyle(canvas);
+  const number = name => Number.parseFloat(set[name]) || 0;
+  const page = { per: PER_PAGE, ...pageSize(config), gutter: number('columnGap'), margin: number('paddingLeft'), padY: number('paddingTop') + number('paddingBottom') };
+  const top = canvas.offsetTop;
+  const foot = get('strip')?.offsetHeight ?? 0;
+  // (A pixel short of the room: a page drawn a fraction of a pixel too tall would give the window
+  // a scrollbar, which takes from the width the page was fitted to.)
+  const room = { width: document.documentElement.clientWidth, height: Math.max(120, window.innerHeight - top - foot - 1) };
+  if (!room.width) return false;
+  const stretchable = config.stretchLines !== false;
+  const fit = config.autoColumns !== false ? bestFit(room, page, { stretchable })
+    : fitFor(room, page, Math.max(1, Math.round(config.columns / PER_PAGE)), stretchable);
+  // The scale and the stretch are kept to a thousandth, rounded down: the page never comes out
+  // larger than the room, and the stretch is the one that fills the height at the scale as kept.
+  const share = Math.min(1, (config.pageWidth ?? 100) / 100);
+  const k = Math.floor(fit.k * share * 1000) / 1000;
+  const r = Math.max(stretchable ? STRETCH.min : 1, Math.floor(stretchFor(room, page, k / share, stretchable) * 1000) / 1000);
+  const next = { across: fit.across, r, gap: Math.floor(fit.gap) };
+  const before = { across: pagesAcross(), r: fitted.r };
+  if (next.r !== fitted.r) {
+    // Every height the layout keeps is of the stretch it was measured at.
+    const ratio = next.r / fitted.r;
+    for (const kept of [heights, estimates]) for (const [id, height] of kept) kept.set(id, height * ratio);
+  }
+  fitted = next;
+  style.setProperty('--stretch', String(next.r));
+  style.setProperty('--room', String(Math.round(ownRoom() * 10000) / 10000));
+  style.setProperty('--page-gap', next.gap + 'px');
+  style.setProperty('--column-height', columnCapacity() + 'px');
+  const width = fit.width - (fit.across - 1) * (fit.gap - next.gap);
+  const height = page.padY + next.r * page.columnHeight;
+  setScale(k);
+  // For what is drawn on the page but must keep its size on the screen (handles, outlines).
+  style.setProperty('--page-scale', String(k));
+  // Centred both ways: what the window has left over is the same on either side of the page, and
+  // above it as below.
+  style.transform = 'translate(' + Math.max(0, Math.round((room.width - width * k) / 2)) + 'px, ' + Math.max(0, Math.floor((room.height - height * k) / 2)) + 'px) scale(' + k + ')';
+  // The transform does not change the room the page takes in the window's own layout: the
+  // margins take the difference back (or give it), so the footer sits under the page as drawn.
+  style.marginRight = Math.round(width * (k - 1)) + 'px';
+  style.marginBottom = Math.floor(height * (k - 1)) + 'px';
+  return pagesAcross() !== before.across || next.r !== before.r;
 }
 
+function scheduleMeasure() {
+  if (!model || measurementFrame) return;
+  measurementFrame = requestAnimationFrame(() => { measurementFrame = null; measurePage(); });
+}
+// The page as it is laid out is measured: what each column holds and how tall each thing really
+// is. True: something was not as tall as the layout took it to be, and the page was laid out again.
+function measurePage() {
+  // The window fits the page another way than it is laid out for: laid out again first.
+  if (fitPage()) { render(); return true; }
+  const capacity = columnCapacity();
+  canvas.style.setProperty('--column-height', capacity + 'px');
+  metrics = { capacity };
+  const columns = [...canvas.querySelectorAll(':scope > .column')];
+  if (!columns.length) return false;
+  // No panel is taller than its column: past it, it is capped and its body scrolls.
+  for (const mount of mounted.values()) if (mount.node.isConnected && capPanel(mount.node, capacity, ownRoom())) pendingReflow = true;
+  const own = ownRoom();
+  const boxes = [];
+  const ownHeight = node => node.classList.contains('panel') ? node.dataset.capped !== 'true' : ['image', 'math', 'table'].includes(node.dataset.kind);
+  const facts = columns.map((column, index) => {
+    const overflow = column.scrollHeight - column.clientHeight > 3;
+    column.dataset.overflow = String(overflow);
+    // In the page's own pixels, which is what the layout counts in.
+    const rect = pageRect(column);
+    const items = [];
+    for (const node of column.querySelectorAll(':scope > .block, :scope > .panel, :scope > .panel-space')) {
+      const id = node.dataset.blockId ?? node.dataset.panelId ?? node.dataset.spaceFor;
+      const slot = node.classList.contains('panel-space');
+      const sized = slot ? mounted.get(id)?.node ?? blocks.get(id) ?? node : node;
+      const box = slot ? { top: pageRect(node).top, height: pageRect(sized).height } : pageRect(node);
+      const style = getComputedStyle(sized);
+      let measured = box.height + (Number.parseFloat(style.marginBottom) || 0);
+      // What has a height of its own has room around it, `own` times that height (--box,
+      // canvas.css): counted so here whether that room is there yet or not, and given to it
+      // below. Laid over its slots it has no room of its own, and the slots get it.
+      if (own && ownHeight(sized)) {
+        if (slot) measured = box.height * (1 + own);
+        else { measured += own * (box.height - (Number.parseFloat(style.getPropertyValue('--box')) || 0)); boxes.push([sized, box.height]); }
+      }
+      if (estimates.has(id)) {
+        if (Math.abs(measured - estimates.get(id)) > 12) pendingReflow = true;
+        estimates.delete(id);
+      }
+      // What is on the sheet was laid out from the heights known then: a block that has grown
+      // or shrunk since (text written into it or taken out) may no longer end the sheet where
+      // it did, so the sheet is filled again. Not while a panel is being dragged to a size or
+      // a place: it has the size the drag gives it, and a redraw would take that away.
+      else if (Math.abs(measured - (heights.get(id) ?? measured)) > 1 && !document.body.classList.contains('resizing') && !document.body.classList.contains('dragging')) pendingReflow = true;
+      heights.set(id, measured);
+      const bounds = node.getBoundingClientRect();
+      const clip = column.getBoundingClientRect();
+      const visible = bounds.bottom > clip.top && bounds.top < clip.bottom;
+      const item = { kind: blocks.has(id) ? 'block' : 'panel', id, visible,
+        top: Math.round(box.top - rect.top + column.scrollTop), height: Math.round(box.height) };
+      if (visible && item.kind === 'block' && !slot && !islandNode(node)) {
+        if (bounds.top < clip.top) item.start = offsetWhere(node, range => range.getBoundingClientRect().bottom <= clip.top);
+        if (bounds.bottom > clip.bottom) item.end = offsetWhere(node, range => range.getBoundingClientRect().bottom <= clip.bottom + 1);
+      }
+      items.push(item);
+    }
+    // The floating voice card takes room in the columns it reaches into (its wrap float there):
+    // that room is taken, so nothing new is placed under or against the card.
+    const wrap = column.querySelector(':scope > .voice-wrap:not([hidden])');
+    const float = wrap ? pageRect(wrap) : null;
+    if (float?.height) items.push({ kind: 'panel', id: voiceId, top: Math.round(float.top - rect.top + column.scrollTop), height: Math.round(float.height) });
+    // Columns stretch to full height, so occupancy comes from the last item's bottom edge.
+    const used = overflow ? column.scrollHeight : items.reduce((max, item) => Math.max(max, item.top + item.height), 0);
+    return { column: index + 1, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      available: Math.max(0, capacity - used), occupied: used, freeRegions: freeRegions(items, capacity), overflow, items };
+  });
+  const layout = {
+    revision, pageId: renderedPage(), columns: facts, overflow: facts.some(value => value.overflow),
+    // The window's pages: every sheet of the chapter, by its stored page and first block.
+    sheets: sheets.map(sheet => ({ pageId: sheet.pageId, first: sheet.first })),
+    freeSpace: facts.reduce((sum, column) => sum + column.available, 0),
+    height: capacity, width: columnWidth() * columns.length,
+  };
+  for (const [node, height] of boxes) {
+    if (Math.abs((Number.parseFloat(node.style.getPropertyValue('--box')) || 0) - height) > .25) node.style.setProperty('--box', Math.round(height * 100) / 100 + 'px');
+  }
+  // A table spans the columns its content asks for, measured now that it is on the page.
+  for (const node of canvas.querySelectorAll('.block[data-kind="table"]')) {
+    const natural = measureTable(node);
+    if (!natural) continue;
+    tableWidths.set(node.dataset.blockId, natural);
+    if (spanFor(natural, columnWidth(), Number.parseFloat(getComputedStyle(canvas).columnGap) || 20, columnCount()) !== Number(node.dataset.wants)) pendingReflow = true;
+  }
+  if (pendingReflow && !queue.length && !saving) {
+    pendingReflow = false;
+    render();
+    return true;
+  }
+  if (!queue.length && !saving) {
+    measuredPage = layout;
+    // Keep a long passage addressable at text offsets when it spans single-column sheets.
+    if (model.pages.some(p => decodeAddress(p.id)) ||
+        model.pages.some(p => p.blocks.some(b => !isIsland(b) && (heights.get(b.id) ?? 0) * (halved.has(b.id) ? 2 : 1) > capacity))) {
+      if (repaginate()) return true;
+    }
+    call('canvas.measure', layout).catch(() => {});
+  }
+  geometry();
+  return false;
+}
+// The page is laid out, measured and laid out again until it holds, all before it is drawn: a
+// layout made from guessed heights (after the text's size or face changed) is never seen, only
+// the one that came of the measured ones.
+function settleNow() {
+  if (!model || model.locked) return;
+  for (let pass = 0; pass < 4; pass++) {
+    cancelAnimationFrame(wrapFrame);
+    wrapVoice();
+    cancelAnimationFrame(measurementFrame);
+    measurementFrame = null;
+    if (!measurePage()) break;
+  }
+}
 function repaginate() {
   if (pendingSpot) return;
-  const count = columnCount();
+  const count = perPage();
   const col = canvas.querySelector('.column');
   if (!col || !metrics) return;
   const height = Math.min(col.clientHeight, metrics.capacity) - 4;
@@ -2095,10 +2648,10 @@ function repaginate() {
     node.dataset.align = block.align;
     node.style.setProperty('--level', levelOf(block));
     writeRuns(node, block.runs);
-    const rect = node.getBoundingClientRect();
+    const rect = pageRect(node);
     const margin = parseFloat(getComputedStyle(node).marginBottom) || 0;
     return { height: rect.height + margin, fit: rect.height + margin <= room ? length(block.runs) :
-      offsetWhere(node, range => range.getBoundingClientRect().bottom <= rect.top + room - margin) };
+      offsetWhere(node, range => range.getBoundingClientRect().bottom <= node.getBoundingClientRect().top + (room - margin) * (node.getBoundingClientRect().width / rect.width)) };
   };
   const holes = (pageId, column, spanWidth) => {
     const slots = [];
@@ -2194,6 +2747,7 @@ function repaginate() {
   if (applied) {
     viewPageId = null;
     render(followsCaret && hit ? { id: hit.block.id, offsets: [Math.max(0,hit.offset - (saved.offsets[1]-saved.offsets[0])), hit.offset] } : null);
+    return true;
   }
 }
 let lastPagination;
@@ -2203,7 +2757,7 @@ function addPanel(kind, config, id = key(), where, options) {
   const column = typeof where === 'number' ? where : undefined;
   const existing = panelById(id);
   if (existing) {
-    if (existing.placement.kind === 'page' && existing.placement.pageId !== renderedPage()) jump(existing.placement.pageId);
+    if (existing.placement.kind === 'page' && sheetOf(existing.placement.pageId, existing.placement.blockId) !== shown) jump(existing.placement.pageId, null, false, existing.placement.blockId ?? pageById(existing.placement.pageId)?.blocks[0]?.id ?? null);
     const node = mounted.get(id)?.node;
     node?.querySelector('button')?.focus();
     return;
@@ -2213,10 +2767,16 @@ function addPanel(kind, config, id = key(), where, options) {
   if (where && typeof where === 'object') at = where;
   else if (edited?.isConnected) {
     const col = edited.closest('.column');
-    const bottom = edited.getBoundingClientRect().bottom - col.getBoundingClientRect().top + col.scrollTop;
+    const bottom = unscaled(edited.getBoundingClientRect().bottom - col.getBoundingClientRect().top) + col.scrollTop;
     at = { column: Number(col.dataset.column) || 1, top: Math.min(.9, bottom / (metrics?.capacity ?? col.clientHeight)) };
   }
-  return savePanel(null, { id, kind, config, placement: placement(renderedPage(), at.column, Math.round(at.top * 1000) / 1000) }, options);
+  // On the page it is a box in the text (boxPlace): after the block being written in, at the
+  // place the menu was opened at or the top of the column named, and otherwise after the page's text.
+  const node = [...canvas.querySelectorAll(':scope > .column')][at.column - 1];
+  const given = (where || edited?.isConnected) && node;
+  const place = given ? boxPlace(at.column, edited?.isConnected && !where ? edited.getBoundingClientRect().bottom - 1 : node.getBoundingClientRect().top + at.top * columnCapacity() * scale())
+    : shown ? boxPlace(shown.slot * perPage() + perPage(), Infinity) : null;
+  return savePanel(null, { id, kind, config, placement: { ...placement(renderedPage(), at.column, Math.round(at.top * 1000) / 1000), ...place?.placement } }, options);
 }
 
 function openProcesses(place) {
@@ -2294,6 +2854,7 @@ function applyConfig(next) {
   heights.clear();
   estimates.clear();
   render();
+  settleNow();
 }
 function paintConfig() {
   const style = document.documentElement.style;
@@ -2347,8 +2908,13 @@ async function announce({ revision: at, by, added, changed }) {
   for (const id of added?.blocks ?? []) {
     const found = findBlock(model, id);
     if (!found.page || isBlank(found.block)) continue;   // gone again already, or only an empty line
-    if (found.page.id === here) fresh.push(blocks.get(id));
-    else { arrivedPages.add(found.page.id); elsewhere = true; }
+    // On a page that is in view it is marked now. On one that is not (another page of the
+    // window's, of this stored page or another) it is marked when that page is shown.
+    if (blocks.get(id)?.isConnected) fresh.push(blocks.get(id));
+    else {
+      arrivedBlocks.add(id);
+      if (found.page.id !== here) { arrivedPages.add(found.page.id); elsewhere = true; }
+    }
   }
   for (const id of added?.panels ?? []) {
     const panel = panelById(id);
@@ -2437,14 +3003,15 @@ async function consumeEvent(event) {
   if (panelId && !targetPanel) return;
   if (targetPanel && !definitions[targetPanel.kind]?.effects.includes(effect)) return;
   if (targetPanel?.placement.kind === 'page') {
-    if (movedOn && targetPanel.placement.pageId !== renderedPage()) return;
-    jump(targetPanel.placement.pageId, null, true);
+    const sheet = sheetOf(targetPanel.placement.pageId, targetPanel.placement.blockId);
+    if (movedOn && sheet !== shown) return;
+    jump(targetPanel.placement.pageId, null, true, sheet?.first ?? null);
   }
   if (blockId) {
     const target = findBlock(model, blockId);
     if (!target.page) return;
-    if (movedOn && target.page.id !== renderedPage()) return;
-    jump(target.page.id, null, true);
+    if (movedOn && sheetOf(target.page.id, blockId) !== shown) return;
+    showBlock(blockId);
   }
   const node = targetPanel ? mounted.get(targetPanel.id)?.node : blockId ? blocks.get(blockId) : canvas;
   if (!node?.isConnected) return;
@@ -2596,6 +3163,7 @@ async function boot() {
   // as a key goes down (before the key changes anything).
   document.addEventListener('selectionchange', () => { selectionMark = selectionNow(); });
   canvas.addEventListener('pointerdown', () => history.seal());
+  canvas.addEventListener('keydown', crossSpan);
   document.addEventListener('keydown', event => {
     if (event.target === canvas) selectionMark = selectionNow();
     if (/^(Arrow|Home$|End$|Page)/.test(event.key)) history.seal();
@@ -2640,15 +3208,24 @@ async function boot() {
     if (!canvas.contains(event.target) || wheelIsTaken(event.target, canvas, { scrolls: scrollsNow, owns: '.terminal-surface, .xterm, iframe, .browser-surface' })) return;
     const turn = turnOf(wheelPixels(event), performance.now());
     if (!turn) return;
-    const at = model.pages.findIndex(page => page.id === renderedPage());
-    const next = model.pages[at + turn];
-    if (at >= 0 && next) jump(next.id);
+    turnSheet(turn);
   }, { passive: true });
   installSearch();
   installTables({ canvas, model: () => model, findBlock, queueOperation, readRuns, writeRuns });
   installMoves({
     canvas, model: () => model, renderedPage, queueOperation, changePanel, dropPanel, panelById, isNarrow, closeMenu,
+    // The block the next sheet of the page begins with (null: this is its last sheet).
+    sheetNext: () => shown?.next ?? null,
+    // The page in view that owns a column of the view ({ pageId, next }), and that column's
+    // number on its page.
+    sheetAt: column => spread[Math.floor((Math.max(1, column) - 1) / perPage())] ?? null, pageColumn, boxPlace,
+    // The blocks a selection reaches over, when text is selected.
+    selectedBlockIds: () => (getSelection()?.isCollapsed === false ? selectedBlocks().map(node => node.dataset.blockId).filter(Boolean) : []),
     capacity: () => metrics?.capacity,
+  });
+  installSpanning({
+    canvas, perPage, isWide: id => spansPage(findBlock(model, id).block), setWide: setSpan,
+    selectedIds: () => (getSelection()?.isCollapsed === false ? selectedBlocks().map(node => node.dataset.blockId).filter(Boolean) : []),
   });
   installOutlines({
     canvas, config: () => config, panelOf: panelById,
@@ -2662,18 +3239,20 @@ async function boot() {
   new MutationObserver(records => { if (records.some(record => record.target.closest?.('.voice-log, .voice-control'))) scheduleWrap(); })
     .observe(canvas, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-expanded', 'data-show', 'data-log'] });
   canvas.addEventListener('scroll', event => { if (event.target.classList?.contains('column')) scheduleWrap(); }, true);
-  new ResizeObserver(() => {
+  // The page has its own size: a window of another size shows it at another scale, and only a
+  // change between the narrow single column and the fixed page lays the text out again.
+  new ResizeObserver(() => { if (model) scheduleMeasure(); }).observe(canvas);
+  window.addEventListener('resize', () => {
     if (!model) return;
-    const width = window.innerWidth;
-    if (observedWidth !== width) {
-      observedWidth = width;
-      heights.clear();
-      render();
-    } else scheduleMeasure();
-  }).observe(canvas);
-  window.addEventListener('resize', () => { scheduleMeasure(); geometry(); });
+    const narrow = isNarrow();
+    if (observedWidth !== narrow) { observedWidth = narrow; heights.clear(); render(); }
+    else if (fitPage()) render(); else scheduleMeasure();
+    geometry();
+  });
   document.addEventListener('scroll', geometry, true);
   model = await call('canvas.read');
+  // Where the reader was: the block the chapter remembers.
+  viewBlock = model.blockId ?? null;
   revision = model.revision;
   try { config = { ...config, ...await call('workspace.config') }; } catch {}
   paintConfig();

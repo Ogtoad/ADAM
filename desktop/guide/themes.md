@@ -19,7 +19,7 @@ The look of the book is a setting of the book: columns, type, spacing, density a
 | `pageWidth` | 40 to 100, percent of the window |
 | `pageMargin`, `columnGap` | 0 to 4, multiples of the normal spacing |
 | `columnPadding` | 0 to 80, in pixels |
-| `ctrlScrollAdjusts` | `size` or `padding`: what the wheel over a container changes while the layout key is held (Ctrl unless the user chose another under Settings, Keys) |
+| `ctrlScrollAdjusts` | no longer used: what the wheel changes with the layout key held is decided by the region the pointer is on (see `keys-and-gestures`) |
 | `spellcheck` | `true` or `false`: underline misspelled words while the user writes |
 | `spellLanguages` | up to 5 language codes from `workspace.config`'s `spellLanguagesAvailable` (such as `["en-GB", "sv"]`), checked together; `[]` is the system language. Kept with the book. A language's dictionary is fetched from Google's dictionary server the first time it is used. |
 | `theme` | a name from `workspace.config`'s `themes` |

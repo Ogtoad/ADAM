@@ -162,4 +162,4 @@ function bookFileArgument(argv, cwd = process.cwd()) {
   return file ? path.resolve(cwd, file) : null;
 }
 
-module.exports = { register, ensure, isPackaged, bookFileArgument, windowsKeys, linuxFiles, launcher };
+module.exports = { register, ensure, isPackaged, bookFileArgument, linuxFiles, launcher };

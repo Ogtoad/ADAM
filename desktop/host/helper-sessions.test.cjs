@@ -21,6 +21,8 @@ class FakeCodex extends EventEmitter {
   async initialize() {}
   async request(method, params) {
     this.requests.push({ method, params });
+    if (method === 'account/read') return { account: { type: 'chatgpt' } };
+    if (method === 'model/list') return { data: [{ id: 'alternate', supportedReasoningEfforts: ['low', 'high'] }] };
     if (method === 'thread/start') { const id = 'thread-' + ++this.n; if (!params.ephemeral) this.persisted.add(id); return { thread: { id } }; }
     if (method === 'thread/resume') { if (!this.persisted.has(params.threadId)) throw Error('no rollout'); return { thread: { id: params.threadId } }; }
     if (method === 'turn/start') {
@@ -82,15 +84,17 @@ test('voice follow-ups continue their task\'s Codex thread; new work and protect
   const third = await dispatch({ assignment: 'And fix the title', continues: first.dispatchId });
   assert.equal(third.run.continues, next.run.runId);
 
+  ws().agents.log(first.run.runId, 'event', 'Tool result lookup PRIVATE-512');
   const other = await dispatch({ assignment: 'Something unrelated' });
   assert.equal(threadCalls().at(-1).method, 'thread/start');
+  assert.doesNotMatch(JSON.stringify(codex.requests.filter(r => r.method === 'turn/start').at(-1).params.input), /PRIVATE-512/);
   assert.equal(other.run.providerSession.id, 'thread-' + (codex.n - 1));
   await assert.rejects(ws().callAsVoice('voice.dispatch', { assignment: 'x', continues: 'voice-tool-unknown' }), /No helper run of dispatch voice-tool-unknown/);
 
   // The measurements are kept with the book: counts only.
   const samples = ws().bookDb.prepare("SELECT body FROM documents WHERE name='cache-metrics'").get();
   const kept = JSON.parse(samples.body).samples;
-  assert.deepEqual(kept.map((s) => [s.route, s.kind]), [['codex', 'control'], ['codex', 'follow-up'], ['codex', 'follow-up'], ['codex', 'control']]);
+  assert.deepEqual(kept.map((s) => [s.route, s.kind]), [['codex', 'fresh'], ['codex', 'continuation'], ['codex', 'continuation'], ['codex', 'fresh']]);
   assert.doesNotMatch(samples.body, /index page|summary/);
 
   // With a password the book keeps nothing with Codex: the follow-up runs on an ephemeral thread.
@@ -100,9 +104,26 @@ test('voice follow-ups continue their task\'s Codex thread; new work and protect
   assert.deepEqual(deleted.sort(), ['thread-1', other.run.providerSession.id].sort());
   assert.deepEqual([protectedNow.sessions.removed, protectedNow.sessions.failed], [2, []]);
   assert.ok(ws().agents.list().every((run) => !run.providerSession), 'no run names a provider session any more');
+  ws().agents.log(other.run.runId, 'event', 'Tool result lookup PRIVATE-972');
   const locked = await dispatch({ assignment: 'One more step', continues: other.dispatchId });
+  const recovered = JSON.stringify(codex.requests.filter(r => r.method === 'turn/start').at(-1).params.input);
+  assert.match(recovered, /PRIVATE-972/);
+  assert.doesNotMatch(recovered, /PRIVATE-512/);
   assert.equal(locked.run.state, 'complete', locked.run.error);
   assert.equal(threadCalls().at(-1).method, 'thread/start');
   assert.equal(threadCalls().at(-1).params.ephemeral, true);
   assert.equal(locked.run.providerSession, undefined, 'the follow-up starts afresh and keeps nothing');
+  const start = args => ws().callAsVoice('helper.start', { instruction: 'Test selection', speakResult: false, ...args });
+  const selected = await start({ model: 'alternate', effort: 'high' });
+  const done = await until(() => ws().agents.list().find(r => r.origin === selected.id && r.state === 'complete'));
+  assert.deepEqual(done.selection, { provider: 'codex', model: 'alternate', effort: 'high' });
+  assert.equal(threadCalls().at(-1).params.model, 'alternate');
+  assert.equal(codex.requests.filter(r => r.method === 'turn/start').at(-1).params.effort, 'high');
+  const more = await start({ continues: selected.id });
+  await until(() => ws().agents.list().find(r => r.origin === more.id && r.state === 'complete'));
+  assert.equal(codex.requests.filter(r => r.method === 'turn/start').at(-1).params.effort, 'high');
+  const before = ws().agents.list().length;
+  await assert.rejects(start({ model: 'alternate', effort: 'max' }), /Unsupported effort/);
+  assert.equal(ws().agents.list().length, before);
+
 });

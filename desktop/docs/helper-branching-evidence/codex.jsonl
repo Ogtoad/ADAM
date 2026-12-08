@@ -1,0 +1,29 @@
+{"private_marker": "9e2fe5db484f416b", "model": "gpt-6.2-astra", "tools": 80}
+{"label": "fresh 0", "ms": 1610, "answer": "OK", "totalTokens": 45144, "inputTokens": 45139, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "fresh 1", "ms": 1761, "answer": "OK", "totalTokens": 45148, "inputTokens": 45143, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "fresh 2", "ms": 2274, "answer": "OK", "totalTokens": 45148, "inputTokens": 45143, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "unprimed 0", "ms": 2828, "answer": "OK", "totalTokens": 45170, "inputTokens": 45165, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "unprimed 1", "ms": 2494, "answer": "OK", "totalTokens": 51348, "inputTokens": 51343, "cachedInputTokens": 44928, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "unprimed 2", "ms": 2687, "answer": "OK", "totalTokens": 51348, "inputTokens": 51343, "cachedInputTokens": 44928, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "prime cost", "ms": 2417, "answer": "OK", "totalTokens": 35544, "inputTokens": 35539, "cachedInputTokens": 28160, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "primed 0", "ms": 4015, "answer": "OK", "totalTokens": 54073, "inputTokens": 54068, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "same child positive control", "ms": 1650, "answer": "9e2fe5db484f416b", "totalTokens": 54119, "inputTokens": 54105, "cachedInputTokens": 53888, "cacheWriteInputTokens": 0, "outputTokens": 14, "reasoningOutputTokens": 0}
+{"label": "primed 1", "ms": 2652, "answer": "UNKNOWN", "totalTokens": 54086, "inputTokens": 54081, "cachedInputTokens": 34688, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "primed 2", "ms": 2224, "answer": "OK", "totalTokens": 54064, "inputTokens": 54059, "cachedInputTokens": 34688, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing prime cost", "ms": 2974, "answer": "READY", "totalTokens": 27707, "inputTokens": 27702, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing memory 0", "ms": 1553, "answer": "391", "totalTokens": 40036, "inputTokens": 40031, "cachedInputTokens": 27648, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing primed 0", "ms": 2296, "answer": "391", "totalTokens": 45606, "inputTokens": 45601, "cachedInputTokens": 27648, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing fresh 0", "ms": 1601, "answer": "391", "totalTokens": 42749, "inputTokens": 42744, "cachedInputTokens": 23040, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing unprimed 0", "ms": 2349, "answer": "391", "totalTokens": 45586, "inputTokens": 45581, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing unprimed 1", "ms": 2464, "answer": "392", "totalTokens": 45599, "inputTokens": 45594, "cachedInputTokens": 27008, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing fresh 1", "ms": 2884, "answer": "392", "totalTokens": 42762, "inputTokens": 42757, "cachedInputTokens": 42624, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing primed 1", "ms": 3053, "answer": "392", "totalTokens": 45619, "inputTokens": 45614, "cachedInputTokens": 27648, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing memory 1", "ms": 1972, "answer": "392", "totalTokens": 45619, "inputTokens": 45614, "cachedInputTokens": 39936, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing fresh 2", "ms": 1856, "answer": "393", "totalTokens": 42775, "inputTokens": 42770, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing memory 2", "ms": 1067, "answer": "393", "totalTokens": 45652, "inputTokens": 45647, "cachedInputTokens": 45568, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing unprimed 2", "ms": 2708, "answer": "393", "totalTokens": 45612, "inputTokens": 45607, "cachedInputTokens": 27008, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "growing primed 2", "ms": 3118, "answer": "393", "totalTokens": 45632, "inputTokens": 45627, "cachedInputTokens": 27648, "cacheWriteInputTokens": 0, "outputTokens": 5, "reasoningOutputTokens": 0}
+{"label": "stored during test", "found": {"primed": false, "unprimed": false, "memory": false}}
+{"label": "stored after cleanup", "count": 0}
+{"label": "rollouts before cleanup", "files": {"saved": 1, "memory": 0, "leaf": 0}}
+{"label": "rollouts after cleanup", "files": {"saved": 0, "memory": 0, "leaf": 0}}

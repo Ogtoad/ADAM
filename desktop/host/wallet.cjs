@@ -168,4 +168,4 @@ function registerWallet({ add, wallet }) {
     'List the credentials in the user\'s Secrets Wallet by name and kind, with what each may be used for (browser:<origin>, api:<connection>, program:<program>, shell) and, for a login saved from the browser, the site it belongs to. Values and account names are never shown; refer to a credential by name and Adam supplies it at runtime, for that site only.');
 }
 
-module.exports = { KINDS, PLAIN, createWallet, registerWallet, browserUse, loginName };
+module.exports = { KINDS, PLAIN, createWallet, registerWallet, browserUse };

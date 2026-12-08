@@ -194,8 +194,9 @@ function createTriggers({ file, doc, sources, user, scope, approved, voice, star
       return { delivered: true };
     },
     // For the running wake turn: the signals delivered to it since it last looked.
-    inbox() {
-      if (!active) return { signals: [] };
+    ownsInbox: turnId => Boolean(active && active.id === turnId),
+    inbox(turnId) {
+      if (!active || active.id !== turnId) throw Error('This trigger inbox belongs to its active wake turn');
       const signals = active.inbox.slice(active.read);
       active.read = active.inbox.length;
       return { turnId: active.id, signals };
@@ -210,13 +211,13 @@ function createTriggers({ file, doc, sources, user, scope, approved, voice, star
   };
 }
 
-function registerTriggers({ add, triggers }) {
+function registerTriggers({ add, triggers, turnOf }) {
   const str = { type: 'string' }, arr = { type: 'array' }, bool = { type: 'boolean' };
   add('trigger.list', {}, [], () => triggers.list(), 'List the workspace\'s triggers (which connector each watches, its conditions, whether the user has it switched on), the approved connectors a trigger may watch, and what recently fired.');
   add('trigger.save', { id: str, name: str, sourceId: str, on: arr, where: arr, entryKinds: arr, instruction: { type: 'string', maxLength: LIMITS.instruction } }, ['id', 'name', 'sourceId', 'instruction'],
     (args) => triggers.save(args),
     'Propose a trigger that wakes the assistant when a connector changes: sourceId of an approved connector (see trigger.list), on: which changes fire it (add, update, remove; default add), where: conditions [{ field, equals }] or [{ field, contains }], and instruction: what the assistant should do with the event. It is saved switched off; the user enables it. When it fires with the workspace idle Adam starts a new assistant turn; during a voice call or a running turn the signal is delivered there instead.');
-  add('trigger.inbox', {}, [], () => triggers.inbox(), 'For a turn that a trigger started: the further signals delivered to this turn since you last looked. Check it before you finish.');
+  add('trigger.inbox', {}, [], (_args, principal) => triggers.inbox(turnOf(principal)), 'For a turn that a trigger started: the further signals delivered to this turn since you last looked. Check it before you finish.');
   add('trigger.enable', { id: str, enabled: bool }, ['id', 'enabled'], ({ id, enabled }) => triggers.enable(id, enabled), 'Switch a trigger on or off. For the user only.');
   add('trigger.remove', { id: str }, ['id'], ({ id }) => triggers.remove(id), 'Remove a trigger. For the user only.');
 }

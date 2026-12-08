@@ -12,12 +12,24 @@ A user can copy, back up or move a book as that one file and open it from anywhe
   `NOT_A_LIBRORUM`; so is any file that is not SQLite and not a sealed book. Both marks are
   historical: the project was called Harness when the format was made ("HLIB" is Harness
   librorum), and they are kept so that every book ever written still opens.
-- `PRAGMA user_version` is the format version (now 2). A book in a newer format is refused as
+- `PRAGMA user_version` is the format version (now 4). A book in a newer format is refused as
   `NEWER_FORMAT` ("update Adam to open it"). An older one is migrated in place when it is opened
   for writing: `MIGRATIONS` in `librorum-file.cjs` is a numbered list, and each step runs in its own
   transaction and sets `user_version` to its number when it commits. A failed step rolls back and
-  leaves the file as it was (`MIGRATION_FAILED`). Read-only import and inspection also understand version 1 and leave the source file untouched. The next format change is one more
+  leaves the file as it was (`MIGRATION_FAILED`). Read-only import and inspection also understand older versions and leave the source file untouched. The next format change is one more
   entry in that list, with a line here.
+- Format 2 (2026-12-07): a chapter is one text. The `page` table of format 1 (a row per page:
+  `id, chapter_id, position, blocks`) is gone; each chapter row holds `blocks`, all of the
+  chapter's blocks in order, and `cuts`, where that list is cut into pages. The step copies every
+  chapter's pages over, reads them back, compares them with the rows and only then drops the
+  rows; nothing is joined or dropped. An Adam older than this change refuses a format 2 book.
+- Format 3 (2026-12-07): flowing text. The window works its pages out itself, so the cuts that
+  the page-by-page layout made are dropped (`chapter-flow.cjs`): the two halves of a paragraph
+  that layout split are one block again, a cut stays only where a page begins with a title, the
+  empty lines that ended a dropped page go, and a widget that was on a page gets
+  `placement.blockId`, the block that page began with. `chapter.block_id` is new: the block the
+  reader is at. From here on a cut is a page break that was asked for.
+- Format 4 unifies both chapter layouts. A format 2 book already using ordered block rows keeps those rows, its aliases, widget anchors and reading offsets. Books with JSON chapter text migrate to ordered block rows in chapter order and retain their page breaks and current block.
 - The `meta` table repeats what a book says about itself: `id`, `title`, `created`, `format`, and
   `written_by` (the app version that last opened it for writing).
 
@@ -26,7 +38,7 @@ A user can copy, back up or move a book as that one file and open it from anywhe
 | Table | Holds | Written by |
 | --- | --- | --- |
 | `meta` (key, value) | the book's id, title, created, format, written_by | librorum-file.cjs |
-| `documents` (name, body JSON, modified) | settings and small state, one row each: `wallet`, `apis`, `connections`, `mcp-servers`, `sharing`, `models`, `permissions`, `triggers`, `schedules`, `widget-types`, `workspace-config`, `widget-libraries` (index), `browser-recordings` (index), `imports` (where imported assets came from), `voice-helper-thread` (the provider thread the voice helper last used) | the modules that own them, through `documents(db).of(name)` |
+| `documents` (name, body JSON, modified) | settings and small state, one row each: `wallet`, `apis`, `connections`, `mcp-servers`, `sharing`, `models`, `permissions`, `triggers`, `schedules`, `widget-types`, `workspace-config`, `widget-libraries` (index), `browser-recordings` (index), `imports` (where imported assets came from), `voice-helper-thread` (the provider thread the voice helper last used), `call-sessions` (the provider sessions kept for a call that is going on: removed when it ends, and by the next Adam that opens the book if this one was stopped) | the modules that own them, through `documents(db).of(name)` |
 | `files` (path, bytes, size, sha256, modified) | kept files: `results/…` (large tool results), `browser-har/<session>.har`, `browser-har/recordings/<id>.har`, `widget-libraries/<name@version>/<file>`, `themes/<name>.css` (the book's own themes) and `themes/pending/<name>.css` (themes offered and waiting for the user's approval) | results.cjs, browser.cjs, browser-recordings.cjs, widget-libraries.cjs, themes.cjs |
 | `book` (id, title, revision, chapter_id, created, modified) | the document's one row: its revision and the chapter showing | book-store.cjs |
 | `chapter` | Chapter order, title and reading position (`reading_block`, UTF-16 `reading_offset`). `page_id` is the compatibility handle for that view. | book-store.cjs |
@@ -34,9 +46,11 @@ A user can copy, back up or move a book as that one file and open it from anywhe
 | `widget` | Stable panel or widget identity, definition, settings, placement, passage anchor and live state. Workspace pins keep their widget row. | book-store.cjs |
 | `content_alias` | Old overflow page and fragment IDs mapped to a logical block and text offset during migration. | chapter-blocks.cjs |
 | `live_events`, `live_entries`, `live_batches`, `live_source_meta`, `live_keys`, `live_content`, `live_managed_cursor`, `live_occurrences` | the live store: the signal journal, source projections, content kept for references, the store's own key, the occurrences of schedules (see `sources/SOURCES.md`) | sources/index.js, sources/adapters.js, sources/managed-projector.js, sources/schedules.js |
-| `voice_turns`, `voice_notes`, `voice_calls` | the voice transcript, the voice's memory notes, and the tools each call started with | voice-memory.cjs |
+| `voice_turns`, `voice_notes`, `voice_calls`, `voice_events` | the voice transcript, the voice's memory notes, the tools each call started with, and the events of calls as their sessions sent them (for looking into a call afterwards; no model reads them) | voice-memory.cjs |
+| `page_changes` | what each save of the document took away and put in its place, as Markdown, with when, whose change it was and the chapter: the latest 4,000, so that text a change removed can be found and written back (`helper.history`) | page-history.cjs |
 | `context_links` | files and folders linked to the conversation's context (paths, not contents) | context-links.cjs |
 | `trigger_events` | which source events already woke a trigger | triggers.cjs |
+| `orchestration_calls`, `orchestration_events`, `orchestration_claims`, `orchestration_workers` | ordered helper inbox, Mitosis batch ownership and outcome, acknowledged coordinator decision and worker receipts including fork parent and log position | orchestrator.cjs |
 | `runs`, `run_log`, `actions` | helper runs, their full logs, the AHP action journal | agents.cjs |
 
 Each module creates its own tables (`CREATE TABLE IF NOT EXISTS`) in the same database; the format
@@ -46,7 +60,7 @@ migrations own `meta`, `documents`, `files` and the document rows.
 
 The renderer measures chapter text using the configured font, column width and available height. Each visible fragment has a logical block ID and a character range. The connection-local SQLite `TEMP page` table shares the resulting layout with existing editing, search, import and helper commands. Closing the database discards it. A deliberate blank-page start has a stable anchor. A click inside free space records a relative vertical placement when writing begins.
 
-Version 2 imports version 1 content in chapter and page order. Consecutive overflow fragments carrying the same logical ID become one paragraph. Unmarked old boundaries remain authored starts because the original file does not distinguish an intentional start from overflow there. Opening a chapter restores referenced passages until its window supplies measurements. Exporting a PDF chapter or book reassembles the logical content and paginates it for print.
+The ordered-block version 2 layout imported version 1 content in chapter and page order. Consecutive overflow fragments carrying the same logical ID become one paragraph. Unmarked old boundaries remain authored starts because the original file does not distinguish an intentional start from overflow there. Opening a chapter restores referenced passages until its window supplies measurements. Exporting a PDF chapter or book reassembles the logical content and paginates it for print.
 
 ### Kept files: served from the book, or written out
 

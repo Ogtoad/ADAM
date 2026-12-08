@@ -577,4 +577,4 @@ function registerMcpServers({ add, mcp, call }) {
   }, 'Call a tool of a connected external MCP server by the name mcp.tools gives (mcp.<server>.<tool>), with its arguments.');
 }
 
-module.exports = { createMcpServers, registerMcpServers, operationName, rpcPeer, stdioTransport, httpTransport, PROTOCOL };
+module.exports = { createMcpServers, registerMcpServers, operationName };

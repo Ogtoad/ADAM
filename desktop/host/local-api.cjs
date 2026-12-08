@@ -82,11 +82,12 @@ class LocalAPI {
   // A worker run's own MCP attachment: the model provider working for that run connects with it
   // and gets exactly the run's tools. Each call is invoked with the grant, so the host routes it
   // through the run's broker. Lives in a private file for as long as the completion does.
-  grantRun({runId,tools,maxCalls=40}) {
+  grantRun({runId,tools,descriptors=[],maxCalls=40}) {
     const token=this.grant({id:runId,tools,runId,maxCalls})
     const descriptor=path.join(this.dir,'run-'+randomUUID()+'.json')
     fs.writeFileSync(descriptor,JSON.stringify({socket:this.socket,token}),{mode:0o600})   // private by the profile's ACL on Windows
     const grant=this.grants.get(token)
+    grant.descriptors=new Map(descriptors.map(tool=>[tool.name,tool]))
     return {descriptor,token,calls:()=>grant.calls,revoke:()=>{
       this.grants.delete(token);fs.rmSync(descriptor,{force:true})
       for(const [socket,held] of this.attached)if(held===grant)socket.destroy()
@@ -287,7 +288,7 @@ class LocalAPI {
         // Providers accept tool names of letters, digits, _ and - only; operations have dots.
         const alias=name=>name.replace(/[^A-Za-z0-9_-]/g,'_')
         if(m.method==='tools/list')return {tools:[...grant.tools].map(name=>{
-          const d=this.describe(name)
+          const d=grant.descriptors?.get(name)??this.describe(name)
           return d&&{name:alias(name),description:d.description,inputSchema:d.inputSchema}
         }).filter(Boolean)}
         if(m.method==='tools/call') {
