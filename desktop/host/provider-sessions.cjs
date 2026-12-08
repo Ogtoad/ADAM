@@ -22,6 +22,7 @@ const path = require('node:path');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HELPER_DOC = 'voice-helper-thread';
+const CALL_DOC = 'call-sessions';
 const LABELS = { codex: 'Codex thread', claude: 'Claude Code session' };
 
 // The sessions a book's database names: each helper run's, and the voice helper's thread.
@@ -42,6 +43,12 @@ function collect(db) {
     const row = db.prepare('SELECT body FROM documents WHERE name = ?').get(HELPER_DOC);
     const record = row ? JSON.parse(row.body) : null;
     if (record && typeof record.threadId === 'string' && record.threadId) add({ provider: 'codex', id: record.threadId, owner: 'voice helper' });
+  } catch {}
+  // The sessions kept for a call that is going on, or was when Adam stopped (models.cjs).
+  try {
+    const row = db.prepare('SELECT body FROM documents WHERE name = ?').get(CALL_DOC);
+    const kept = row ? JSON.parse(row.body) : null;
+    for (const provider of ['codex', 'claude']) for (const id of Array.isArray(kept?.[provider]) ? kept[provider] : []) if (typeof id === 'string' && id) add({ provider, id, owner: 'a voice call' });
   } catch {}
   return [...found.values()];
 }
@@ -64,6 +71,12 @@ function clear(db) {
   try {
     if (db.prepare('SELECT 1 FROM documents WHERE name = ?').get(HELPER_DOC)) {
       db.prepare('UPDATE documents SET body = ?, modified = ? WHERE name = ?').run('null', new Date().toISOString(), HELPER_DOC);
+      changed++;
+    }
+  } catch {}
+  try {
+    if (db.prepare('SELECT 1 FROM documents WHERE name = ?').get(CALL_DOC)) {
+      db.prepare('UPDATE documents SET body = ?, modified = ? WHERE name = ?').run(JSON.stringify({ codex: [], claude: [] }), new Date().toISOString(), CALL_DOC);
       changed++;
     }
   } catch {}

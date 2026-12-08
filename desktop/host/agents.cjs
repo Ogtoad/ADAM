@@ -37,6 +37,8 @@ const STREAMS = { all: ['event', 'output'], events: ['event'], output: ['output'
 // Why a run's provider call was stopped, carried as the abort reason.
 // The longest assignment a run takes, context links included.
 const MAX_ASSIGNMENT_BYTES = 12000;
+// What a turn of a call's helper may be given (voice/codex-backend.cjs turnContext keeps under it).
+const MAX_CALL_TURN_BYTES = 48000;
 const stopReason = (message, errorType) => Object.assign(Error(message), { errorType });
 
 function runStatus(run) {
@@ -218,8 +220,10 @@ class ManagedAgents extends EventEmitter {
     if (route !== null && (typeof route !== 'string' || !/^[a-z]{1,24}$/.test(route))) throw Error('Invalid model route');
     if (origin !== undefined && (typeof origin !== 'string' || !origin || origin.length > 160)) throw Error('Invalid assignment origin');
     if (continues !== null && (typeof continues !== 'string' || !continues)) throw Error('Invalid run to continue');
-    if (typeof prompt === 'string' && Buffer.byteLength(prompt) > MAX_ASSIGNMENT_BYTES)
-      throw Object.assign(Error('The assignment is ' + Buffer.byteLength(prompt) + ' bytes with its context links; at most ' + MAX_ASSIGNMENT_BYTES + '. Shorten it, or put the detail on a page and name the page.'), { code: 'ASSIGNMENT_TOO_LONG' });
+    // A turn of a call's helper is given the state of the call by Adam, not an assignment someone wrote: it may be longer.
+    const most = route === 'assistant' ? MAX_CALL_TURN_BYTES : MAX_ASSIGNMENT_BYTES;
+    if (typeof prompt === 'string' && Buffer.byteLength(prompt) > most)
+      throw Object.assign(Error('The assignment is ' + Buffer.byteLength(prompt) + ' bytes with its context links; at most ' + most + '. Shorten it, or put the detail on a page and name the page.'), { code: 'ASSIGNMENT_TOO_LONG' });
     if (typeof prompt !== 'string' || !prompt.trim() ||
       typeof commandId !== 'string' || !commandId || commandId.length > 160 ||
       (deadline !== undefined && !Number.isSafeInteger(deadline)) || typeof requireEvidenceApproval !== 'boolean') {
@@ -319,9 +323,11 @@ class ManagedAgents extends EventEmitter {
         // A run that thinks for a call (the route 'assistant') can be told more while it works,
         // where its provider takes that (steer), and what it writes before a step is told as it
         // comes: a status line of its session.
-        const more = run.route === 'assistant' ? {
+        // A worker of a call (dispatched with voice.dispatch) can be told more too: the call's
+        // helper steers it (voice.steer).
+        const more = run.route === 'assistant' || String(run.origin ?? '').startsWith('voice-tool-') ? {
           attach: (tell) => { if (tell) this.tells.set(id, tell); else this.tells.delete(id); },
-          status: (text) => this.status(id, text),
+          ...(run.route === 'assistant' ? { status: (text) => this.status(id, text) } : {}),
         } : null;
         providerCall = Promise.resolve().then(() => this.workerTools.complete(run, { system: instructions, prompt, signal, resume, ...(more ? { live: more } : {}),
           onSession: (session) => this.recordSession(id, session),

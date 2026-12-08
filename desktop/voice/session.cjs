@@ -22,9 +22,18 @@
 // attachVoice({ say, note }) by which the rest of Adam speaks a result or tells the call
 // something.
 //
-// A session Codex opens cannot be configured from the page's side of its channel: a
-// session.update of any shape ends the call (tried, test/codex-session-update.cjs). What Codex
-// lets through is what codex-backend.cjs passes when it starts the session.
+// A session on the ChatGPT sign-in (Codex's v3 protocol) is configured once, in the request that
+// opens the call: instructions, voice, model, opening items and delegation, and no list of tools
+// (codex-api methods_frameless_bidi.rs session_json). After that Codex only appends context
+// (session.context.append, delegation.context.append); it sends no session.update on this
+// protocol. The voice model's one way to act is the delegation: text to the client
+// (delegation.created) answered with text (conversation.handoff.append).
+// Tried (test/codex-session-update.cjs): a session.update sent from the page's data channel
+// ended the call, also one that only changed the instructions, so that channel takes no
+// configuration. Every body tried was in the public Realtime API's wording, and what each was
+// answered was not kept. Not tried: a `tools` key in the opening request, and a session.update
+// on the sideband. Events arrive on both channels: the page reads them raw (media.mjs), the
+// sideband through Codex's parser, which drops the types it does not know.
 //
 // Adapters: codex (codex-backend.cjs; Codex opens the session on the ChatGPT account, and
 // thinking is the Codex thread paired with it or, with another provider on the route, a helper
@@ -33,7 +42,7 @@
 // with an API key and writes the session itself) and pipeline (pipeline-backend.cjs; no realtime
 // session: hearing, thinking and speaking are separate services and the loop is Adam's).
 const SESSIONS = [
-  ['codex', 'Codex (your ChatGPT account)', 'Codex opens the call on your ChatGPT sign-in. No key and no charge per use for the call; Codex writes the session, and any model can think for it.'],
+  ['codex', 'Your ChatGPT sign-in', 'The voice connection is opened on your ChatGPT sign-in. No key and no charge per use for the call. This is only the voice: the model that does the work is chosen under Models, “Thinking in a call”, from any provider.'],
   ['realtime', 'Adam, with an API key', 'Adam opens the call itself against the endpoint of Settings, Models, and writes the session: turn detection, the voice, the tools. Charged per use by the endpoint.'],
   ['pipeline', 'Adam, with separate hearing and speaking', 'No realtime service: what you say while the talk key is held is transcribed, any model thinks, and the answer is read aloud. Each part can be its own service, a local speech server included. Slower to answer than a realtime session.'],
 ]

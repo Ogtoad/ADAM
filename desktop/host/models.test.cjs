@@ -546,3 +546,158 @@ test('who thinks for a call: the route as chosen, or Claude and then the endpoin
   await counted.thinking({ now: 1000 + 61000 });
   assert.equal(asked, 2);
 });
+
+test('the turns of a call on Codex are ephemeral forks of one kept base thread, to which the call\'s record is appended; the base is deleted when the call ends', async () => {
+  const { Server } = codexStore();
+  const servers = [];
+  // The stand-in forks as Codex does: a fork is a loaded thread of its own.
+  class Forking extends Server {
+    async request(method, params) {
+      if (method === 'thread/fork') { this.requests.push({ method, params }); const id = 'fork-' + this.requests.length; this.loaded.add(id); return { thread: { id } }; }
+      return super.request(method, params);
+    }
+  }
+  const models = createModels({ stateDir: dir(), claudeRunner: signedOut, codexClient: () => { const s = new Forking(); servers.push(s); return s; } });
+  models.save({ routes: { assistant: { provider: 'codex', model: 'gpt-x' } } });
+  const tools = [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }];
+  let descriptor = 0;
+  const task = { role: 'assistant', system: 'Sys', tools, mcpServer: () => ({ command: 'node', args: ['bridge', '/run/' + ++descriptor + '.json'], env: {} }), workspace: dir(), warm: true, base: 'call-1' };
+  const record = ['Who you are.', 'On the call:\nUser: Write a page'];
+  const one = await models.complete({ ...task, record: record.slice(), prompt: 'New: write a page' });
+  assert.equal(servers.length, 1);
+  const s = servers[0];
+  const of = (method) => s.requests.filter((r) => r.method === method);
+  // The first turn does not wait for a base: it is a thread of its own, told the record with its prompt.
+  assert.match(one.text, /^Answer/);
+  const own = of('thread/start').find((r) => r.params.ephemeral === true);
+  assert.ok(own, 'a thread of its own');
+  assert.ok(of('turn/start').some((r) => r.params.input[0].text === 'Who you are.\n\nOn the call:\nUser: Write a page\n\nNew: write a page'));
+  // Beside it the base is made: kept, with the tools, given the record, and primed with one small turn.
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const base = of('thread/start').find((r) => r.params.ephemeral === false);
+  assert.equal(base.params.developerInstructions, 'Sys');
+  assert.ok(base.params.config.mcp_servers.adam, 'the base has the tools, so that their definitions are in it');
+  assert.deepEqual(of('thread/inject_items')[0].params.items.map((item) => [item.role, item.content[0].text]), record.map((text) => ['developer', text]));
+  assert.ok(of('turn/start').some((r) => /single word READY/.test(r.params.input[0].text)), 'primed');
+  assert.equal(of('thread/fork').length, 0);
+  // The turns after it: only what the record gained is appended, and each is an ephemeral fork of the base, given only its prompt.
+  record.push('turn-1 ended. What it did: wrote the page.', 'On the call:\nUser: Shorter');
+  await Promise.all([models.complete({ ...task, record: record.slice(), prompt: 'New: shorter' }), models.complete({ ...task, record: record.slice(), prompt: 'New: shorter, again' })]);
+  assert.equal(servers.length, 1, 'turns at once share the kept app-server');
+  assert.equal(of('thread/start').filter((r) => r.params.ephemeral === false).length, 1);
+  assert.deepEqual(of('thread/inject_items').map((r) => r.params.items.length), [2, 2]);
+  const baseId = of('thread/fork')[0].params.threadId;
+  assert.deepEqual(of('thread/fork').map((r) => [r.params.threadId, r.params.ephemeral, r.params.excludeTurns]), [[baseId, true, true], [baseId, true, true]]);
+  assert.ok(of('thread/fork')[0].params.config.mcp_servers.adam, 'a fork has its run\'s tool server');
+  assert.deepEqual(of('turn/start').slice(-2).map((r) => r.params.input[0].text).sort(), ['New: shorter', 'New: shorter, again']);
+  // The call ends: the base, the only thing on disk, is deleted with the app-server.
+  await models.cool();
+  assert.deepEqual(of('thread/delete').map((r) => r.params.threadId), [baseId]);
+  assert.equal(s.closed, true);
+});
+
+test('the turns of a call on Claude Code are forks of the newest session of the call that ended, told what the record gained since; the sessions are removed as the call goes on and when it ends', async () => {
+  const runs = [], forgotten = [];
+  let n = 0, gone = false;
+  const models = createModels({ stateDir: dir(), forgetClaude: (ids) => forgotten.push(...ids),
+    claudeRunner: async ({ args, input }) => {
+      if (args[0] === 'auth') return { stdout: JSON.stringify({ loggedIn: true }), code: 0 };
+      runs.push({ args, input });
+      if (gone && args.includes('--fork-session')) { gone = false; return { stdout: '', stderr: 'No conversation found with session ID: x', code: 1 }; }
+      const given = args.includes('--session-id') ? args[args.indexOf('--session-id') + 1] : 'fork-' + ++n;
+      return { stdout: JSON.stringify({ result: 'Done.', session_id: given, usage: { input_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 5, output_tokens: 3 } }), code: 0 };
+    } });
+  models.save({ routes: { assistant: { provider: 'claude', model: 'sonnet' } } });
+  const tools = [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }];
+  const task = { role: 'assistant', system: 'Sys', tools, mcpServer: () => ({ command: 'node', args: ['bridge'], env: {} }), workspace: dir(), base: 'call-1' };
+  const record = ['Who you are.', 'On the call:\nUser: Write a page'];
+  // The first turn: a session of its own, kept, told the whole record.
+  const one = await models.complete({ ...task, record: record.slice(), prompt: 'New: write a page' });
+  assert.equal(one.text, 'Done.');
+  assert.equal(runs[0].args.includes('--fork-session'), false);
+  const first = runs[0].args[runs[0].args.indexOf('--session-id') + 1];
+  assert.match(first, /^[0-9a-f-]{36}$/);
+  assert.equal(runs[0].input, 'Who you are.\n\nOn the call:\nUser: Write a page\n\nNew: write a page');
+  // The next: a fork of it, told only what the record gained since.
+  record.push('turn-1 ended. What it did: wrote the page.', 'On the call:\nUser: Shorter');
+  await models.complete({ ...task, record: record.slice(), prompt: 'New: shorter' });
+  assert.deepEqual(runs[1].args.slice(runs[1].args.indexOf('--resume'), runs[1].args.indexOf('--resume') + 3), ['--resume', first, '--fork-session']);
+  assert.equal(runs[1].args.includes('--no-session-persistence'), false, 'kept: the next turn forks it');
+  assert.match(runs[1].input, /^You continue from an earlier session of this call[^\n]*\n\nturn-1 ended\. What it did: wrote the page\.\n\nOn the call:\nUser: Shorter\n\nNew: shorter$/);
+  // And the one after forks that fork.
+  record.push('turn-2 ended. What it did: shortened it.');
+  await models.complete({ ...task, record: record.slice(), prompt: 'New: a title' });
+  // A fork is given its id by Adam, so it can be named before it has run.
+  const second = runs[1].args[runs[1].args.indexOf('--session-id') + 1];
+  assert.match(second, /^[0-9a-f-]{36}$/);
+  assert.notEqual(second, first);
+  assert.deepEqual(runs[2].args.slice(runs[2].args.indexOf('--resume'), runs[2].args.indexOf('--resume') + 3), ['--resume', second, '--fork-session']);
+  assert.match(runs[2].input, /^You continue from[^\n]*\n\nturn-2 ended\. What it did: shortened it\.\n\nNew: a title$/);
+  assert.deepEqual(forgotten, []);
+  // Only the latest few are kept while the call goes on.
+  await models.complete({ ...task, record: record.slice(), prompt: 'New: more' });
+  assert.deepEqual(forgotten, [first]);
+  // A session to fork that is gone: the turn is a session of its own, told the whole record.
+  gone = true;
+  await models.complete({ ...task, record: record.slice(), prompt: 'New: again' });
+  assert.equal(runs.at(-1).args.includes('--fork-session'), false);
+  assert.match(runs.at(-1).input, /^Who you are\.\n\n[\s\S]*\n\nNew: again$/);
+  // The call ends: none is left.
+  const before = forgotten.length;
+  await models.cool();
+  assert.ok(forgotten.length > before);
+  assert.equal(new Set(forgotten).size, forgotten.length);
+  // A turn after it starts afresh.
+  await models.complete({ ...task, record: record.slice(), prompt: 'New: later' });
+  assert.equal(runs.at(-1).args.includes('--fork-session'), false);
+});
+
+test('the sessions kept for a call are named in the book while they exist, and what an Adam that was stopped left is removed by the next', async () => {
+  // A book that names what an earlier run left.
+  let stored = { codex: ['thread-left', 'thread-stuck'], claude: ['11111111-1111-4111-8111-111111111111'] };
+  const doc = { read: () => { if (stored === undefined) throw Object.assign(Error('none'), { code: 'ENOENT' }); return stored; }, write: (value) => { stored = JSON.parse(JSON.stringify(value)); } };
+  const forgottenClaude = [], forgottenCodex = [];
+  let release, running = null;
+  const { Server } = codexStore();
+  class Forking extends Server {
+    async request(method, params) {
+      if (method === 'thread/fork') { this.requests.push({ method, params }); const id = 'fork-' + this.requests.length; this.loaded.add(id); return { thread: { id } }; }
+      return super.request(method, params);
+    }
+  }
+  const servers = [];
+  const models = createModels({ stateDir: dir(), callSessions: doc, codexClient: () => { const s = new Forking(); servers.push(s); return s; },
+    forgetClaude: (ids) => forgottenClaude.push(...ids),
+    forgetCodex: async (ids) => { forgottenCodex.push(...ids); return { removed: [], gone: [], failed: ids.filter((id) => id === 'thread-stuck').map((id) => ({ id, error: 'busy' })) }; },
+    claudeRunner: async ({ args }) => {
+      if (args[0] === 'auth') return { stdout: JSON.stringify({ loggedIn: true }), code: 0 };
+      running = args[args.indexOf('--session-id') + 1];
+      await new Promise((resolve) => { release = resolve; });
+      return { stdout: JSON.stringify({ result: 'Done.', session_id: running }), code: 0 };
+    } });
+  // The next Adam that opens the book removes them; what could not be removed stays named.
+  assert.deepEqual(await models.sweep(), { removed: 2, left: 1 });
+  assert.deepEqual(forgottenClaude, ['11111111-1111-4111-8111-111111111111']);
+  assert.deepEqual(forgottenCodex, ['thread-left', 'thread-stuck']);
+  assert.deepEqual(stored, { codex: ['thread-stuck'], claude: [] });
+  // A Claude session of a call is named from the moment it is started.
+  const tools = [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }];
+  const task = { system: 'Sys', tools, mcpServer: () => ({ command: 'node', args: ['bridge'], env: {} }), workspace: dir() };
+  models.save({ routes: { assistant: { provider: 'claude', model: 'sonnet' } } });
+  const turn = models.complete({ ...task, role: 'assistant', base: 'call-1', record: ['Who.', 'Said.'], prompt: 'New' });
+  for (let i = 0; i < 50 && !running; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(stored.claude, [running], 'named while it runs');
+  release();
+  await turn;
+  assert.deepEqual(stored.claude, [running], 'and kept, to be forked');
+  // On Codex the base is named once it exists.
+  models.save({ routes: { assistant: { provider: 'codex', model: 'gpt-x' } } });
+  await models.complete({ ...task, role: 'assistant', warm: true, base: 'call-2', record: ['Who.', 'Said.'], prompt: 'New' });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(stored.codex.length, 2);
+  assert.ok(stored.codex.includes('thread-stuck') && stored.codex.some((id) => /^thread-\d+$/.test(id)));
+  // The calls end: nothing is named any more.
+  await models.cool();
+  assert.deepEqual(stored, { codex: ['thread-stuck'], claude: [] }, 'but for the one that could not be removed, which is tried again');
+  assert.ok(forgottenClaude.includes(running));
+});

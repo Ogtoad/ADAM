@@ -152,7 +152,7 @@ test('a call made by the module has the Models route think, whatever provider it
   assert.equal((await handlers['settings:read']()).codexEmbeddedAvailable, true);
   await handlers.start('v=0\r\noffer', 'call-1');
   assert.deepEqual(events.find((e) => e.kind === 'answer'), { kind: 'answer', sdp: 'v=0 answer' });
-  assert(events.some((e) => e.kind === 'mark' && /^No helper thread · the call is made without the Codex program/.test(e.label)));
+  assert(events.some((e) => e.kind === 'mark' && /^No helper thread · Adam makes the call itself/.test(e.label)));
   assert.equal(seen.opened[0].auth.kind, 'codex');
   calls[0].push({ type: 'delegation.created', handoffId: 'h1', itemId: 'i1', inputTranscript: 'Write a page about owls.', activeTranscript: [] });
   while (!seen.speech.length) await delay(2);
@@ -187,23 +187,19 @@ test('a provider standing in for the route thinks with its default model, and th
   await made.stop('user');
 });
 
-test('the module is used only where it was chosen and is there; saving the choice changes who answers for the account', async (t) => {
+test('the module carries the voice connection wherever it is there, and the Codex program where it is not: it is not a setting', async (t) => {
   const spawned = [];
   const program = () => { const server = new EmbeddedCodex('/program', { addon: () => fakeAddon().addon }); spawned.push(server); return server; };
-  const off = backend(t, { settings: {}, extra: { connect: program } });
-  assert.equal(await off.handlers.account(), true);
-  assert.deepEqual([off.servers.length, spawned.length], [0, 1], 'not chosen: the Codex program answers');
-  const missing = backend(t, { canEmbed: () => false, extra: { connect: program } });
+  const missing = backend(t, { settings: {}, canEmbed: () => false, extra: { connect: program } });
   assert.equal(await missing.handlers.account(), true);
-  assert.deepEqual([missing.servers.length, spawned.length], [0, 2], 'chosen, but the module is not there');
+  assert.deepEqual([missing.servers.length, spawned.length], [0, 1], 'the module is not there: the Codex program answers');
   assert.equal((await missing.handlers['settings:read']()).codexEmbeddedAvailable, false);
-  const on = backend(t, { extra: { connect: program } });
+  // A stored choice from an earlier version changes nothing.
+  const on = backend(t, { settings: { codexEmbedded: false }, extra: { connect: program } });
   assert.equal(await on.handlers.account(), true);
-  assert.deepEqual([on.servers.length, spawned.length], [1, 2]);
-  await on.handlers['settings:save']({ codexEmbedded: true });
-  assert.equal(on.servers[0].closed, false, 'kept while the choice stands');
-  await on.handlers['settings:save']({});
-  assert.equal(on.servers[0].closed, true, 'closed when the choice changes');
-  assert.equal(await on.handlers.account(), true);
-  assert.deepEqual([on.servers.length, spawned.length], [1, 3], 'the Codex program answers from then on');
+  assert.deepEqual([on.servers.length, spawned.length], [1, 1], 'the module answers');
+  assert.equal((await on.handlers['settings:read']()).codexEmbeddedAvailable, true);
+  await on.handlers['settings:save']({ codexEmbedded: false });
+  assert.equal(on.servers[0].closed, false);
+  assert.equal((await on.handlers['settings:read']()).saved.codexEmbedded, undefined, 'not kept as a setting');
 });
