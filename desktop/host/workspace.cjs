@@ -637,7 +637,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     note: (text) => (voiceRelay ? voiceRelay.note(text).then(() => true, () => false) : Promise.resolve(false)),
     // A worker ended: the call's helper, which manages the workers, is told.
     finished: (report) => { try { voiceRelay?.finished?.(report); } catch {} },
-    say: (text) => (voiceRelay ? voiceRelay.say(text).then(() => true, () => false) : Promise.resolve(false)),
+    say: (text, callId) => (voiceRelay ? voiceRelay.say(text, callId).then(() => true, () => false) : Promise.resolve(false)),
     active: () => Boolean(voiceRelay),
   };
   const voiceResults = require('./voice-results.cjs').createVoiceResults({ voice, notify: send });
@@ -859,8 +859,16 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const onCall = ofCall(run);
       const notes = (onCall && !forCall ? '\nYou are a session of a voice call: another session of it handed you this assignment. Sessions of a call are of one kind: like the one that started you, you can hand a part on (helper.start) when it can run beside you, and see, read, steer, stop and delete the call\'s sessions (helper.sessions, helper.read, helper.steer, helper.stop, helper.delete). Your final answer is read to the user when you end: one or two plain sentences on what you did. While you work you may be told more from the call; take it in and go on.' : '')
         + (onCall && models.routeFor(run.route ?? run.role) === 'codex' ? models.codexToolNotes(descriptors, CALL_TOOLS) : '');
+      const previous = onCall && run.continues ? agents.get(run.continues) : null;
+      const recoverPrompt = previous ? (message) => {
+        const lines = agents.logTail(previous.runId, 'all', 24).map((line) => line.text);
+        const context = [previous.prompt.slice(0, 1200), ...lines, previous.output.slice(-2000)].join('\n');
+        const room = Math.min(12000, 64000 - message.length - 80);
+        return room > 0 ? 'Recorded context of the task you are continuing:\n' + context.slice(-room) + '\n\n' + message : message;
+      } : null;
       let attachment;
-      return models.complete({ role: run.route ?? run.role, system: text + notes, prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume, onSession,
+      return models.complete({ role: run.route ?? run.role, system: text + notes, prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume: previous ? previous.providerSession : resume, onSession,
+        forkParent: Boolean(previous), recoverPrompt, callId: callContext.get(run.origin)?.base ?? dispatches.get(run.origin)?.callId,
         // The call's record is held by the provider where it can be (models.cjs forkOfBase); a
         // protected book leaves nothing with a provider, so its turns are told it each time.
         ...(callContext.has(run.origin) ? { record: callContext.get(run.origin).record, ...(book.entry().protected ? {} : { base: callContext.get(run.origin).base }) } : {}), ...(live ? { live } : {}),
@@ -917,7 +925,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       }
       const id = 'voice-tool-' + randomUUID();
       const controller = new AbortController();
-      const entry = { id, assignment: text, state: 'running', startedAt: new Date().toISOString() };
+      const entry = { id, callId: voiceRelay?.callId, assignment: text, state: 'running', startedAt: new Date().toISOString() };
       dispatches.set(id, entry);
       dispatchAborts.set(id, controller);
       send({ type: 'voice.dispatched', subject: { kind: 'dispatch', id }, payload: { assignment: text } });
@@ -930,7 +938,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
           // the result says so, so the voice does not report work that did not happen.
           entry.toolCalls = (result.tools ?? []).filter((tool) => tool.toolName !== 'workspace.recent').length;
           entry.output = result.output + (entry.toolCalls ? '' : '\n[Adam: the helper called no workspace tools, so it read and changed nothing in the workspace. Treat this as an answer from its own knowledge, not as work done.]');
-          return voiceResults.deliver({ dispatchId: id, assignment: text, output: entry.output, speak: speakResult });
+          return voiceResults.deliver({ dispatchId: id, callId: entry.callId, assignment: text, output: entry.output, speak: speakResult });
         }, (error) => {
           entry.state = controller.signal.aborted ? 'cancelled' : 'failed';
           entry.error = controller.signal.aborted ? 'Cancelled by the user.' : error.message;

@@ -12,7 +12,7 @@ function createVoiceResults({ voice, notify = () => {} }) {
     if (!voice.active()) return false;
     try {
       // A result that arrives late is a note: the assistant decides how to bring it up.
-      const sent = report.speak && !report.error && !late ? await voice.say(report.output) : await voice.note(note(report, late));
+      const sent = report.speak && !report.error && !late ? await voice.say(report.output, report.callId) : await voice.note(note(report, late));
       return sent !== false;
     } catch { return false; }
   }

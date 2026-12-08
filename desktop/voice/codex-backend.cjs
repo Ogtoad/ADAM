@@ -279,7 +279,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       session.owed = false
       session.shared.answered(reply)
       session.echo = true
-      return session.speak(reply)
+      await session.speak(reply)
+      delivered(session)
     }
     session.shared.answered(nothing ? 'Nothing to add.' : reply)
   }
@@ -324,6 +325,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     // The handoff of words a turn of the helper is already on (the transcript came first, and
     // the handoff a second after it): it is that turn's, now one the user waits on. It starts
     // no turn of its own: one thing said is one turn.
+    session.firstHandoffAt ??= now()
     const turnId = session.desk?.history.delegations.get(session.askedId) ?? null
     session.askedId = null
     const on = [...turnsOf(session).values()].find(record => !record.owed && (turnId ? record.turnIds.includes(turnId) : record.said.some(text => sameTurn(text, asked))))
@@ -382,12 +384,19 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     else feed(session)
   }
   // The helper hands the voice something: for the user now (speak), or as context it keeps.
-  function tell(session, text, speak) {
+  function delivered(session) {
+    if (call !== session || session.firstHandoffAt == null || session.answerDelivered) return
+    session.answerDelivered = true
+    sample({ route: session.answerRoute, model: session.answerModel, callId: 'call-' + session.key,
+      kind: 'first-answer', latencyMs: Math.max(0, now() - session.firstHandoffAt) })
+  }
+  async function tell(session, text, speak) {
     const clean = String(text ?? '').trim().slice(0, 4000)
     if (!clean) return Promise.resolve()
     session.shared.told(clean, Boolean(speak))
     if (speak) { session.owed = false; session.echo = true }
-    return session.note(speak ? 'The helper that shares this call with you says: ' + clean + '\nTell the user this now, briefly, in your own words.' : QUIET + '\n' + clean)
+    await session.note(speak ? 'The helper that shares this call with you says: ' + clean + '\nTell the user this now, briefly, in your own words.' : QUIET + '\n' + clean)
+    if (speak) delivered(session)
   }
   // Ends the call. Answers a promise that resolves once the call's app-server and everything it
   // started are gone: the voice session is asked to stop first, and the tree is ended when that
@@ -605,7 +614,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         const failed = status === 'failed'
         if (reply) {
           notify({ kind: 'mark', label: 'Helper answered · ' + reply.replace(/\s+/g, ' ').slice(0, 80), callKey: key })
-          speak(reply).catch(() => { if (call === session) notify({ kind: 'mark', label: 'Helper reply failed to reach the voice', callKey: key }) })
+          speak(reply).then(() => { if (!failed) delivered(session) }).catch(() => { if (call === session) notify({ kind: 'mark', label: 'Helper reply failed to reach the voice', callKey: key }) })
         } else {
           notify({ kind: 'mark', label: failed ? 'Helper failed without an answer' : 'Helper finished without an answer', callKey: key })
           speak(failed ? 'Sorry, I could not work that out just now.' : 'That is done.').catch(() => {})
@@ -655,7 +664,10 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         // What the voice model handed to the thread's turn: the request another provider answers.
         if (item?.type === 'turnInputAccepted' || item?.type === 'handoff_request') {
           const asked = [item.input, item.input_transcript, item.text].find(value => typeof value === 'string' && value.trim())
-          if (asked) session.asked = asked.trim()
+          if (asked) {
+            session.asked = asked.trim()
+            if (item.type === 'handoff_request') session.firstHandoffAt ??= now()
+          }
           if (item.handoff_id) session.askedId = item.handoff_id
         }
         if (item && typeof item.type === 'string') notify({ kind: 'wire', type: item.type,
@@ -713,6 +725,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       // existed is used otherwise.
       // Who thinks: the route, or what stands in for it on this machine (host/models.cjs, thinking).
       const routed = await assistantRoute()
+      session.answerRoute = routed?.provider || 'codex'
+      session.answerModel = routed?.model || saved.backendModel
       const thinking = routed?.provider === 'codex' && routed.model ? { ...saved, backendModel: routed.model } : saved
       // Another provider thinks for the call: the Codex thread stays only as what Codex pairs
       // the session with, and its turns are not run (handedOver).
@@ -795,7 +809,12 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       if (call !== session) throw new Error('The call was stopped while it was starting.')
       session.helperReadyMs = now() - session.started
       attachVoice({
-        say: text => { notify({ kind: 'mark', label: 'Speaking a result', callKey: key }); return speak(text) },
+        callId: 'call-' + key,
+        say: async (text, sourceCallId) => {
+          notify({ kind: 'mark', label: 'Speaking a result', callKey: key })
+          await speak(text)
+          if (sourceCallId === 'call-' + key) delivered(session)
+        },
         // Text put to the voice model as if the user had said it.
         ask: text => server.request('thread/realtime/appendText', { threadId: session.thread, role: 'user', text: String(text).slice(0, 12000) }),
         // The helper read its turn and has nothing to do or say (helper.pass). Also a turn that

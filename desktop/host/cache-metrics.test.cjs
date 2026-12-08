@@ -160,3 +160,19 @@ test('the measurement script runs end to end against the fake endpoint and shows
   assert.match(out, /openai control: 2 requests, hit rate 0\.0%/, 'the control is cold');
   assert.match(out, /openai tool-loop: 6 requests, hit rate 83\.3%/, 'all but the very first loop request reuse a prefix');
 });
+
+test('helper call totals include the prime and exclude the delivery event from requests', () => {
+  const metrics = createCacheMetrics();
+  const common = { route: 'claude', model: 'sonnet', callId: 'call-1' };
+  metrics.record({ ...common, kind: 'prime', inputTokens: 300, cachedInputTokens: 0, cacheWriteTokens: 290 });
+  metrics.record({ ...common, kind: 'fork', inputTokens: 400, cachedInputTokens: 300, cacheWriteTokens: 0 });
+  metrics.record({ ...common, kind: 'first-answer', latencyMs: 210 });
+  metrics.record({ ...common, callId: 'call-2', kind: 'fresh', inputTokens: 250 });
+  const result = metrics.summary();
+  assert.deepEqual(result.calls[0], { callId: 'call-1', requests: 2, byKind: { prime: 1, fork: 1 },
+    inputTokens: 700, cachedInputTokens: 300, uncachedInputTokens: 400, cacheWriteTokens: 290,
+    outputTokens: null, estimatedCost: null, firstAnswerMs: 210 });
+  assert.equal(result.calls[1].uncachedInputTokens, null);
+  assert.equal(result.calls[1].firstAnswerMs, null);
+  assert.ok(result.groups.every(g => g.kind !== 'first-answer'));
+});

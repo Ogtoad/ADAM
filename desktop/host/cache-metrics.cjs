@@ -4,14 +4,14 @@
 //
 // createCacheMetrics({ docs, now }) -> { record(sample), summary({ route, since }), endpoint(key),
 //   observe(key, seen), clear() }
-// sample: { route: 'openai'|'codex'|'claude'|'realtime', model, kind: 'tool-loop'|'follow-up'|'startup'|'control',
+// sample: { route: 'openai'|'codex'|'claude'|'realtime', model, kind: one of KINDS_, callId?,
 //   step, inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens, latencyMs, estimatedCost,
 //   countersMissing, belowMinimum? }. Counts the provider did not report are null. countersMissing
 //   says the response carried no cache counter at all; it is counted apart from a reported 0.
 //   belowMinimum (optional) marks a request shorter than the model's minimum cacheable prefix.
 
 const ROUTES = ['openai', 'codex', 'claude', 'realtime'];
-const KINDS_ = ['tool-loop', 'follow-up', 'startup', 'control'];
+const KINDS_ = ['tool-loop', 'follow-up', 'startup', 'control', 'fresh', 'fork', 'prime', 'continuation', 'first-answer'];
 // Realtime usage breaks input down by text and audio; a voice session reports audio duration
 // and how long it took to be ready. All optional.
 const OPTIONAL = ['textInputTokens', 'audioInputTokens', 'cachedTextTokens', 'cachedAudioTokens', 'audioDurationMs', 'readyMs'];
@@ -31,6 +31,7 @@ function clean(sample, at) {
   const cached = num(s.cachedInputTokens);
   const kept = {
     at, route: s.route, model: short(s.model), kind: s.kind,
+    ...(short(s.callId) ? { callId: short(s.callId) } : {}),
     step: Number.isSafeInteger(s.step) && s.step >= 0 ? s.step : 0,
     inputTokens: num(s.inputTokens), cachedInputTokens: cached, cacheWriteTokens: num(s.cacheWriteTokens),
     outputTokens: num(s.outputTokens), latencyMs: num(s.latencyMs), estimatedCost: num(s.estimatedCost),
@@ -101,7 +102,13 @@ function createCacheMetrics({ docs = null, now = Date.now, limit = LIMIT } = {})
     const state = load();
     const samples = state.samples.filter((s) => (!route || s.route === route) && (!Number.isFinite(since) || s.at >= since));
     const groups = new Map();
+    const calls = new Map();
     for (const s of samples) {
+      if (s.callId) {
+        if (!calls.has(s.callId)) calls.set(s.callId, []);
+        calls.get(s.callId).push(s);
+      }
+      if (s.kind === 'first-answer') continue;
       const key = s.route + ' ' + s.kind;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(s);
@@ -110,6 +117,19 @@ function createCacheMetrics({ docs = null, now = Date.now, limit = LIMIT } = {})
       samples: samples.length, kept: state.samples.length, limit,
       groups: [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([, list]) => ({ route: list[0].route, kind: list[0].kind,
         models: [...new Set(list.map((s) => s.model).filter(Boolean))], ...figures(list) })),
+      calls: [...calls].map(([callId, list]) => {
+        const requests = list.filter((s) => s.kind !== 'first-answer');
+        // A missing counter makes the total unknown. A reported zero remains zero.
+        const total = (key) => requests.length && requests.every((s) => num(s[key]) !== null)
+          ? sum(requests.map((s) => s[key])) : null;
+        const inputTokens = total('inputTokens'), cachedInputTokens = total('cachedInputTokens');
+        const byKind = {};
+        for (const { kind } of requests) byKind[kind] = (byKind[kind] || 0) + 1;
+        return { callId, requests: requests.length, byKind, inputTokens, cachedInputTokens,
+          uncachedInputTokens: inputTokens !== null && cachedInputTokens !== null ? inputTokens - cachedInputTokens : null,
+          cacheWriteTokens: total('cacheWriteTokens'), outputTokens: total('outputTokens'), estimatedCost: total('estimatedCost'),
+          firstAnswerMs: list.find((s) => s.kind === 'first-answer')?.latencyMs ?? null };
+      }),
       endpoints: Object.entries(state.endpoints).filter(([, e]) => !route || e.route === route).map(([key, e]) => ({ key, ...e })),
     };
   }
@@ -139,7 +159,7 @@ function registerCacheMetrics({ add, metrics }) {
     const since = a.since === undefined ? undefined : Date.parse(a.since);
     if (a.since !== undefined && !Number.isFinite(since)) throw Error('since must be an ISO date');
     return metrics.summary({ route: a.route, since });
-  }, 'Read prompt-cache measurements per model route and request kind: requests, hit rate, cached share of input tokens, median latency, estimated input cost, and requests whose provider reported no cache counters. Counts only; read-only.');
+  }, 'Read prompt-cache measurements per model route and request kind: requests, hit rate, cached share of input tokens, median latency, estimated input cost, and requests whose provider reported no cache counters. Call totals include helper priming, uncached input and handoff-to-answer delivery time when observed.');
 }
 
 module.exports = { createCacheMetrics, registerCacheMetrics, KINDS: KINDS_ };

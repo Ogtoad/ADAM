@@ -4,7 +4,7 @@ Investigation of 8 December 2026, using Codex CLI 0.174.0 with GPT-6.2 Astra and
 
 **Choose the parent according to what the next helper should know.** A follow-up such as “shorten the passage you just read” benefits from the previous helper’s tool results. Two independent assignments can start from the same call record and keep their intermediate work private. Adam can support either pattern while using the book’s SQLite database for recall on later calls.
 
-## What Adam does today
+## Starting point of the experiments
 
 The embedded Rust adapter delivers the voice model’s handoff to Adam. Adam selects the helper on the **Thinking in a call** route. The provider adapter controls branching. “Remember across calls” controls the book’s voice memory. A temporary provider session serves a separate purpose during a call. [Rust handoff](../native/adam-realtime/src/client.rs) · [Call routing and record](../voice/codex-backend.cjs) · [Book memory](../host/voice-memory.cjs)
 
@@ -43,6 +43,16 @@ The cache test grew a synthetic call record between handoffs. The Codex comparis
 **Measure the cost of the whole call before selecting a default.** Adam’s current metric classifies completions using the resume flag. In this experiment actual forks appeared as `control`, and the separate priming request appeared only in the RPC trace. Record fresh starts, primes, forks and continuations separately. Compare total uncached input, cache writes, and time to the first useful answer across a whole call. For parallel helpers, also check whether each helper received the facts it needed and whether it inherited unrelated work. [Metric implementation](../host/models.cjs) · [RPC trace and Adam metrics](helper-branching-evidence/adam.jsonl)
 
 These were short signed-in runs with synthetic assignments, executed in sequence within each strategy. They establish the history and storage behavior exercised here. Cache counts can vary with prefix shape, prior requests and service routing. Voice latency, long-call behavior and concurrent production load still need measurement.
+
+## Implemented behavior
+
+Adam now resolves a displayed turn ID or dispatch ID through the same continuation lookup. An explicit Claude follow-up forks the selected task’s compatible saved session. When the task had a disposable session, the provider has lost it, or the book is protected, Adam supplies bounded evidence from that task’s recorded assignment, log and output. A provider can only recover private details that the run recorded. A new assignment receives no such excerpt. The existing call subscription still supplies shared updates.
+
+On Claude, independent turns of an unprotected call fork one temporary parent containing shared context. Concurrent starts wait for the same setup request. The children run with session persistence disabled. If setup or resume fails because the parent is unavailable, the helper receives the call record directly. In a signed-in adapter check, the second sibling answered the shared shelf number 317 and returned UNKNOWN for the first sibling’s private marker. The prime and first fork reported zero cached input tokens and the second fork reported 7,011. In a separate signed-in check, Adam completed A and B, explicitly forked A, and recovered A’s private code in a distinct child. Cleanup removed all three test sessions.
+
+Codex retains its temporary parent in Adam’s Codex profile. Call turns fork it ephemerally when available. The book’s cross-call briefing and recall use its SQLite records. The protected-book path sends the shared context with each request.
+
+The book’s `cache.metrics` response now includes `calls`, grouping retained helper measurements by call ID. Prime, fresh, fork and continuation usage are counted separately. Unreported token totals are null. The first-answer time starts at the first nonempty handoff and ends when the voice transport accepts a helper message intended for the user. It excludes silent notes, automatic status updates and passes. It measures delivery to the voice model, ahead of speech synthesis and playback. Counts cover the selected metrics window and bounded retention period.
 
 ## Reproducing the probes
 

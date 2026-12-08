@@ -200,9 +200,10 @@ test('the call is an AHP session the voice and the helper both subscribe to: the
   const host = localHost();
   const stream = [];
   host.on(({ channel, action }) => stream.push([channel.replace(/^ahp-/, ''), action.type.split('/')[1], action._meta?.['adam.by'], action._meta?.['adam.kind']].filter(Boolean).join(' ')));
-  let release, first;
+  let release, first, clock = 5000;
+  const measurements = [];
   const { server, marks, relay } = await call(t, {
-    sessions: () => host, followDelayMs: 5,
+    sessions: () => host, followDelayMs: 5, now: () => clock, metrics: { record: s => measurements.push(s) },
     assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
     think: (turn) => { first ??= turn; turn.onRun('r1'); return new Promise((resolve) => { release = () => resolve({ text: 'Wrote page 1 about kestrels.', runId: 'r1' }); }); },
   });
@@ -221,6 +222,8 @@ test('the call is an AHP session the voice and the helper both subscribe to: the
   // The helper hands the voice something to keep, and then its answer to say.
   await relay().tell({ text: 'The door code is 4417.', speak: false });
   assert.match(texts().at(-1), /Do not say anything now\.\nThe door code is 4417\.$/);
+  assert.ok(!measurements.some(s => s.kind === 'first-answer'));
+  clock += 675;
   await relay().tell({ text: 'The page about kestrels is written.', speak: true });
   assert.match(texts().at(-1), /says: The page about kestrels is written\.\nTell the user this now/);
   assert.ok(marks.includes('Helper tells you · The page about kestrels is written.'));
@@ -229,6 +232,7 @@ test('the call is an AHP session the voice and the helper both subscribe to: the
   // What it did reaches the voice as context it keeps; its final message is not spoken again.
   assert.match(texts().at(-1), /^Context from the helper[\s\S]*Do not say anything now\.\nThe helper did:\n- Reading the page\.\n- Wrote page 1$/);
   assert.deepEqual(server.spoken(), []);
+  assert.deepEqual(measurements.filter(s => s.kind === 'first-answer'), [{ route: 'claude', model: 'sonnet', callId: relay().callId, kind: 'first-answer', latencyMs: 675 }]);
   assert.equal(stream.at(-1), 'chat:/call-call-1 toolCallComplete helper answer');
 });
 

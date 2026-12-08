@@ -221,12 +221,12 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       : value;
   // One endpoint request's counts and timing for the cache metrics; never its text. A metrics
   // failure is not the completion's failure.
-  function measureRequest({ baseUrl, model, profile, kind, step, data, latencyMs }) {
+  function measureRequest({ baseUrl, model, profile, kind, step, data, latencyMs, callId }) {
     if (!cacheMetrics || !kind) return;
     try {
       const usage = endpointCache.readUsage(data?.usage);
       cacheMetrics.observe(baseUrl + ' ' + model, { route: 'openai', profile: profile.id, reportsCached: !usage.countersMissing, reportsWrites: usage.cacheWriteTokens !== null });
-      cacheMetrics.record({ route: 'openai', model, kind, step, ...usage, latencyMs, estimatedCost: endpointCache.inputCost(profile, usage),
+      cacheMetrics.record({ route: 'openai', model, kind, step, callId, ...usage, latencyMs, estimatedCost: endpointCache.inputCost(profile, usage),
         belowMinimum: Boolean(profile.minPrefixTokens && usage.inputTokens !== null && usage.inputTokens < profile.minPrefixTokens) });
     } catch (error) { notify({ kind: 'mark', label: 'Cache metrics could not be recorded: ' + error.message }); }
   }
@@ -239,7 +239,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // to the end of its messages are a prefix of the next request's.
   // cacheKey: an assignment's routing key, sent only to an endpoint whose profile has one.
   // measure: the metrics kind of these requests, or null to record none.
-  async function completeOpenAI({ system, prompt, maxTokens, model, signal, tools, callTool, cacheKey, measure = 'tool-loop' }) {
+  async function completeOpenAI({ system, prompt, maxTokens, model, signal, tools, callTool, cacheKey, callId, measure = 'tool-loop' }) {
     const { baseUrl, apiKey } = config.providers.openai;
     if (!apiKey) throw Error('The OpenAI-compatible API key is not set');
     if (!model) throw Error('Choose a model for the OpenAI-compatible endpoint');
@@ -253,7 +253,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     for (let calls = 0, step = 0; ; step++) {
       const started = Date.now();
       const data = await http('POST', baseUrl + '/chat/completions', bearer(), { model, max_tokens: maxTokens, ...(functions.length ? { tools: functions } : {}), ...keyed, messages }, signal);
-      measureRequest({ baseUrl, model, profile, kind: measure, step, data, latencyMs: Date.now() - started });
+      measureRequest({ baseUrl, model, profile, kind: measure, step, data, callId, latencyMs: Date.now() - started });
       const message = data?.choices?.[0]?.message;
       const asked = functions.length && Array.isArray(message?.tool_calls) ? message.tool_calls : [];
       if (!asked.length) return text(message?.content);
@@ -289,7 +289,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       'One call per reply. You are then shown its result and asked again. When the assignment is done, or cannot be done, reply with your final answer as plain text instead, and no ADAM_TOOL line.',
       'The tools:\n' + catalog].join('\n\n');
   }
-  async function completeOwnLoop({ kind, system, prompt, model, signal, tools, callTool }) {
+  async function completeOwnLoop({ kind, callId, system, prompt, model, signal, tools, callTool }) {
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     const ordered = [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const instructions = [system, ownRules(ordered)].filter(Boolean).join('\n\n');
@@ -301,7 +301,9 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       let done = steps.map((step, index) => (index + 1) + '. You called ' + step.name + ' with ' + step.args + '\n   Result: ' + step.result);
       while (done.length > 1 && done.join('\n').length > OWN_LIMITS.transcript) done = ['(earlier steps left out)', ...done.slice(2)];
       const asked = 'The assignment:\n' + prompt + (done.length ? '\n\nWhat you have done so far:\n' + done.join('\n') + '\n\nReply with the next ADAM_TOOL line, or with your final answer.' : '');
+      const started = Date.now();
       const out = await write({ system: instructions, prompt: asked, model, signal, session: {} });
+      measureSession(kind, model, 'fresh', started, out?.usage, callId);
       if (out?.usage) usage = out.usage;
       const reply = String(typeof out === 'string' || out == null ? out ?? '' : out.text ?? '').trim();
       const found = OWN_CALL.exec(reply) ?? OWN_CALL.exec(reply.split('\n').find((line) => /^\s*ADAM_TOOL\s+\{/.test(line)) ?? '');
@@ -338,16 +340,9 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // through attach while it works (attach(null) when it has ended), hands the run something more
   // while it is working: it is taken in at its next step and tell answers true, or false when
   // the run has already ended. status(text): what it wrote before a step, as it works.
-  // The turns of a call on Claude Code (complete: base, record).
-  // Claude Code serves a fork of a session from the provider's cache whatever its kind (--resume
-  // with --fork-session: 34,279 of about 34,600 tokens in a probe on 2.1.335, also for a fork of
-  // a fork), and a new session with the same text only its own fixed part. It has no way to add
-  // to a session without a model turn, so there is no base that only holds the record, as on
-  // Codex. Instead each turn is a fork of the newest session of the call that has ended, and is
-  // told what the record gained since that one began. The first turn of a call is a session of
-  // its own, told the whole record. The sessions are kept on disk, since a fork needs one to
-  // fork: the latest few while the call goes on, and none after it (endCalls).
-  const calls = new Map();   // base -> { print, sessions: [{ id, covered }] }
+  // A call has one Claude transcript containing shared context only. Independent turns fork it
+  // with persistence disabled. Dispatched task continuations carry their own explicit parent.
+  const calls = new Map();
   // The sessions kept for the calls now, by provider, are named in the book as long as they
   // exist (callSessions: its document { read, write }). They are removed when their call ends;
   // an Adam that was stopped in the middle of a call could not, and the next one that opens the
@@ -355,7 +350,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   let named = null;
   // Codex threads that should be gone and could not be removed: named until they are.
   const stuck = new Set();
-  const kept = () => ({ codex: warm ? [...warm.bases.values()].map((base) => base.threadId).filter(Boolean) : [], claude: [...calls.values()].flatMap((call) => call.sessions.map((one) => one.id)).concat([...starting]) });
+  const kept = () => ({ codex: warm ? [...warm.bases.values()].map((base) => base.threadId).filter(Boolean) : [], claude: [...new Set([...calls.values()].map((anchor) => anchor.id).concat([...starting]))] });
   function remember() {
     if (!callSessions) return;
     const now = kept();
@@ -386,15 +381,13 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     remember();
     return { removed: claude.length + codex.length - failed.length, left: failed.length };
   }
-  const KEPT_PER_CALL = 3;
-  const CONTINUES = 'You continue from an earlier session of this call: what it was given and what it did is above, and is done. What follows happened after it began.';
   const forget = (ids) => {
     if (!ids.length) return;
     try { (forgetClaude ?? ((list) => require('./provider-sessions.cjs').createSessionPurge().purge(list.map((id) => ({ provider: 'claude', id })))))(ids); } catch {}
   };
   // The call ended: nothing of its turns stays with Claude Code.
   function endCalls() {
-    const ids = [...calls.values()].flatMap((call) => call.sessions.map((one) => one.id));
+    const ids = [...calls.values()].map((anchor) => anchor.id);
     calls.clear();
     forget(ids);
     remember();
@@ -402,31 +395,41 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // A session of a call is named in the book from the moment it is started, since Adam chooses
   // its id (a fork takes --session-id too), so one that Adam did not live to see end is found.
   const starting = new Set();
-  async function completeClaude(given) {
-    const mine = [];
-    try { return await claudeTurn({ ...given, mine }); }
-    finally {
-      // What was started and did not become a session of the call (it failed, or was stopped) is removed.
-      const keptNow = new Set([...calls.values()].flatMap((call) => call.sessions.map((one) => one.id)));
-      for (const id of mine) starting.delete(id);
-      forget(mine.filter((id) => !keptNow.has(id)));
-      if (mine.length) remember();
-    }
-  }
-  async function claudeTurn({ system, prompt, model, signal, mcp, workspace, session = {}, live = null, base = null, record = null, print = '', mine = [] }) {
-    // A turn of a call: where it forks from, and what it is told beyond its own prompt.
-    const asked = prompt;
-    let call = null, parent = null;
-    if (Array.isArray(record) && record.length) {
-      if (base) {
-        call = calls.get(base);
-        if (call && call.print !== print) { forget(call.sessions.map((one) => one.id)); call = null; }
-        if (!call) { call = { print, sessions: [] }; calls.set(base, call); }
-        parent = call.sessions.at(-1) ?? null;
+  async function claudeAnchor(base, print, record, { system, model, workspace, signal }) {
+    let anchor = calls.get(base);
+    if (anchor?.print === print) return anchor.ready;
+    if (anchor) forget([anchor.id]);
+    anchor = { id: crypto.randomUUID(), covered: record.length, print };
+    calls.set(base, anchor);
+    starting.add(anchor.id);
+    remember();
+    anchor.ready = (async () => {
+      const started = Date.now();
+      let usage;
+      try {
+        // This setup request holds the shared prefix and has no workspace or MCP tools.
+        const result = await claudeRunner({ args: ['-p', '--session-id', anchor.id, '--output-format', 'json',
+          '--strict-mcp-config', '--setting-sources', '', '--tools', '', ...(system ? ['--system-prompt', system] : []),
+          ...(model ? ['--model', model] : [])], cwd: workspace || claudeDir, signal,
+          input: withRecord(record, 'These are background notes for a later helper. Reply only READY.') });
+        const data = JSON.parse(result.stdout);
+        usage = claudeUsage(data);
+        if (result.code || data.is_error || data.session_id !== anchor.id) throw Error('Claude could not prepare the call session');
+        return anchor;
+      } catch (error) {
+        if (calls.get(base) === anchor) calls.delete(base);
+        throw error;
+      } finally {
+        measureSession('claude', model, 'prime', started, usage, base);
+        starting.delete(anchor.id);
+        if (calls.get(base) !== anchor) forget([anchor.id]);
+        remember();
       }
-      prompt = parent ? [CONTINUES, ...record.slice(parent.covered), asked].join('\n\n').slice(-LIMITS.prompt) : withRecord(record, asked);
-    }
-    const covered = Array.isArray(record) ? record.length : 0;
+    })();
+    return anchor.ready;
+  }
+  async function completeClaude({ system, prompt, model, signal, mcp, workspace, session = {}, live = null, base = null, record = null, print = '' }) {
+    const asked = prompt;
     fs.mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
     const allowed = [...(mcp ? ['mcp__adam'] : []), ...(workspace ? ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep'] : [])];
     // Not --bare: that mode reads only an API key and ignores the signed-in account, which is
@@ -438,12 +441,18 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       '--setting-sources', '',
       ...(workspace ? ['--permission-mode', 'acceptEdits', '--disallowedTools', 'Agent'] : ['--restricted', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent']),
       ...(system ? ['--system-prompt', system] : []), ...(model ? ['--model', model] : [])];
+    let parent = null;
+    if (!session.id && base && record?.length) {
+      try { parent = await claudeAnchor(base, print, record, { system, model, workspace, signal }); }
+      catch { signal.throwIfAborted(); }
+    }
+    if (record?.length) prompt = parent ? withRecord(record.slice(parent.covered), asked) : withRecord(record, asked);
     const attempt = async (resumeId) => {
-      const id = resumeId ?? (session.keep || call ? crypto.randomUUID() : null);
-      const persistence = call && parent ? ['--resume', parent.id, '--fork-session', '--session-id', id] : resumeId ? ['--resume', resumeId] : id ? ['--session-id', id] : ['--no-session-persistence'];
-      if (call && id) { mine.push(id); starting.add(id); remember(); }
-      // A turn of a call is followed up by nobody: its session is the call's to keep and remove, not the run's.
-      if (id && !call) session.onId?.(id);
+      const id = session.keep && (!resumeId || session.fork) ? crypto.randomUUID() : resumeId;
+      const persistence = parent ? ['--resume', parent.id, '--fork-session', '--no-session-persistence']
+        : resumeId && session.fork ? ['--resume', resumeId, '--fork-session', '--session-id', id]
+        : resumeId ? ['--resume', resumeId] : id ? ['--session-id', id] : ['--no-session-persistence'];
+      if (id) session.onId?.(id);
       if (live) return { ...await streamed(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', ...persistence, ...common]), id };
       const out = await claudeRunner({ args: ['-p', '--output-format', 'json', ...persistence, ...common], input: prompt, cwd: workspace || claudeDir, signal });
       return { ...out, id };
@@ -486,11 +495,12 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     // is named in its answer, and nothing ran: the follow-up starts a session of its own.
     if (session.id && code && /No conversation found/i.test(stdout + stderr)) {
       resumeFailed = (stdout + stderr).trim().slice(0, 200);
+      if (session.recoverPrompt) prompt = session.recoverPrompt(prompt);
       ({ stdout, stderr = '', code = 0, id } = await attempt(null));
     }
     // The session to fork is gone: this turn is a session of its own, told the whole record.
-    if (call && parent && code && /No conversation found/i.test(stdout + stderr)) {
-      call.sessions = call.sessions.filter((one) => one !== parent);
+    if (parent && code && /No conversation found/i.test(stdout + stderr)) {
+      if (calls.get(base) === parent) { calls.delete(base); forget([parent.id]); remember(); }
       parent = null;
       prompt = withRecord(record, asked);
       ({ stdout, stderr = '', code = 0, id } = await attempt(null));
@@ -499,24 +509,20 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     try { data = JSON.parse(stdout); } catch {}
     if (data?.is_error) throw Error('Claude reported an error' + (typeof data.result === 'string' ? ': ' + data.result.slice(0, 240) : ''));
     if (!data) throw Error(code ? 'claude exited with ' + code + (stderr.trim() ? ': ' + stderr.trim().slice(0, 240) : '') : 'Claude returned an unreadable result');
+    return { text: typeof data.result === 'string' ? data.result : '', usage: claudeUsage(data), id: data.session_id ?? id,
+      resumeFailed, forked: Boolean(parent || session.fork && session.id && !resumeFailed) };
+  }
+
+  function claudeUsage(data) {
     const u = data.usage;
     const n = (v) => typeof v === 'number' ? v : null;
     // Claude counts input apart from what was read from or written to the cache; the metrics
     // count all input, with the cached part inside it.
-    const usage = u && typeof u === 'object' ? {
+    return u && typeof u === 'object' ? {
       inputTokens: (n(u.input_tokens) ?? 0) + (n(u.cache_read_input_tokens) ?? 0) + (n(u.cache_creation_input_tokens) ?? 0),
       cachedInputTokens: n(u.cache_read_input_tokens), cacheWriteTokens: n(u.cache_creation_input_tokens), outputTokens: n(u.output_tokens),
       estimatedCost: n(data.total_cost_usd), countersMissing: n(u.cache_read_input_tokens) === null,
     } : { countersMissing: true };
-    const ended = typeof data.session_id === 'string' ? data.session_id : id;
-    if (call && ended && calls.get(base) === call) {
-      // The newest that covers the most is forked next; the ones before the latest few are removed.
-      call.sessions.push({ id: ended, covered });
-      call.sessions.sort((a, b) => a.covered - b.covered);
-      forget(call.sessions.splice(0, Math.max(0, call.sessions.length - KEPT_PER_CALL)).map((one) => one.id));
-      remember();
-    } else if (call && ended) forget([ended]);
-    return { text: typeof data.result === 'string' ? data.result : '', usage, id: ended, resumeFailed, ...(call ? { forked: Boolean(parent) } : {}) };
   }
 
   // One Codex thread per completion, ephemeral unless the caller keeps it (session.keep). A
@@ -625,11 +631,22 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // The appends and the fork of one turn are done in order after those of the turn before, so a
   // fork never lacks what its own record holds.
   const PRIME = 'This thread is being set up. There is nothing to do yet: reply with the single word READY, and call no tool.';
-  const turnDone = (server, threadId, text) => new Promise((resolve, reject) => {
-    const over = (fn, value) => { clearTimeout(timer); server.off('notice', onNotice); fn(value); };
+  const turnDone = (server, threadId, text, key, model) => new Promise((resolve, reject) => {
+    const started = Date.now(), usages = [];
+    let settled = false;
+    const over = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      server.off('notice', onNotice);
+      measureSession('codex', model, 'prime', started, codexUsage(usages), key);
+      fn(value);
+    };
     const onNotice = (method, params) => {
-      if (params?.threadId !== threadId || method !== 'turn/completed') return;
-      if (params.turn?.status === 'completed') over(resolve); else over(reject, Error('The base thread\'s first turn ' + (params.turn?.status ?? 'failed')));
+      if (params?.threadId !== threadId) return;
+      if (method === 'thread/tokenUsage/updated' && params.tokenUsage?.last) usages.push(params.tokenUsage.last);
+      if (method !== 'turn/completed') return;
+      if (params.turn?.status === 'completed') over(resolve); else over(reject, Error('The base thread’s first turn ' + (params.turn?.status ?? 'failed')));
     };
     const timer = setTimeout(() => over(reject, Error('The base thread\'s first turn timed out')), 60000);
     timer.unref?.();
@@ -661,7 +678,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         server.request('thread/memoryMode/set', { threadId: state.threadId, mode: 'disabled' }).catch(() => {});
         // Primed before it holds anything of the call: a first turn that could read the record took
         // the request in it for its own and did the work a second time.
-        await turnDone(server, state.threadId, PRIME);
+        await turnDone(server, state.threadId, PRIME, key, settings.model);
         await inject(server, state, first);
         state.ready = true;
       })();
@@ -709,6 +726,11 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // live: { attach(tell) }. tell(text), given to the caller while the turn runs, puts more to
   // the running turn (turn/steer): Codex takes it in at its next step and goes on, as Claude
   // does with a message on its stream.
+  function codexUsage(reports) {
+    const total = (key) => reports.length && reports.every((r) => typeof r[key] === 'number') ? reports.reduce((n, r) => n + r[key], 0) : null;
+    return { inputTokens: total('inputTokens'), cachedInputTokens: total('cachedInputTokens'), cacheWriteTokens: total('cacheWriteInputTokens'),
+      outputTokens: total('outputTokens'), estimatedCost: null, countersMissing: total('cachedInputTokens') === null };
+  }
   async function codexTurn(server, { system, prompt, model, signal, mcp, workspace, session = {}, live = null, base = null }) {
     const settings = {
       ...(workspace ? { cwd: workspace, sandbox: 'workspace-write' } : { sandbox: 'read-only' }), approvalPolicy: 'never',
@@ -741,7 +763,10 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       try {
         await server.request('thread/resume', { threadId: session.id, ...settings, excludeTurns: true });
         threadId = session.id;
-      } catch (error) { resumeFailed = error.message; }
+      } catch (error) {
+        resumeFailed = error.message;
+        if (session.recoverPrompt) prompt = session.recoverPrompt(prompt);
+      }
     }
     let started = false;
     if (!threadId) { threadId = (await server.request('thread/start', { ephemeral: !session.keep, ...settings })).thread.id; started = true; }
@@ -777,9 +802,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
           if (turn.status === 'completed') {
             const fromTurn = (turn.items ?? []).filter((i) => i.type === 'agentMessage').map((i) => i.text);
             const own = usages.filter((u) => u.turnId === turn.id).map((u) => u.last);
-            const total = (key) => own.reduce((sum, last) => sum + (typeof last[key] === 'number' ? last[key] : 0), 0);
-            const usage = own.length ? { inputTokens: total('inputTokens'), cachedInputTokens: total('cachedInputTokens'),
-              cacheWriteTokens: total('cacheWriteInputTokens'), outputTokens: total('outputTokens'), estimatedCost: null, countersMissing: false } : { countersMissing: true };
+            const usage = codexUsage(own);
             finish(resolve, { text: (fromTurn.length ? fromTurn : messages).join('\n'), usage, id: threadId, resumeFailed, ...(forked !== null ? { forked } : {}) });
           } else finish(reject, Error(turn.error?.message || 'Codex turn ' + turn.status));
         }
@@ -826,10 +849,10 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // its cache) to carry over: provider, model, instructions, working folder and the tools offered.
   const fingerprint = (parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
   // One sample per completion on a subscription route: counts and timing, never text.
-  function measureSession(kind, model, resumed, started, usage) {
+  function measureSession(kind, model, strategy, started, usage, callId) {
     if (!cacheMetrics || (kind !== 'codex' && kind !== 'claude')) return;
     try {
-      cacheMetrics.record({ route: kind, model, kind: resumed ? 'follow-up' : 'control', step: 0, latencyMs: Date.now() - started,
+      cacheMetrics.record({ route: kind, model, kind: strategy, callId, step: 0, latencyMs: Date.now() - started,
         inputTokens: usage?.inputTokens ?? null, cachedInputTokens: usage?.cachedInputTokens ?? null, cacheWriteTokens: usage?.cacheWriteTokens ?? null,
         outputTokens: usage?.outputTokens ?? null, estimatedCost: usage?.estimatedCost ?? null, countersMissing: usage?.countersMissing !== false });
     } catch (error) { notify({ kind: 'mark', label: 'A cache measurement could not be kept: ' + error.message }); }
@@ -845,7 +868,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // when everything the fingerprint covers is unchanged. onSession(session): told the session
   // as soon as it is known, so a run that fails midway can still be followed up.
   async function complete({ role = 'worker', provider, model, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
-    cacheKey, measure, keep = false, resume = null, onSession, live = null, warm: wantsWarm = false, base = null, record = null } = {}) {
+    cacheKey, measure, keep = false, resume = null, onSession, live = null, warm: wantsWarm = false, base = null, record = null, callId = base, forkParent = false, recoverPrompt = null } = {}) {
     // base, record: a record that only grows (the parts of it, oldest first) to which this prompt
     // adds what is new, and a name for whose record it is. Codex holds it in a base thread and
     // runs the prompt in a fork of it (forkOfBase); any other provider is told it with the prompt.
@@ -872,12 +895,13 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     // Why a follow-up starts afresh, for the run's log.
     const fresh = !resume ? undefined : continued ? undefined : !kept ? 'sessions are not kept for this completion'
       : resume.provider !== kind ? 'the provider changed' : 'the model, instructions, folder or tools changed';
-    const session = { keep: kept, id: continued, onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
+    if (!continued && recoverPrompt) prompt = recoverPrompt(prompt);
+    const session = { recoverPrompt, keep: kept, id: continued, fork: kind === 'claude' && forkParent && Boolean(continued), onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
     const started = Date.now();
     try {
-      const run = own ? (given) => completeOwnLoop({ kind, ...given, tools, callTool }) : { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
+      const run = own ? (given) => completeOwnLoop({ kind, callId, ...given, tools, callTool }) : { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
       const out = await run({ system, prompt, maxTokens: tokens, model: chosen, signal: controller.signal, session,
-        ...(kind === 'openai' ? { cacheKey, ...(measure !== undefined ? { measure } : {}) } : {}),
+        ...(kind === 'openai' ? { cacheKey, callId, ...(measure !== undefined ? { measure } : {}) } : {}),
         ...(!usesTools || own ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }),
         // Only Claude's own loop can be told more while it works; elsewhere the caller waits for the end.
         ...(live && (kind === 'claude' || kind === 'codex') && !own ? { live } : {}),
@@ -885,7 +909,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         ...(wantsWarm && kind === 'codex' && !own ? { warm: true } : {}) });
       const text = typeof out === 'string' || out == null ? out : out.text;
       const resumed = Boolean(continued && !out?.resumeFailed);
-      measureSession(kind, chosen, resumed, started, out?.usage);
+      const strategy = out?.forked === true ? 'fork' : resumed ? 'continuation' : 'fresh';
+      if (!own) measureSession(kind, chosen, strategy, started, out?.usage, callId);
       return { provider: kind, model: chosen, text: String(text ?? '').slice(0, LIMITS.output), ...(usesTools ? { nativeTools: true } : {}),
         ...(kept || resume ? { session: { provider: kind, model: chosen, id: kept ? out?.id ?? null : null, fingerprint: print, resumed,
           ...(fresh ? { fresh } : out?.resumeFailed ? { fresh: 'the provider could not resume it: ' + out.resumeFailed } : {}),
