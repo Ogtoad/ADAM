@@ -389,8 +389,10 @@ async function launch() {
   // Thinking on the Models route "Thinking in a call": a run there with the helpers' tools,
   // continuing the run of the turn before so the route keeps the conversation.
   // onRun(runId): the run as soon as it exists, for a call that tells it on its own session.
-  const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun }) => {
+  // record, base: the call's record, which only grows, and whose it is; the request adds what is new.
+  const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun, record = null, base = null }) => {
     const book = open();
+    if (Array.isArray(record) && record.length) book.callContext.set(id, { record, base });
     const watch = (run) => { if (typeof run?.commandId === 'string' && run.commandId.startsWith('work-' + id)) try { onRun(run.runId); } catch {} };
     if (onRun) book.agents.on('added', watch);
     try {
@@ -407,7 +409,7 @@ async function launch() {
         return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant');
       });
       return { text: run.output, runId: run.runId };
-    } finally { if (onRun) book.agents.off('added', watch); }
+    } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); }
   };
   // A call is a session of the book's AHP host, beside the runs that work for it.
   const callSessions = () => {
@@ -430,6 +432,7 @@ async function launch() {
       return open().callAsVoice(voiceCommands[name], args);
     },
     observeCommand: (event) => books.workspace?.observeVoiceCommand(event),
+    steer: (runId, text) => books.workspace?.agents.steer(runId, text) === true,
     memory: {
       record: (turn) => books.workspace?.voiceMemory.record(turn),
       event: (entry) => books.workspace?.voiceMemory.event?.(entry),

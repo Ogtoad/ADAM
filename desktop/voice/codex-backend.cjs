@@ -24,14 +24,17 @@ const sameWords = (a, b) => { const [x, y] = [a, b].map(text => String(text).toL
 const sameTurn = (a, b) => sameWords(a, b) && Math.min(String(a).length, String(b).length) * 2 > Math.max(String(a).length, String(b).length)
 const QUIET = 'Context from the helper that shares this call with you, for your knowledge only. Do not say anything now.'
 // What the route is told of the call it follows, on its first turn.
-const SHARED = ['You are the helper of a voice call between the user and a voice model that speaks with them. You manage the work of the call: you do none of it yourself. The voice can only talk, and you have no tools for the workspace: every piece of work is done by a worker you dispatch.',
-  'You work in turns, and each turn starts afresh: you remember nothing yourself. You are given what you need each time: the call so far, the workers and what each is doing, what your earlier turns did, and what is new for this turn. A turn begins with something the user said, something the voice handed to you, or a worker ending. A turn is one step: decide, call your tools, end. Another turn of you may be at work at the same moment on something that arrived just before; you are told what it was given, and that part is its to do.',
-  'A request for work: dispatch it at once with voice.dispatch, in your first step, without asking or looking anything up first. Write the assignment so that a worker who has not heard the call can do it: what is wanted and where, in the user\'s own terms, with what you know from the call and from the page you are shown. Ask the worker to end with one or two plain sentences on what it did: that is read to the user when it ends. Requests that do not need each other get a worker each, dispatched in the same step.',
-  'You manage the workers, whichever turn of you started them. A change to what a running worker is making (a correction, a detail, where to put it): tell that worker with voice.steer; it goes on with what it has, knowing the change. Something more or beside it is a new worker of its own. Stop a worker (voice.cancel) only when the user took the request back: stopping throws away what it was doing. A change to work that has ended is a follow-up, dispatched with continues; continues names the same task only, never a different request. Work that needs what a running worker will produce: wait; a turn of you begins when that worker ends, and dispatch it then.',
-  'Not everything said was handed to you: the voice answers small talk and simple questions itself, and sometimes it answers what it should have handed over. Act on what changes or adds to the work (a correction, a new request), whether or not it was handed to you.',
-  'Nothing you write is said aloud. To have something said, call the tool call.tell with speak true: the voice is woken with it and says it in its own words, one to three short plain sentences, with no Markdown, lists, ids, code or URLs. Use it sparingly: the voice already told the user you are on it, and a worker\'s result is read to them when it ends. Tell when a request cannot be done, when the voice said something wrong that matters, or to answer a question you can answer from what you were given. With speak false it is context the voice keeps to itself.',
-  'When nothing in a turn is for you to do or say (small talk, an acknowledgement, a false start or half a sentence, a worker ending with nothing to follow), call call.pass, with a few words on why, and end your turn: that confirms you read it. That holds for what the voice handed to you as well. Do not ask the user to finish or repeat something: the voice talks with them.',
-  'The page in view is given to you with each turn, as it is then, so that your assignments can name what is there. Your final message is a record for the session, not spoken: one line.'].join('\n')
+const SHARED = ['You are a session of a voice call between the user and a voice model that speaks with them. The voice can only talk: what is done in the workspace is done by the call\'s sessions. They are all of one kind, with the same tools: the workspace\'s, and the ones to hand work on, to see, steer and stop the call\'s sessions, to speak on the call and to pass. You were started by something that happened on the call: something the user said, something the voice handed over, or a session ending.',
+  'You start from the record of the call, which follows: what was said, handed over and told, each session ending, and what each earlier session like you did (they are called turn-1, turn-2 and so on), in the order it happened. After it you are given what holds now: the sessions at work, what is new for you, and the page in view. Other sessions may be at work at the same moment on what arrived just before; you are told what each was given, and that part is theirs.',
+  'What is new for you is yours to deal with, in the way that gets it to the user soonest:',
+  '- Do it yourself when it is one piece of work: act at once, with the tools for it, without asking or looking up more than the work needs. The page in view is given to you; read it yourself only for more than that.',
+  '- Hand a part on with voice.dispatch when it can run beside you: several pieces that do not need each other, or long work you would otherwise make the rest wait for. Write the assignment for a session that has not heard the call: what is wanted and where, in the user\'s terms. Its result is read to the user when it ends; do not wait for it.',
+  '- When it changes or adds to what another session is making (a correction, a detail, where to put it), tell that session with voice.steer and its id: it goes on with what it has, knowing the change. Do not do its work again beside it. Stop a session (voice.cancel) only when the user took the request back. A change to work that has ended you make yourself, or dispatch as its follow-up with continues, which names the same task only.',
+  '- When it needs what a running session will produce, leave it: a session is started when that one ends, and does it then.',
+  '- When nothing in it is for anyone to do or say (small talk, an acknowledgement, a false start, a noise, a session ending with nothing to follow), call call.pass with a few words on why, and end.',
+  'Not everything said was handed over: the voice answers small talk and simple questions itself, and sometimes it answers what it should have handed over. Act on what changes or adds to the work whether or not it was handed over. Do not ask the user to finish or repeat something: the voice talks with them.',
+  'Nothing you write is said aloud. To have something said, call call.tell with speak true: the voice says it in its own words, one to three short plain sentences, with no Markdown, lists, ids, code or URLs; what is long goes on the page. When the voice handed something over, the user was told it is being done and waits for an answer aloud: when you did it yourself, tell the result, and where you can run several calls in one step in order, do the work and then tell there. When you handed it on, say nothing: that session\'s result is read to them. Only say something is done when a tool result confirms it. With speak false it is context the voice keeps to itself.',
+  'The user waits in silence while you work, and every step of yours is seconds of that. Take as few as the work needs. Your final message is a record for the call, not spoken: one line.'].join('\n')
 // What the voice of a call Adam opens itself on the ChatGPT sign-in is told (the session's
 // instructions), unless the user wrote their own. It can only talk and delegate. The words
 // "backend" and "delegate" are the service's own for the handoff: told in other words (a
@@ -51,10 +54,9 @@ const VOICE = ['## Who you are',
   '## How you speak',
   'Speak as one assistant: never mention a backend, a helper or tools; present the work as yours. When the request is clear, proceed: do not repeat it back, announce a plan or narrate. Do not read out lists, tables, code, ids or links: what is long is on the page.'].join('\n')
 // Turns of the helper that may run at once.
-const HELPERS = 3
-// How much a turn is given: the latest of the call, its earlier turns' records, the workers.
-const RECENT = 30
-const RECORDS = 12
+const HELPERS = 4
+// How far back the call is read for what is not in its record yet, and how many of the sessions that were handed work a turn is told of.
+const RECENT = 200
 const WORKERS = 12
 // What a turn is given may be this long in all: a turn of a call's helper is refused beyond
 // 48,000 bytes (agents.cjs MAX_CALL_TURN_BYTES), and the context links are added to it after this.
@@ -63,7 +65,7 @@ const STOP_GRACE_MS = 1000
 // What the voice is told when it hands something over on a call that has nobody to think for it.
 const ALONE = 'Nothing on this machine can do work for this call yet, so what you handed over was not done. Tell the user that now, briefly, in your own words: you can talk, but to do things in the workspace a model must be chosen in Settings, under Models, Thinking in a call (Claude Code or Codex installed and signed in, or an endpoint with a key).'
 
-function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, workspaceTools = [], callWorkspaceTool, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), embedded = profile => new EmbeddedCodex(profile), canEmbed = embeddedAvailable, metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
+function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, steer = () => false, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, workspaceTools = [], callWorkspaceTool, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), embedded = profile => new EmbeddedCodex(profile), canEmbed = embeddedAvailable, metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
   let call
   let recentTurns = []
   const signedIn = async server => (await server.request('account/read', { refreshToken: false })).account?.type === 'chatgpt'
@@ -103,7 +105,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
   // What the helper wants said it hands to the voice itself (call.tell, a signal that wakes
   // the voice); its final message is only its record.
   const turnsOf = session => (session.helperTurns ??= new Map())
-  const turnOfRun = (session, runId) => [...turnsOf(session).values()].find(record => record.runId === runId) ?? (turnsOf(session).size === 1 ? [...turnsOf(session).values()][0] : null)
+  // The turn a run is, by the run's id; where the caller could not say which run it is, the one turn there is.
+  const turnOfRun = (session, runId) => [...turnsOf(session).values()].find(record => record.runId === runId) ?? (runId == null && turnsOf(session).size === 1 ? [...turnsOf(session).values()][0] : null)
   function feed(session) {
     if (call !== session || !session.outside) return
     const turns = turnsOf(session)
@@ -125,7 +128,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     keep(session, 'adam', 'helper turn', 'turn ' + turn + (record.owed ? ' · handed over' : ' · not handed over') + (beside.length ? ' · beside turn ' + beside.map(other => other.turn).join(', ') : ''))
     // The run is told on the call's session as its child, so the voice's subscription reads its steps.
     const onRun = runId => { record.runId = runId; if (call === session) session.shared.link(runId) }
-    turnContext(session, heard, beside).then(request => think({ request, opening: '', id: 'voice-' + key + '-' + turn, signal: mine.signal, onRun }))
+    turnContext(session, heard, beside).then(({ record, request }) => think({ request, record, base: 'call-' + key, opening: '', id: 'voice-' + key + '-' + turn, signal: mine.signal, onRun }))
       .then(answer => { if (live()) return ended(session, answer, record) })
       .catch(error => { if (live()) return failed(session, error, record) })
       .finally(() => {
@@ -136,31 +139,34 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         feed(session)
       })
   }
-  // All a turn of the helper is given: who it is, the call, the workers, its earlier turns, the
-  // turns beside it, what is new for it, and the page.
+  // What a turn is given, in two parts.
+  // The record of the call only grows: who a session of the call is, then what was said, handed
+  // over and told, each session's end, and what each turn did, in the order it happened. It is
+  // the same for every turn up to where that turn begins, so the provider can hold it once and
+  // serve every turn from what it already computed (models.cjs forkOfBase: on Codex each turn is
+  // a fork of one thread the record is appended to).
+  // The request is what holds for this turn only: the sessions at work now, what is new, and
+  // the page as it is.
+  function recordCall(session) {
+    const record = (session.record ??= [session.opening])
+    const fresh = session.shared.recent(RECENT).filter(entry => !entry.recorded)
+    if (fresh.length) {
+      for (const entry of fresh) entry.recorded = true
+      record.push('On the call:\n' + session.shared.lines(fresh))
+    }
+    return record
+  }
   async function turnContext(session, heard, beside) {
+    const record = recordCall(session).slice()
     const working = await workers()
-    // A long talk before the first handoff is all new to the first turn: the latest of it is given.
+    // A long talk before the first handoff is all new to the first turn: the latest of it is named.
     let latest = heard
     while (latest.length > 1 && Buffer.byteLength(session.shared.lines(latest)) > TURN_BYTES / 3) latest = latest.slice(1)
-    const fresh = 'New for you in this turn' + (latest.length < heard.length ? ' (the latest of it; ' + (heard.length - latest.length) + ' earlier things said are left out)' : '') + ':\n' + session.shared.lines(latest)
-    const others = beside.length ? 'Other turns of you are at work right now, each on what it was given. That part is theirs; do not do it again:\n' + beside.map(other => '- turn ' + other.turn + ' was given: ' + other.given.replace(/\n/g, ' / ').slice(0, 600)).join('\n') : ''
-    // A run's request has a size it may not pass (agents.cjs: an assignment), and a turn that
-    // passes it fails outright. What is new, the workers and the other turns are always given;
-    // the call so far and the earlier turns are given as far back as there is room, and the
-    // page in as much detail as is left.
-    const build = (said, records, page) => [session.opening,
-      said.length ? 'The call before this turn, latest last:\n' + session.shared.lines(said) : '',
-      records.length ? 'What your earlier turns did:\n' + records.join('\n') : '',
-      working, others, fresh, page].filter(Boolean).join('\n\n')
-    let said = session.shared.recent(RECENT).filter(entry => !heard.includes(entry))
-    let records = (session.records ?? []).slice(-RECORDS)
-    while (Buffer.byteLength(build(said, records, '')) > TURN_BYTES && (said.length || records.length)) {
-      if (said.length >= records.length) said = said.slice(1)
-      else records = records.slice(1)
-    }
-    const page = await pageNow(TURN_BYTES - Buffer.byteLength(build(said, records, '')) - 2)
-    return build(said, records, page)
+    const fresh = 'New for you in this turn, the last of the record of the call' + (latest.length < heard.length ? ' (the latest of it)' : '') + ':\n' + session.shared.lines(latest)
+    const others = beside.length ? 'Sessions like you at work right now, each on what it was given. That part is theirs; steer one by its id (voice.steer) when what is new for you changes its work:\n' + beside.map(other => '- turn-' + other.turn + ' was given: ' + other.given.replace(/\n/g, ' / ').slice(0, 600)).join('\n') : ''
+    const build = page => [working, others, fresh, page].filter(Boolean).join('\n\n')
+    const page = await pageNow(TURN_BYTES - Buffer.byteLength(build('')) - 2)
+    return { record, request: build(page) }
   }
   // The workers of the call and what each is doing, as voice.dispatches answers.
   async function workers() {
@@ -168,7 +174,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
       const list = await callWorkspaceTool('dispatch_status', {})
       if (!Array.isArray(list) || !list.length) return ''
       const short = (text, most) => String(text ?? '').replace(/\s+/g, ' ').slice(0, most)
-      return 'The workers of this call, oldest first (voice.dispatches answers the same, as it is then):\n' + list.slice(-WORKERS).map(entry =>
+      return 'Sessions of this call that were handed work, oldest first (voice.dispatches answers the same, as it is then):\n' + list.slice(-WORKERS).map(entry =>
         '- ' + entry.id + ' · ' + entry.state + (entry.state === 'running' && entry.sessions?.length ? ' · ' + short(entry.sessions.at(-1).activity, 80) : '') +
         '\n  assignment: ' + short(entry.assignment, 400) +
         (entry.output ? '\n  result: ' + short(entry.output, 300) : '') + (entry.error ? '\n  failed: ' + short(entry.error, 200) : '')).join('\n')
@@ -213,8 +219,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     // It passed (call.pass), or wrote nothing. The word alone is still read as that.
     const nothing = record.passed || !reply || reply.replace(/[^a-z]/gi, '').toUpperCase() === NOTHING
     notify({ kind: 'mark', label: nothing ? 'Helper had nothing to add' : 'Helper ended its turn · ' + reply.replace(/\s+/g, ' ').slice(0, 80), callKey: key })
-    // What its later turns are told of this one.
-    ;(session.records ??= []).push('- turn ' + record.turn + (record.passed ? ' passed' : '') + ': ' + (reply.replace(/\s+/g, ' ').slice(0, 300) || 'nothing'))
+    // What later turns are told of this one: it is in the record of the call.
+    session.record?.push('turn-' + record.turn + (record.passed ? ' passed: ' : ' ended. What it did: ') + (reply.replace(/\s+/g, ' ').slice(0, 400) || 'nothing'))
     const owed = record.owed && session.owed
     // What it read to find nothing to add is not news to the voice, which would answer the note aloud.
     if (nothing && !owed) session.shared.given('voice', session.shared.unread('voice'))
@@ -229,6 +235,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     session.shared.answered(nothing ? 'Nothing to add.' : reply)
   }
   function failed(session, error, record) {
+    session.record?.push('turn-' + record.turn + ' failed and did not finish what it was given: ' + String(error?.message ?? error).slice(0, 200))
     keep(session, 'adam', 'helper turn failed', 'turn ' + record.turn + ' · ' + String(error?.message ?? error))
     notify({ kind: 'mark', label: 'Helper failed · ' + String(error?.message ?? error).slice(0, 160), callKey: session.key })
     session.shared.answered('Failed: ' + String(error?.message ?? error).slice(0, 300), false)
@@ -754,7 +761,21 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         },
         // Work was handed to a worker (voice.dispatch): the user's wait ends with its result,
         // not with the helper's record of having handed it over.
-        dispatched: () => { if (turnsOf(session).size) session.owed = false },
+        dispatched: ({ runId } = {}) => { if (turnOfRun(session, runId)) session.owed = false },
+        // A session a turn of the call started is told more, or stopped, as any session is.
+        steerTurn: ({ id, text }) => {
+          const record = [...turnsOf(session).values()].find(one => 'turn-' + one.turn === id)
+          if (!record?.runId || !steer(record.runId, 'From the call, while you work: ' + text)) return false
+          keep(session, 'adam', 'turn steered', id)
+          return true
+        },
+        cancelTurn: ({ id }) => {
+          const found = [...turnsOf(session).entries()].find(([, one]) => 'turn-' + one.turn === id)
+          if (!found) return false
+          found[0].abort()
+          keep(session, 'adam', 'turn stopped', id)
+          return true
+        },
         // A worker ended: it is in the helper's inbox, and a turn of the helper.
         finished: report => {
           if (!session.outside || !session.shared) return

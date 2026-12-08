@@ -546,3 +546,52 @@ test('who thinks for a call: the route as chosen, or Claude and then the endpoin
   await counted.thinking({ now: 1000 + 61000 });
   assert.equal(asked, 2);
 });
+
+test('the turns of a call on Codex are ephemeral forks of one kept base thread, to which the call\'s record is appended; the base is deleted when the call ends', async () => {
+  const { Server } = codexStore();
+  const servers = [];
+  // The stand-in forks as Codex does: a fork is a loaded thread of its own.
+  class Forking extends Server {
+    async request(method, params) {
+      if (method === 'thread/fork') { this.requests.push({ method, params }); const id = 'fork-' + this.requests.length; this.loaded.add(id); return { thread: { id } }; }
+      return super.request(method, params);
+    }
+  }
+  const models = createModels({ stateDir: dir(), claudeRunner: signedOut, codexClient: () => { const s = new Forking(); servers.push(s); return s; } });
+  models.save({ routes: { assistant: { provider: 'codex', model: 'gpt-x' } } });
+  const tools = [{ name: 'canvas.write', description: 'Write', inputSchema: { type: 'object' } }];
+  let descriptor = 0;
+  const task = { role: 'assistant', system: 'Sys', tools, mcpServer: () => ({ command: 'node', args: ['bridge', '/run/' + ++descriptor + '.json'], env: {} }), workspace: dir(), warm: true, base: 'call-1' };
+  const record = ['Who you are.', 'On the call:\nUser: Write a page'];
+  const one = await models.complete({ ...task, record: record.slice(), prompt: 'New: write a page' });
+  assert.equal(servers.length, 1);
+  const s = servers[0];
+  const of = (method) => s.requests.filter((r) => r.method === method);
+  // The first turn does not wait for a base: it is a thread of its own, told the record with its prompt.
+  assert.match(one.text, /^Answer/);
+  const own = of('thread/start').find((r) => r.params.ephemeral === true);
+  assert.ok(own, 'a thread of its own');
+  assert.ok(of('turn/start').some((r) => r.params.input[0].text === 'Who you are.\n\nOn the call:\nUser: Write a page\n\nNew: write a page'));
+  // Beside it the base is made: kept, with the tools, given the record, and primed with one small turn.
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const base = of('thread/start').find((r) => r.params.ephemeral === false);
+  assert.equal(base.params.developerInstructions, 'Sys');
+  assert.ok(base.params.config.mcp_servers.adam, 'the base has the tools, so that their definitions are in it');
+  assert.deepEqual(of('thread/inject_items')[0].params.items.map((item) => [item.role, item.content[0].text]), record.map((text) => ['developer', text]));
+  assert.ok(of('turn/start').some((r) => /single word READY/.test(r.params.input[0].text)), 'primed');
+  assert.equal(of('thread/fork').length, 0);
+  // The turns after it: only what the record gained is appended, and each is an ephemeral fork of the base, given only its prompt.
+  record.push('turn-1 ended. What it did: wrote the page.', 'On the call:\nUser: Shorter');
+  await Promise.all([models.complete({ ...task, record: record.slice(), prompt: 'New: shorter' }), models.complete({ ...task, record: record.slice(), prompt: 'New: shorter, again' })]);
+  assert.equal(servers.length, 1, 'turns at once share the kept app-server');
+  assert.equal(of('thread/start').filter((r) => r.params.ephemeral === false).length, 1);
+  assert.deepEqual(of('thread/inject_items').map((r) => r.params.items.length), [2, 2]);
+  const baseId = of('thread/fork')[0].params.threadId;
+  assert.deepEqual(of('thread/fork').map((r) => [r.params.threadId, r.params.ephemeral, r.params.excludeTurns]), [[baseId, true, true], [baseId, true, true]]);
+  assert.ok(of('thread/fork')[0].params.config.mcp_servers.adam, 'a fork has its run\'s tool server');
+  assert.deepEqual(of('turn/start').slice(-2).map((r) => r.params.input[0].text).sort(), ['New: shorter', 'New: shorter, again']);
+  // The call ends: the base, the only thing on disk, is deleted with the app-server.
+  await models.cool();
+  assert.deepEqual(of('thread/delete').map((r) => r.params.threadId), [baseId]);
+  assert.equal(s.closed, true);
+});
