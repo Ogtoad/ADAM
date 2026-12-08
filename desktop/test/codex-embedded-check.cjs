@@ -35,7 +35,8 @@ async function verifyCodexEmbedded({ js }) {
     await js(`document.querySelector('dialog [data-tab="helperModels"]').click()`);
     await wait(() => js('!!' + workflow));
     assert.deepEqual(await js(`[...document.querySelectorAll('.model-route-name strong')].map(n => n.textContent)`), ['Helper model', 'Default dispatch model']);
-    assert.equal(await js(workflow + '.value'), 'shadow');
+    assert.equal(await js(workflow + '.selectedOptions[0].text'), 'Mitosis');
+    assert.deepEqual(await js(`[...document.querySelectorAll('#helper-workflow-descriptions p')].filter(p => p.offsetParent).map(p => p.querySelector('strong').textContent)`), ['Mitosis', 'Orchestrator']);
     for (const role of ['assistant', 'worker']) {
       assert.equal(await js(`!!document.querySelector('[data-setting="effort-${role}"]')`), true);
       await js(`(() => { const s = document.querySelector('[data-setting="loop-${role}"]'); s.value = 'own'; s.dispatchEvent(new Event('change', {bubbles:true})); })()`);

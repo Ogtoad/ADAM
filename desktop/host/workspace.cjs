@@ -1037,7 +1037,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   );
   const helperArgs = { ...dispatchArgs, instruction: dispatchArgs.assignment };
   add('helper.start', helperArgs, [], async (args, principal) => { const started = await dispatchWork(args, principal); return { id: started.dispatchId, state: started.state }; },
-    'Start a session of the call on an assignment, to work beside you. Model and effort are optional. instruction: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Results return to the coordinator by default. In Shadow mode results are spoken by default. speakResult overrides the mode default. Give each assignment once.');
+    'Start a session of the call on an assignment, to work beside you. Model and effort are optional. instruction: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Results return to the coordinator by default. In Mitosis mode results are spoken by default. speakResult overrides the mode default. Give each assignment once.');
   const forkArgs = { ...helperArgs };
   delete forkArgs.continues;
   add('helper.fork', { ...forkArgs, from: str }, ['from'], async (args, principal) => {

@@ -4,7 +4,7 @@ import { button, call, commandList, element, notice } from './ui.mjs';
 
 // The routes: which provider and model each job runs on.
 const ROLES = [
-  ['assistant', 'Helper model', 'Follows the call in Shadow mode and coordinates workers in Orchestrator mode.'],
+  ['assistant', 'Helper model', 'The model that follows the call in either workflow.'],
   ['worker', 'Default dispatch model', 'Used for new worker assignments. A helper can override the model and effort when it dispatches work.'],
   ['wake', 'Triggers and waking', 'The turns a trigger or a waking signal starts, with nobody talking; a cheaper model is often enough'],
 ];
@@ -137,19 +137,24 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
     const legacy = voice.codexEmbeddedAvailable === false ? await legacyThreadOptions(saved, current.routes.assistant) : null;
     const workflow = element('select', 'h-select');
     workflow.dataset.setting = 'helperMode';
-    workflow.append(new Option('Shadow helpers', 'shadow'), new Option('Orchestrator', 'orchestrator'));
+    workflow.append(new Option('Mitosis', 'shadow'), new Option('Orchestrator', 'orchestrator'));
     workflow.value = saved.helperMode ?? 'shadow';
     const field = element('label', 'h-field', 'ChatGPT voice helper workflow');
     field.append(workflow);
-    const explanation = element('p', 'quiet');
-    const explain = () => {
-      routeControls.assistant.steps.hidden = workflow.value === 'orchestrator';
-      explanation.textContent = workflow.value === 'orchestrator'
-        ? 'The coordinator follows the call, delegates assignments, and steers workers.'
-        : 'Shadow helpers follow the call and can do work directly or delegate it.';
-    };
-    workflow.onchange = explain;
-    explain();
+    const explanation = element('div', 'quiet');
+    explanation.id = 'helper-workflow-descriptions';
+    workflow.setAttribute('aria-describedby', explanation.id);
+    for (const [name, detail] of [
+      ['Mitosis', 'The helper follows the call and handles requests directly. It can delegate part of a task to another helper and keep working alongside it.'],
+      ['Orchestrator', 'The coordinator follows the call, delegates tasks to workers, and reports their results. It can steer a worker or fork its work into parallel branches.'],
+    ]) {
+      const line = element('p');
+      line.append(element('strong', '', name), ' — ' + detail);
+      explanation.append(line);
+    }
+    const showSteps = () => { routeControls.assistant.steps.hidden = workflow.value === 'orchestrator'; };
+    workflow.onchange = showSteps;
+    showSteps();
     const thinking = element('select', 'h-select');
     thinking.dataset.setting = 'thinking';
     thinking.append(new Option('Speaking model', 'speaker'), new Option('Helper model', 'route'));
