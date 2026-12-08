@@ -184,11 +184,11 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // answer on this machine (thinking, below). A stand-in is never saved.
   const standIn = {};
   const at = (role) => { const known = ROLES.includes(role) ? role : 'worker'; return standIn[known] ?? config.routes[known]; };
-  const routeFor = (role) => at(role).provider;
+  const routeFor = (role, selection) => selection?.provider ?? at(role).provider;
   const route = (role) => ({ ...at(role) });
   // Who runs the steps between a run's tool calls on a route: Adam (the endpoint always; Codex
   // or Claude when the route says so), or the provider's own agent.
-  const stepsBy = (role) => { const found = at(role); return found.provider === 'openai' || found.loop === 'own' ? 'adam' : 'provider'; };
+  const stepsBy = (role, selection) => { const found = at(role), provider = routeFor(role, selection); return provider === 'openai' || (provider === found.provider && found.loop === 'own') ? 'adam' : 'provider'; };
   // The endpoint and its key, for the host's own use of it (a voice session Adam opens itself,
   // voice/realtime-backend.cjs). Never given to the page or an agent.
   const endpoint = () => ({ baseUrl: config.providers.openai.baseUrl, apiKey: config.providers.openai.apiKey });
@@ -239,7 +239,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // to the end of its messages are a prefix of the next request's.
   // cacheKey: an assignment's routing key, sent only to an endpoint whose profile has one.
   // measure: the metrics kind of these requests, or null to record none.
-  async function completeOpenAI({ system, prompt, maxTokens, model, signal, tools, callTool, cacheKey, callId, measure = 'tool-loop' }) {
+  async function completeOpenAI({ system, prompt, maxTokens, model, effort, signal, tools, callTool, cacheKey, callId, measure = 'tool-loop' }) {
     const { baseUrl, apiKey } = config.providers.openai;
     if (!apiKey) throw Error('The OpenAI-compatible API key is not set');
     if (!model) throw Error('Choose a model for the OpenAI-compatible endpoint');
@@ -252,7 +252,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const text = (content) => typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('');
     for (let calls = 0, step = 0; ; step++) {
       const started = Date.now();
-      const data = await http('POST', baseUrl + '/chat/completions', bearer(), { model, max_tokens: maxTokens, ...(functions.length ? { tools: functions } : {}), ...keyed, messages }, signal);
+      const data = await http('POST', baseUrl + '/chat/completions', bearer(), { model, ...(profile.id === 'openai' ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }), ...(effort ? { reasoning_effort: effort } : {}), ...(functions.length ? { tools: functions } : {}), ...keyed, messages }, signal);
       measureRequest({ baseUrl, model, profile, kind: measure, step, data, callId, latencyMs: Date.now() - started });
       const message = data?.choices?.[0]?.message;
       const asked = functions.length && Array.isArray(message?.tool_calls) ? message.tool_calls : [];
@@ -289,7 +289,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       'One call per reply. You are then shown its result and asked again. When the assignment is done, or cannot be done, reply with your final answer as plain text instead, and no ADAM_TOOL line.',
       'The tools:\n' + catalog].join('\n\n');
   }
-  async function completeOwnLoop({ kind, callId, system, prompt, model, signal, tools, callTool }) {
+  async function completeOwnLoop({ kind, callId, system, prompt, model, effort, signal, tools, callTool }) {
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     const ordered = [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const instructions = [system, ownRules(ordered)].filter(Boolean).join('\n\n');
@@ -302,7 +302,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       while (done.length > 1 && done.join('\n').length > OWN_LIMITS.transcript) done = ['(earlier steps left out)', ...done.slice(2)];
       const asked = 'The assignment:\n' + prompt + (done.length ? '\n\nWhat you have done so far:\n' + done.join('\n') + '\n\nReply with the next ADAM_TOOL line, or with your final answer.' : '');
       const started = Date.now();
-      const out = await write({ system: instructions, prompt: asked, model, signal, session: {} });
+      const out = await write({ system: instructions, prompt: asked, model, effort, signal, session: {} });
       measureSession(kind, model, 'fresh', started, out?.usage, callId);
       if (out?.usage) usage = out.usage;
       const reply = String(typeof out === 'string' || out == null ? out ?? '' : out.text ?? '').trim();
@@ -428,14 +428,14 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     })();
     return anchor.ready;
   }
-  async function completeClaude({ system, prompt, model, signal, mcp, workspace, session = {}, live = null, base = null, record = null, print = '' }) {
+  async function completeClaude({ system, prompt, model, effort, signal, mcp, workspace, session = {}, live = null, base = null, record = null, print = '' }) {
     const asked = prompt;
     fs.mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
     const allowed = [...(mcp ? ['mcp__adam'] : []), ...(workspace ? ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep'] : [])];
     // Not --bare: that mode reads only an API key and ignores the signed-in account, which is
     // the login this provider exists to use. Settings and other MCP servers are switched off
     // by the flags below instead.
-    const common = ['--strict-mcp-config',
+    const common = ['--strict-mcp-config', ...(effort ? ['--effort', effort] : []),
       ...(mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { adam: { type: 'stdio', ...mcp } } })] : []),
       ...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
       '--setting-sources', '',
@@ -702,7 +702,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       items: more.map((text) => ({ type: 'message', role: 'developer', content: [{ type: 'input_text', text: String(text) }] })) });
     state.injected = Math.max(state.injected, record.length);
   }
-  async function completeCodex({ system, prompt, model, signal, mcp, workspace, session = {}, live = null, warm: wantsWarm = false, base = null, record = null }) {
+  async function completeCodex({ system, prompt, model, effort, signal, mcp, workspace, session = {}, live = null, warm: wantsWarm = false, base = null, record = null }) {
     // Without a kept app-server there is no base to fork: the record is told with the prompt.
     const whole = withRecord(record, prompt);
     // A run that works in the folder has a shell, and the commands it runs are children of the
@@ -714,14 +714,14 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       const kept = wantsWarm ? await warmCodex() : null;
       if (kept) {
         let ok = false;
-        try { const out = await codexTurn(kept.server, { system, prompt, model, signal, mcp, workspace, session, live, ...(base && Array.isArray(record) && record.length ? { base: { key: base, record, entry: kept } } : { prompt: whole }) }); ok = true; return out; }
+        try { const out = await codexTurn(kept.server, { system, prompt, model, effort, signal, mcp, workspace, session, live, ...(base && Array.isArray(record) && record.length ? { base: { key: base, record, entry: kept } } : { prompt: whole }) }); ok = true; return out; }
         finally { await releaseCodex(kept, ok && !signal?.aborted); }
       }
       const own = codexClient();
-      try { await own.initialize(); return await codexTurn(own, { system, prompt: whole, model, signal, mcp, workspace, session, live }); }
+      try { await own.initialize(); return await codexTurn(own, { system, prompt: whole, model, effort, signal, mcp, workspace, session, live }); }
       finally { await own.close(); }
     }
-    return codexTurn(await codexServer(), { system, prompt: whole, model, signal, mcp, workspace, session, live });
+    return codexTurn(await codexServer(), { system, prompt: whole, model, effort, signal, mcp, workspace, session, live });
   }
   // live: { attach(tell) }. tell(text), given to the caller while the turn runs, puts more to
   // the running turn (turn/steer): Codex takes it in at its next step and goes on, as Claude
@@ -731,7 +731,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { inputTokens: total('inputTokens'), cachedInputTokens: total('cachedInputTokens'), cacheWriteTokens: total('cacheWriteInputTokens'),
       outputTokens: total('outputTokens'), estimatedCost: null, countersMissing: total('cachedInputTokens') === null };
   }
-  async function codexTurn(server, { system, prompt, model, signal, mcp, workspace, session = {}, live = null, base = null }) {
+  async function codexTurn(server, { system, prompt, model, effort, signal, mcp, workspace, session = {}, live = null, base = null }) {
     const settings = {
       ...(workspace ? { cwd: workspace, sandbox: 'workspace-write' } : { sandbox: 'read-only' }), approvalPolicy: 'never',
       ...(model ? { model } : {}), ...(system ? { developerInstructions: system } : {}),
@@ -810,7 +810,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       const onAbort = () => { server.request('turn/interrupt', { threadId }).catch(() => {}); finish(reject, signal.reason ?? Error('Aborted')); };
       server.on('notice', onNotice);
       signal?.addEventListener('abort', onAbort, { once: true });
-      server.request('turn/start', { threadId, input: [{ type: 'text', text: prompt }] }).then((started) => { turnId ??= started?.turn?.id ?? null; }, (error) => finish(reject, error));
+      server.request('turn/start', { threadId, ...(effort ? { effort } : {}), input: [{ type: 'text', text: prompt }] }).then((started) => { turnId ??= started?.turn?.id ?? null; }, (error) => finish(reject, error));
       // Taken when the turn is known and running; a steer the server refuses (the turn just
       // ended) is only not taken in, which the caller cannot tell from here.
       try { live?.attach?.((text) => {
@@ -867,7 +867,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // session of the completion this one follows up ({ provider, model, id, fingerprint }), used
   // when everything the fingerprint covers is unchanged. onSession(session): told the session
   // as soon as it is known, so a run that fails midway can still be followed up.
-  async function complete({ role = 'worker', provider, model, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
+  async function complete({ role = 'worker', provider, model, effort, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
     cacheKey, measure, keep = false, resume = null, onSession, live = null, warm: wantsWarm = false, base = null, record = null, callId = base, forkParent = false, recoverPrompt = null } = {}) {
     // base, record: a record that only grows (the parts of it, oldest first) to which this prompt
     // adds what is new, and a name for whose record it is. Codex holds it in a base thread and
@@ -900,7 +900,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const started = Date.now();
     try {
       const run = own ? (given) => completeOwnLoop({ kind, callId, ...given, tools, callTool }) : { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
-      const out = await run({ system, prompt, maxTokens: tokens, model: chosen, signal: controller.signal, session,
+      const out = await run({ system, prompt, maxTokens: tokens, model: chosen, effort, signal: controller.signal, session,
         ...(kind === 'openai' ? { cacheKey, callId, ...(measure !== undefined ? { measure } : {}) } : {}),
         ...(!usesTools || own ? {} : kind === 'openai' ? { tools, callTool } : { mcp: mcpServer(), ...(folder ? { workspace: folder } : {}) }),
         // Only Claude's own loop can be told more while it works; elsewhere the caller waits for the end.
@@ -921,9 +921,9 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   }
 
   // What each provider needs before it can answer, checked live.
-  async function status() {
+  async function status(only) {
     const result = {};
-    try {
+    if (!only || only === 'codex') try {
       const server = await codexServer();
       const { account } = await server.request('account/read', { refreshToken: false });
       result.codex = account
@@ -932,7 +932,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     } catch (error) {
       result.codex = { ready: false, detail: /ENOENT|not available/i.test(error.message) ? require('./platform.cjs').current.missingProgram('codex', 'Codex') : error.message };
     }
-    try {
+    if (!only || only === 'claude') try {
       const { stdout } = await claudeRunner({ args: ['auth', 'status', '--json'], cwd: stateDir });
       const auth = JSON.parse(stdout);
       result.claude = auth.loggedIn
@@ -950,8 +950,14 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     if (provider === 'claude') return CLAUDE_MODELS;
     if (provider === 'codex') {
       const server = await codexServer();
-      const { data } = await server.request('model/list', {});
-      return [{ id: '', label: 'Codex default' }, ...(data ?? []).filter((m) => !m.hidden).map((m) => ({ id: m.id, label: m.displayName || m.id, description: m.description,
+      const data = [];
+      let cursor;
+      do {
+        const page = await server.request('model/list', cursor ? { cursor } : {});
+        data.push(...(page.data ?? []));
+        cursor = page.nextCursor;
+      } while (cursor);
+      return [{ id: '', label: 'Codex default' }, ...(data ?? []).filter((m) => !m.hidden).map((m) => ({ id: m.id, label: m.displayName || m.id, description: m.description, ...(m.isDefault ? { isDefault: true } : {}),
         // The reasoning efforts the model takes, for a control that offers only those.
         efforts: (m.supportedReasoningEfforts ?? []).map((effort) => (typeof effort === 'string' ? effort : effort?.reasoningEffort)).filter((effort) => typeof effort === 'string'),
         ...(typeof m.defaultReasoningEffort === 'string' ? { defaultEffort: m.defaultReasoningEffort } : {}) }))];
@@ -959,9 +965,69 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     if (provider === 'openai') {
       if (!config.providers.openai.apiKey) throw Error('Set an API key to list models');
       const data = await http('GET', config.providers.openai.baseUrl + '/models', bearer());
-      return (data?.data ?? []).map((m) => ({ id: m.id, label: m.display_name || m.id })).sort((a, b) => a.id.localeCompare(b.id));
+      return (data?.data ?? []).map((m) => ({ id: m.id, label: m.display_name || m.id,
+        ...(Array.isArray(m.supported_reasoning_efforts) ? { efforts: m.supported_reasoning_efforts.filter(v => typeof v === 'string') } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
     }
     throw Error('Unknown provider');
+  }
+
+  // The CLI's initialize response describes the models this account can actually use.
+  // Request capabilities only. No user message or inference is needed.
+  async function helperOptions(provider) {
+    if (provider === 'claude') {
+      const request = { type: 'control_request', request_id: 'catalog', request: { subtype: 'initialize' } };
+      const result = await claudeRunner({ args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
+        '--verbose', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--tools', ''],
+        input: JSON.stringify(request) + '\n', cwd: stateDir, signal: AbortSignal.timeout(15000) });
+      for (const line of result.stdout.trim().split('\n')) {
+        let response;
+        try { response = JSON.parse(line).response; } catch { continue; }
+        if (response?.request_id !== 'catalog' || !Array.isArray(response.response?.models)) continue;
+        const models = new Map();
+        for (const m of response.response.models) {
+          const options = { label: m.displayName, efforts: m.supportedEffortLevels ?? [] };
+          for (const id of [m.value, m.resolvedModel].filter(Boolean)) models.set(id, { id, ...options });
+        }
+        return [...models.values()];
+      }
+      // Older CLIs lack capability discovery. The model aliases still work.
+      return CLAUDE_MODELS.filter(m => m.id).map(m => ({ ...m, efforts: [] }));
+    }
+    const options = await list(provider);
+    return options.filter(m => m.id).map(m => ({ ...m, efforts: m.efforts ?? (provider === 'openai' ? null : []) }));
+  }
+
+  async function helperCatalog({ provider: only, query = '' } = {}) {
+    const ready = await status(only);
+    const match = query.trim().toLowerCase();
+    const providers = await Promise.all((only ? [only] : KINDS).map(async provider => {
+      if (!ready[provider]?.ready) return { provider, available: false, models: [] };
+      try {
+        const options = await helperOptions(provider);
+        return { provider, available: true, models: options.filter(m => !match || (m.id + ' ' + m.label).toLowerCase().includes(match)) };
+      } catch { return { provider, available: false, models: [], reason: 'Model discovery failed' }; }
+    }));
+    return { defaultRoute: route('worker'), providers, effortDefault: 'default',
+      endpointEfforts: 'When efforts is null the endpoint does not publish per-model levels. Standard values include none, minimal, low, medium, high, xhigh and max. The endpoint validates your choice.' };
+  }
+
+  async function selectHelper({ provider, model, effort }, inherited, role) {
+    if (provider === undefined && model === undefined && effort === undefined) return inherited;
+    const before = inherited ?? at(role);
+    provider ??= before.provider;
+    if (!KINDS.includes(provider)) throw Error('Unknown helper provider');
+    model ??= before.provider === provider ? before.model : '';
+    if (!(await status(provider))[provider]?.ready) throw Error('Helper provider is unavailable: ' + provider);
+    const options = await helperOptions(provider);
+    if (effort === 'default') effort = undefined;
+    // Resolve the adapter default when an effort is requested without a concrete model.
+    if (!model && effort && provider === 'codex') model = options.find(m => m.isDefault)?.id;
+    if (!model && provider === 'claude') model = 'default';
+    const chosen = options.find(m => m.id === model);
+    if (!chosen && (model || effort || provider === 'openai')) throw Error('Choose a listed model with helper.models');
+    if (effort !== undefined && (!/^[a-z0-9_-]{1,40}$/i.test(effort) || (Array.isArray(chosen?.efforts) && !chosen.efforts.includes(effort))))
+      throw Error('Unsupported effort for this model. See helper.models.');
+    return { provider, model: model || '', ...(effort ? { effort } : {}) };
   }
 
   // One tiny real completion, timed.
@@ -1016,7 +1082,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, test, login, prewarm, cool, sweep, codexToolNotes,
+  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, login, prewarm, cool, sweep, codexToolNotes,
     close() { const done = [codex?.close?.(), cool()]; codex = null; return Promise.all(done).then(() => undefined); }, KINDS };
 }
 

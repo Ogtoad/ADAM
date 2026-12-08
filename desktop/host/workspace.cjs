@@ -204,7 +204,7 @@ const workerTools = [
 // and pass. call.tell speaks on the call. (voice.* is what a voice model that has tools of its
 // own calls; a session of a call does not.) Which of them a session uses is its own judgement
 // of the work in front of it.
-const CALL_SESSION_TOOLS = ['helper.sessions', 'helper.read', 'helper.history', 'helper.start', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'];
+const CALL_SESSION_TOOLS = ['helper.models', 'helper.sessions', 'helper.read', 'helper.history', 'helper.start', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'];
 // What a session of a call is told outright on Codex, so that it need not look its tools up.
 const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'canvas.overview', 'canvas.selection', 'page.read', 'canvas.write', 'canvas.revise', 'canvas.erase', 'canvas.search', 'ui.effect'];
 // A session a call's turn started (the route "Thinking in a call"), or one that was handed work on a call.
@@ -387,9 +387,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const originated = (origin) => new Proxy(agents, { get: (target, key) => key === 'dispatch'
     ? (assignment) => target.dispatch({ ...assignment, ...(origin ? { origin: String(origin).slice(0, 160) } : {}) })
     : typeof target[key] === 'function' ? target[key].bind(target) : target[key] });
-  const coordinate = (prompt, id, signal, beforeAdmission, continues, route) =>
+  const coordinate = (prompt, id, signal, beforeAdmission, continues, route, selection) =>
     // Dispatched work is told what the user linked to the conversation's context.
-    coordinateAssignment({ agents: originated(id), waitResult, send }, prompt + contextLinks.assignment(), id, signal, beforeAdmission, continues, route);
+    coordinateAssignment({ agents: originated(id), waitResult, send }, prompt + contextLinks.assignment(), id, signal, beforeAdmission, continues, route, selection);
   const scheduler = new Scheduler(sources, {
     dispatch: async (command, ctx) => {
       // A scheduled program run; its result lands in the program's source.
@@ -483,13 +483,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     const changes = sources.recent(user, { selector: { scope }, limit: 200 })
       .filter((event) => Date.parse(event.utcTime) >= since && ['source.entry.changed', 'canvas.updated'].includes(event.type))
       .slice(0, 40).map((event) => ({ time: event.utcTime, type: event.type, ...(event.subject?.sourceId ? { sourceId: event.subject.sourceId, entryId: event.subject.entryId, op: event.payload?.op } : {}) }));
-    const canChangeFiles = models.stepsBy(run.route ?? run.role) === 'provider';
+    const canChangeFiles = models.stepsBy(run.route ?? run.role, run.selection) === 'provider';
     return {
       runId, role: run.role, assignment: run.prompt.slice(0, 600), state: run.state, stage,
       ...(run.error ? { error: run.error, errorType: run.errorType } : {}),
       started: run.created, ...(run.modifiedAt ? { lastActivity: run.modifiedAt } : {}),
       // Where it ran: in Adam's own process, on the provider routed for its role.
-      ranOn: models.routeFor(run.route ?? run.role) + ', in Adam\'s own process' + (models.routeFor(run.route ?? run.role) !== 'openai' && models.stepsBy(run.route ?? run.role) === 'adam' ? ', each step run by Adam' : ''),
+      ranOn: models.routeFor(run.route ?? run.role, run.selection) + ', in Adam\'s own process' + (models.routeFor(run.route ?? run.role, run.selection) !== 'openai' && models.stepsBy(run.route ?? run.role, run.selection) === 'adam' ? ', each step run by Adam' : ''),
       tools, toolCalls: tools.filter((tool) => tool.tool !== 'workspace.recent').length, output: tail(run.output, 1500),
       // The run's last recorded events, in order; agent.logs has the whole log.
       events: agents.logTail(runId, 'events', 15).map((entry) => entry.at.slice(11, 19) + ' ' + entry.text.slice(0, 300)),
@@ -829,7 +829,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // The shell commands a run started and their end, so a run does not end on a stale answer.
     commands: (run) => shell.ofRun(run.runId),
     settled: (processId, signal) => shell.settled(processId, signal),
-    route: (run) => models.routeFor(run.route ?? run.role),
+    route: (run) => models.routeFor(run.route ?? run.role, run.selection),
     invoke: (run, name, args) => cmds.call(name, args, {
       id: run.runId, kind: 'worker', runId: run.runId, parentRunId: run.parentRunId,
       // What an earlier run of the same task made is this run's too (a follow-up, a next turn);
@@ -849,7 +849,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const names = [...toolsOf(run).filter((name) => name !== 'operation.status'), ...serverToolsOf(run)];
       const text = system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
-        (models.stepsBy(run.route ?? run.role) === 'adam' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
+        (models.stepsBy(run.route ?? run.role, run.selection) === 'adam' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       // A run that thinks for a voice call: the user waits for it in silence. On Codex it is told
       // its tools outright, and its app-server is kept between its turns (models.cjs). Each turn of
       // the call's helper is given all it needs by the call (codex-backend.cjs turnContext), so
@@ -858,7 +858,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const descriptors = names.map((name) => cmds.handlers.get(name).descriptor);
       const onCall = ofCall(run);
       const notes = (onCall && !forCall ? '\nYou are a session of a voice call: another session of it handed you this assignment. Sessions of a call are of one kind: like the one that started you, you can hand a part on (helper.start) when it can run beside you, and see, read, steer, stop and delete the call\'s sessions (helper.sessions, helper.read, helper.steer, helper.stop, helper.delete). Your final answer is read to the user when you end: one or two plain sentences on what you did. While you work you may be told more from the call; take it in and go on.' : '')
-        + (onCall && models.routeFor(run.route ?? run.role) === 'codex' ? models.codexToolNotes(descriptors, CALL_TOOLS) : '');
+        + (onCall && models.routeFor(run.route ?? run.role, run.selection) === 'codex' ? models.codexToolNotes(descriptors, CALL_TOOLS) : '');
       const previous = onCall && run.continues ? agents.get(run.continues) : null;
       const recoverPrompt = previous ? (message) => {
         const lines = agents.logTail(previous.runId, 'all', 24).map((line) => line.text);
@@ -867,7 +867,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         return room > 0 ? 'Recorded context of the task you are continuing:\n' + context.slice(-room) + '\n\n' + message : message;
       } : null;
       let attachment;
-      return models.complete({ role: run.route ?? run.role, system: text + notes, prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume: previous ? previous.providerSession : resume, onSession,
+      return models.complete({ role: run.route ?? run.role, ...run.selection, system: text + notes, prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume: previous ? previous.providerSession : resume, onSession,
         forkParent: Boolean(previous), recoverPrompt, callId: callContext.get(run.origin)?.base ?? dispatches.get(run.origin)?.callId,
         // The call's record is held by the provider where it can be (models.cjs forkOfBase); a
         // protected book leaves nothing with a provider, so its turns are told it each time.
@@ -909,7 +909,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     for (const controller of running) controller.abort();
     return running.length;
   };
-  const dispatchWork = ({ assignment, speakResult = true, continues }, principal) => {
+  const dispatchWork = async ({ assignment, speakResult = true, continues, provider, model, effort }, principal) => {
       const text = assignment.trim();
       if (!text) throw Error('Assignment is empty');
       // A follow-up continues the latest run of the task named by the session id.
@@ -923,15 +923,21 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         if (run.state === 'running') throw Error('The helper of that task is still working (run ' + run.runId + '); wait for its result, or cancel it and then dispatch the correction');
         continuesRun = run.runId;
       }
+      const relay = voiceRelay;
+      const previous = continuesRun && agents.get(continuesRun);
+      const selection = provider !== undefined || model !== undefined || effort !== undefined
+        ? await models.selectHelper({ provider, model, effort }, previous?.selection, previous?.route ?? 'worker')
+        : previous?.selection;
+      if (voiceRelay !== relay) throw Error('The voice call changed during model selection');
       const id = 'voice-tool-' + randomUUID();
       const controller = new AbortController();
-      const entry = { id, callId: voiceRelay?.callId, assignment: text, state: 'running', startedAt: new Date().toISOString() };
+      const entry = { id, ...(selection ? { selection } : {}), callId: voiceRelay?.callId, assignment: text, state: 'running', startedAt: new Date().toISOString() };
       dispatches.set(id, entry);
       dispatchAborts.set(id, controller);
       send({ type: 'voice.dispatched', subject: { kind: 'dispatch', id }, payload: { assignment: text } });
       // The call is told work was handed over: the user's wait is the worker's to end now.
       try { voiceRelay?.dispatched?.({ dispatchId: id, assignment: text, runId: principal?.runId }); } catch {}
-      coordinate(text, id, controller.signal, undefined, continuesRun)
+      coordinate(text, id, controller.signal, undefined, continuesRun, undefined, selection)
         .then((result) => {
           entry.state = 'done';
           // A helper that used none of its tools changed nothing, whatever its answer says:
@@ -960,12 +966,15 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         .finally(() => dispatchAborts.delete(id));
       return { dispatchId: id, state: 'running' };
     };
-  const dispatchArgs = { assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } };
+  const providerOption = { type: 'string', enum: ['codex', 'claude', 'openai'] };
+  add('helper.models', { provider: providerOption, query: { type: 'string', maxLength: 200 } }, [], args => models.helperCatalog(args),
+    'Discover provider and model IDs and reasoning effort choices for helper.start. Omit effort for the adapter default. An empty effort list means no selectable levels. For endpoints with unreported capabilities, the endpoint validates the level.');
+  const dispatchArgs = { provider: providerOption, model: { type: 'string', maxLength: 200 }, effort: { type: 'string', maxLength: 40 }, assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } };
   add('voice.dispatch', dispatchArgs, ['assignment'], dispatchWork,
     'Hand an assignment to a dispatched helper. continues: the dispatchId of an earlier assignment this one follows up on the same task (its next step, a correction, a retry after it failed); the helper then continues that conversation. Leave it out for a new or different task, which starts afresh. Returns immediately with a dispatchId; Adam reads the finished result aloud to the user (speakResult true) or sends you a developer note starting with ADAM_RESULT (speakResult false). A failure or cancellation always arrives as an ADAM_RESULT note with an error. A result that finished while no call was active arrives at the start of the next call marked late: tell the user about it then. Use it when the user asks for work to be done, not for questions you can answer yourself.',
   );
-  add('helper.start', dispatchArgs, ['assignment'], (args, principal) => { const started = dispatchWork(args, principal); return { id: started.dispatchId, state: started.state }; },
-    'Start a session of the call on an assignment, to work beside you. assignment: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Its result is read to the user when it ends (speakResult true, the default), or is only a turn of the call\'s sessions (speakResult false). Give each assignment once.');
+  add('helper.start', dispatchArgs, ['assignment'], async (args, principal) => { const started = await dispatchWork(args, principal); return { id: started.dispatchId, state: started.state }; },
+    'Start a session of the call on an assignment, to work beside you. Choose provider, model and effort using helper.models when needed. Omit them to inherit the task selection or use the worker route. assignment: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Its result is read to the user when it ends (speakResult true, the default), or is only a turn of the call\'s sessions (speakResult false). Give each assignment once.');
   // The voice dispatch a helper run belongs to: its own origin, or that of the run that started it.
   function dispatchOfRun(runId) {
     let run = typeof runId === 'string' ? agents.get(runId) : null;
@@ -1022,7 +1031,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     entry.steeredInto = 'pending';
     dispatchAborts.get(id)?.abort();
     for (let i = 0; run && i < 60 && agents.get(run.runId)?.state === 'running'; i++) await new Promise((resolve) => setTimeout(resolve, 100));
-    const next = dispatchWork({ assignment: 'You were interrupted in the middle of your assignment to be told this: ' + change + '\nGo on with the assignment with that taken in. What you already put in the workspace is still there: look at it before you redo anything.\n\n'
+    const next = await dispatchWork({ assignment: 'You were interrupted in the middle of your assignment to be told this: ' + change + '\nGo on with the assignment with that taken in. What you already put in the workspace is still there: look at it before you redo anything.\n\n'
       // Its provider may not be able to take its conversation up again (Codex could not, for a turn cut off): the assignment is told again.
       + 'The assignment, as it was given to you:\n' + entry.assignment.slice(0, 6000), continues: id });
     entry.steeredInto = next.dispatchId;
@@ -1072,7 +1081,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     });
     const handed = dispatchList(principal).map((entry) => {
       const doing = entry.state === 'running' ? entry.sessions.at(-1)?.activity : '';
-      return { id: entry.id, started: 'by a session (helper.start)', atWork: entry.state === 'running', state: entry.state, given: brief(entry.assignment, 600), ...(doing ? { doing: brief(doing, 200) } : {}),
+      return { id: entry.id, ...(entry.selection ? { selection: entry.selection } : {}), started: 'by a session (helper.start)', atWork: entry.state === 'running', state: entry.state, given: brief(entry.assignment, 600), ...(doing ? { doing: brief(doing, 200) } : {}),
         ...(entry.output ? { result: brief(entry.output, 600) } : {}), ...(entry.error ? { error: brief(entry.error, 300) } : {}), ...(entry.waiting ? { waiting: entry.waiting } : {}) };
     });
     return { sessions: [...started, ...handed] };

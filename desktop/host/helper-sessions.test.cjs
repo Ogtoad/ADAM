@@ -21,6 +21,8 @@ class FakeCodex extends EventEmitter {
   async initialize() {}
   async request(method, params) {
     this.requests.push({ method, params });
+    if (method === 'account/read') return { account: { type: 'chatgpt' } };
+    if (method === 'model/list') return { data: [{ id: 'alternate', supportedReasoningEfforts: ['low', 'high'] }] };
     if (method === 'thread/start') { const id = 'thread-' + ++this.n; if (!params.ephemeral) this.persisted.add(id); return { thread: { id } }; }
     if (method === 'thread/resume') { if (!this.persisted.has(params.threadId)) throw Error('no rollout'); return { thread: { id: params.threadId } }; }
     if (method === 'turn/start') {
@@ -111,4 +113,17 @@ test('voice follow-ups continue their task\'s Codex thread; new work and protect
   assert.equal(threadCalls().at(-1).method, 'thread/start');
   assert.equal(threadCalls().at(-1).params.ephemeral, true);
   assert.equal(locked.run.providerSession, undefined, 'the follow-up starts afresh and keeps nothing');
+  const start = args => ws().callAsVoice('helper.start', { assignment: 'Test selection', speakResult: false, ...args });
+  const selected = await start({ provider: 'codex', model: 'alternate', effort: 'high' });
+  const done = await until(() => ws().agents.list().find(r => r.origin === selected.id && r.state === 'complete'));
+  assert.deepEqual(done.selection, { provider: 'codex', model: 'alternate', effort: 'high' });
+  assert.equal(threadCalls().at(-1).params.model, 'alternate');
+  assert.equal(codex.requests.filter(r => r.method === 'turn/start').at(-1).params.effort, 'high');
+  const more = await start({ continues: selected.id });
+  await until(() => ws().agents.list().find(r => r.origin === more.id && r.state === 'complete'));
+  assert.equal(codex.requests.filter(r => r.method === 'turn/start').at(-1).params.effort, 'high');
+  const before = ws().agents.list().length;
+  await assert.rejects(start({ provider: 'codex', model: 'alternate', effort: 'max' }), /Unsupported effort/);
+  assert.equal(ws().agents.list().length, before);
+
 });

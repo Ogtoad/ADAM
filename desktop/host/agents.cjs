@@ -237,7 +237,7 @@ class ManagedAgents extends EventEmitter {
   // after it failed). It must have ended and be the task's latest run; the new run belongs to the
   // same task, and its provider continues that run's conversation where it can (providerSession).
   // Without it the run starts a task of its own, in a new provider session.
-  async dispatch({ prompt, commandId = randomUUID(), parentRunId = null, role = 'worker', deadline, requireEvidenceApproval = false, origin, continues = null, route = null }) {
+  async dispatch({ prompt, commandId = randomUUID(), parentRunId = null, role = 'worker', deadline, requireEvidenceApproval = false, origin, continues = null, route = null, selection = null }) {
     // route: the model route the run is completed on when it is not its role's own (models.cjs:
     // 'wake' for a turn a trigger or a waking signal started). A follow-up keeps its task's.
     if (route !== null && (typeof route !== 'string' || !/^[a-z]{1,24}$/.test(route))) throw Error('Invalid model route');
@@ -256,6 +256,7 @@ class ManagedAgents extends EventEmitter {
     if (existing) {
       const run = JSON.parse(existing.body);
       if (run.prompt !== prompt || run.parentRunId !== parentRunId || run.role !== role || (run.continues ?? null) !== continues ||
+        JSON.stringify(run.selection ?? null) !== JSON.stringify(selection ?? (continues ? this.get(continues)?.selection : null) ?? null) ||
         Boolean(run.requireEvidenceApproval) !== requireEvidenceApproval ||
         (deadline !== undefined && deadline !== run.requestedDeadline)) {
         throw Error('Command ID already used for a different assignment');
@@ -280,6 +281,7 @@ class ManagedAgents extends EventEmitter {
     const run = { runId: id, sessionUri: `ahp-session:/${id}`, chatUri: `ahp-chat:/${id}`, turnId: randomUUID(),
       commandId, parentRunId, role, prompt, created: now(), deadline: effectiveDeadline, requestedDeadline: deadline,
       state: 'running', output: '', tools: [], requireEvidenceApproval, admission: 'pending',
+      ...((selection ?? previous?.selection) ? { selection: selection ?? previous.selection } : {}),
       ...(origin ? { origin } : {}), ...(previous ? { continues, taskId: previous.taskId ?? previous.runId } : {}),
       ...((route ?? previous?.route) ? { route: route ?? previous.route } : {}) };
     this.change(run, { type: 'chat/turnStarted', turnId: run.turnId, startedAt: run.created,
@@ -299,7 +301,7 @@ class ManagedAgents extends EventEmitter {
   async launch(id) {
     let run = this.get(id);
     if (!run || run.state !== 'running' || run.cancelRequested) return;
-    if (!this.modelEnabled || typeof this.workerTools?.complete !== 'function') {
+    if ((!this.modelEnabled && !run.selection) || typeof this.workerTools?.complete !== 'function') {
       return this.fail(id, 'Configure a model provider for helpers under Workspace › Models.', 'modelUnavailable');
     }
     if (run.deadline <= Date.now()) return this.fail(id, 'Assignment expired before it started.', 'deadline');

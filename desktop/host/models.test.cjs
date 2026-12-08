@@ -709,3 +709,31 @@ test('the sessions kept for a call are named in the book while they exist, and w
   assert.deepEqual(stored, { codex: ['thread-stuck'], claude: [] }, 'but for the one that could not be removed, which is tried again');
   assert.ok(forgottenClaude.includes(running));
 });
+
+test('helper model discovery translates Claude and endpoint choices into dispatch parameters', async () => {
+  const commands = [], requests = [];
+  const models = createModels({ stateDir: dir(), claudeRunner: async ({ args }) => {
+    commands.push(args);
+    if (args[0] === 'auth') return { stdout: '{"loggedIn":true}' };
+    if (args.includes('--input-format')) return { stdout: JSON.stringify({ response: { request_id: 'catalog',
+      response: { models: [{ value: 'sonnet', resolvedModel: 'exact-version', supportedEffortLevels: ['low', 'max'] }] } } }) };
+    return { stdout: '{"result":"OK"}' };
+  }, fetch: async (url, init) => {
+    if (url.endsWith('/models')) return { ok: true, text: async () => JSON.stringify({ data: [
+      { id: 'api-model', supported_reasoning_efforts: ['medium'] }, { id: 'undisclosed' }] }) };
+    requests.push(JSON.parse(init.body));
+    return { ok: true, text: async () => '{"choices":[{"message":{"content":"OK"}}]}' };
+  } });
+  models.save({ providers: { openai: { apiKey: 'secret', baseUrl: 'https://example.test/v1' } } });
+  const catalog = await models.helperCatalog();
+  assert.ok(!JSON.stringify(catalog).includes('secret'));
+  assert.ok(catalog.providers.find(p => p.provider === 'claude').models.some(m => m.id === 'exact-version' && m.efforts.includes('max')));
+  const claude = await models.selectHelper({ provider: 'claude', model: 'sonnet', effort: 'max' });
+  await models.complete({ ...claude, prompt: 'OK' });
+  assert.equal(commands.at(-1)[commands.at(-1).indexOf('--effort') + 1], 'max');
+  const api = await models.selectHelper({ provider: 'openai', model: 'api-model', effort: 'medium' });
+  await models.complete({ ...api, prompt: 'OK' });
+  assert.equal(requests[0].reasoning_effort, 'medium');
+  await assert.rejects(models.selectHelper({ ...api, effort: 'high' }), /Unsupported effort/);
+  assert.equal((await models.selectHelper({ ...api, model: 'undisclosed', effort: 'high' })).effort, 'high');
+});
