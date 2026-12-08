@@ -35,7 +35,8 @@ const MIGRATIONS = [
     CREATE TABLE IF NOT EXISTS documents (name TEXT PRIMARY KEY, body TEXT NOT NULL, modified TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, bytes BLOB NOT NULL, size INTEGER NOT NULL,
       hash TEXT NOT NULL, modified TEXT NOT NULL);
-    ${BookStore.schema()}`) },
+    ${BookStore.legacySchema()}`) },
+  { version: 2, what: 'chapter-owned ordered blocks', up: require('./chapter-blocks.cjs').migrate },
 ];
 const FORMAT = MIGRATIONS.at(-1).version;
 
@@ -77,8 +78,7 @@ function setMeta(db, values) {
 }
 
 // Open a book file. create: make it if there is none (id and title name the new book).
-// readOnly: for reading another book (import, inspect); it is never changed and must already be
-// in the current format.
+// Read-only imports and inspections can also read a version 1 source without migrating it.
 function openBook(file, { create = false, readOnly = false, id, title, appVersion = '0' } = {}) {
   const kind = kindOf(file);
   if (kind === 'missing' && !create) throw named('There is no book file at ' + file, 'MISSING');
@@ -140,6 +140,7 @@ function ready(db, { label, readOnly = false, create = false, id, title, appVers
   } else if (application !== APPLICATION_ID) throw named(label + ' is a SQLite database but not an Adam book', 'NOT_A_LIBRORUM');
   if (version > FORMAT) throw named(label + ' is in format ' + version + ', newer than this Adam reads (' + FORMAT + '). Update Adam to open it.', 'NEWER_FORMAT');
   if (version < FORMAT) {
+    if (readOnly && version === 1) return db;
     if (readOnly) throw named(label + ' is in an older format (' + version + '); open it once in Adam to update it', 'OLDER_FORMAT');
     migrate(db, version);
   }

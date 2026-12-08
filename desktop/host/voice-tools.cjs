@@ -33,6 +33,8 @@ const VOICE_COMMANDS = Object.freeze({
   guide_topics: 'guide.list',
   read_guide: 'guide.read',
   read_page: 'page.read',
+  read_view_page: 'read.page',
+  read_view_block: 'read.block',
   read_result: 'result.read',
   search_result: 'result.search',
   new_page: 'page.new',

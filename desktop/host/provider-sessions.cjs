@@ -17,7 +17,6 @@
 // When a book is protected (or a protected book is deleted) every session it created is removed,
 // found only by the ids Adam stored in the book: nothing else in those folders is touched.
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

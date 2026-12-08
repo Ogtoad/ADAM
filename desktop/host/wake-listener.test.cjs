@@ -71,7 +71,7 @@ test('a burst about one session is one waking, and a call in progress is not wok
 });
 
 test('another subscriber brings its own rule, and the same event wakes once', async (t) => {
-  const { say, turns, listener, triggers, sources } = setup(t);
+  const { say, turns, listener, triggers } = setup(t);
   const stop = listener.listen({ id: 'starts', name: 'Sessions starting', types: ['session.started'], instruction: () => 'Greet it.' });
   assert.deepEqual(listener.listening().map((item) => item.id), ['sessions', 'starts']);
   const event = say('session.started', { runId: 'lab:d', host: 'lab', wake: true });

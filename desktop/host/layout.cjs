@@ -78,13 +78,19 @@ function registerLayoutCommands({ add, canvas, save, processEntries }) {
     (a) =>
       change(a.baseRevision, (doc) => {
         const page = doc.pages.find((p) => p.id === a.pageId);
-        if (!page) throw Error('Unknown page');
         // A block may give its text as inline Markdown instead of runs (the spelling canvas.write takes).
         const { markdown, ...rest } = a.block;
         const block = typeof markdown === 'string' ? { ...rest, runs: require('./canvas-write.cjs').inlineRuns(markdown) } : a.block;
-        const i = page.blocks.findIndex((b) => b.id === block.id);
-        if (i >= 0) page.blocks[i] = block;
-        else page.blocks.push({ ...block, id: block.id || randomUUID() });
+        const existing = block.id && doc.pages.some(p => p.blocks.some(b => b.id === block.id || b.logicalId === block.id));
+        if (existing) {
+          const [id] = require('./logical-edit.cjs').gatherBlocks(doc.pages, [block.id]);
+          const home = doc.pages.find(p => p.blocks.some(b => b.id === id));
+          home.blocks[home.blocks.findIndex(b => b.id === id)] = { ...block, id };
+        }
+        else {
+          if (!page) throw Error('Unknown page');
+          page.blocks.push({ ...block, id: block.id || randomUUID() });
+        }
       }),
     'Replace (by id) or append one block on a page, at baseRevision. block: { id, kind, align, runs } with runs [{ text, marks (bold, italic, underline, code, math), link, color }], or with markdown (inline Markdown as canvas.write takes it, coloured text as [text]{color=name}) in place of runs. color is a palette name: ' + require('./text-colours.cjs').names().join(', ') + '; an unknown one is an error listing them.',
   );

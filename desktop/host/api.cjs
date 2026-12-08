@@ -3,7 +3,6 @@
 // A program is a declared call through that contract: no code is generated or executed, Adam
 // makes the request itself, takes the credential from the Secrets Wallet at that moment, and
 // publishes what comes back as entries of a source, so changes arrive as signals.
-const fs = require('node:fs');
 const { documentOf } = require('./librorum-file.cjs');
 const { randomUUID } = require('node:crypto');
 const { compileCron } = require('../sources/schedules.js');

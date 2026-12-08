@@ -334,7 +334,7 @@ test('a run in flight when Adam stops is failed on restart with its partial outp
       assert.equal(recovered.seq(), sequence, 'reconciling again changes nothing');
       // Quitting with a run under way fails it, and aborts its provider call.
       const fake = withProvider(recovered, provider());
-      const later = await recovered.dispatch({ prompt: 'Working at quit' });
+      await recovered.dispatch({ prompt: 'Working at quit' });
       await until(() => fake.calls.length === 1);
       await recovered.close();
       assert.equal(fake.calls[0].signal.reason.errorType, 'hostShutdown');

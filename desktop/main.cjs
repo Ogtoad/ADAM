@@ -391,11 +391,12 @@ async function launch() {
   // onRun(runId): the run as soon as it exists, for a call that tells it on its own session.
   const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun }) => {
     const book = open();
+    const view = book.currentVoiceView();
     const watch = (run) => { if (typeof run?.commandId === 'string' && run.commandId.startsWith('work-' + id)) try { onRun(run.runId); } catch {} };
     if (onRun) book.agents.on('added', watch);
     try {
       // A run cut off a moment ago may still be ending: it is waited for briefly, then continued.
-      const attempt = async (left) => book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant').catch(async (error) => {
+      const attempt = async (left) => book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant', view).catch(async (error) => {
         if (!continues || left <= 0 || signal?.aborted || !/is still/.test(String(error?.message))) throw error;
         await new Promise((resolve) => setTimeout(resolve, 100));
         return attempt(left - 1);
@@ -404,7 +405,7 @@ async function launch() {
         // The run before cannot be continued (still ending, or gone): start afresh, with the
         // opening the new conversation has not read.
         if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
-        return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant');
+        return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant', view);
       });
       return { text: run.output, runId: run.runId };
     } finally { if (onRun) book.agents.off('added', watch); }
@@ -418,6 +419,7 @@ async function launch() {
       on: (fn) => { agents.on('action', fn); return () => agents.off('action', fn); } };
   };
   const codexVoice = (ownBind) => createCodexBackend({
+    onUserTurn: () => books.workspace?.captureVoiceView(),
     userData: stateDir,
     assistantRoute: () => books.workspace?.assistantRoute() ?? null,
     think: (turn) => thinkOnRoute(turn),
@@ -454,6 +456,7 @@ async function launch() {
     notify: voiceNotify,
   });
   const realtimeVoice = (ownBind) => createRealtimeBackend({
+    onUserTurn: () => books.workspace?.captureVoiceView(),
     userData: stateDir,
     bind: startsWithBook(ownBind),
     notify: voiceNotify,
@@ -472,6 +475,7 @@ async function launch() {
     usageOf: realtimeUsage,
   });
   const pipelineVoice = (ownBind) => createPipelineBackend({
+    onUserTurn: () => books.workspace?.captureVoiceView(),
     userData: stateDir,
     bind: startsWithBook(ownBind),
     notify: voiceNotify,

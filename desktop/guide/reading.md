@@ -12,7 +12,15 @@ canvas.overview { "page": 2 }
 canvas.overview { "kinds": ["heading1", "heading2"], "preview": 0 }
 ```
 
-## One page in full
+## Reading the user's page reference
+
+Use `read.page { "number": 3 }` when the user says “page 3”, or `read.page {}` for “this page”. Numbers start at one in the chapter the user was viewing. Reading a reference leaves their view in place. In a voice request or helper assignment the reference is captured for that request, so subsequent edits and page turns do not change the answer.
+
+The result includes the book ID, chapter ID and title, page number and ID, revision, ordered `items`, and a separate `pinned` list. Text items contain the visible text, logical `blockId`, physical `fragmentId`, and a half-open `[start, end)` range in UTF-16 units. Use `read.block { "blockId": "…" }` for the whole paragraph across its overflow fragments. Tables have cell rows, images have alt text, and widget entries identify the widget for further inspection.
+
+`layout: "measured"` uses the displayed page's column order and measured text bounds. For other pages, or before the window reports a matching revision, `layout: "chapter-page"` uses the captured chapter's paginated fragments in document order followed by its page-local panels. Projected text can include its computed column. Only the displayed page has live measurements. Standalone owner calls read the current view at invocation. Voice tools are named `read_view_page` and `read_view_block`.
+
+## One projected page in full
 
 `page.read { number | pageId }` returns every block with its id, kind and whole text, plus `markdown` when the block has formatting, written the way `canvas.write` takes it. A table's Markdown is the whole pipe table; a nested list item carries its level. It also lists the page's panels. With no argument it reads the page showing.
 
@@ -28,7 +36,7 @@ canvas.overview { "kinds": ["heading1", "heading2"], "preview": 0 }
 - `kinds`: only blocks of those kinds. With `kinds` and no `text` it lists every such block, so `{ "kinds": ["heading1", "heading2"] }` is the outline.
 - `chapter` limits it to one chapter, `page` to one page.
 
-Results carry the page number within their chapter, ids and a snippet. Go to one with `canvas.goto { blockId }`.
+Results carry the page number within their chapter, IDs and a snippet. A split paragraph can match across page boundaries. Its result includes the logical paragraph ID and the character offset of the match. For a text match, call `canvas.goto` with its `logicalId` as `blockId`, its `offset`, and its `chapterId` when present. This opens the passage even after reflow.
 
 The user's own search is Ctrl+F.
 
@@ -47,4 +55,4 @@ The user's own search is Ctrl+F.
 
 ## The raw document
 
-`canvas.read {}` returns the document as stored, with its revision. `canvas.geometry {}` returns the last layout the window measured. Most work does not need them: prefer `canvas.overview` and `page.read`, and use the revision from `canvas.read` only for tools that take `baseRevision`.
+`canvas.read {}` returns the active chapter as currently paginated, with its revision. `canvas.geometry {}` returns the last layout the window measured. Most work does not need them: prefer `canvas.overview` and `page.read`, and use the revision from `canvas.read` only for tools that take `baseRevision`.

@@ -81,8 +81,6 @@ export function eyeMachine({ random = Math.random, reduced = false, glance = nul
   let looking = null;        // what the pupil is looking at: 'glance' | 'click' | 'work' | null
   let work = null;           // the last work target, kept a moment for an eye that is not open yet
   const timers = new Map();  // name -> due time
-  let heardAt = -Infinity;   // when the user was last heard speaking
-  let quietFrom = 0;         // when the present quiet began (the call began listening, or the user stopped)
   let mood = 'quiet';        // while listening: heard | sound | quiet | idle
   const openness = () => (call === 'muted' ? .34 : call !== 'listening' || mood === 'heard' ? 1 : mood === 'sound' ? T.soundOpen : T.restOpen);
   const wantsEye = () => call === 'listening' || call === 'thinking' || call === 'muted';
@@ -123,9 +121,9 @@ export function eyeMachine({ random = Math.random, reduced = false, glance = nul
   }
   const run = {
     // The user stopped speaking: the lids lower a little.
-    hush: (t) => { if (mood !== 'heard') return; mood = 'quiet'; quietFrom = t; settleLids(t, T.relax); if (!reduced) timers.set('idle', t + T.idleAfter); },
+    hush: (t) => { if (mood !== 'heard') return; mood = 'quiet'; settleLids(t, T.relax); if (!reduced) timers.set('idle', t + T.idleAfter); },
     // The sound came to nothing: the lids sink back, and the quiet goes on from here.
-    unsound: (t) => { if (mood !== 'sound') return; mood = 'quiet'; quietFrom = t; settleLids(t, T.relax); if (!reduced) timers.set('idle', t + T.idleAfter); },
+    unsound: (t) => { if (mood !== 'sound') return; mood = 'quiet'; settleLids(t, T.relax); if (!reduced) timers.set('idle', t + T.idleAfter); },
     // Quiet for a while: the eye starts to look around.
     idle: (t) => { if (mood !== 'quiet') return; mood = 'idle'; if (phase === 'open' && wanders() && !looking) timers.set('glance', t + span(T.glanceHold)); },
     open: (t) => { if (phase === 'settling' || phase === 'flat') startOpening(t); },
@@ -191,7 +189,6 @@ export function eyeMachine({ random = Math.random, reduced = false, glance = nul
     hear(level, t) {
       advance(t);
       if (call !== 'listening' || !(level >= T.heardLevel)) return;
-      heardAt = t;
       timers.set('hush', t + T.heardHold);
       timers.delete('idle');
       timers.delete('unsound');
@@ -230,7 +227,6 @@ export function eyeMachine({ random = Math.random, reduced = false, glance = nul
       timers.delete('idle');
       timers.delete('unsound');
       mood = 'quiet';
-      quietFrom = t;
       if (call === 'listening' && !reduced) timers.set('idle', t + T.idleAfter);
       if (!wantsEye()) {
         timers.delete('open');

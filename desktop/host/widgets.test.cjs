@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validateWidget, cleanValues, cleanPatch, describeResponse, registerWidgetCommands, SOURCE_ID, RESPONDED } = require('./widgets.cjs');
+const { validateWidget, cleanValues, cleanPatch, describeResponse, registerWidgetCommands, RESPONDED } = require('./widgets.cjs');
 
 const spec = {
   elements: [

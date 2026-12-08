@@ -44,6 +44,10 @@ function validate(canvas) {
       // The column a block starts in, when it does not follow the text before it: 1 to 8.
       if (block.column !== undefined && (!Number.isInteger(block.column) || block.column < 1 || block.column > 8))
         throw Error('Invalid block column');
+      if (block.top !== undefined && (!Number.isFinite(block.top) || block.top < 0 || block.top > 1))
+        throw Error('Invalid block vertical position');
+      if (block.span !== undefined && (!Number.isInteger(block.span) || block.span < 1 || block.span > 8))
+        throw Error('Invalid block column span');
       if (block.kind === 'table' && !validTable(block, validRuns)) throw Error('Invalid table block');
       if (!validRuns(block.runs)) throw Error('Invalid rich text');
     }

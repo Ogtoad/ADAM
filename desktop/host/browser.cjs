@@ -1,5 +1,4 @@
 const { randomUUID } = require('node:crypto');
-const fs = require('node:fs');
 const path = require('node:path');
 const { WebContentsView, session } = require('electron');
 const { setTimeout: delay } = require('node:timers/promises');

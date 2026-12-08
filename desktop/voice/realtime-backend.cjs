@@ -43,7 +43,7 @@ const turnDetection = mode => mode === 'none' ? null
   : { type: 'server_vad', create_response: true, interrupt_response: true }
 
 function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImpl = globalThis.fetch, workspaceTools = [], callWorkspaceTool,
-  think = null, memory = null, metrics = null, contextBriefing = () => '', attachVoice = () => {}, usageOf = () => null, now = Date.now }) {
+  think = null, memory = null, metrics = null, onUserTurn = () => {}, contextBriefing = () => '', attachVoice = () => {}, usageOf = () => null, now = Date.now }) {
   let call = null
   const settingsFile = join(userData, 'voice-settings.json')
   const readSettings = () => { try { return JSON.parse(readFileSync(settingsFile, 'utf8')) } catch { return {} } }
@@ -120,11 +120,16 @@ function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImp
       sample({ route: 'realtime', model: session.model, kind: 'startup', latencyMs, countersMissing: true })
       if (session.greet) send(session, { type: 'response.create', response: { instructions: 'Greet the user briefly.' } })
     }
+    if (event.kind === 'speech-started') { onUserTurn(); session.viewCaptured = true }
     if (event.kind === 'usage') {
       const usage = usageOf(event.usage)
       if (usage?.inputTokens != null) sample({ route: 'realtime', model: session.model, kind: 'control', step: session.steps = (session.steps ?? 0) + 1, ...usage, countersMissing: usage.cachedInputTokens == null })
     }
     if (event.kind === 'said' && ['user', 'assistant'].includes(event.role) && typeof event.text === 'string' && event.text.trim()) {
+      if (event.role === 'user') {
+        if (!session.viewCaptured) onUserTurn()
+        session.viewCaptured = false
+      }
       if (session.remember && memory) try { memory.record({ call: key, role: event.role, text: event.text }) } catch {}
       notify({ kind: 'mark', label: (event.role === 'user' ? 'User transcript final' : 'Assistant transcript final') + (session.showTranscripts ? ' · ' + event.text : '') })
       // A spoken "never mind" is the speaking model's to act on: it has the cancel tool.

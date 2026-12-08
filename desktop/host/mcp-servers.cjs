@@ -17,7 +17,6 @@
 // Secrets: a server's environment values, extra headers and bearer token are kept together in
 // one Secrets Wallet credential, "MCP <name>", allowed for program:mcp-<id> (stdio) or
 // api:mcp-<id> (HTTP). The configuration file holds only their names.
-const fs = require('node:fs');
 const { documentOf } = require('./librorum-file.cjs');
 const processes = require('./processes.cjs');
 

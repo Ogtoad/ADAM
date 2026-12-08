@@ -3,7 +3,6 @@
 // hands it the source, the time and the matching entries; with a turn already running the
 // signal is delivered to that turn instead. Every matched event has a stable id, so a retried
 // or repeated event never starts a second turn. The user switches each trigger on and off.
-const fs = require('node:fs');
 const { documentOf } = require('./librorum-file.cjs');
 const { createHash, randomUUID } = require('node:crypto');
 

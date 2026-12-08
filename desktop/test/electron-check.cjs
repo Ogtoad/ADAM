@@ -37,6 +37,18 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // the dark theme's layout, and switch themes themselves where a theme is what they check.
   await call('workspace.configure', { theme: 'dark' });
   // ADAM_CHECK_ONLY=canvas-features runs that one group (while working on it).
+  if (process.env.ADAM_CHECK_ONLY === 'book-followups') {
+    await verifyBookFollowups({window,call,js});
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'chapter-flow') {
+    await verifyChapterFlow({ window, js, call });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'page-reference') {
+    await verifyPageReference({ call, workspace, js });
+    return;
+  }
   if (process.env.ADAM_CHECK_ONLY === 'canvas-features') { await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call }); return; }
   // ADAM_CHECK_ONLY=voice-wrap: the page text around the voice widget, in every body face and at
   // several sizes, since what fits beside the keyhole depends on the face's widths.
@@ -1049,6 +1061,171 @@ async function verifyVoice({ js, workspace, call, conversation, cancellation }) 
     console.log('Voice observations', await js('JSON.stringify(voiceProof)'));
     await js('window.voice.stop()');
   }
+}
+
+// Exercise the real footer, column measurement and automatic overflow IDs.
+async function verifyBookFollowups({window,call,js}) {
+  await call('workspace.configure',{columns:1,fontSize:18});
+  await call('chapter.create',{title:'Field notes'});
+  const added = await call('canvas.write',{markdown:'Opening.\n\nMiddle.\n\nPassage beside the panel.'});
+  const [opening,,target] = added.blockIds;
+  const g = await wait(async () => {
+    const view = await call('canvas.geometry',{});
+    return view.columns?.[0]?.items.some(i=>i.id===target && i.visible) && view;
+  });
+  const box = g.columns[0].items.find(i=>i.id===target);
+  const panel = await call('panel.open',{sourceId:'workspace.processes',title:'Adjacent panel',column:1,
+    top:(box.top + box.height/2)/g.height});
+  const widget = d => d.panels.find(p=>p.id===panel.panelId);
+  await wait(async () => widget(await call('canvas.read',{}))?.placement.passage?.id===target);
+  const terms = 'Stable searchable passage. '.repeat(180) + 'Lighthouse at the end.';
+  await call('canvas.write',{replace:opening,markdown:terms});
+  const match = await wait(async () => {
+    const d = await call('canvas.read',{});
+    const owner = d.pages.find(p=>p.blocks.some(b=>b.id===target));
+    if (d.pages.length < 3 || owner?.id === g.pageId || widget(d)?.placement.pageId !== owner?.id) return false;
+    return (await call('canvas.search',{text:'Lighthouse'})).results[0];
+  });
+  window.setContentSize(1450,980);
+  const hit = await wait(async () => {
+    const r = (await call('canvas.search',{text:'Lighthouse'})).results[0];
+    return r.blockId !== match.blockId && r;
+  });
+  const shown = await call('canvas.goto',{chapterId:match.chapterId,blockId:match.logicalId,offset:match.offset});
+  assert.equal(shown.pageId,hit.pageId);
+  // Search UI names the chapter and uses the same passage address on selection.
+  window.focus();
+  window.webContents.sendInputEvent({type:'keyDown',keyCode:'f',modifiers:[MOD]});
+  window.webContents.sendInputEvent({type:'keyUp',keyCode:'f',modifiers:[MOD]});
+  await js("(()=>{const input=document.querySelector('#search input');input.value='Lighthouse';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+  await wait(()=>js("document.querySelector('.search-where')?.textContent.includes('Field notes')"));
+  await js("document.querySelector('.search-result').click()");
+  await call('canvas.write',{replace:opening,markdown:'Replacement only.'});
+  assert.equal((await call('canvas.search',{text:'Lighthouse'})).matches,0);
+  assert.equal((await call('read.block',{blockId:opening})).text,'Replacement only.');
+  await wait(async () => {
+    const d = await call('canvas.read',{});
+    const g = await call('canvas.geometry',{});
+    return g.measured && g.revision === d.revision && !d.pages.some(p => p.blocks.some(b => b.logicalId === opening));
+  });
+  console.log('PASS helper replacement, search after reflow, chapter labels and panel following its passage');
+}
+
+async function verifyChapterFlow({ window, js, call }) {
+  await call('workspace.configure', { columns: 1, fontSize: 22 });
+  await call('page.new', {});
+  await wait(async () => await js("document.querySelector('#page-boundary')?.textContent === '2'"));
+  // Merely pointing at blank space creates no durable block.
+  const before = await call('canvas.read',{});
+  await js(`(() => {
+    const col = document.querySelector('.column');
+    const r = col.getBoundingClientRect();
+    const x = r.x+24, y = r.y+r.height*.68;
+    col.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:x,clientY:y}));
+    return { top:r.y, height:r.height };
+  })()`);
+  await delay(350);
+  assert.deepEqual((await call('canvas.read',{})).pages, before.pages);
+  const passage = 'The telescope stands beside the window. '.repeat(130);
+  await js("document.execCommand('insertText', false, " + JSON.stringify(passage) + ")");
+  const small = await wait(async () => {
+    const d = await call('canvas.read',{});
+    return d.pages.length > 3 && d.pageId === d.pages.at(-1).id && d;
+  });
+  const first = small.pages[1].blocks.find(b => b.runs.some(r=>r.text));
+  assert(first.top > .6 && first.top < .76);
+  const whole = await call('read.block',{blockId:first.id});
+  assert.equal(whole.text,passage);
+  async function printedPages() {
+    const file = await call('document.export',{what:'chapter',format:'pdf'});
+    const bytes = fs.readFileSync(file.saved);
+    assert.equal(bytes.subarray(0,4).toString(),'%PDF');
+    return (bytes.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length;
+  }
+  const printCount = await printedPages();
+  assert(printCount > 0);
+  window.setContentSize(1450,980);
+  const larger = await wait(async () => {
+    const d = await call('canvas.read',{});
+    return d.pages.length < small.pages.length && d.pages.length >= 2 && d;
+  });
+  assert.equal((await call('read.block',{blockId:first.id})).text,passage);
+  assert.equal(larger.pageId,larger.pages.at(-1).id);
+  assert.equal(await printedPages(),printCount);
+  // Undo the original typing after the fragment IDs and page count have changed.
+  window.focus();
+  const key = modifiers => {
+    window.webContents.sendInputEvent({type:'keyDown',keyCode:'z',modifiers});
+    window.webContents.sendInputEvent({type:'keyUp',keyCode:'z',modifiers});
+  };
+  await js("document.getElementById('canvas').focus()");
+  key([MOD]);
+  await wait(async () => !(await call('canvas.read',{})).pages.some(p => p.blocks.some(b => b.runs.some(r => r.text.includes('telescope')))));
+  key([MOD,'shift']);
+  await wait(async () => (await call('read.block',{blockId:first.id}).catch(()=>null))?.text === passage);
+  await call('page.show',{number:2});
+  const fraction = await wait(async () => js(`(() => {
+    const b = document.querySelector('[data-block-id="${first.id}"]');
+    const col = b?.closest('.column');
+    if (!col) return false;
+    return (b.getBoundingClientRect().top-col.getBoundingClientRect().top)/col.clientHeight;
+  })()`));
+  assert(fraction >= .60, 'the first typed line stays near the click: '+JSON.stringify({fraction, top:first.top, flowTop:larger.pages[1].blocks[0]?.flowTop, style:await js("document.querySelector('.column .block')?.style.cssText")}));
+  await call('workspace.configure', { columns:3, fontSize:18 });
+  const {panelId} = await call('panel.open', {sourceId:'workspace.processes',pinned:true,column:2,top:.45,title:'Pinned across columns'});
+  await call('panel.arrange', {panelId,column:2,top:.45,columnSpan:2,height:110});
+  for (const number of [2,3]) {
+    await wait(async () => (await call('page.list',{})).length >= number);
+    const target = await call('page.show',{number});
+    await wait(async () => {
+      const g = await call('canvas.geometry',{});
+      if (!g.measured || g.pageId !== target.pageId || g.columns?.length !== 3) return false;
+      const touched = g.columns.filter(c=>c.items.some(i=>i.id===panelId));
+      if (touched.length !== 2) return false;
+      return touched.every(c=>{
+        const pin = c.items.find(i=>i.id===panelId);
+        return c.items.filter(i=>i.kind==='block' && i.visible).every(b=>b.top+b.height <= pin.top+2 || b.top >= pin.top+pin.height-2);
+      });
+    }).catch(async error => {
+      const g = await call('canvas.geometry',{});
+      throw Error(error.message + JSON.stringify({number, expected:target.pageId, showing:g.pageId,
+        boxes:g.columns?.map(c=>c.items.map(i=>[i.id===panelId?'pin':i.kind,i.top,i.height]))}));
+    });
+  }
+  console.log('PASS blank click, sentence overflow, caret following, stable paragraph, wider viewport and a two-column pin across page turns');
+}
+
+async function verifyPageReference({ call, workspace, js }) {
+  await call('workspace.configure', { columns: 1, fontSize: 24 });
+  const second = await call('page.new', {});
+  await wait(async () => (await call('canvas.geometry', {})).pageId === second.pageId);
+  const written = await call('canvas.write', { markdown: 'A new sentence about the telescope. '.repeat(220).trim() });
+  const blockId = written.blockIds[0];
+  const third = await wait(async () => {
+    const pages = await call('page.list', {});
+    return pages[2];
+  });
+  const { panelId } = await call('panel.open', { sourceId: 'workspace.processes', title: 'Pinned processes', pinned: true });
+  const before = await js("document.querySelector('#pages [aria-current=page]').dataset.pageId");
+  const remote = await call('read.page', { number: 3 });
+  assert.equal(remote.pageId, third.pageId);
+  assert(remote.items.some(item => item.blockId === blockId && item.start > 0));
+  assert.equal(await js("document.querySelector('#pages [aria-current=page]').dataset.pageId"), before);
+  await call('page.show', { pageId: third.pageId });
+  const measured = await wait(async () => {
+    const result = await call('read.page', {});
+    return result.layout === 'measured' && result.pageId === third.pageId && result;
+  });
+  const hit = measured.items.find(item => item.blockId === blockId);
+  assert(hit && hit.text && hit.start > 0);
+  assert(measured.pinned.some(panel => panel.panelId === panelId));
+  assert(!measured.items.some(panel => panel.panelId === panelId));
+  const full = await call('read.block', { blockId });
+  assert.equal(full.text.slice(hit.start, hit.end), hit.text);
+  workspace.captureVoiceView();
+  await call('page.show', { number: 1 });
+  assert.equal((await workspace.callAsVoice('read.page', {})).pageId, third.pageId);
+  console.log('PASS page 3 can be read by reference before and after navigation, with overflow offsets and pinned objects');
 }
 
 module.exports = { verify };

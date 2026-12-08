@@ -1,19 +1,7 @@
-// The document rows of a book, in its book file (librorum-file.cjs; or memory in tests): a row per
-// chapter, per page and per widget:
-//
-//   book     the one row: id, title, revision, the chapter showing
-//   chapter  id, position, title, the page showing in it
-//   page     id, chapter, position, blocks (the page's rich text, as JSON)
-//   widget   every panel on the canvas: kind, the page it sits on (none when pinned to the
-//            workspace), position, placement, definition (a widget's spec), settings (the rest of
-//            its config), state (a widget's live values, kept here when it changes) and extra
-//            (any other field the panel carries)
-//
-// The revision belongs to the whole book: every change to any row bumps it, so a writer holding an
-// older view of any chapter is refused (optimistic concurrency, as the single canvas body had).
 const { randomUUID } = require('node:crypto');
 
-const SCHEMA = `
+const flow = require('./chapter-blocks.cjs');
+const V1 = `
   CREATE TABLE IF NOT EXISTS book (id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL,
     chapter_id TEXT NOT NULL, created TEXT NOT NULL, modified TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, page_id TEXT NOT NULL);
@@ -22,6 +10,17 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS page_by_chapter ON page(chapter_id, position);
   CREATE TABLE IF NOT EXISTS widget (id TEXT PRIMARY KEY, kind TEXT NOT NULL, page_id TEXT, position INTEGER NOT NULL,
     placement TEXT NOT NULL, definition TEXT, settings TEXT NOT NULL, state TEXT, extra TEXT);
+  CREATE INDEX IF NOT EXISTS widget_by_page ON widget(page_id);
+`;
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS book (id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL,
+    chapter_id TEXT NOT NULL, created TEXT NOT NULL, modified TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL,
+    page_id TEXT NOT NULL, reading_block TEXT, reading_offset INTEGER NOT NULL DEFAULT 0);
+  ${flow.schema}
+  CREATE TABLE IF NOT EXISTS widget (id TEXT PRIMARY KEY, kind TEXT NOT NULL, page_id TEXT, position INTEGER NOT NULL,
+    placement TEXT NOT NULL, definition TEXT, settings TEXT NOT NULL, state TEXT, extra TEXT,
+    anchor_chapter TEXT, anchor_block TEXT, anchor_offset INTEGER NOT NULL DEFAULT 0);
   CREATE INDEX IF NOT EXISTS widget_by_page ON widget(page_id);
 `;
 const now = () => new Date().toISOString();
@@ -52,9 +51,23 @@ class BookStore {
   // an import or a check; its schema is not touched.
   constructor(db, { readOnly = false } = {}) {
     this.db = db;
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page'").get()) {
+      if (readOnly) return;
+      db.exec('SAVEPOINT migrate_content');
+      try {
+        flow.migrate(db);
+        if (db.prepare('PRAGMA user_version').get().user_version === 1) {
+          db.exec('PRAGMA user_version=2');
+          db.prepare("UPDATE meta SET value='2' WHERE key='format'").run();
+        }
+        db.exec('RELEASE migrate_content');
+      }
+      catch (error) { db.exec('ROLLBACK TO migrate_content; RELEASE migrate_content'); throw error; }
+    }
     if (!readOnly) db.exec(SCHEMA);
+    flow.openProjection(db);
   }
-  static schema() { return SCHEMA; }
+  static legacySchema() { return V1; }
   exists() { return Boolean(this.db.prepare('SELECT 1 FROM book').get()); }
   // Fill an empty store: the given chapters (each a title and pages), or one blank chapter.
   init({ id, title, revision = 0, chapters, chapterIndex = 0, panels = [] }) {
@@ -79,13 +92,14 @@ class BookStore {
   transaction(fn) {
     if (this.db.isTransaction) {
       this.db.exec('SAVEPOINT book_rows');
-      try { const result = fn(); this.db.exec('RELEASE book_rows'); return result; }
+      try { const result = fn(); flow.flushProjection(this.db); this.db.exec('RELEASE book_rows'); return result; }
       catch (error) { try { this.db.exec('ROLLBACK TO book_rows'); this.db.exec('RELEASE book_rows'); } catch {} throw error; }
     }
     this.db.exec('BEGIN IMMEDIATE');
     let result;
     try {
       result = fn();
+      flow.flushProjection(this.db);
       this.db.exec('COMMIT');
     } catch (error) {
       try { this.db.exec('ROLLBACK'); } catch {}
@@ -139,7 +153,7 @@ class BookStore {
     const remove = this.db.prepare('DELETE FROM page WHERE id = ?');
     for (const id of before) if (!keep.has(id)) remove.run(id);
     const upsert = this.db.prepare(`INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET position = excluded.position, blocks = excluded.blocks`);
+      ON CONFLICT(id) DO UPDATE SET position = excluded.position, blocks = excluded.blocks WHERE position <> excluded.position OR blocks <> excluded.blocks`);
     pages.forEach((page, position) => upsert.run(page.id, chapterId, position, JSON.stringify(page.blocks)));
     this.db.prepare('UPDATE chapter SET page_id = ? WHERE id = ?').run(pageId, chapterId);
     const shown = new Set(this.panels(new Set(before)).map((row) => row.id));
@@ -202,6 +216,8 @@ class BookStore {
     const drop = this.db.prepare('DELETE FROM widget WHERE id = ?');
     for (const panel of removed) drop.run(panel.id);
     this.db.prepare('DELETE FROM page WHERE chapter_id = ?').run(id);
+    this.db.prepare('DELETE FROM content_alias WHERE chapter_id = ?').run(id);
+    this.db.prepare('DELETE FROM block WHERE chapter_id = ?').run(id);
     this.db.prepare('DELETE FROM chapter WHERE id = ?').run(id);
     const rest = list.filter((chapter) => chapter.id !== id);
     const place = this.db.prepare('UPDATE chapter SET position = ? WHERE id = ?');
@@ -250,6 +266,11 @@ class BookStore {
       for (const page of this.pages(chapter.id))
         if (page.id === id || page.blocks.some((block) => block.id === id)) return { chapterId: chapter.id, pageId: page.id };
     }
+    const alias = this.db.prepare('SELECT * FROM content_alias WHERE id=?').get(id);
+    if (alias) {
+      const hit = require('../renderer/chapter-flow.mjs').locateOffset(this.pages(alias.chapter_id), alias.block_id, alias.text_offset);
+      if (hit) return { chapterId: alias.chapter_id, pageId: hit.page.id, fragmentId: hit.block.id };
+    }
     const panel = this.db.prepare('SELECT page_id FROM widget WHERE id = ?').get(id);
     if (panel?.page_id) {
       const chapterId = this.pageChapter(panel.page_id);
@@ -259,4 +280,4 @@ class BookStore {
   }
 }
 
-module.exports = { BookStore, panelRow, panelOf, emptyPage };
+module.exports = { BookStore, panelOf };

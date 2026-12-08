@@ -182,7 +182,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
   // Processes list while commands run, changed files bound to the Git source, and a connected feed.
   if (only.includes('widgets')) {
     await look(4);
-    const pageId = await fresh([
+    await fresh([
       '# Release day',
       'Say what you need and it is built on the page while you talk: a checklist to tick, the commands that are running, the files that changed, the feed you follow.',
       'Each one is live. A table bound to a source fills and refreshes itself, a progress bar moves as the work does, and what you tick or press goes back to the assistant.',

@@ -23,7 +23,7 @@ const { memoryLimits, PIPELINE } = require('./settings.cjs')
 const MAX_AUDIO = 25 * 1024 * 1024
 const SPOKEN = 'This is a voice call: what you answer is spoken aloud. Answer in one to three short plain sentences, with no Markdown, lists, ids, code or URLs. Anything longer, or anything the user asked to see, goes on the page; then say in a sentence what you put there. Only say something is done when a tool result confirms it.'
 
-function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImpl = globalThis.fetch, think, memory = null, contextBriefing = () => '', attachVoice = () => {}, now = Date.now }) {
+function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImpl = globalThis.fetch, think, memory = null, onUserTurn = () => {}, contextBriefing = () => '', attachVoice = () => {}, now = Date.now }) {
   let call = null
   const settingsFile = join(userData, 'voice-settings.json')
   const readSettings = () => { try { return JSON.parse(readFileSync(settingsFile, 'utf8')) } catch { return {} } }
@@ -81,6 +81,8 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
     const key = session.key
     const live = () => call === session && !mine.signal.aborted
     try {
+      if (!session.viewCaptured) onUserTurn()
+      session.viewCaptured = false
       const text = await transcribe(session, data, mime, mine.signal)
       if (!live()) return
       if (!text) { notify({ kind: 'mark', label: 'Heard nothing in that turn', callKey: key }); return }
@@ -118,7 +120,7 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
       if (session.greet) say(session, 'Hello.').catch(() => {})
     }
     // The microphone opened: whatever was being thought or said is cut off.
-    if (event.kind === 'interrupt') { session.turn?.abort(); notify({ kind: 'hush', callKey: key }) }
+    if (event.kind === 'interrupt') { onUserTurn(); session.viewCaptured = true; session.turn?.abort(); notify({ kind: 'hush', callKey: key }) }
     if (event.kind === 'audio') {
       const data = event.data instanceof ArrayBuffer ? Buffer.from(event.data) : ArrayBuffer.isView(event.data) ? Buffer.from(event.data.buffer, event.data.byteOffset, event.data.byteLength) : null
       if (!data || !data.length || data.length > MAX_AUDIO) return

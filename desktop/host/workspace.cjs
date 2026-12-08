@@ -1,5 +1,8 @@
+const { suggestedPlacement } = require('./panel-layout.cjs');
+const { anchorPlacement } = require('../renderer/panel-anchor.mjs');
 const { randomUUID } = require('node:crypto');
-const fs = require('node:fs');
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { pageReference } = require('./page-reference.cjs');
 const path = require('node:path');
 const { LiveSources, installWorkspaceSources } = require('../sources/index.js');
 const { Scheduler } = require('../sources/schedules.js');
@@ -101,6 +104,8 @@ const publicTools = [
   'trigger.list',
   'trigger.save',
   'canvas.search',
+  'read.page',
+  'read.block',
   'canvas.move',
   'page.list',
   'page.read',
@@ -164,6 +169,9 @@ const workerTools = [
   'shell.list',
   'trigger.inbox',
   'canvas.search',
+  'read.page',
+  'read.block',
+  'page.read',
   'canvas.move',
   'chapter.list',
   'chapter.move',
@@ -301,6 +309,23 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   await agents.reconcile();
   reconcile();
   agents.on('changed', project);
+  let geometry;
+  let voicePageView;
+  const dispatchView = new AsyncLocalStorage();
+  const runViews = new Map();
+  const captureView = () => pageReference(canvas.read(), geometry, sources.entries('workspace.widgets'));
+  agents.on('added', run => {
+    if (run.role === 'call' || run.state !== 'running') return;
+    runViews.set(run.runId, runViews.get(run.parentRunId) ?? dispatchView.getStore() ?? captureView());
+  });
+  agents.on('changed', run => {
+    if (run.state !== 'running') runViews.delete(run.runId);
+  });
+  const reader = caller => runViews.get(caller.runId) ?? (caller.kind === 'voice' ? voicePageView : null) ?? captureView();
+  add('read.page', { number: int }, [], ({ number }, caller) => reader(caller).readPage(number),
+    'Read the page the user refers to in the captured chapter, in the context of this request. Give its 1-based number or omit for the displayed page. Returns content, ids, text offsets, and pinned objects separately. Does not turn the page.');
+  add('read.block', { blockId: str }, ['blockId'], ({ blockId }, caller) => reader(caller).readBlock(blockId),
+    'Read the complete block behind a read.page item, by blockId, in the same captured chapter and revision.');
   // Delegated work runs in the background. Its panel is opened only when it needs the user (a
   // tool waiting for approval) or when someone asks to see it.
   const attention = new Set();
@@ -365,9 +390,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const originated = (origin) => new Proxy(agents, { get: (target, key) => key === 'dispatch'
     ? (assignment) => target.dispatch({ ...assignment, ...(origin ? { origin: String(origin).slice(0, 160) } : {}) })
     : typeof target[key] === 'function' ? target[key].bind(target) : target[key] });
-  const coordinate = (prompt, id, signal, beforeAdmission, continues, route) =>
+  const coordinate = (prompt, id, signal, beforeAdmission, continues, route, view = captureView()) =>
     // Dispatched work is told what the user linked to the conversation's context.
-    coordinateAssignment({ agents: originated(id), waitResult, send }, prompt + contextLinks.assignment(), id, signal, beforeAdmission, continues, route);
+    dispatchView.run(view, () => coordinateAssignment({ agents: originated(id), waitResult, send }, prompt + contextLinks.assignment(), id, signal, beforeAdmission, continues, route));
   const scheduler = new Scheduler(sources, {
     dispatch: async (command, ctx) => {
       // A scheduled program run; its result lands in the program's source.
@@ -574,6 +599,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
           !(previous?.kind === 'source' && previous.config.sourceId === panel.config?.sourceId)
         )
           throw Error('Unknown source registration');
+        anchorPlacement(args.canvas.pages, panel.placement, previous?.placement,
+          geometry?.revision === before.revision ? geometry : null);
         require('./layout.cjs').validatePanel(panel, pages, catalog);
       }
       const result = canvas.save(args);
@@ -875,7 +902,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       dispatches.set(id, entry);
       dispatchAborts.set(id, controller);
       send({ type: 'voice.dispatched', subject: { kind: 'dispatch', id }, payload: { assignment: text } });
-      coordinate(text, id, controller.signal, undefined, continuesRun)
+      coordinate(text, id, controller.signal, undefined, continuesRun, undefined, voicePageView)
         .then((result) => {
           entry.state = 'done';
           // A helper that used none of its tools changed nothing, whatever its answer says:
@@ -925,7 +952,6 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       ...(asked.length && entry.state === 'running' ? { waiting: 'for the user to approve ' + asked.map((command) => 'the command ' + command.command + ' (' + command.processId + ')').join(' and ') + ' in its shell widget; only the user can approve it' } : {}) };
   }),
   'List assignments dispatched from this voice session and their state, with the sessions each created (the helper run) and what each is doing now. A dispatch whose helper waits for the user to approve one of its commands says so (waiting, and awaitingApproval on the session): the user approves or declines it in its shell widget. Follow one with agent.follow.');
-  let geometry;
   add('canvas.geometry', {}, [], () => {
     const doc = canvas.read();
     if (!geometry || geometry.revision !== doc.revision)
@@ -1173,10 +1199,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     for (let attempt = 0; ; attempt++) {
       const doc = canvas.read();
       if (doc.panels.some((panel) => panel.id === panelId)) return panelId;
-      const best = geometry && geometry.revision === doc.revision && geometry.columns?.length
-        ? geometry.columns.reduce((a, b) => (b.available > a.available ? b : a)) : null;
-      const top = best ? Math.min(0.95, Math.round((best.occupied / Math.max(1, geometry.height || 1)) * 1000) / 1000) : 0;
-      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', pageId: doc.pageId, column: best?.column ?? 2, top } });
+      const where = suggestedPlacement(geometry?.revision === doc.revision ? geometry : null) ?? { column: 2, top: 0 };
+      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', pageId: doc.pageId, ...where } });
       try { await call('canvas.save', { baseRevision: doc.revision, canvas: doc }); return panelId; }
       catch (error) { if (attempt >= 3 || !/conflict|revision/i.test(error.message)) throw error; }
     }
@@ -1403,15 +1427,26 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     agents,
     api,
     coordinate,
+    captureVoiceView() { voicePageView = captureView(); },
+    currentVoiceView: () => voicePageView ?? captureView(),
     voiceHandoff: (text, id, signal, kind, beforeAdmission) =>
-      voiceHandoff(text, id, call, coordinate, signal, kind, beforeAdmission),
+      voiceHandoff(text, id, call, (prompt, key, abort, admit) => coordinate(prompt, key, abort, admit, undefined, undefined, voicePageView), signal, kind, beforeAdmission),
     // A call attaching is also when results that finished with nobody listening are handed over.
     // A call ending takes the shell processes it started with it, unless the user kept them.
     // Text put to the call as if the user had said it; false when there is no call to take it.
-    appendVoice: (role, text) => (voiceRelay?.append ? voiceRelay.append(role, text).then(() => true, (error) => String(error?.message ?? error)) : Promise.resolve(false)),
-    askVoice: (text) => (voiceRelay?.ask ? voiceRelay.ask(text).then(() => true, () => false) : Promise.resolve(false)),
+    appendVoice(role, text) {
+      if (!voiceRelay?.append) return Promise.resolve(false);
+      if (role === 'user') voicePageView = captureView();
+      return voiceRelay.append(role, text).then(() => true, error => String(error?.message ?? error));
+    },
+    askVoice(text) {
+      if (!voiceRelay?.ask) return Promise.resolve(false);
+      voicePageView = captureView();
+      return voiceRelay.ask(text).then(() => true, () => false);
+    },
     attachVoice(relay) {
       const ending = voiceRelay && !relay;
+      if (!relay || !voiceRelay) voicePageView = null;
       voiceRelay = relay;
       if (relay) voiceResults.flush().catch(() => {});
       if (relay) commandNotes.flush().catch(() => {});
@@ -1491,6 +1526,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       cmds.close(reason ?? 'Adam is closing');
       cancelVoiceDispatches();
       voiceRelay = null;
+      voicePageView = null;
+      runViews.clear();
       try { browser?.dispose(); } catch {}
       const mcpClosed = mcp.close();
       unshare();

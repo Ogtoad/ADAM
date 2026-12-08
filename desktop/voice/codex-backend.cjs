@@ -32,7 +32,7 @@ const SHARED = ['You follow a voice call between the user and a voice model that
   'Before a step that takes a while, write one short line saying what you are doing; the voice is shown it. Your final message is a record for the session, not spoken.'].join('\n')
 const STOP_GRACE_MS = 1000
 
-function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, steer = () => false, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
+function createCodexBackend({ assistantRoute = () => null, think = null, sessions = () => null, steer = () => false, followDelayMs = 400, stepBriefMs = 5000, userData, bind, notify, openExternal, bridged, manualHandoffs = false, workspaceTools = [], callWorkspaceTool, dispatchVoice, dispatchTool = 'dispatch_work', cancelDispatches = () => 0, attachVoice = () => {}, observeCommand = () => {}, memory = null, onUserTurn = () => {}, contextBriefing = () => '', autoStart = true, workspaceRoot = null, profile = join(userData, 'codex-profile'), connect = profile => new Codex(profile), metrics = null, now = Date.now, stopGraceMs = STOP_GRACE_MS }) {
   let call
   let recentTurns = []
   const signedIn = async server => (await server.request('account/read', { refreshToken: false })).account?.type === 'chatgpt'
@@ -276,6 +276,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
   })
   if (bridged) bind('turn:observe', (key, event) => {
     if (call && call.key === key) {
+      if (event?.kind === 'user-start') { onUserTurn(); call.viewCaptured = true }
       voiceObserved(call, event)
       call.desk?.history.observe(event)
       call.routing?.observe(event)
@@ -388,6 +389,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
         notify({ kind: 'ended', label: method.endsWith('error') ? safeFailure(p.message) : 'Codex ended the session.' })
       }
       if (method === 'thread/realtime/transcript/done') {
+        if (p.role === 'user' && typeof p.text === 'string' && p.text.trim() && !session.viewCaptured) onUserTurn()
+        if (p.role === 'user') session.viewCaptured = false
         if (session.remember && ['user', 'assistant'].includes(p.role) && typeof p.text === 'string' && p.text.trim()) {
           // Kept in the workspace when there is a memory store; otherwise only for this run.
           if (memory) memory.record({ call: key, role: p.role, text: p.text })

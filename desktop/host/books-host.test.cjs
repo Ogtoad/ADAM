@@ -152,3 +152,43 @@ test('a helper run still working when its book closes is cancelled and recorded 
   assert.equal(ended.errorType, 'bookClosed');
   assert.match(ended.error, /was closed: the workspace switched to "Next"/);
 });
+
+test('page references hold the request chapter and overflow paragraph across a delayed helper read', async t => {
+  const { books, made } = app();
+  t.after(() => books.close());
+  await books.start();
+  const ws = made[0].workspace;
+  const doc = await ws.call('canvas.read', {});
+  const part = (id, text) => ({ id, logicalId: 'para', kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
+  doc.pages = [
+    { id: 'one', blocks: [part('para', 'Earlier. ')] },
+    { id: 'two', blocks: [part('tail', 'Visible sentence. More.')] },
+  ];
+  doc.pageId = 'two';
+  await ws.call('canvas.save', { canvas: doc, baseRevision: doc.revision });
+  const { revision } = await ws.call('canvas.read', {});
+  await ws.call('canvas.measure', { revision, pageId: 'two', columns: [{ column: 1,
+    items: [{ id: 'tail', start: 0, end: 17, visible: true }] }] });
+  ws.captureVoiceView();
+  ws.agents.modelEnabled = true;
+  ws.agents.workerTools.complete = async run => {
+    const read = (operation, args) => ws.agents.broker({ attemptId: run.runId, operation, args });
+    const page = await read('read.page', { number: 2 });
+    assert.equal(page.layout, 'measured');
+    assert.equal(page.revision, revision);
+    assert.deepEqual(page.items[0], { blockId: 'para', fragmentId: 'tail', kind: 'paragraph',
+      start: 9, end: 26, text: 'Visible sentence.', column: 1 });
+    const full = await read('read.block', { blockId: page.items[0].blockId });
+    assert.equal(full.text, 'Earlier. Visible sentence. More.');
+    assert.deepEqual((await read('read.page', { number: 1 })).items.map(item => item.text), ['Earlier. ']);
+    return { text: 'Read captured chapter' };
+  };
+  // Move before the helper is even admitted. Both the caller and its worker
+  // must still resolve “page 2” against the original request.
+  const run = await ws.coordinate('Read page two', 'page-reference', undefined,
+    () => ws.call('chapter.create', { title: 'Elsewhere' }));
+  assert.equal(run.state, 'complete');
+  assert.equal((await ws.callAsVoice('read.page', {})).pageId, 'two');
+  assert.equal((await ws.call('read.page', {})).chapterTitle, 'Elsewhere');
+  await assert.rejects(ws.call('read.page', { number: 2 }), /Unknown page/);
+});

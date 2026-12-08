@@ -46,12 +46,13 @@ function writePages(dst, chapterId, pages, widgets, renames, position) {
   const taken = documentIds(dst.db);
   const id = (old) => { if (!taken.has(old)) { taken.add(old); return old; } const next = fresh(); taken.add(next); return next; };
   const pageIds = new Map();
+  const blockIds = new Map(pages.flatMap(page => page.blocks.map(block => [block.id, id(block.id)])));
   const insertPage = dst.db.prepare('INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)');
   let at = position ?? Number(dst.db.prepare('SELECT coalesce(max(position) + 1, 0) AS n FROM page WHERE chapter_id = ?').get(chapterId).n);
   for (const page of pages) {
     const pageId = id(page.id);
     pageIds.set(page.id, pageId);
-    insertPage.run(pageId, chapterId, at++, JSON.stringify(page.blocks.map((block) => ({ ...block, id: id(block.id) }))));
+    insertPage.run(pageId, chapterId, at++, JSON.stringify(page.blocks.map((block) => ({ ...block, id: blockIds.get(block.id), ...(block.logicalId && {logicalId: blockIds.get(block.logicalId) ?? blockIds.get(block.id)}) }))));
   }
   const insertWidget = dst.db.prepare(`INSERT INTO widget (id, kind, page_id, position, placement, definition, settings, state, extra)
     VALUES (?,?,?,?,?,?,?,?,?)`);
@@ -60,6 +61,11 @@ function writePages(dst, chapterId, pages, widgets, renames, position) {
     const placement = JSON.parse(row.placement);
     const pageId = row.page_id && (pageIds.get(row.page_id) ?? renames.page?.get(row.page_id) ?? row.page_id);
     if (placement?.kind === 'page') placement.pageId = pageId;
+    if (placement?.passage) {
+      const target = blockIds.get(placement.passage.id);
+      if (target) placement.passage.id = target;
+      else delete placement.passage;
+    }
     const settings = rewriteWidget(JSON.parse(row.settings), renames);
     const definition = row.definition && JSON.stringify(rewriteSpec(JSON.parse(row.definition), renames));
     insertWidget.run(id(row.id), row.kind, pageId ?? null, next + index, JSON.stringify(placement), definition, JSON.stringify(settings), row.state, row.extra);
@@ -232,6 +238,8 @@ const KINDS = [
       const store = new BookStore(dst.db);
       if (mode === 'replace' && store.chapters().some((item) => item.id === target)) {
         removePages(dst.db, store.pages(target).map((page) => page.id));
+        dst.db.prepare('DELETE FROM content_alias WHERE chapter_id = ?').run(target);
+        dst.db.prepare('DELETE FROM block WHERE chapter_id = ?').run(target);
         dst.db.prepare('DELETE FROM chapter WHERE id = ?').run(target);
       }
       const taken = documentIds(dst.db);
@@ -249,8 +257,6 @@ const KINDS = [
     } },
 ];
 const KIND = new Map(KINDS.map((kind) => [kind.kind, kind]));
-const GROUPS = { 'Document': ['chapter', 'page', 'widget'], 'Widgets': ['widget-type', 'widget-library'], 'APIs': ['api-contract', 'utility'],
-  'Connections': ['connection', 'mcp-server'], 'Automation': ['trigger', 'schedule'], 'Secrets': ['secret'], 'Settings': ['settings'] };
 
 function removePages(db, ids) {
   const set = new Set(ids);
@@ -318,6 +324,7 @@ function apply(src, dst, sourceId, chosen) {
     }
     dst.docs.write('imports', provenance);
     if (done.some((item) => ['chapter', 'page', 'widget'].includes(item.kind) && !item.skipped)) dst.db.prepare('UPDATE book SET revision = revision + 1, modified = ?').run(new Date().toISOString());
+    require('./chapter-blocks.cjs').flushProjection(dst.db);
     dst.db.exec('COMMIT');
   } catch (error) { try { dst.db.exec('ROLLBACK'); } catch {} throw error; }
   return { imported: done.filter((item) => !item.skipped), skipped: done.filter((item) => item.skipped), broughtAlong, missing, note: OFF_AGAIN };

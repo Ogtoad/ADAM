@@ -12,12 +12,11 @@ A user can copy, back up or move a book as that one file and open it from anywhe
   `NOT_A_LIBRORUM`; so is any file that is not SQLite and not a sealed book. Both marks are
   historical: the project was called Harness when the format was made ("HLIB" is Harness
   librorum), and they are kept so that every book ever written still opens.
-- `PRAGMA user_version` is the format version (now 1). A book in a newer format is refused as
+- `PRAGMA user_version` is the format version (now 2). A book in a newer format is refused as
   `NEWER_FORMAT` ("update Adam to open it"). An older one is migrated in place when it is opened
   for writing: `MIGRATIONS` in `librorum-file.cjs` is a numbered list, and each step runs in its own
   transaction and sets `user_version` to its number when it commits. A failed step rolls back and
-  leaves the file as it was (`MIGRATION_FAILED`). Read-only opens (import, inspection) refuse an
-  older format (`OLDER_FORMAT`) rather than change the file. The next format change is one more
+  leaves the file as it was (`MIGRATION_FAILED`). Read-only import and inspection also understand version 1 and leave the source file untouched. The next format change is one more
   entry in that list, with a line here.
 - The `meta` table repeats what a book says about itself: `id`, `title`, `created`, `format`, and
   `written_by` (the app version that last opened it for writing).
@@ -30,9 +29,10 @@ A user can copy, back up or move a book as that one file and open it from anywhe
 | `documents` (name, body JSON, modified) | settings and small state, one row each: `wallet`, `apis`, `connections`, `mcp-servers`, `sharing`, `models`, `permissions`, `triggers`, `schedules`, `widget-types`, `workspace-config`, `widget-libraries` (index), `browser-recordings` (index), `imports` (where imported assets came from), `voice-helper-thread` (the provider thread the voice helper last used) | the modules that own them, through `documents(db).of(name)` |
 | `files` (path, bytes, size, sha256, modified) | kept files: `results/…` (large tool results), `browser-har/<session>.har`, `browser-har/recordings/<id>.har`, `widget-libraries/<name@version>/<file>`, `themes/<name>.css` (the book's own themes) and `themes/pending/<name>.css` (themes offered and waiting for the user's approval) | results.cjs, browser.cjs, browser-recordings.cjs, widget-libraries.cjs, themes.cjs |
 | `book` (id, title, revision, chapter_id, created, modified) | the document's one row: its revision and the chapter showing | book-store.cjs |
-| `chapter` (id, position, title, page_id) | chapters, in order, with the page showing in each | book-store.cjs |
-| `page` (id, chapter_id, position, blocks JSON) | pages and their rich text: blocks `{ id, kind, align, runs }`, a run `{ text, marks, link?, color? }` (`color` is a palette name from `renderer/tokens.css`, checked on save; no format change, an older Adam ignores it) | book-store.cjs |
-| `widget` (id, kind, page_id, position, placement, definition, settings, state, extra) | every panel on the canvas; a widget's spec, config and kept live state | book-store.cjs, widget-rows.cjs |
+| `chapter` | Chapter order, title and reading position (`reading_block`, UTF-16 `reading_offset`). `page_id` is the compatibility handle for that view. | book-store.cjs |
+| `block` | One ordered chapter item per row, keyed by chapter and stable block ID. The JSON body contains rich-text runs, an image, a table, or a panel reference. The indexed order is `(chapter_id, position)`. An optional `anchor` identifies an authored start. | chapter-blocks.cjs |
+| `widget` | Stable panel or widget identity, definition, settings, placement, passage anchor and live state. Workspace pins keep their widget row. | book-store.cjs |
+| `content_alias` | Old overflow page and fragment IDs mapped to a logical block and text offset during migration. | chapter-blocks.cjs |
 | `live_events`, `live_entries`, `live_batches`, `live_source_meta`, `live_keys`, `live_content`, `live_managed_cursor`, `live_occurrences` | the live store: the signal journal, source projections, content kept for references, the store's own key, the occurrences of schedules (see `sources/SOURCES.md`) | sources/index.js, sources/adapters.js, sources/managed-projector.js, sources/schedules.js |
 | `voice_turns`, `voice_notes`, `voice_calls` | the voice transcript, the voice's memory notes, and the tools each call started with | voice-memory.cjs |
 | `context_links` | files and folders linked to the conversation's context (paths, not contents) | context-links.cjs |
@@ -41,6 +41,12 @@ A user can copy, back up or move a book as that one file and open it from anywhe
 
 Each module creates its own tables (`CREATE TABLE IF NOT EXISTS`) in the same database; the format
 migrations own `meta`, `documents`, `files` and the document rows.
+
+### Editing and pagination
+
+The renderer measures chapter text using the configured font, column width and available height. Each visible fragment has a logical block ID and a character range. The connection-local SQLite `TEMP page` table shares the resulting layout with existing editing, search, import and helper commands. Closing the database discards it. A deliberate blank-page start has a stable anchor. A click inside free space records a relative vertical placement when writing begins.
+
+Version 2 imports version 1 content in chapter and page order. Consecutive overflow fragments carrying the same logical ID become one paragraph. Unmarked old boundaries remain authored starts because the original file does not distinguish an intentional start from overflow there. Opening a chapter restores referenced passages until its window supplies measurements. Exporting a PDF chapter or book reassembles the logical content and paginates it for print.
 
 ### Kept files: served from the book, or written out
 
