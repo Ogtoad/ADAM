@@ -90,7 +90,7 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
       // What Adam was told to pass on since the last turn (a page change, a result) goes first.
       const notes = session.notes.splice(0)
       const request = [session.turns ? '' : session.opening, ...notes.map(note => 'Note from Adam: ' + note), text].filter(Boolean).join('\n\n')
-      const answer = await think({ request, id: 'voice-' + key + '-' + (session.turns = (session.turns ?? 0) + 1), signal: mine.signal, continues: session.lastRun })
+      const answer = await think({ base: 'call-' + key, request, id: 'voice-' + key + '-' + (session.turns = (session.turns ?? 0) + 1), signal: mine.signal, continues: session.lastRun })
       if (answer?.runId) session.lastRun = answer.runId
       if (!live()) return
       notify({ kind: 'mark', label: 'Assistant answered · ' + String(answer?.text ?? '').replace(/\s+/g, ' ').slice(0, 80), callKey: key })

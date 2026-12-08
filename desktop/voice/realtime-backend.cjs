@@ -88,7 +88,7 @@ function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImp
       notify({ kind: 'mark', label: 'Assistant is working', callKey: key })
       notify({ kind: 'work', working: true, callKey: key })
       try {
-        const thought = await think({ request: String(args.request ?? '').slice(0, 8000), id: 'voice-' + key + '-' + callId, signal: session.aborter.signal, continues: session.lastRun })
+        const thought = await think({ base: 'call-' + key, request: String(args.request ?? '').slice(0, 8000), id: 'voice-' + key + '-' + callId, signal: session.aborter.signal, continues: session.lastRun })
         if (thought?.runId) session.lastRun = thought.runId
         const text = typeof thought === 'string' ? thought : thought?.text
         notify({ kind: 'mark', label: 'Assistant answered · ' + String(text ?? '').replace(/\s+/g, ' ').slice(0, 80), callKey: key })

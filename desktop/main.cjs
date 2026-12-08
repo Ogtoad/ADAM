@@ -392,7 +392,7 @@ async function launch() {
   // record, base: the call's record, which only grows, and whose it is; the request adds what is new.
   const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun, record = null, base = null, coordinator = null }) => {
     const book = open();
-    if (Array.isArray(record) && record.length) book.callContext.set(id, { record, base, coordinator });
+    if (base || record?.length) book.callContext.set(id, { record, base, coordinator });
     const watch = (run) => { if (typeof run?.commandId === 'string' && (run.commandId === 'work-' + id || run.commandId === 'work-' + id + '-fresh')) try { onRun(run.runId); } catch {} };
     if (onRun) book.agents.on('added', watch);
     try {
@@ -406,12 +406,13 @@ async function launch() {
         // The run before cannot be continued (still ending, or gone): start afresh, with the
         // opening the new conversation has not read.
         if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
+        if (book.callContext.has(id)) book.callContext.set(id + '-fresh', book.callContext.get(id));
         return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant');
       });
       if (coordinator && !run.tools.some(tool => tool.success && ['helper.subscribe', 'helper.start', 'helper.fork', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'].includes(tool.toolName)))
         throw Error('The coordinator ended without recording a decision. Its inbox is still pending.');
       return { text: run.output, runId: run.runId };
-    } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); }
+    } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); book.callContext.delete(id + '-fresh'); }
   };
   // A call is a session of the book's AHP host, beside the runs that work for it.
   const callSessions = () => {

@@ -384,7 +384,7 @@ test('orchestrated workers fork a live parent at its recorded position and prune
 });
 
 
-test('subscriptions use the creator role and stop at unsubscribe or call replacement', async t => {
+test('automatic subscriptions use the creator role and stop at unsubscribe or call replacement', async t => {
   const env = await library(t), ws = env.ws();
   env.store.hold = true;
   const notes = [], updates = [];
@@ -396,11 +396,15 @@ test('subscriptions use the creator role and stop at unsubscribe or call replace
   const deciding = ws.coordinate('Coordinate', origin, undefined, undefined, undefined, 'assistant');
   const manager = await until(() => ws.agents.list().find(r => r.origin === origin));
   const invoke = (operation, args) => ws.agents.broker({ attemptId: manager.runId, operation, args });
-  const a = await invoke('helper.start', { instruction: 'Check the index', subscribe: true });
-  const b = await ws.callAsVoice('voice.dispatch', { assignment: 'Check the price', subscribe: true });
+  const a = await invoke('helper.start', { instruction: 'Check the index' });
+  const b = await ws.callAsVoice('voice.dispatch', { assignment: 'Check the price' });
   await until(() => notes.some(n => n.includes(b.dispatchId)) && updates.some(u => u.id === a.id));
+  assert.ok(notes.some(n => n.includes(b.dispatchId) && n.includes('started')));
+  assert.ok(updates.some(u => u.id === a.id && u.type === 'started'));
   assert.ok(notes.every(n => !n.includes(a.id)));
   assert.ok(updates.every(u => u.id === a.id));
+  const child = await invoke('helper.fork', { from: a.id, instruction: 'Review the index' });
+  await until(() => updates.some(u => u.id === child.id && u.type === 'started'));
   await assert.rejects(invoke('helper.subscribe', {id: b.dispatchId}), /created by your role/);
   await assert.rejects(ws.callAsVoice('helper.subscribe', {id: a.id}), /created by your role/);
   await invoke('helper.subscribe', {id: a.id, enabled:false});
