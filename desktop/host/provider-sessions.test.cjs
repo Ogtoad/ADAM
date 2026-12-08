@@ -382,3 +382,40 @@ test('orchestrated workers fork a live parent at its recorded position and prune
   assert.equal((await tool('helper.sessions', {includeFinished:true})).sessions.length, 3);
   assert.match(JSON.stringify(await tool('helper.inbox', {})), /Verify the receipt/);
 });
+
+
+test('subscriptions use the creator role and stop at unsubscribe or call replacement', async t => {
+  const env = await library(t), ws = env.ws();
+  env.store.hold = true;
+  const notes = [], updates = [];
+  const relay = { callId: 'call-sub', orchestrator: true, turns: () => [], note: async v => notes.push(v),
+    sessionUpdate: v => updates.push(v), finished() {} };
+  ws.attachVoice(relay);
+  const base = relay.callId, origin = 'orchestrator-sub';
+  ws.callContext.set(origin, { base, coordinator: {end: 1}, record: ['Coordinate'] });
+  const deciding = ws.coordinate('Coordinate', origin, undefined, undefined, undefined, 'assistant');
+  const manager = await until(() => ws.agents.list().find(r => r.origin === origin));
+  const invoke = (operation, args) => ws.agents.broker({ attemptId: manager.runId, operation, args });
+  const a = await invoke('helper.start', { instruction: 'Check the index', subscribe: true });
+  const b = await ws.callAsVoice('voice.dispatch', { assignment: 'Check the price', subscribe: true });
+  await until(() => notes.some(n => n.includes(b.dispatchId)) && updates.some(u => u.id === a.id));
+  assert.ok(notes.every(n => !n.includes(a.id)));
+  assert.ok(updates.every(u => u.id === a.id));
+  await assert.rejects(invoke('helper.subscribe', {id: b.dispatchId}), /created by your role/);
+  await assert.rejects(ws.callAsVoice('helper.subscribe', {id: a.id}), /created by your role/);
+  await invoke('helper.subscribe', {id: a.id, enabled:false});
+  const run = ws.agents.list().find(r => r.origin === a.id);
+  const count = updates.length;
+  ws.agents.appendOutput(run, 'unsubscribed');
+  assert.equal(updates.length, count);
+  await invoke('helper.subscribe', {id: run.runId});
+  ws.agents.appendOutput(run, 'subscribed');
+  assert.equal(updates.at(-1).text, 'subscribed');
+  ws.attachVoice({...relay, callId: 'call-second'});
+  ws.agents.appendOutput(run, 'old-call');
+  assert.equal(updates.at(-1).text, 'subscribed');
+  await assert.rejects(ws.callAsVoice('helper.subscribe', {id: b.dispatchId}), /created by your role/);
+  env.store.hold = false;
+  for (const finish of env.store.held.splice(0)) finish();
+  await deciding;
+});

@@ -159,7 +159,7 @@ test('with the thinking route on another provider the helper follows the call: w
 
 test('what arrives while the helper is in a turn does not wait and does not cut it off: another turn of it starts beside it, told what the first was given; beyond four at once it is the next when one ends', async (t) => {
   const asked = [], release = [];
-  const { server } = await call(t, {
+  const { server, relay } = await call(t, {
     assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 5,
     think: (turn) => { asked.push(turn); const id = 'r' + asked.length; turn.onRun(id); return new Promise((resolve) => { release.push((text) => resolve({ text, runId: id })); }); },
   });
@@ -182,6 +182,7 @@ test('what arrives while the helper is in a turn does not wait and does not cut 
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'in green' });
   await settle();
   assert.equal(asked.length, 4);
+  relay().sessionUpdate({ id: 'worker-A', seq: 101, type: 'tool.waiting' });
   // A fifth waits for one to end.
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'and a title' });
   await settle();
@@ -190,7 +191,9 @@ test('what arrives while the helper is in a turn does not wait and does not cut 
   await settle();
   assert.equal(asked.length, 5);
   assert.ok(asked[4].record.includes('turn-2 ended. What it did: Told the session to keep it short.'));
-  assert.match(asked[4].request, /New for you in this turn, the last of the record of the call:\nUser: and a title$/);
+  assert.match(asked[4].request, /New for you in this turn, the last of the record of the call:\nUser: and a title/);
+  assert.match(asked[4].request, /worker-A.*tool.waiting/);
+  assert.ok(asked.slice(0, 4).every(r => !r.request.includes('worker-A') && !r.signal.aborted));
   for (const end of [release[0], release[2], release[3], release[4]]) end('Done.');
   await settle();
   assert.equal(asked.length, 5);
@@ -753,12 +756,14 @@ test('orchestrator serializes decisions and reads every queued final transcript 
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Start A' });
   await settle();
   assert.equal(relay().orchestrator, true);
+  relay().sessionUpdate({ id: 'worker-B', seq: 22, type: 'tool.started' });
   for (let i = 0; i < 12; i++) server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Correction ' + i });
   assert.equal(requests.length, 1);
   releases.shift()({ text: 'Started A' });
   await settle();
   assert.equal(requests.length, 2);
   assert.match(requests[1].request, /Started A/);
+  assert.match(requests[1].request, /worker-B.*tool.started/);
   releases.shift()({ text: 'Updated A' });
   await settle();
   assert.equal(requests.length, 3);

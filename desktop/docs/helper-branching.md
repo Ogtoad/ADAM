@@ -62,6 +62,8 @@ Adam stores pending events in the book and advances the cursor after the coordin
 
 For parallel work within a task, `helper.fork({ from, instruction })` captures the parent worker’s recorded context and log position. The parent continues running. The child receives a bounded excerpt and can page through earlier recorded evidence up to the fork position with `helper.read`. Provider-private context absent from Adam’s records is unavailable to that fork. Finished workers leave the active list and remain accessible through `helper.sessions({ includeFinished: true })`.
 
+A voice or helper can opt into live activity on work it creates with `subscribe: true` at dispatch or fork. To start watching later, use `helper.subscribe({ id })` (the voice calls `subscribe_session`). Pass `enabled: false` to stop future events. An update carries the run ID, event type and AHP sequence. Voice subscriptions deliver context notes. Orchestrator subscriptions enter its ordered inbox and Mitosis subscriptions go to a free helper turn, queuing when all four are busy. Subscriptions end with the session or call.
+
 ## Reproducing the probes
 
 Copy the [evidence directory](helper-branching-evidence) to a scratch folder and run the commands below from the copy. The scripts append results to the adjacent JSONL files. Use the same CLI versions and signed-in accounts for a comparable run. Set `ADAM_CHECKOUT` to the absolute path of the main Adam checkout for the Node probe.

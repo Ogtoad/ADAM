@@ -132,13 +132,14 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
     }
     if (turns.size >= HELPERS) return
     const heard = session.shared.unread('helper')
-    if (!heard.some(entry => handoff(entry) || entry.by === 'user' || entry.kind === 'result')) return
+    const updates = session.subscriptionUpdates?.splice(0, 4) ?? []
+    if (!updates.length && !heard.some(entry => handoff(entry) || entry.by === 'user' || entry.kind === 'result')) return
     session.shared.given('helper', heard)
-    begin(session, heard, [...turns.values()])
+    begin(session, heard, [...turns.values()], null, null, updates)
   }
   // A session of the call starts: on what is new (heard), or in the place of one that was
   // stopped to be told more (again: { record, text, done }), which it takes over from.
-  function begin(session, heard, beside, again = null, batch = null) {
+  function begin(session, heard, beside, again = null, batch = null, updates = []) {
     const turns = turnsOf(session)
     const key = session.key
     const mine = new AbortController()
@@ -149,6 +150,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
       turnIds: again ? again.record.turnIds : heard.map(entry => entry.turnId).filter(Boolean),
       said: again ? again.record.said : heard.filter(entry => entry.by === 'user' && entry.kind === 'said').map(entry => entry.text) }
     if (again) again.record.owed = false
+    const progress = updates.length ? 'Subscribed session activity (informational):\n' + updates.map(update => JSON.stringify(update)).join('\n') : ''
+    if (progress) record.given += '\n' + progress
     turns.set(mine, record)
     notify({ kind: 'work', working: true, callKey: key })
     notify({ kind: 'mark', label: (again ? 'Helper starts again knowing more · ' : 'Helper reads the call · ') + session.outside + (beside.length ? ' · beside ' + beside.length + ' turn' + (beside.length > 1 ? 's' : '') + ' of it at work' : ''), callKey: key })
@@ -160,7 +163,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
       request: ['Previous decision: ' + (batch.previous || 'none'), 'Read the following new call events in order:',
         ...batch.entries.map(e => e.seq + ' ' + e.kind + ': ' + e.text),
         'Use helper.sessions to check the workers before dispatching or steering.'].join('\n'),
-    }) : turnContext(session, heard, beside, again)
+    }) : turnContext(session, heard, beside, again, progress)
     context.then(({ record, request }) => think({ request, record, ...(batch ? { coordinator: { end: batch.end } } : {}), base: 'call-' + key, opening: '', id: batch ? 'orchestrator-' + key + '-' + batch.end + '-' + randomUUID() : 'voice-' + key + '-' + turn, signal: mine.signal, onRun }))
       .then(answer => {
         if (!live()) return
@@ -221,7 +224,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
     }
     return record
   }
-  async function turnContext(session, heard, beside, again = null) {
+  async function turnContext(session, heard, beside, again, progress) {
     const record = recordCall(session).slice()
     const working = await workers()
     // Much said while as many turns as may run at once were running is all new to the next: the latest of it is named.
@@ -235,7 +238,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
         '\n\nGo on from there with the change taken in. What it put in the workspace is still there: look before you redo anything.'
       : 'New for you in this turn, the last of the record of the call' + (latest.length < heard.length ? ' (the latest of it)' : '') + ':\n' + session.shared.lines(latest)
     const others = beside.length ? 'Sessions like you at work right now, each on what it was given. That part is theirs; tell one what changes its work by its id (helper.steer), and read how far one is with helper.read:\n' + beside.map(other => '- id turn-' + other.turn + ' was given: ' + other.given.replace(/\n/g, ' / ').slice(0, 600)).join('\n') : ''
-    const build = page => [working, others, fresh, page].filter(Boolean).join('\n\n')
+    const build = page => [working, others, fresh, progress, page].filter(Boolean).join('\n\n')
     const page = await pageNow(TURN_BYTES - Buffer.byteLength(build('')) - 2)
     return { record, request: build(page) }
   }
@@ -443,6 +446,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
     const session = call
     call = null
     if (!session) return Promise.resolve()
+    clearTimeout(session.updateTimer)
     finish(session, ended)
     attachVoice(null)
     for (const one of session.helperTurns?.keys() ?? []) one.abort()
@@ -918,6 +922,17 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
           session.endedTurns = (session.endedTurns ?? []).filter(one => one.id !== id)
           keep(session, 'adam', 'turn deleted', id)
           return { stopped: Boolean(found) }
+        },
+        sessionUpdate: update => {
+          if (call !== session) return
+          if (session.inbox) {
+            session.inbox.append('session', JSON.stringify(update), 'ahp-' + update.seq)
+          } else (session.subscriptionUpdates ??= []).push(update)
+          // Coalesce bursts. feed selects a free slot, or drains after the busy turn ends.
+          if (!session.updateTimer) session.updateTimer = setTimeout(() => {
+            session.updateTimer = null
+            feed(session)
+          }, followDelayMs)
         },
         // A worker ended: it is in the helper's inbox, and a turn of the helper.
         finished: report => {

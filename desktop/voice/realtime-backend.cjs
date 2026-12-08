@@ -187,6 +187,7 @@ function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImp
       notify({ kind: 'session', adapter: 'realtime', manualTurns: session.manualTurns, callKey: key })
       notify({ kind: 'answer', sdp: text })
       attachVoice({
+        callId: 'call-' + key,
         say: value => { notify({ kind: 'mark', label: 'Speaking a result', callKey: key }); speak(session, value); return Promise.resolve() },
         note: value => { notify({ kind: 'mark', label: 'Note to voice · ' + String(value).split(' — ').at(-1).slice(0, 90), callKey: key }); note(session, value); return Promise.resolve() },
       })

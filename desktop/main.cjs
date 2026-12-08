@@ -408,7 +408,7 @@ async function launch() {
         if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
         return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant');
       });
-      if (coordinator && !run.tools.some(tool => tool.success && ['helper.start', 'helper.fork', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'].includes(tool.toolName)))
+      if (coordinator && !run.tools.some(tool => tool.success && ['helper.subscribe', 'helper.start', 'helper.fork', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'].includes(tool.toolName)))
         throw Error('The coordinator ended without recording a decision. Its inbox is still pending.');
       return { text: run.output, runId: run.runId };
     } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); }

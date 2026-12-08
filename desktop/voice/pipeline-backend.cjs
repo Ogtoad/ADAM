@@ -152,6 +152,7 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
       notify({ kind: 'session', adapter: 'pipeline', manualTurns: true, detect: saved.turnDetection !== 'none', callKey: key })
       notify({ kind: 'answer', sdp: '' })
       attachVoice({
+        callId: 'call-' + key,
         say: value => { notify({ kind: 'mark', label: 'Speaking a result', callKey: key }); return say(session, value) },
         note: value => { session.notes.push(String(value).slice(0, 4000)); if (session.notes.length > 12) session.notes.shift(); return Promise.resolve() },
       })
