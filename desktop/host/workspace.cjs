@@ -904,13 +904,14 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const dispatchWork = ({ assignment, speakResult = true, continues }, principal) => {
       const text = assignment.trim();
       if (!text) throw Error('Assignment is empty');
-      // A follow-up continues the latest helper run of the task the earlier dispatch started.
+      // A follow-up continues the latest run of the task named by the session id.
       let continuesRun = null;
       if (continues !== undefined) {
-        const runs = agents.list();
-        let run = runs.find((r) => r.origin === continues && !r.parentRunId);
+        const turn = TURN.test(continues) ? turnsOfCall().find((one) => one.id === continues) : null;
+        if (turn?.state === 'running') throw Error('Session ' + continues + ' is still working; use helper.steer to update it');
+        const run = latestSessionRun(continues, turn);
+        if (!run && TURN.test(continues)) throw Error('No helper run for ' + continues + ' to continue. Sessions: ' + knownSessions());
         if (!run) throw Error('No helper run of dispatch ' + continues + ' to continue. Dispatch ids: ' + [...dispatches.keys()].slice(-5).join(', '));
-        for (let next; (next = runs.find((r) => r.continues === run.runId));) run = next;
         if (run.state === 'running') throw Error('The helper of that task is still working (run ' + run.runId + '); wait for its result, or cancel it and then dispatch the correction');
         continuesRun = run.runId;
       }
@@ -972,10 +973,10 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const brief = (text, most) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, most);
   const sessionId = { type: 'string', maxLength: 200 };
   const turnsOfCall = () => { try { return voiceRelay?.turns?.() ?? []; } catch { return []; } };
-  // The run a handed-on session is in now: the latest of its conversation.
-  const runOfDispatch = (id) => {
+  // Follow the same task from either a call turn or a dispatch to its latest run.
+  const latestSessionRun = (id, turn = null) => {
     const runs = agents.list();
-    let run = runs.find((r) => r.origin === id && !r.parentRunId);
+    let run = TURN.test(id) ? (turn?.runId && agents.get(turn.runId)) : runs.find((r) => r.origin === id && !r.parentRunId);
     for (let next; run && (next = runs.find((r) => r.continues === run.runId));) run = next;
     return run ?? null;
   };
@@ -1008,7 +1009,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     const entry = dispatches.get(id);
     if (!entry) throw Error('No session ' + id + '. Sessions: ' + knownSessions());
     if (entry.state !== 'running') throw Error('That session has ended (' + entry.state + '). Start the change as its follow-up: helper.start with continues ' + id + '.');
-    const run = runOfDispatch(id);
+    const run = latestSessionRun(id);
     if (run && agents.steer(run.runId, 'From the call, while you work: ' + change)) return { steered: true, id, how: 'told while it works; it goes on' };
     entry.steeredInto = 'pending';
     dispatchAborts.get(id)?.abort();
@@ -1069,7 +1070,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     return { sessions: [...started, ...handed] };
   }, 'The sessions this call has now, at work or not, however each started: those a turn of the call started (ids turn-1, turn-2 and so on) and those a session started with helper.start. atWork says whether one is working at this moment; one that is not has ended and is still there, to be read, followed up or deleted. Each has its id, its state (running, or how it ended), what it was given, what it is doing now while it works, and what it did or its result once it ended. you marks yourself. The id is what helper.read, helper.steer, helper.stop and helper.delete take. Sessions of earlier calls, ones no longer listed, and what the page said before a change are not here: helper.history searches those.');
   add('helper.read', { id: sessionId, limit: int }, ['id'], ({ id, limit = 40 }) => {
-    const runId = TURN.test(id) ? turnsOfCall().find((turn) => turn.id === id)?.runId : runOfDispatch(id)?.runId ?? (agents.get(id) ? id : null);
+    const runId = TURN.test(id) ? turnsOfCall().find((turn) => turn.id === id)?.runId : latestSessionRun(id)?.runId ?? (agents.get(id) ? id : null);
     if (!runId || !agents.get(runId)) throw Error('No session ' + id + ' to read. Sessions: ' + knownSessions() + '. An earlier one is found with helper.history.');
     const entries = agents.logTail(runId, 'all', Math.max(1, Math.min(Number(limit) || 40, 200)));
     return { id, state: agents.get(runId).state, entries: entries.map((entry) => ({ at: entry.at, text: String(entry.text).slice(0, 800) })),

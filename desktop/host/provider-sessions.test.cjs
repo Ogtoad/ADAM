@@ -323,3 +323,28 @@ test('the sessions of a call are listed, read, steered, stopped and deleted by o
   assert.equal((await tool('helper.sessions')).sessions.some((one) => one.id === id), false);
   await assert.rejects(tool('helper.delete', { id }), /No session voice-tool-/);
 });
+
+test('helper.start follows a listed call turn to the latest run of its task', async (t) => {
+  const env = await library(t);
+  const ws = env.ws();
+  const first = await ws.coordinate('Draft a title', 'voice-call-a-1', undefined, undefined, undefined, 'assistant');
+  assert.equal(first.state, 'complete', first.error);
+  const turns = [{ id: 'turn-1', runId: first.runId, state: 'ended', given: first.prompt }];
+  ws.attachVoice({ turns: () => turns });
+  t.after(() => ws.attachVoice(null));
+  const [listed] = (await ws.callAsVoice('helper.sessions', {})).sessions;
+  const follow = (assignment) => ws.callAsVoice('helper.start', { assignment, continues: listed.id, speakResult: false });
+  let previous = first;
+  for (const assignment of ['Shorten the title', 'Use sentence case']) {
+    const { id } = await follow(assignment);
+    const run = await until(() => ws.agents.list().find((one) => one.origin === id && one.state !== 'running'));
+    assert.equal(run.state, 'complete', run.error);
+    assert.equal(run.continues, previous.runId);
+    assert.equal(run.taskId, first.runId);
+    previous = run;
+  }
+  turns[0] = { id: listed.id, state: 'running' };
+  await assert.rejects(follow('Too early'), /still working; use helper.steer/);
+  turns.length = 0;
+  await assert.rejects(follow('Gone'), /No helper run for turn-1/);
+});
