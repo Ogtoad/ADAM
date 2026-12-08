@@ -324,6 +324,26 @@ test('the sessions of a call are listed, read, steered, stopped and deleted by o
   await assert.rejects(tool('helper.delete', { id }), /No session voice-tool-/);
 });
 
+test('a session that cannot be told more while it works is stopped and goes on knowing the change, however long the change: what it is given again stays within what a run accepts', async (t) => {
+  const env = await library(t);
+  const ws = env.ws();
+  const tool = (name, args = {}) => ws.callAsVoice(name, args);
+  // A provider that takes nothing while it works.
+  ws.agents.steer = () => false;
+  const { id } = await tool('helper.start', { assignment: 'Draft the index page. ' + 'With every chapter. '.repeat(250), speakResult: false });
+  const steered = await tool('helper.steer', { id, text: 'In Swedish. ' + 'å'.repeat(7900) });
+  assert.deepEqual([steered.steered, steered.replaces], [true, id]);
+  assert.notEqual(steered.id, id);
+  const next = await until(() => ws.agents.list().find((r) => r.origin === steered.id && ['complete', 'error', 'cancelled'].includes(r.state)));
+  assert.equal(next.state, 'complete', next.error);
+  assert.match(next.prompt, /told this: In Swedish\. å+ \[…\]\nGo on with the assignment[\s\S]*as it was given to you:\nDraft the index page\./);
+  assert.ok(Buffer.byteLength(next.prompt) <= 12000);
+  const { sessions } = await tool('helper.sessions');
+  const old = sessions.find((one) => one.id === id);
+  assert.equal(old.state, 'continued');
+  assert.ok(JSON.stringify(old).includes('Goes on as ' + steered.id + '.'), JSON.stringify(old).slice(-300));
+});
+
 test('helper.start follows a listed call turn to the latest run of its task', async (t) => {
   const env = await library(t);
   const ws = env.ws();

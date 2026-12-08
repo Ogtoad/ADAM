@@ -587,6 +587,30 @@ test('the helper only manages the work: handing a request to a worker ends the u
   assert.equal(asked[1].request, 'New for you in this turn, the last of the record of the call:\nA worker ended. Assignment: Write a page about owls Its result: The owl page is written.');
 });
 
+test('a turn that handed its part on does not end the wait on a turn at work beside it: that one\'s answer is still said', async (t) => {
+  const asked = [], release = [];
+  const { server, relay } = await call(t, {
+    assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 5,
+    think: (turn) => { asked.push(turn); const id = 'r' + asked.length; turn.onRun(id); return new Promise((resolve) => { release.push((text) => resolve({ text, runId: id })); }); },
+  });
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page about owls' });
+  server.notice('turn/started', { turn: { id: 't1' } });
+  await settle();
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'What is the largest owl' });
+  server.notice('turn/started', { turn: { id: 't2' } });
+  await settle();
+  assert.equal(asked.length, 2);
+  // The first hands its page on and ends: its record is not said.
+  relay().dispatched({ dispatchId: 'd1', assignment: 'Write a page about owls', runId: 'r1' });
+  release[0]('Dispatched the owl page.');
+  await settle();
+  assert.deepEqual(server.spoken(), []);
+  // The second was handed a question of its own, and the user still waits for its answer.
+  release[1]('The largest owl is Blakiston\'s fish owl.');
+  await settle();
+  assert.deepEqual(server.spoken(), ['The largest owl is Blakiston\'s fish owl.']);
+});
+
 test('what a turn of the helper is given stays within what a run accepts, however long the page and the call: the page is given in less detail or left out, and the call from further back is dropped first', async (t) => {
   const asked = [];
   const long = 'x'.repeat(30000);

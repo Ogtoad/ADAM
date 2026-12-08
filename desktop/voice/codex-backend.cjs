@@ -115,6 +115,14 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
   const turnsOf = session => (session.helperTurns ??= new Map())
   // The turn a run is, by the run's id; where the caller could not say which run it is, the one turn there is.
   const turnOfRun = (session, runId) => [...turnsOf(session).values()].find(record => record.runId === runId) ?? (runId == null && turnsOf(session).size === 1 ? [...turnsOf(session).values()][0] : null)
+  // A turn no longer owes the user an answer aloud: it said it, handed it on, passed, failed or
+  // was stopped. The user still waits (session.owed) while another turn owes one, or a handoff
+  // has not been given to a turn yet (more turns at work than HELPERS). Clearing the wait for
+  // the whole call left a turn at work beside this one with its answer never said.
+  function settle(session, record) {
+    record.owed = false
+    session.owed = [...turnsOf(session).values()].some(other => other !== record && other.owed) || session.shared.unread('helper').some(handoff)
+  }
   function feed(session) {
     if (call !== session || !session.outside) return
     const turns = turnsOf(session)
@@ -168,7 +176,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     controller.abort()
     // It is no longer at work from this moment, whenever its provider's call returns.
     turnsOf(session).delete(controller)
-    if (record.owed) { record.owed = false; if (![...turnsOf(session).values()].some(other => other.owed)) session.owed = false }
+    settle(session, record)
     session.record?.push('turn-' + record.turn + ' was stopped before it ended' + (why ? ': ' + why : '.'))
     closed(session, record, 'stopped')
   }
@@ -276,7 +284,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     else await briefVoice(session, true)
     // The user was told the helper is on it, and it said nothing aloud: its record is said.
     if (owed && !nothing) {
-      session.owed = false
+      settle(session, record)
       session.shared.answered(reply)
       session.echo = true
       await session.speak(reply)
@@ -291,7 +299,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
     notify({ kind: 'mark', label: 'Helper failed · ' + String(error?.message ?? error).slice(0, 160), callKey: session.key })
     session.shared.answered('Failed: ' + String(error?.message ?? error).slice(0, 300), false)
     if (!(record.owed && session.owed)) return
-    session.owed = false
+    settle(session, record)
     return session.speak('Sorry, I could not work that out just now.').catch(() => {})
   }
   // What the helper did that the voice has not been told, given to it as context it keeps to
@@ -824,14 +832,14 @@ function createCodexBackend({ assistantRoute = () => null, think = null, session
           const record = turnOfRun(session, runId)
           if (!record) return false
           record.passed = true
-          if (record.owed) { record.owed = false; if (![...turnsOf(session).values()].some(other => other.owed)) session.owed = false }
+          settle(session, record)
           notify({ kind: 'mark', label: 'Helper read it · nothing for it to do' + (reason ? ' · ' + reason.replace(/\s+/g, ' ').slice(0, 80) : ''), callKey: key })
           keep(session, 'adam', 'helper passed', reason)
           return true
         },
         // Work was handed on (helper.start): the user's wait ends with its result,
         // not with the helper's record of having handed it over.
-        dispatched: ({ runId } = {}) => { if (turnOfRun(session, runId)) session.owed = false },
+        dispatched: ({ runId } = {}) => { const record = turnOfRun(session, runId); if (record) settle(session, record) },
         // The sessions the call's turns started: those at work, then the latest that ended.
         turns: () => [...(session.endedTurns ?? []), ...[...turnsOf(session).values()].map(one => ({ id: 'turn-' + one.turn, runId: one.runId, state: 'running', given: one.given }))]
           .sort((a, b) => Number(a.id.slice(5)) - Number(b.id.slice(5))),

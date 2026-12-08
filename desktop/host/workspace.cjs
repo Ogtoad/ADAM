@@ -1028,14 +1028,40 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     if (entry.state !== 'running') throw Error('That session has ended (' + entry.state + '). Start the change as its follow-up: helper.start with continues ' + id + '.');
     const run = latestSessionRun(id);
     if (run && agents.steer(run.runId, 'From the call, while you work: ' + change)) return { steered: true, id, how: 'told while it works; it goes on' };
+    // The assignment a run is given has a limit (agents.cjs, with the context links coordinate
+    // adds): the change is kept whole where it fits and the assignment told again takes the rest.
+    const clip = (value, bytes) => (Buffer.byteLength(value) <= bytes ? value : Buffer.from(value).subarray(0, Math.max(0, bytes)).toString().replace(/�+$/, '') + ' […]');
+    const room = 11000 - Buffer.byteLength(contextLinks.assignment());
+    const told = clip(change, room - 1500);
+    const again = (opening) => opening + told + '\nGo on with the assignment with that taken in. What you already put in the workspace is still there: look at it before you redo anything.\n\n'
+      // Its provider may not be able to take its conversation up again (Codex could not, for a turn cut off): the assignment is told again.
+      + 'The assignment, as it was given to you:\n' + clip(entry.assignment, room - 500 - Buffer.byteLength(told));
     entry.steeredInto = 'pending';
     dispatchAborts.get(id)?.abort();
     for (let i = 0; run && i < 60 && agents.get(run.runId)?.state === 'running'; i++) await new Promise((resolve) => setTimeout(resolve, 100));
-    const next = await dispatchWork({ assignment: 'You were interrupted in the middle of your assignment to be told this: ' + change + '\nGo on with the assignment with that taken in. What you already put in the workspace is still there: look at it before you redo anything.\n\n'
-      // Its provider may not be able to take its conversation up again (Codex could not, for a turn cut off): the assignment is told again.
-      + 'The assignment, as it was given to you:\n' + entry.assignment.slice(0, 6000), continues: id });
+    // It is stopped now, so it has to go on somewhere: in its own conversation where that can be
+    // continued, and otherwise (it had no run yet, or its run has not ended) as a session that
+    // starts anew with the change and the assignment. Where neither starts, it is a stopped
+    // session and the caller is told so; it was shown as going on, with nothing going on.
+    let next;
+    let anew = false;
+    try {
+      next = await dispatchWork({ assignment: again('You were interrupted in the middle of your assignment to be told this: '), continues: id });
+    } catch {
+      try {
+        next = await dispatchWork({ assignment: again('A session before you was stopped in the middle of this assignment to be told this: ') });
+        anew = true;
+      } catch (error) {
+        entry.steeredInto = undefined;
+        if (entry.state !== 'running') { entry.state = 'cancelled'; entry.error = 'Stopped to be told a change, and could not be started again: ' + error.message; }
+        throw Error('Session ' + id + ' was stopped to be told the change and could not be started again (' + error.message + '). Start its work again with the change: helper.start.');
+      }
+    }
     entry.steeredInto = next.dispatchId;
-    return { steered: true, id: next.dispatchId, replaces: id, how: 'it could not be told while it works: it was stopped, and goes on in the same conversation as this session, which knows the change' };
+    if (entry.state === 'continued') entry.error = 'Goes on as ' + next.dispatchId + '.';
+    return { steered: true, id: next.dispatchId, replaces: id, how: anew
+      ? 'it could not be told while it works: it was stopped, and goes on as this session, which starts anew knowing the change and the assignment'
+      : 'it could not be told while it works: it was stopped, and goes on in the same conversation as this session, which knows the change' };
   }, 'Tell a running session of the call what changes its work: a correction, a detail, where to put it. id: the session, as helper.sessions names it. text: what changes, for a session that has not heard the call. It keeps what it has done and goes on knowing the change. Where it can be told while it works it is; where it cannot, it is stopped and started again knowing the change, and the answer names the id it goes on under (replaces says which it was). For a session that has ended, start a follow-up instead (helper.start with continues).');
   // Work is taken back when the user takes it back ("never mind"): a session decides that from
   // what was said, with this as its means. voice.cancel is the same for a voice model with tools.

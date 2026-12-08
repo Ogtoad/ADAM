@@ -589,7 +589,14 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     // The app-server is gone and its bases are on disk still: they stay named, for sweep.
     if (entry.server.closed) { for (const base of bases) if (base.threadId) stuck.add(base.threadId); remember(); return; }
     const left = [];
-    for (const base of bases) { await Promise.resolve(base.made).catch(() => {}); if (base.threadId) await entry.server.request('thread/delete', { threadId: base.threadId }).catch(() => left.push(base.threadId)); }
+    for (const base of bases) {
+      // A base still being made is not waited for: its first turn is a model request that may
+      // take a minute, and a book that closes or an app that quits waited that long here. Only
+      // its thread's id is, which comes at once; a thread that will not go while its turn runs
+      // stays named, for sweep.
+      if (!base.ready) await Promise.race([Promise.resolve(base.named).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000).unref?.())]);
+      if (base.threadId) await entry.server.request('thread/delete', { threadId: base.threadId }).catch(() => left.push(base.threadId));
+    }
     for (const id of left) stuck.add(id);
     remember();
   }
@@ -668,11 +675,13 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       // A base that could not be made twice on this app-server is not tried a third time: every
       // try is a model request beside the turn (a Codex that does not fork so, say).
       if ((entry.baseFailures ?? 0) >= 2) throw new BaseNotReady('the base could not be made');
-      state = { print, threadId: null, injected: 0, made: null, ready: false, chain: Promise.resolve() };
+      state = { print, threadId: null, injected: 0, named: null, made: null, ready: false, chain: Promise.resolve() };
       entry.bases.set(key, state);
       const first = record.slice();
       state.made = (async () => {
-        state.threadId = (await server.request('thread/start', { ephemeral: false, ...settings })).thread.id;
+        // named: the thread has its id, which is all that ending it needs (endBases).
+        state.named = server.request('thread/start', { ephemeral: false, ...settings }).then((started) => { state.threadId = started.thread.id; });
+        await state.named;
         remember();
         // Adam keeps its own memory; Codex is not to make its own from this thread.
         server.request('thread/memoryMode/set', { threadId: state.threadId, mode: 'disabled' }).catch(() => {});
