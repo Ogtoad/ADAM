@@ -55,8 +55,18 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'voice-widget') { await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call }); return; }
   // ADAM_CHECK_ONLY=moves: the footer controls and Ctrl-dragging alone.
   if (process.env.ADAM_CHECK_ONLY === 'moves') { await require('./moves-check.cjs').verifyMoves({ window, call }); return; }
+  // ADAM_CHECK_ONLY=libraries: the widget libraries check alone.
+  if (process.env.ADAM_CHECK_ONLY === 'libraries') { await require('./libraries-check.cjs').verifyLibraries({ window, call, workspace, wait }); return; }
+  // ADAM_CHECK_ONLY=undo: the undo check alone.
+  if (process.env.ADAM_CHECK_ONLY === 'undo') { await require('./undo-check.cjs').verifyUndo({ window, call }); return; }
   // ADAM_CHECK_ONLY=layout: the layout containers alone (widths, heights, Ctrl+wheel, the outlines).
   if (process.env.ADAM_CHECK_ONLY === 'layout') { await require('./layout-check.cjs').verifyLayout({ window, call }); return; }
+  // ADAM_CHECK_ONLY=spanning: a block made as wide as its page, alone.
+  if (process.env.ADAM_CHECK_ONLY === 'spanning') { await require('./spanning-check.cjs').verifySpanning({ window, call }); return; }
+  // ADAM_CHECK_ONLY=anchored: a panel as a box in the text, after its paragraph, alone.
+  if (process.env.ADAM_CHECK_ONLY === 'anchored') { await require('./anchored-check.cjs').verifyAnchored({ window, call }); return; }
+  // ADAM_CHECK_ONLY=fit: the page fitted to the window (pages across, the stretch of the lines), alone.
+  if (process.env.ADAM_CHECK_ONLY === 'fit') { await require('./fit-check.cjs').verifyFit({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-session-update') { await require('./codex-session-update.cjs').tryCodexSessionUpdate({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-route-thinking') { await require('./codex-route-thinking.cjs').tryRouteThinking({ js, call, workspace }); return; }
@@ -118,6 +128,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
   await verifyThemes({ window, js, call });
   await require('./layout-check.cjs').verifyLayout({ window, call });
+  await require('./spanning-check.cjs').verifySpanning({ window, call });
+  await require('./anchored-check.cjs').verifyAnchored({ window, call });
+  await require('./fit-check.cjs').verifyFit({ window, call });
   await require('./keys-check.cjs').verifyKeys({ window, call });
   if (process.env.ADAM_CHECK_SIZE) console.log('CONFIG ' + JSON.stringify(await call('workspace.config', {})));
   await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call });
@@ -234,7 +247,15 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   const beforeClick = await pageCount();
   await inFrame('document.querySelector("#add").click()');
   await wait(() => pageCount().then((count) => count >= beforeClick + 1));
-  await wait(async () => (await inFrame('document.querySelector("#out").textContent + "|" + document.getElementById("root").dataset.status').catch(() => '')) === 'pages:' + await pageCount() + '|added');
+  // (Read fresh here too: the widget counted the pages the moment page.new answered, and the
+  // window may report the new page's own pages a little after that.)
+  let counted = '';
+  await wait(async () => {
+    counted = (await inFrame('document.querySelector("#out").textContent + "|" + document.getElementById("root").dataset.status').catch(() => '')) + ' / pages:' + await pageCount() + '|added';
+    if (counted.split(' / ')[0] === counted.split(' / ')[1]) return true;
+    await inFrame('document.querySelector("#out").dispatchEvent(new Event("refresh"))').catch(() => {});
+    await delay(300);
+  }).catch((error) => { throw Error(error.message + ' — the widget showed / the window has: ' + counted); });
   // The page turned and the canvas was laid out again; the frame was moved, not reloaded.
   assert.equal(window.webContents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/panel.widget.scripted/')), widgetFrame, 'the widget kept running through a re-render');
   await call('widget.close', { panelId: scripted.panelId });

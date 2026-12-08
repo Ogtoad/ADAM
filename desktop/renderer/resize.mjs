@@ -11,7 +11,7 @@ import { ADJUSTERS, MAX_SPAN, draggedHeight, resizedStart, snapSpan } from './la
 const columnsOf = canvas => [...canvas.querySelectorAll(':scope > .column')];
 
 // The content edges of a column, in viewport pixels.
-function edges(column) {
+export function edges(column) {
   const rect = pageRect(column);
   const style = getComputedStyle(column);
   const left = rect.left + (Number.parseFloat(style.paddingLeft) || 0);

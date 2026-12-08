@@ -14,8 +14,13 @@
 
 /* a panel wider than one column sits over the columns it spans; each keeps an empty slot of
    its height (.panel-space) at the same place, so text in all of them flows around it */
-#canvas > .panel:not(.voice), #canvas > .block { position: absolute; z-index: var(--layer-panel); margin: 0; }
-.panel-space { margin: 0 0 1.1em; pointer-events: none; }
+#canvas > .panel:not(.voice), #canvas > .block:not([data-wide]) { position: absolute; z-index: var(--layer-panel); margin: 0; }
+/* a block that spans its page keeps the room below it: its slots are as tall as it and that room */
+#canvas > .block[data-wide] { position: absolute; z-index: var(--layer-panel); margin-top: 0; margin-inline: 0; }
+/* a block of text taller than a column: in two columns across its page, half in each, set to the
+   same measure as the page's own columns */
+#canvas > .block[data-wide][data-halved] { column-count: 2; column-gap: calc(var(--gutter) + 2 * var(--column-padding, 0px)); column-fill: balance; }
+.panel-space { margin: 0 0 calc(1.1em * var(--stretch, 1)); pointer-events: none; }
 
 /* the resize handles: a quiet strip on one side edge and one along the bottom. They show, and
    take the pointer, only while Ctrl is held (the layout outlines) or one of them is being dragged */
@@ -34,6 +39,9 @@ body.layout-outlines .panel > .span-handle::after, .panel[data-resizing="true"] 
 .height-handle::after { content: ""; position: absolute; left: 35%; right: 35%; top: calc(3px * var(--on-screen)); height: calc(3px * var(--on-screen)); border-radius: var(--radius-round); background: var(--dim); opacity: 0; transition: opacity var(--motion-fast); }
 body.layout-outlines .panel > .height-handle::after, .panel[data-resizing="true"] > .height-handle::after { opacity: 1; }
 .height-handle[data-height]::before { content: attr(data-height); position: absolute; right: 0; bottom: calc(8px * var(--on-screen)); transform: scale(var(--on-screen)); transform-origin: right bottom; padding: 0 var(--space-3); font: var(--size-label)/1.6 var(--sans); color: var(--ink-soft); background: var(--paper); border: var(--rule); border-radius: var(--radius-s); }
+/* the handle of the block the pointer rests on while the layout key is held (spanning.mjs) */
+.block-span-handle { position: absolute; z-index: var(--layer-ghost); width: calc(10px * var(--on-screen)); margin-left: calc(-5px * var(--on-screen)); cursor: ew-resize; touch-action: none; user-select: none; }
+.block-span-handle::after { content: ""; position: absolute; top: 12%; bottom: 12%; left: calc(3.5px * var(--on-screen)); width: calc(3px * var(--on-screen)); border-radius: var(--radius-round); background: var(--dim); }
 .span-ghost { position: absolute; z-index: var(--layer-ghost); pointer-events: none; border: calc(1px * var(--on-screen)) dashed var(--quiet); border-radius: var(--radius-s); background: var(--veil); }
 .span-ghost[data-changed="true"] { border-style: solid; border-color: var(--ink-soft); }
 .span-ghost span { position: absolute; right: var(--space-4); bottom: var(--space-3); transform: scale(var(--on-screen)); transform-origin: right bottom; }

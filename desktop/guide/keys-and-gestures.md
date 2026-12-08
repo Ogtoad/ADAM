@@ -40,16 +40,19 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 |---|---|
 | Move a paragraph or other block | Holds Ctrl and drags it to its new place, on this page or onto a page number in the footer (it goes to the end of what that page shows). |
 | Start a column with a block | Holds Ctrl and drags it into a column the text has not reached, or to the top of a column that another block starts (that block then follows it). Dragged away again, it leaves the column to the block after it. |
+| Begin a new page with a paragraph | Holds Ctrl and drags it into a column of the window that no page has reached yet (right of the chapter's last page): it becomes a new page after the last, in that column of it. |
 | Move a heading with its text | Holds Ctrl and drags the heading: everything under it comes along, up to the next heading of the same kind (a title takes its headings too). While Ctrl is held, pointing at the heading shows what will come. |
 | Move a list item with its nested items | Holds Ctrl and drags the item. |
 | Move several paragraphs at once | Selects across them, then holds Ctrl and drags one of them. |
 | Move only the heading or item itself | Holds Alt as well as Ctrl while dragging it. |
-| Move a panel | Holds Ctrl and drags its header. A copy follows the pointer until the drop. |
+| Move a panel | Holds Ctrl and drags its header. A copy follows the pointer until the drop. Dropped on a page it becomes a box in the text: it comes right after the last paragraph that starts at or above the drop, and stays with that paragraph when the text moves. Dropped in a column the text has not reached, it starts that column. A pinned panel keeps the height it was dropped at. |
 | Reorder pages | Holds Ctrl and drags a page number in the footer. |
 | Reorder chapters | Opens the chapter list, holds Ctrl and drags a chapter. |
 | Make a panel wider or narrower | Holds Ctrl and drags its side edge (a strip shows there while Ctrl is held); the width snaps to whole columns, from one up to all of them. |
 | Make a panel taller or shorter | Holds Ctrl and drags its bottom edge; the height shows while dragging. A panel shorter than its content scrolls inside. |
 | Let a panel be as tall as its content again | Holds Ctrl and double-clicks its bottom edge. |
+| Make text or an image as wide as the page | Holds Ctrl, points at the block (a strip shows on its outer edge) and drags the strip over the other column; dragging it back keeps the block to one column. The same is in the page menu: Span both columns, Keep to one column. The text before it ends level in two columns above it, and the text after it goes on in two columns beneath. The blocks selected with it change with it. |
+| Fit the page to the window | Nothing: the window shows as many pages side by side as show the page largest, and stretches or tightens the line spacing by up to about a tenth so a page fills the window's height. What is on a page stays the same. Settings, Layout turns either off; choosing a number of columns there turns the first off. |
 | See the layout's containers | Holds Ctrl: outlines, dividers and the panels' resize strips appear, and go when Ctrl is released. Without Ctrl nothing on the page can be moved or resized, and no handle shows. |
 | Adjust a region | Holds Ctrl and rests the pointer on it: the region is marked and a readout names what the wheel will change. Turning the wheel changes it. Over content it scales it: over a column, the document's text size; over a panel, the height of its content; in the room beside the page, the scale the page is drawn at. Over the room around content it changes that room: at a column's inner edge, the columns' padding; between two columns, their gap; at a panel's edge, its padding; in the page's margin, the margin. One paragraph is not scaled by itself. Ctrl+wheel never zooms. |
 | Cancel a drag | Presses Esc, or releases Ctrl. |

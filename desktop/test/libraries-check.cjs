@@ -79,16 +79,17 @@ async function verifyLibraries({ window, call, workspace, wait }) {
   assert.equal(await inFrame(treeFrame, 'document.querySelectorAll("svg path").length'), 5);
   // The frame has no network: the policy only lets in library files from Adam.
   assert.equal(await inFrame(plotFrame, 'fetch("http://127.0.0.1:9/").then(() => "fetched", () => "blocked")'), 'blocked');
-  // Resizing the panel (fewer, wider columns) redraws both at the new width.
+  // Resizing the panel redraws both at the new width. A column is as wide as the page makes it,
+  // whatever the window or the number of columns shown, so the panels are made two columns wide.
   const widths = async () => [await inFrame(plotFrame, 'Number(document.getElementById("root").dataset.width)'), await inFrame(treeFrame, 'Number(document.getElementById("root").dataset.width)')];
   const before = await wait(() => widths().then((list) => list.every((width) => width > 100) && list));
-  const { columns } = await call('workspace.config', {});
-  await call('workspace.configure', { columns: columns > 2 ? 2 : 4 });
+  const wide = (columnSpan) => Promise.all(['panel.widget.uplot', 'panel.widget.d3'].map((panelId) => call('panel.arrange', { panelId, columnSpan })));
+  await wide(2);
   try {
     await wait(async () => { const after = await widths().catch(() => before); return after.every((width, i) => width > 100 && Math.abs(width - before[i]) > 20); }, 15000);
     const canvasWidth = await inFrame(plotFrame, 'document.querySelector(".uplot canvas").getBoundingClientRect().width');
     assert.ok(Math.abs(canvasWidth - (await widths())[0]) < 4, 'the chart canvas follows the panel width');
-  } finally { await call('workspace.configure', { columns }); }
+  } finally { await wide(1); }
   const report = (await widths()).join(', ');
   // Settings lists both, with Remove; an optional folder keeps screenshots for a person to look at.
   const shots = process.env.ADAM_CHECK_SHOTS;

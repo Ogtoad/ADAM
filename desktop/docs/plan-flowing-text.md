@@ -286,9 +286,84 @@ the layout key held the pointer selects: the region it rests on is marked, and t
 that region (`renderer/outlines.mjs` `regionAt`, `ADJUSTERS` in `layout.mjs`): content is
 scaled, the room around content is resized, and no modifier or setting chooses between them.
 
-Not built: bands and spanning text boxes, stand-alone boxes, a paragraph taller than a column
-continuing in the next (it is clipped at the column's foot), laying out before showing so the
-second pass is not seen, the export rules, and the font size as the document's own setting (it
+Also built 2026-12-07: bands and blocks that span the page. A block marked `span: 2`
+(`columns.mjs` `spansPage`; any block but a table, which is as wide as its content asks) ends
+the band of two columns above it and begins one beneath. `fill` lays the text of the band above
+out again so its columns end level (it tries the band's foot at each height the first column
+could end at, from an even split down, and takes the first that holds the text; with none, the
+text stays as it was), then puts the block under both at full width: a slot in each column and
+the block laid over them, as a wide panel is. Panels whose place is above the block go in above
+it, in each column; it starts below the voice widget, not under it; with no room left under the
+text it begins the next page. The mark is made by dragging the handle of the block the pointer
+rests on while the layout key is held (`renderer/spanning.mjs`) or from the page menu, and is
+undone like any change. The arrow keys cross it in the order of the text (`crossSpan`). Known
+gaps: a selection dragged from the text above a spanning block to the text below it goes by the
+page's own order of nodes, where the spanning block comes last; a drop beside a spanning block
+goes before or after the text in the columns, not next to it; the mark is a block's, not yet a
+section's; and a block is not yet made to span by dragging the block itself onto the gutter.
+
+Also built 2026-12-07: stand-alone boxes anchored to a paragraph (`renderer/anchors.mjs`). A
+panel dropped on a page gets `flow: 'after'` and the block it is anchored to in its placement:
+the last paragraph, in the order of the text, that starts at or above the drop (a band that
+begins below the drop comes after it; dropped above the first paragraph of the page it is
+`'before'` that one). `rank` is its turn among the boxes of the same paragraph, from where it
+was dropped among them, and `starts` the column it begins when it was dropped in one the text
+had not reached. `fill` goes through a page's items (`flowItems`: each block with its boxes) and
+lays a box where the text has got to, as it does a block; one that is two columns wide ends the
+band above it and spans the page, as a spanning block does; one that does not fit under its
+paragraph begins the next page. The host moves the anchor to the block before when its block is
+gone, and `panel.arrange` with a column or a height makes the panel one placed by those again.
+Known gaps: only a drop makes a box (a panel an agent or the menu makes, or one unpinned, is
+still placed at a height in a column, as every panel made before this is until it is dropped
+again); the line shown while dragging is where the pointer is, not where the box will come;
+dropped on a page number it comes after that page's first block; and a box belongs to its
+paragraph, not yet to a section.
+
+Also built 2026-12-07: the page fitted to the window (`scale.mjs` `fitFor`, `bestFit`;
+`main.mjs` `fitPage`). The width of a column is the page's own, so the window's width only
+chooses the scale, and, when the window chooses (`autoColumns`, on unless a number of columns is
+asked for), how many pages stand side by side: the number that shows the page largest, and of
+those within a tenth of it the most. The window's height is met by stretching the line spacing
+(`stretchLines`): `--stretch`, from 0.9 to 1.14, set on the canvas. Every height in a column is
+that many times its own, so a column holds the same at every stretch and is that many times as
+tall: text by its line height and the room around it (`canvas.css`), what has a height of its
+own (an image, a formula, a table, a panel) cannot be made lower, so it is as tall as it is at
+the tightest stretch and has room around it above that, from its height as measured (`--box`,
+`--room`; a ninth of its height at the spacing as set), and the room kept in the text for the voice widget (`voice-wrap.mjs` `outlineOf`).
+The fill counts in the column's pixels as before; the heights it keeps are scaled when the
+stretch changes. What the width has left over goes between pages, up to two gutters. The page
+stands in the middle of the window both ways: what the height has left over, with the stretch
+at its end or turned off, is above the page as below it. Checked in
+the real app (`ADAM_CHECK_ONLY=fit`): every page begins with the same block at three stretches.
+Not exact: a line made taller than its line height by something in it (a tall formula in a
+sentence) does not stretch with the rest; and the voice widget's log changes the room kept for it as it comes and goes, as before.
+
+Also built 2026-12-08:
+
+- **Laid out before it is shown.** A change of the text's size or face threw the measured heights
+  away, laid the page out from guessed ones, measured it and laid it out again, and both were
+  seen. `settleNow` (`main.mjs`) now does the wrap, the measuring and the second layout in the
+  same turn as the first, before anything is drawn (`measurePage` is what the frame after a
+  render runs, as a function). Only after a setting changes; a render for typing still measures
+  on the next frame.
+- **A block of text taller than a column** is set in two columns across its page, half in each
+  (`halved` in `main.mjs`, `data-halved` in `layout.css`: the block is laid as one that spans the
+  page, with two CSS columns of the page's own measure). It is one column wide again when it
+  would fit one with a line to spare. One taller than both columns of a page still runs past the
+  foot. A spanning block starts below the voice widget only when it fits the page from there;
+  otherwise it stays where the text ends and the widget stands over it.
+- **Every new panel on a page is a box in the text.** One the host makes with no column named
+  (`widget.create`, `panel.open`, a shell's widget) comes after the last block with something in
+  it on the page showing (`window-pages.cjs` `boxAfterText`); one made from the page menu comes
+  where the menu was opened, one made while writing after the block being written in, and one
+  unpinned where it stands (`main.mjs` `boxPlace`). A column and height named by an agent are
+  still that place. Panels made before 2026-12-07 stay at their height until they are dropped.
+- **The line shown while a panel is dragged** is where the box will come: under the paragraph it
+  will be anchored to, or under the boxes of that paragraph that come before it, or at the top
+  of a column the text has not reached (`boxPlace`, used by the drop as well). A pinned panel's
+  line is at the pointer, as it is placed there.
+
+Not built: the export rules, and the font size as the document's own setting (it
 is the workspace's, as before). A narrow window (680 px or less) still shows the old single
 column, sized by the window. The voice widget's wrap belongs to the view, so the text beside it
 is laid out for the view it is in: that is the one thing on a page that still depends on how

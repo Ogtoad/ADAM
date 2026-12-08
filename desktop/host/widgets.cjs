@@ -456,8 +456,10 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
         const column = Math.min(8, Math.max(1, fit.column));
         const top = Math.min(1, Math.max(0, a.top ?? fit.top));
         const panel = { id, kind: 'widget', config: { title: a.title, spec, ...stamp },
-          // On the page the user's window shows: anchored to the block the reader is at.
-          placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column, top } };
+          // On the page the user's window shows: at the column and height asked for, or, with
+          // none asked for, after that page's text (a box in the text, window-pages.cjs).
+          placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column, top,
+            ...(a.column === undefined ? require('./window-pages.cjs').boxAfterText(doc, geometry()?.sheets) : {}) } };
         doc.panels.push(panel);
         return { panel, pageId: doc.pageId };
       }, (result) => result.unchanged);

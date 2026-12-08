@@ -88,14 +88,23 @@ async function verifyLayout({ window, call }) {
   }
 
   // Ctrl held shows the outlines; Ctrl+wheel adjusts the container under the pointer and never zooms.
-  const head = await js(`(()=>{ const r=document.querySelector(${selector}).querySelector('.panel-head').getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + r.height / 2) } })()`);
+  const headAt = () => js(`(()=>{ const r=document.querySelector(${selector}).querySelector('.panel-head').getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + r.height / 2) } })()`);
+  let head = await headAt();
   const outlined = () => js(`document.body.classList.contains('layout-outlines')`);
   contents.focus();
   send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   await wait(outlined);
   send({ type: 'mouseMove', x: head.x, y: head.y, modifiers: [MOD] });
-  for (let i = 0; i < 3; i++) send({ type: 'mouseWheel', x: head.x, y: head.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: [MOD] });
-  await wait(() => call('canvas.read', {}).then((doc) => Number.isFinite(doc.panels.find((p) => p.id === panelId)?.placement.height)));
+  const heightSet = () => call('canvas.read', {}).then((doc) => Number.isFinite(doc.panels.find((p) => p.id === panelId)?.placement.height));
+  // (The page may still be settling where it stands in the window: the wheel is turned over the
+  // panel's head where it is now, and again there if it had moved from under the pointer.)
+  for (let attempt = 0; ; attempt++) {
+    for (let i = 0; i < 3; i++) send({ type: 'mouseWheel', x: head.x, y: head.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: [MOD] });
+    if (await wait(heightSet, 2500).catch(() => false)) break;
+    assert(attempt < 3, 'Ctrl+wheel over a panel sets its height');
+    head = await headAt();
+    send({ type: 'mouseMove', x: head.x, y: head.y, modifiers: [MOD] });
+  }
   assert.equal(contents.getZoomFactor(), 1, 'Ctrl+wheel does not zoom the page');
   send({ type: 'keyUp', keyCode: MOD_KEY });
   await wait(async () => !(await outlined()));
@@ -188,7 +197,9 @@ async function verifyLayout({ window, call }) {
   if (grip.right) {
     send({ type: 'mouseMove', x: grip.right, y: grip.y, button: 'left', modifiers: ['leftButtonDown', MOD] });
     await pause(120);
-    assert.equal(await js(`document.querySelector('.span-ghost')?.textContent`), 'One column', 'the panel does not reach into the page beside it');
+    let says = null;
+    await wait(async () => { says = await js(`document.querySelector('.span-ghost')?.textContent ?? null`); return says === 'One column'; }, 3000)
+      .catch(async () => { throw Error('the panel does not reach into the page beside it: the outline says ' + JSON.stringify(says) + ' ' + JSON.stringify(grip) + ' ' + JSON.stringify(await js(`(() => { const n = document.querySelector(${selector}); const r = n.getBoundingClientRect(); const c = n.closest('.column')?.getBoundingClientRect(); const k = document.getElementById('canvas'); return { panel: [Math.round(r.top), Math.round(r.bottom)], column: c && [Math.round(c.top), Math.round(c.bottom)], window: [innerWidth, innerHeight], capped: n.dataset.capped, sized: n.dataset.sized, transform: k.style.transform, stretch: k.style.getPropertyValue('--stretch'), cls: document.body.className, before: [...(n.closest('.column')?.children ?? [])].map(x => (x.dataset.blockId ?? x.dataset.panelId ?? x.className).slice(0, 12) + ':' + Math.round(x.getBoundingClientRect().height)) } })()`)) + ' ' + JSON.stringify((await call('canvas.read', {})).panels.find((p) => p.id === panelId)?.placement)); });
   }
   for (let x = grip.x; x >= grip.left; x -= 40) send({ type: 'mouseMove', x, y: grip.y, button: 'left', modifiers: ['leftButtonDown', MOD] });
   send({ type: 'mouseMove', x: grip.left, y: grip.y, button: 'left', modifiers: ['leftButtonDown', MOD] });
@@ -228,7 +239,7 @@ async function verifyLayout({ window, call }) {
   // While dragging, the body already has the height and the handle says it.
   const dragged = Number.parseInt(await wait(() => js(`document.querySelector(${selector}).querySelector(':scope > .height-handle').dataset.height`)), 10);
   assert(Math.abs(dragged - (before + 70 / pageScale)) <= 2, 'dragged by what the pointer moved, in the page\'s pixels: ' + JSON.stringify({ before, dragged, pageScale }));
-  await wait(async () => Math.abs((await bodyHeight()) - dragged) <= 1);
+  await wait(async () => Math.abs((await bodyHeight()) - dragged) <= 1).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ before, dragged, now: await bodyHeight(), pageScale, state: await js(`(()=>{ const n=document.querySelector(${selector}); const c=document.getElementById('canvas'); return { capped: n.dataset.capped, sized: n.dataset.sized, body: n.style.getPropertyValue('--panel-body-height'), room: n.style.getPropertyValue('--panel-room'), stretch: c.style.getPropertyValue('--stretch'), scale: c.style.getPropertyValue('--page-scale'), columns: c.dataset.columns, resizing: document.body.className } })()`) })); });
   if (process.env.ADAM_SHOTS) require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, 'panel-height-drag.png'), (await contents.capturePage()).toPNG());
   send({ type: 'mouseUp', x: from.x, y: from.y + 70, button: 'left', clickCount: 1, modifiers: [MOD] });
   await wait(async () => (await heightOf()) === dragged);

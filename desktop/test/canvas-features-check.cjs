@@ -249,7 +249,7 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   // (the tall widget is in the second, and the first holds one short line of text).
   const emptyColumn = `() => document.querySelector('#canvas > .column[data-column="1"]')`;
   wheelAt(await at(emptyColumn), 120);
-  await wait(async () => (await shownPage()) === tallPage);
+  await wait(async () => (await shownPage()) === tallPage).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ shown: await shownPage(), tallPage, blankPage, columns: await js(`document.getElementById('canvas').dataset.columns`), sheet: await js(`document.getElementById('canvas').dataset.sheet`), auto: (await call('workspace.config', {})).autoColumns, pages: (await call('page.list', {})).map((page) => page.pageId ?? page.id) })); });
   await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
   // Over the tall widget the wheel scrolls it, and the page stays.

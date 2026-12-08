@@ -157,7 +157,9 @@ async function workspacePane({ current, preview }) {
   // What the wheel does with the layout key held is not a setting: it is said here.
   const adjustInput = element('p', 'settings-note', 'changes the region it is over, which is marked. Over content it scales it: the page from the room beside it, the text over a column, a panel\'s content. Over the room around content it changes that room: the page\'s margin, a column\'s padding, the gap between two columns, a panel\'s padding.');
   adjustInput.dataset.setting = 'layoutWheel';
-  layout.append(element('h3', '', 'Layout'), slider('Columns', 'columns', 1, 6, 1, value => String(value)),
+  layout.append(element('h3', '', 'Layout'), toggle('Show as many pages side by side as fit the window best', 'autoColumns'),
+    slider('Columns', 'columns', 1, 6, 1, value => String(value)),
+    toggle('Stretch the line spacing so a page fills the window\'s height', 'stretchLines'),
     slider('Page width', 'pageWidth', 40, 100, 1, value => Math.round(value) + '% of the window'),
     slider('Page margin', 'pageMargin', 0, 4, 0.05, times),
     slider('Column gap', 'columnGap', 0, 4, 0.05, times),
