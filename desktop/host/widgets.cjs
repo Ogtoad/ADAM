@@ -574,8 +574,12 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
   );
   add('widget.read', { panelId: str }, ['panelId'], (a) => describe(findPanel(canvas.read(), a.panelId)),
     'Read a widget: its spec, placement, live values, progress, rows, text, status and the most recent responses.');
-  add('widget.list', {}, [], () => widgets(canvas.read()).map(describe),
-    'List the widgets currently on the canvas with their live state.');
+  add('widget.list', {}, [], () => {
+    const live = entries();
+    return widgets(canvas.read()).map(panel => ({
+      panelId: panel.id, title: panel.config.title, status: live.get(panel.id)?.status ?? '',
+    }));
+  }, 'List widget IDs, titles and status. Use widget.read for the spec, placement, live values and responses.');
   add('widget.close', { panelId: str }, ['panelId'], async (a, principal) => {
     assertOwner(findPanel(canvas.read(), a.panelId), principal);
     await change((doc) => {

@@ -357,6 +357,9 @@ test('orchestrated workers fork a live parent at its recorded position and prune
   const tool = (name, args) => ws.callAsVoice(name, args);
   const a = await tool('helper.start', { taskKey: 'inspect', assignment: 'Inspect the receipt' });
   const parent = await until(() => ws.agents.list().find(r => r.origin === a.id && r.providerSession));
+  const attachment = [...ws.api.grants.values()].find(grant => grant.runId === parent.runId);
+  assert.ok(attachment.descriptors.has('widget.list'));
+  for (const hidden of ['trigger.inbox', 'mcp.tools', 'mcp.call']) assert.equal(attachment.descriptors.has(hidden), false, hidden);
   ws.agents.log(parent.runId, 'event', 'Private result from the receipt: 831');
   const fork = await tool('helper.fork', { taskKey: 'verify', assignment: 'Verify the receipt', from: a.id });
   assert.equal(fork.parentRun, parent.runId);

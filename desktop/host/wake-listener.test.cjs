@@ -46,7 +46,7 @@ test('a flagged signal wakes the orchestrator through its listener; an unflagged
   say('session.ended', { runId: 'lab:a', host: 'lab', outcome: 'completed', wake: true });
   await sleep(40);
   assert.equal(turns.length, 1);
-  const { signals } = triggers.inbox();
+  const { signals } = triggers.inbox(turns[0].id);
   assert.equal(signals.length, 1);
   assert.match(signals[0].instruction, /ended \(completed\)/);
   done();

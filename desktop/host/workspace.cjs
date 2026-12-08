@@ -164,7 +164,6 @@ const workerTools = [
   'shell.write',
   'shell.stop',
   'shell.list',
-  'trigger.inbox',
   'canvas.search',
   // The whole text of a page, which changing what is on it needs: the overview and a search give
   // the start of each block only.
@@ -564,7 +563,18 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const coordinatorOf = run => callContext.get(run?.origin)?.coordinator;
   const coordinatorTools = [...CALL_SESSION_TOOLS, 'helper.fork', 'result.read', 'result.search'];
   const managedWorker = run => dispatches.get(run?.origin)?.managed === true;
-  const toolsOf = (run) => coordinatorOf(run) ? coordinatorTools : managedWorker(run) ? [...helperTools().filter(name => name !== 'call.tell'), ...(dispatches.get(run.origin).branch ? ['helper.read'] : [])] : ofCall(run) ? [...new Set([...helperTools(), ...CALL_SESSION_TOOLS.filter((name) => cmds.handlers.has(name))])] : helperTools();
+  const toolsOf = run => {
+    if (coordinatorOf(run)) return coordinatorTools;
+    const tools = helperTools();
+    if (managedWorker(run)) {
+      const grants = tools.filter(name => name !== 'call.tell');
+      if (dispatches.get(run.origin).branch) grants.push('helper.read');
+      return grants;
+    }
+    if (ofCall(run)) return [...new Set([...tools, ...CALL_SESSION_TOOLS.filter(name => cmds.handlers.has(name))])];
+    if (run?.route === 'wake' && triggers.ownsInbox(run.origin)) tools.push('trigger.inbox');
+    return tools;
+  };
   const serverToolsOf = run => coordinatorOf(run) ? [] : mcp.permittedFor('worker');
   const sharingLib = require('./sharing.cjs');
   const sharing = sharingLib.createSharing({ doc: docOf('sharing') });
@@ -727,7 +737,10 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // A turn a trigger or a waking signal starts runs on the wake route (Settings, Models).
     startTurn: (prompt, id) => coordinate(prompt, id, undefined, undefined, undefined, 'wake'),
   });
-  registerTriggers({ add, triggers });
+  registerTriggers({ add, triggers, turnOf: principal => {
+    const run = principal?.kind === 'worker' && agents.get(principal.runId);
+    return run?.route === 'wake' ? run.origin : undefined;
+  } });
   // Signals flagged to wake reach whoever listens for them (wake-listener.cjs); the orchestrator
   // listens for sessions that need attention.
   const wakeLib = require('./wake-listener.cjs');
@@ -852,7 +865,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // for a book without a password: a protected book's conversations must not be left readable
     // in Codex's or Claude Code's session store once it is locked, so its runs keep nothing there.
     complete: async (run, { system, prompt, signal, resume, onSession, live }) => {
-      const names = [...toolsOf(run).filter((name) => name !== 'operation.status'), ...serverToolsOf(run)];
+      // Named external tools still go through mcp.call inside the broker.
+      const hidden = managedWorker(run) ? ['operation.status', 'mcp.tools', 'mcp.call'] : ['operation.status'];
+      const names = [...toolsOf(run).filter(name => !hidden.includes(name)), ...serverToolsOf(run)];
       const manager = coordinatorOf(run);
       const text = manager ? 'You are the sole orchestrator for this voice call. Handle the events in order. Delegate every workspace task with helper.start or helper.fork. Reuse an existing worker for a correction. The output field of a worker event is the worker’s answer. Give the user the requested result through call.tell with speak true. Workers return results to your inbox. Call helper.pass for greetings, voice echoes or events requiring no new work. A handoff can repeat a transcript you already dispatched. Check the existing task before starting another. Workers report to you. End your turn with a short decision for your next turn. Use helper.inbox to read earlier events and helper.sessions for current workers.' : system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
