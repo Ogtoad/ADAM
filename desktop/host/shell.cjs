@@ -21,9 +21,7 @@
 // between two reads are still seen: the last state, its exit code and its output stay readable
 // after the process is gone. What the starter last saw of its own process is kept too (seen), so a
 // state it already read is not reported to it again.
-const fs = require('node:fs');
 const { documentOf } = require('./librorum-file.cjs');
-const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
 const MODES = { voice: ['ask', 'allow', 'off'], worker: ['allow', 'ask', 'off'] };

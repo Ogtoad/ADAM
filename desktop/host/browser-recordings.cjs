@@ -3,7 +3,6 @@
 // and received in between is kept as a redacted HTTP Archive in the book (a kept file per
 // recording, materialised as a real file in the book's runtime folder for agents to read), so agents can list them, study the calls behind each workflow and turn
 // them into an API contract and utilities (api.workflows, api.saveContract, program.save).
-const fs = require('node:fs');
 const path = require('node:path');
 const { entriesFromHar } = require('./browser-devtools.cjs');
 const { documentOf, folderFiles } = require('./librorum-file.cjs');

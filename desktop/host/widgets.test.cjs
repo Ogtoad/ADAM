@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validateWidget, cleanValues, cleanPatch, describeResponse, registerWidgetCommands, SOURCE_ID, RESPONDED } = require('./widgets.cjs');
+const { validateWidget, cleanValues, cleanPatch, describeResponse, registerWidgetCommands, RESPONDED } = require('./widgets.cjs');
 
 const spec = {
   elements: [
@@ -144,7 +144,9 @@ test('definition edits retry on revision conflicts and keep live values', async 
 test('close removes the row and reconcile follows the document', async () => {
   const f = fixture();
   const { panelId } = await f.call('widget.create', { title: 'Plans', spec });
-  assert.equal((await f.call('widget.list', {})).length, 1);
+  await f.call('widget.set', { panelId, status: 'Working' });
+  assert.deepEqual(await f.call('widget.list', {}), [{ panelId, title: 'Plans', status: 'Working' }]);
+  assert.ok((await f.call('widget.read', { panelId })).spec.elements.length);
   await f.call('widget.close', { panelId });
   assert.equal(f.rows.size, 0);
   assert.throws(() => f.call('widget.read', { panelId }), /Unknown widget/);

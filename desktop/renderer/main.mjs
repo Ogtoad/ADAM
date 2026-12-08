@@ -22,13 +22,15 @@ import { renderFooter } from './chapters.mjs';
 import { installMoves } from './moves.mjs';
 import { History, apply as applyChange, capture, diff, pageOf } from './history.mjs';
 import { branches, levelOf, paintBranches } from './lists.mjs';
+import { anchorPlacement, passageAt } from './panel-anchor.mjs';
+import { decodeAddress, freeRegions, locateOffset, paginate, passagePoint, sections } from './chapter-flow.mjs';
 import { caretHome, columnClick, spansPage, startColumn } from './columns.mjs';
 import { installSpanning } from './spanning.mjs';
 import { anchorFor, flowItems, flows, rankAmong } from './anchors.mjs';
 import { estimateTableHeight, estimateTableWidth, indentItems, installTables, measureTable, newTable, renderTable, tableEntries } from './page-blocks.mjs';
 import { attachScrollbar, scrollbarOf } from './scrollbar.mjs';
 import { PER_PAGE, STRETCH, bestFit, fitFor, pageRect, stretchFor, pageSize, scale, setScale, unscaled } from './scale.mjs';
-import { appendRun, colourOf, colourRuns, cursorOffset, inputEffect, isBlank, length, linkUrl, newBlock, pasteLines, placeCursor, readRuns, renderMath, selectAcross, selectionFor, splitRuns, textColours, writeRuns } from './document.mjs';
+import { appendRun, colourOf, colourRuns, cursorOffset, inputEffect, isBlank, length, linkUrl, newBlock, offsetWhere, pasteLines, placeCursor, readRuns, renderMath, selectAcross, selectionFor, splitRuns, textColours, writeRuns } from './document.mjs';
 
 const canvas = get('canvas');
 const processes = 'workspace.processes';
@@ -68,8 +70,15 @@ let menuOpen = false;
 let editing = false;
 let clipboardBlock;
 let lastEdit;
+let pendingSpot;
+function commitSpot() {
+  const spot = pendingSpot;
+  pendingSpot = null;
+  if (spot && currentBlock()?.dataset.blockId === spot.block.id) queueOperation(spot.insert);
+}
 let observedWidth;
 let metrics;
+let measuredPage;
 let voiceSpot = null;   // where the floating voice widget's centre is, for dragging it
 // Workspace appearance: read from the host at boot, changed from Settings or by an agent.
 let config = { columns: 4, font: 'serif', headingFont: 'serif', fontSize: 16, lineHeight: 1.58,
@@ -142,10 +151,11 @@ const findBlock = (state, id) => {
 const writable = () => Boolean(model) && !model.locked;
 function queueOperation(operation, redraw = false, record = true) {
   if (!writable()) return false;
-  const before = record === 'history' ? null : capture(model);
+  const before = record === 'history' || record === 'layout' ? null : capture(logicalState(model));
+  operation.layout = record === 'layout';
   if (!operation(model)) return false;
   if (record === true) remember(before);
-  else if (before) history.absorb(diff(before, capture(model)));
+  else if (before) history.absorb(diff(before, capture(logicalState(model))));
   queue.push(operation);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flush, 220);
@@ -174,12 +184,33 @@ function intend(next) {
   intent = next;
   queueMicrotask(() => { intent = null; });
 }
+function logicalState(state) {
+  const pages = sections(state.pages);
+  let group;
+  const homes = new Map();
+  for (const page of state.pages) {
+    if (!group || !decodeAddress(page.id)) group = page.id;
+    homes.set(page.id, group);
+  }
+  return { ...state, pages, pageId: homes.get(state.pageId), panels: state.panels.map(panel => {
+    const placement = { ...panel.placement };
+    for (const field of ['pageId','originPageId']) if (homes.has(placement[field])) placement[field] = homes.get(placement[field]);
+    return { ...panel, placement };
+  }) };
+}
+
+function logicalPoint(id, offset) {
+  const block = findBlock(model,id).block;
+  const point = block && passagePoint(model.pages, block, offset);
+  return point ? [point.id, point.offset] : [id,offset];
+}
+
 function selectionNow() {
   const ends = selectionEnds();
-  return ends ? { start: [ends.start.dataset.blockId, ends.startOffset], end: [ends.end.dataset.blockId, ends.endOffset] } : null;
+  return ends ? { start: logicalPoint(ends.start.dataset.blockId, ends.startOffset), end: logicalPoint(ends.end.dataset.blockId, ends.endOffset) } : null;
 }
 function remember(before) {
-  const step = history.record(diff(before, capture(model)), { ...intent, selection: selectionMark, batch: batch(), at: Date.now() });
+  const step = history.record(diff(before, capture(logicalState(model))), { ...intent, selection: selectionMark, batch: batch(), at: Date.now() });
   // Where the caret ends up once the action has put it there.
   if (step) queueMicrotask(() => { step.after = selectionNow(); });
 }
@@ -201,7 +232,15 @@ function undo(redo = false) {
   const name = history.label(step);
   const side = redo ? 'after' : 'before';
   closeMenu();
-  if (!queueOperation(state => applyChange(state, step.change, side).ok, true, 'history')) {
+  if (!queueOperation(state => {
+    const logical = logicalState(state);
+    if (!applyChange(logical, step.change, side).ok) return false;
+    state.pages = logical.pages;
+    state.pageId = logical.pageId;
+    state.panels = logical.panels;
+    lastPagination = null;
+    return true;
+  }, true, 'history')) {
     history.refused(step, redo);
     notice((redo ? 'Could not redo ' : 'Could not undo ') + name + ': it has been changed since, by an agent or another window.');
     return;
@@ -255,9 +294,15 @@ async function flush() {
       const bookmark = rememberSelection();
       revision = current.revision;
       model = current;
-      queue = pending.filter(operation => operation(model));
-      if (queue.length < pending.length) notice('A concurrent edit changed the same target. Right-click the page to copy your version.', 0);
-      if (queue.length < pending.length) clipboardBlock = JSON.stringify(snapshot, null, 2);
+      let refused = false;
+      queue = pending.filter(operation => {
+        if (operation.layout) { lastPagination = null; return false; }
+        if (operation(model)) return true;
+        refused = true;
+        return false;
+      });
+      if (refused) notice('A concurrent edit changed the same target. Right-click the page to copy your version.', 0);
+      if (refused) clipboardBlock = JSON.stringify(snapshot, null, 2);
       render(bookmark);
     } catch (readError) {
       queue.unshift(...operations);
@@ -314,6 +359,7 @@ async function syncCanvas() {
       // sheet that holds that block is shown.
       if (model && (next.pageId !== model.pageId || (next.blockId ?? null) !== (model.blockId ?? null))) { viewBlock = next.blockId ?? null; lastEdit = null; }
       model = next;
+      lastPagination = null;
       revision = next.revision;
       render(bookmark);
     }
@@ -361,6 +407,13 @@ function splitBlock(node, offsets) {
     const old = findBlock(state, before.id);
     if (!equal(old.block, before)) return false;
     old.page.blocks.splice(old.index, 1, { ...before, runs: structuredClone(head) }, structuredClone(continued));
+    // Later fragments of this paragraph follow the new paragraph after Enter.
+    const root = before.logicalId ?? before.id;
+    let following = false;
+    for (const page of state.pages) for (const block of page.blocks) {
+      if (following && block.logicalId === root) block.logicalId = continued.id;
+      if (block.id === continued.id) following = true;
+    }
     return true;
   }, true);
   const next = blocks.get(continued.id);
@@ -561,8 +614,15 @@ function writeInColumn(event) {
   const sheet = sheetAt(viewColumn);
   const column = pageColumn(viewColumn);
   const laid = laidBlocks(sheet);
-  if (!editing && laid.some(block => block.column === column && !block.blank)) return;
-  const found = columnClick(laid, column, event.clientY);
+  const here = laid.filter(block => block.column === column);
+  const emptySpot = !here.some(block => event.clientY >= block.top - 6 && event.clientY <= block.bottom + 6);
+  if (!editing && !emptySpot && here.some(block => !block.blank)) return;
+  const rect = columnAt(event).getBoundingClientRect();
+  const top = Math.max(0, Math.min(.95, (event.clientY - rect.top) / rect.height));
+  const later = laid.findIndex(block => block.column > column || (block.column === column && block.top > event.clientY));
+  const found = emptySpot ? { insert: later < 0 ? laid.length : later, start: column,
+    drop: here.filter(b => b.blank).map(b => b.id) } : columnClick(laid, column, event.clientY);
+
   if (found.caret) {
     const node = blocks.get(found.caret);
     if (!editing) startEditing(node);
@@ -575,10 +635,10 @@ function writeInColumn(event) {
   // found.insert counts in that page's blocks; past its last, the new block goes before the block
   // the next page begins with.
   const before = sheetBlocks(sheet)[found.insert]?.id ?? sheet.next ?? null;
-  const next = { ...newBlock(), ...(found.start && { column: found.start }) };
+  const next = { ...newBlock(), ...(found.start && { column: found.start }), ...(emptySpot && { top }) };
   lastEdit = next.id;
   const drop = new Set(found.drop);
-  const done = queueOperation(state => {
+  const insert = state => {
     const target = state.pages.find(item => item.id === pageId);
     if (!target) return false;
     const index = before ? target.blocks.findIndex(block => block.id === before) : target.blocks.length;
@@ -587,14 +647,17 @@ function writeInColumn(event) {
     // The empty blocks earlier clicks left in other columns go with it.
     target.blocks = target.blocks.filter(block => !drop.has(block.id) || !isBlank(block));
     return true;
-  }, true);
-  if (done) startEditing(blocks.get(next.id));
+  };
+  pendingSpot = { pageId, block: next, before, drop, insert };
+  render(null);
+  startEditing(blocks.get(next.id));
 }
 
 // Inputs inside panels fire their own input events; only edits to the host itself are block edits.
 function onBeforeInput(event) {
   // The page is the editing host; a paste is announced at the element holding the selection.
   if (!canvas.contains(event.target)) return;
+  commitSpot();
   const type = event.inputType;
   if (type === 'insertFromDrop') { event.preventDefault(); return; }
   // One undo: the browser's own would fight the document's (and know nothing of formatting).
@@ -719,12 +782,14 @@ function reportSelection() {
 
 function onInput(event) {
   if (event.target !== canvas) return;
+  commitSpot();
   const node = currentBlock();
   if (!node || islandNode(node)) return;
   // Typing in one block is one step until a pause (history.mjs).
   const deleting = event.inputType?.startsWith('delete');
   intend({ group: (deleting ? 'deleting:' : 'typing:') + node.dataset.blockId, label: deleting ? 'delete' : 'typing' });
   changeBlock(node, readRuns(node));
+
 }
 
 const KINDS = [['Text', 'paragraph'], ['Title', 'heading1'], ['Heading', 'heading2'], ['List', 'listItem'], ['Code', 'code']];
@@ -884,6 +949,7 @@ function startEditing(node, point) {
   lastEdit = target.dataset.blockId;
 }
 function stopEditing() {
+  pendingSpot = null;
   if (!editing) return;
   editing = false;
   canvas.contentEditable = 'false';
@@ -1215,7 +1281,6 @@ function openPageMenu(event, node) {
   ];
   const sections = [];
   if (chosen.length) {
-    const text = s.toString();
     sections.push([
       { row: MARKS.map(([label, command]) => ({ label, run: () => markSelection(command), current: document.queryCommandState(command) })) },
       ...colourRow(),
@@ -1400,7 +1465,7 @@ function renderPages() {
   const pages = get('pages').querySelector('ol');
   pages.replaceChildren();
   renderFooter(model, footer);
-  if (model.locked) return;
+  if (model.locked) { get('page-boundary')?.remove(); return; }
   const pageForRun = new Map();
   for (const panel of model.panels) {
     const id = panel.config?.runId;
@@ -1434,12 +1499,23 @@ function renderPages() {
     }
     pages.append(listItem(nav));
   }
+  let marker = get('page-boundary');
+  if (!marker) {
+    marker = element('span');
+    marker.id = 'page-boundary';
+    get('strip').append(marker);
+  }
+  marker.textContent = String(sheets.indexOf(shown) + 1);
+  marker.setAttribute('aria-label', 'End of page ' + marker.textContent);
+  const end = [...canvas.querySelectorAll(':scope > .column')].at(-1)?.getBoundingClientRect().right;
+  if (end) marker.style.right = Math.max(0, window.innerWidth - end) + 'px';
   const more = button('+', () => { newPage(); writeAtEnd(); });
   more.setAttribute('aria-label', 'New page');
   pages.append(listItem(more));
 }
 
 async function savePanel(previous, next, { redraw = true, show = true, record = true } = {}) {
+  if (next) anchorPlacement(model.pages, next.placement, previous?.placement, measuredPage);
   const selectPage = show && next?.placement.kind === 'page' && !viewPageId;
   // The view goes to the sheet the panel is on, when that is on another page.
   if (selectPage && next.placement.pageId !== renderedPage()) { viewBlock = next.placement.blockId ?? null; lastEdit = null; }
@@ -1666,6 +1742,11 @@ function updatePanelTools(panel, mount, definition) {
   controls.replaceChildren(...[...controls.children].map(node => listItem(node)));
 }
 
+function blockSpan(block, width, gutter, columns) {
+  if (block.span) return Math.min(columns, block.span);
+  return isTable(block) ? spanFor(tableWidths.get(block.id) ?? estimateTableWidth(block, config.fontSize), width, gutter, columns) : 1;
+}
+
 function estimatedHeight(block, width) {
   if (heights.has(block.id)) return heights.get(block.id);
   const s = stretch();
@@ -1864,7 +1945,13 @@ function render(bookmark = rememberSelection()) {
   // The undo stack is the open book's and chapter's; another one, or a lock, starts it again.
   history.scope(model.locked ? null : model.bookId + '/' + model.chapterId);
   pendingReflow = false;
-  const page = activePage();
+  const displayPages = model.pages.map(source => {
+    if (pendingSpot?.pageId !== source.id) return source;
+    const draft = { pages: [{ ...source, blocks: source.blocks.slice() }] };
+    pendingSpot.insert(draft);
+    return draft.pages[0];
+  });
+  const page = displayPages.find(source => source.id === activePage()?.id);
   for (const [id, mount] of mounted) {
     if (!panelById(id)) { mount.view.dispose?.(); mount.sizes?.disconnect(); mounted.delete(id); spaces.delete(id); }
   }
@@ -1873,7 +1960,7 @@ function render(bookmark = rememberSelection()) {
   if (!panelById(voiceId)) setTimeout(() => ensureVoice(true));
   // The view shows whole pages side by side, which may be of different stored pages: every
   // block of the chapter can have a node.
-  const blockIds = new Set(model.pages.flatMap(item => item.blocks.map(block => block.id)));
+  const blockIds = new Set(displayPages.flatMap(item => item.blocks.map(block => block.id)));
   // How the window fits the page says how many pages stand side by side and how tall a column is.
   canvas.dataset.fixed = String(!isNarrow());
   fitPage();
@@ -2256,7 +2343,7 @@ function render(bookmark = rememberSelection()) {
     return out;
   };
   sheets = [];
-  for (const source of model.pages) sheets.push(...sheetsOf(source, sheets.length));
+  for (const source of displayPages) sheets.push(...sheetsOf(source, sheets.length));
   // The page showing is the one that holds the block the reader is at: the block being written
   // in, otherwise the block the view was last turned to. The view shows it with the pages that
   // stand beside it: the chapter's pages go by as many as the window shows across.
@@ -2290,6 +2377,18 @@ function render(bookmark = rememberSelection()) {
   columnNodes.forEach((column, index) => prune(column, inColumn[index]));
   prune(canvas, top);
   layWide(wide, columnNodes);
+  // Panel estimates can differ from their live heights. Resolve a requested
+  // writing position against the final boxes, including any column scroll.
+  for (const block of page.blocks) {
+    if (!block.top && block.flowTop === undefined) continue;
+    const node = blocks.get(block.id);
+    const column = node?.parentElement;
+    if (!column?.classList.contains('column')) continue;
+    const top = node.getBoundingClientRect().top - column.getBoundingClientRect().top + column.scrollTop;
+    const delta = (block.flowTop ?? block.top * capacity) - top;
+    if (Math.abs(delta) > 1)
+      node.style.marginTop = Math.max(0, (parseFloat(node.style.marginTop) || 0) + delta) + 'px';
+  }
   setModal(modal);
   renderPages();
   restoreSelection(bookmark);
@@ -2435,8 +2534,16 @@ function measurePage() {
       // a place: it has the size the drag gives it, and a redraw would take that away.
       else if (Math.abs(measured - (heights.get(id) ?? measured)) > 1 && !document.body.classList.contains('resizing') && !document.body.classList.contains('dragging')) pendingReflow = true;
       heights.set(id, measured);
-      items.push({ kind: blocks.has(id) ? 'block' : 'panel', id,
-        top: Math.round(box.top - rect.top + column.scrollTop), height: Math.round(box.height) });
+      const bounds = node.getBoundingClientRect();
+      const clip = column.getBoundingClientRect();
+      const visible = bounds.bottom > clip.top && bounds.top < clip.bottom;
+      const item = { kind: blocks.has(id) ? 'block' : 'panel', id, visible,
+        top: Math.round(box.top - rect.top + column.scrollTop), height: Math.round(box.height) };
+      if (visible && item.kind === 'block' && !slot && !islandNode(node)) {
+        if (bounds.top < clip.top) item.start = offsetWhere(node, range => range.getBoundingClientRect().bottom <= clip.top);
+        if (bounds.bottom > clip.bottom) item.end = offsetWhere(node, range => range.getBoundingClientRect().bottom <= clip.bottom + 1);
+      }
+      items.push(item);
     }
     // The floating voice card takes room in the columns it reaches into (its wrap float there):
     // that room is taken, so nothing new is placed under or against the card.
@@ -2446,7 +2553,7 @@ function measurePage() {
     // Columns stretch to full height, so occupancy comes from the last item's bottom edge.
     const used = overflow ? column.scrollHeight : items.reduce((max, item) => Math.max(max, item.top + item.height), 0);
     return { column: index + 1, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-      available: Math.max(0, capacity - used), occupied: used, overflow, items };
+      available: Math.max(0, capacity - used), occupied: used, freeRegions: freeRegions(items, capacity), overflow, items };
   });
   const layout = {
     revision, pageId: renderedPage(), columns: facts, overflow: facts.some(value => value.overflow),
@@ -2471,6 +2578,12 @@ function measurePage() {
     return true;
   }
   if (!queue.length && !saving) {
+    measuredPage = layout;
+    // Keep a long passage addressable at text offsets when it spans single-column sheets.
+    if (model.pages.some(p => decodeAddress(p.id)) ||
+        model.pages.some(p => p.blocks.some(b => !isIsland(b) && (heights.get(b.id) ?? 0) * (halved.has(b.id) ? 2 : 1) > capacity))) {
+      if (repaginate()) return true;
+    }
     call('canvas.measure', layout).catch(() => {});
   }
   geometry();
@@ -2489,7 +2602,155 @@ function settleNow() {
     if (!measurePage()) break;
   }
 }
-
+function repaginate() {
+  if (pendingSpot) return;
+  const count = perPage();
+  const col = canvas.querySelector('.column');
+  if (!col || !metrics) return;
+  const height = Math.min(col.clientHeight, metrics.capacity) - 4;
+  if (height < 40) return;
+  const groups = sections(model.pages);
+  const oldPages = model.pages;
+  const width = col.clientWidth - 2 * (parseFloat(getComputedStyle(col).paddingLeft) || 0);
+  const pins = model.panels.map(panel => [panel, heights.get(panel.id) ?? 120]);
+  const media = groups.flatMap(g => g.blocks.filter(isIsland).map(b => [b.id,heights.get(b.id),tableWidths.get(b.id)]));
+  const anchored = pins.flatMap(([panel]) => {
+    const p = panel.placement;
+    if (p.kind !== 'page') return [];
+    const valid = p.passage && locateOffset(oldPages,p.passage.id,p.passage.offset);
+    const passage = valid ? p.passage : passageAt(oldPages,p,measuredPage);
+    return passage ? [{ panel, passage }] : [];
+  });
+  const key = JSON.stringify([model.chapterId, groups, count, height, width, config, media, anchored.map(a => a.passage), pins.map(([p,h]) => [p.id,p.placement,h])]);
+  if (key === lastPagination) return;
+  lastPagination = key;
+  const probe = element('section', 'column');
+  Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', pointerEvents: 'none',
+    width: width + 'px', padding: '0', minHeight: '0', maxHeight: 'none', left: '-100000px' });
+  probe.inert = true;
+  canvas.append(probe);
+  const node = element('div', 'block');
+  const rise = element('div');
+  const floats = Array.from(canvas.querySelectorAll(':scope > .column')).slice(0,count)
+    .map(c => wrapNodes(c).map(n => n.cloneNode(false)));
+  let probeColumn;
+  probe.append(rise,node);
+  const gutter = parseFloat(getComputedStyle(canvas).columnGap) || 20;
+  const spanOfBlock = block => blockSpan(block, width, gutter, count);
+  const measure = (block, room, span, column, y) => {
+    const source = span === 1 ? column : 0;
+    if (source !== probeColumn) { probe.replaceChildren(...(floats[source-1] ?? []), rise, node); probeColumn = source; }
+    rise.style.height = y + 'px';
+    const blockWidth = width * span + gutter * (span - 1);
+    probe.style.width = blockWidth + 'px';
+    if (isIsland(block)) return { height: estimatedHeight(block, blockWidth), fit: 0 };
+    node.dataset.kind = block.kind;
+    node.dataset.align = block.align;
+    node.style.setProperty('--level', levelOf(block));
+    writeRuns(node, block.runs);
+    const rect = pageRect(node);
+    const margin = parseFloat(getComputedStyle(node).marginBottom) || 0;
+    return { height: rect.height + margin, fit: rect.height + margin <= room ? length(block.runs) :
+      offsetWhere(node, range => range.getBoundingClientRect().bottom <= node.getBoundingClientRect().top + (room - margin) * (node.getBoundingClientRect().width / rect.width)) };
+  };
+  const holes = (pageId, column, spanWidth) => {
+    const slots = [];
+    for (const [panel, h] of pins) {
+      const p = panel.placement;
+      if (p.kind !== 'workspace' && !(owners.has(panel.id) ? owners.get(panel.id).has(pageId) : p.pageId === pageId)) continue;
+      const span = spanOf(p, count);
+      const start = startOf(panelColumn(panel), span, count);
+      if (panel.id === voiceId && count > 1) {
+        const float = canvas.querySelectorAll(':scope > .column')[column - 1]?.querySelector('.voice-wrap:not([hidden])');
+        // A text column uses the identical CSS float in the measuring column.
+        // An object spanning columns needs the full rectangle clear.
+        if (spanWidth > 1 && float?.offsetHeight) slots.push([float.offsetTop, float.offsetTop + float.offsetHeight]);
+      } else if (column >= start && column < start + span) {
+        const top = Math.max(0, Math.min(panelTop(panel) * height, height - h));
+        slots.push([top, Math.min(height, top + h)]);
+      }
+    }
+    return slots.sort((a,b) => a[0] - b[0]);
+  };
+  const owners = new Map(anchored.map(({panel}) => [panel.id,new Set([panel.placement.pageId])]));
+  function layoutPages() {
+    return groups.flatMap(group => {
+      const first = oldPages.findIndex(p => p.id === group.id);
+      const handles = [group.id];
+      for (let i = first + 1; i < oldPages.length && decodeAddress(oldPages[i].id); i++)
+        handles.push(oldPages[i].id);
+      const used = new Set();
+      function handle(index, candidate) {
+        let id = handles[index] ?? candidate;
+        // An existing handle may already describe a different cut after a resize.
+        while (used.has(id)) id += ':0';
+        used.add(id);
+        return id;
+      }
+      return paginate(group, { count, height, holes, measure, splitRuns, handle, spanOf: spanOfBlock });
+    });
+  }
+  let pages;
+  try {
+    pages = layoutPages();
+    // A pin can displace its own passage when it crosses a boundary. Retain
+    // reservations encountered during this pass so the calculation converges.
+    for (;;) {
+      let changed = false;
+      for (const {panel,passage} of anchored) {
+        const owner = locateOffset(pages,passage.id,passage.offset)?.page.id;
+        const reserved = owners.get(panel.id);
+        if (owner && !reserved.has(owner)) { reserved.add(owner); changed = true; }
+      }
+      if (!changed) break;
+      pages = layoutPages();
+    }
+  } finally { probe.remove(); }
+  // An unsplit chapter fits the ordinary column renderer without extra view metadata.
+  if (pages.length === groups.length && pages.every(p => p.blocks.every(b => !b.logicalId && !b.top && !b.span)))
+    pages = groups;
+  const targets = new Map(anchored.map(({panel,passage}) => [panel.id, { passage,
+    pageId: locateOffset(pages,passage.id,passage.offset)?.page.id ?? panel.placement.pageId }]));
+  if (equal(pages, oldPages) && anchored.every(({panel,passage}) =>
+      equal(panel.placement.passage, passage) && panel.placement.pageId === targets.get(panel.id).pageId)) return;
+  const saved = rememberSelection();
+  const current = activePage();
+  const selected = current.blocks.find(b => b.id === saved?.id) ?? current.blocks[0];
+  const point = selected && passagePoint(oldPages, selected, saved?.offsets[1] ?? 0);
+  const hit = point && locateOffset(pages, point.id, point.offset);
+  const currentExists = pages.some(p => p.id === current.id);
+  const followsCaret = saved && selected?.id === saved.id;
+  const nextId = followsCaret && hit ? hit.page.id : currentExists ? current.id : hit?.page.id ?? pages[0].id;
+  const before = JSON.stringify(oldPages);
+  const sourcePage = model.pageId;
+  const sourcePanels = JSON.stringify(model.panels.map(p => [p.id, p.placement]));
+  const applied = queueOperation(state => {
+    if (state.pageId !== sourcePage || JSON.stringify(state.pages) !== before ||
+        JSON.stringify(state.panels.map(p => [p.id, p.placement])) !== sourcePanels) {
+      lastPagination = null;
+      return false;
+    }
+    for (const panel of state.panels) {
+      const placement = panel.placement;
+      if (targets.has(panel.id)) Object.assign(placement, targets.get(panel.id));
+      for (const field of ['pageId','originPageId']) {
+        const id = placement[field];
+        if (!id || pages.some(p => p.id === id)) continue;
+        const ref = decodeAddress(id);
+        if (ref) placement[field] = locateOffset(pages, ref.id, ref.offset)?.page.id ?? nextId;
+      }
+    }
+    state.pages = structuredClone(pages);
+    state.pageId = nextId;
+    return true;
+  }, false, 'layout');
+  if (applied) {
+    viewPageId = null;
+    render(followsCaret && hit ? { id: hit.block.id, offsets: [Math.max(0,hit.offset - (saved.offsets[1]-saved.offsets[0])), hit.offset] } : null);
+    return true;
+  }
+}
+let lastPagination;
 // `where` is a column number or a { column, top } place from the page menu. options: savePanel's
 // (record: false for a panel the app opens by itself, which is not a step of the user's to undo).
 function addPanel(kind, config, id = key(), where, options) {
@@ -2838,6 +3099,7 @@ async function boot() {
     if (event.target !== canvas || event.isComposing || event.key !== 'Enter' || event.shiftKey || !writable()) return;
     event.preventDefault();
     if (!editing) { writeAtEnd(); return; }
+    commitSpot();
     const ends = selectionEnds();
     if (!ends) return;
     if (ends.start !== ends.end) { if (deleteAcross(ends)) splitBlock(blocks.get(ends.start.dataset.blockId), [ends.startOffset, ends.startOffset]); }
@@ -2870,10 +3132,11 @@ async function boot() {
     if (!onPage(event) || event.detail > 1) return;
     // A click on the bare page (a column beside or below its text, a gutter) is a click in a column.
     if (event.target === canvas || event.target.classList.contains('column')) { writeInColumn(event); return; }
+    if (pendingSpot && blockOf(event.target)?.dataset.blockId !== pendingSpot.block.id) { pendingSpot = null; render(); }
     if (editing) return;
     // A plain click only starts writing in an empty block; the page menu is on the right button.
     const node = blockOf(event.target);
-    if (node && !islandNode(node) && !node.textContent) startEditing(node);
+    if (node && !islandNode(node) && getSelection()?.isCollapsed) startEditing(node, { x: event.clientX, y: event.clientY });
   });
   canvas.addEventListener('dblclick', event => {
     const node = blockOf(event.target);

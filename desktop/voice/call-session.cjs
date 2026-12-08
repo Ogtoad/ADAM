@@ -119,7 +119,7 @@ function createCallSession({ host = localHost(), key, title = 'Voice call', now 
     given: (reader, list) => { for (const entry of list) entry[reader === 'voice' ? 'voiceHas' : 'helperHas'] = true },
     // The latest of what was said, handed over, told and ended on the call, oldest first.
     recent: count => entries.filter(entry => entry.kind !== 'step' && entry.kind !== 'answer').slice(-count),
-    lines: list => list.map(entry => WORDS[entry.by] + (entry.kind === 'step' ? ' did: ' : entry.kind === 'handoff' ? ' handed this to you, and told the user you are on it: ' : entry.kind === 'result' ? ' ended. ' : ': ') + entry.text).join('\n'),
+    lines: list => list.map(entry => entry.kind === 'session' ? 'Subscribed session activity: ' + entry.text : WORDS[entry.by] + (entry.kind === 'step' ? ' did: ' : entry.kind === 'handoff' ? ' handed this to you, and told the user you are on it: ' : entry.kind === 'result' ? ' ended. ' : ': ') + entry.text).join('\n'),
     close() { off(); host.close(record.runId) },
   }
 }

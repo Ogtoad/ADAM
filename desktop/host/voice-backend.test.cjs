@@ -159,7 +159,7 @@ test('with the thinking route on another provider the helper follows the call: w
 
 test('what arrives while the helper is in a turn does not wait and does not cut it off: another turn of it starts beside it, told what the first was given; beyond four at once it is the next when one ends', async (t) => {
   const asked = [], release = [];
-  const { server } = await call(t, {
+  const { server, relay } = await call(t, {
     assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 5,
     think: (turn) => { asked.push(turn); const id = 'r' + asked.length; turn.onRun(id); return new Promise((resolve) => { release.push((text) => resolve({ text, runId: id })); }); },
   });
@@ -182,6 +182,7 @@ test('what arrives while the helper is in a turn does not wait and does not cut 
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'in green' });
   await settle();
   assert.equal(asked.length, 4);
+  relay().sessionUpdate({ id: 'worker-A', seq: 101, type: 'tool.waiting' });
   // A fifth waits for one to end.
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'and a title' });
   await settle();
@@ -190,7 +191,9 @@ test('what arrives while the helper is in a turn does not wait and does not cut 
   await settle();
   assert.equal(asked.length, 5);
   assert.ok(asked[4].record.includes('turn-2 ended. What it did: Told the session to keep it short.'));
-  assert.match(asked[4].request, /New for you in this turn, the last of the record of the call:\nUser: and a title$/);
+  assert.match(asked[4].request, /Subscribed session activity:[^\n]*worker-A[^\n]*\nUser: and a title/);
+  assert.match(asked[4].request, /worker-A.*tool.waiting/);
+  assert.ok(asked.slice(0, 4).every(r => !r.request.includes('worker-A') && !r.signal.aborted));
   for (const end of [release[0], release[2], release[3], release[4]]) end('Done.');
   await settle();
   assert.equal(asked.length, 5);
@@ -611,7 +614,7 @@ test('a turn that handed its part on does not end the wait on a turn at work bes
   assert.deepEqual(server.spoken(), ['The largest owl is Blakiston\'s fish owl.']);
 });
 
-test('what a turn of the helper is given stays within what a run accepts, however long the page and the call: the page is given in less detail or left out, and the call from further back is dropped first', async (t) => {
+test('a burst of queued speech is delivered in bounded batches without skipping earlier messages', async (t) => {
   const asked = [];
   const long = 'x'.repeat(30000);
   const { server } = await call(t, {
@@ -623,9 +626,10 @@ test('what a turn of the helper is given stays within what a run accepts, howeve
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write a page' });
   server.notice('turn/started', { turn: { id: 't1' } });
   await settle();
-  assert.equal(asked.length, 1);
-  assert.ok(Buffer.byteLength(asked[0].request) <= 40000, 'within the limit: ' + Buffer.byteLength(asked[0].request));
-  assert.match(asked[0].request, /^New for you in this turn, the last of the record of the call \(the latest of it\):\n[\s\S]*Voice handed this to you, and told the user you are on it: Write a page\n\nThe page in view as it is now[^\n]*each block cut to/);
+  assert.ok(asked.every(turn => Buffer.byteLength(turn.request) <= 40000));
+  const delivered = asked.flatMap(turn => [...turn.request.split('New for you in this turn').at(-1).matchAll(/User: Said (\d+) /g)].map(match => Number(match[1])));
+  assert.deepEqual(delivered, Array.from({length: 40}, (_, i) => i));
+  assert.ok(asked.some(turn => turn.request.includes('Voice handed this to you, and told the user you are on it: Write a page')));
 });
 
 test('one thing said is one turn of the helper: a handoff that comes after the transcript of the same words joins the turn already on them, and a handed-over fragment can be passed without a word', async (t) => {
@@ -763,4 +767,32 @@ test('a session that cannot be told more while it works is stopped and started a
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Thanks' });
   await settle();
   assert.ok(asked[2].record.includes('turn-1 could not be told more while it worked. It was stopped and goes on as turn-2, knowing this: In Swedish.'));
+});
+
+test('orchestrator serializes decisions and reads every queued final transcript in order', async t => {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = require('./orchestrator.cjs').createOrchestrationStore(db);
+  const requests = [], releases = [];
+  const { server, relay } = await call(t, { saved: { helperMode: 'orchestrator' },
+    coordinatorInbox: key => store.open(key), assistantRoute: () => ({ provider: 'claude', model: 'haiku' }),
+    think: turn => { requests.push(turn); return new Promise(resolve => releases.push(resolve)); } });
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Start A' });
+  await settle();
+  assert.equal(relay().orchestrator, true);
+  relay().sessionUpdate({ id: 'worker-B', seq: 22, type: 'tool.started' });
+  for (let i = 0; i < 12; i++) server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Correction ' + i });
+  assert.equal(requests.length, 1);
+  releases.shift()({ text: 'Started A' });
+  await settle();
+  assert.equal(requests.length, 2);
+  assert.match(requests[1].request, /Started A/);
+  assert.match(requests[1].request, /worker-B.*tool.started/);
+  releases.shift()({ text: 'Updated A' });
+  await settle();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.flatMap(r => [...r.request.matchAll(/\bCorrection (\d+)/g)].map(m => Number(m[1]))), Array.from({length: 12}, (_, i) => i));
+  releases.shift()({ text: 'Done' });
+  await settle();
 });

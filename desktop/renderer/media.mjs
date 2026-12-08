@@ -105,6 +105,7 @@ export class AudioCall {
         observe?.({ kind: 'wire', type: event.type.slice(0, 120), at, id: String(event.item?.id ?? event.turn?.id ?? event.response?.id ?? '').slice(0, 80), role: String(event.turn?.role ?? event.item?.role ?? '').slice(0, 20) })
       const reported = wireStage(event)
       if (reported) stage?.(reported)
+      if (reported === 'speech-started') observe?.({ kind: 'speech-started', at })
       // The voice session is up; and what it reports of its usage, as numbers only.
       if (event?.type === 'session.started' || event?.type === 'session.created') observe?.({ kind: 'ready', at })
       const usage = event?.type === 'response.done' ? event.response?.usage : event?.type === 'session.usage.updated' ? event.usage : null

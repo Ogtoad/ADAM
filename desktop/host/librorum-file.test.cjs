@@ -115,7 +115,7 @@ test('format 3: the cuts layout made go; split paragraphs are whole, a widget ke
   const two = [line('b2', 'two', { logicalId: 'b' }), line('c', 'last')];
   formatOne(file, [['p1', 'c1', 0, JSON.stringify(one)], ['pe', 'c1', 1, '[]'], ['p2', 'c1', 2, JSON.stringify(two)], ['p3', 'c2', 0, JSON.stringify([line('d', 'other chapter')])]]);
   const db = bookFile.openBook(file);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
   const store = new BookStore(db);
   assert.deepEqual(store.pages('c1'), [{ id: 'p1', blocks: [line('a', 'first'), line('b', 'a paragraph cut in two'), line('c', 'last')] }]);
   assert.deepEqual(store.pages('c2'), [{ id: 'p3', blocks: [line('d', 'other chapter')] }]);
@@ -124,6 +124,29 @@ test('format 3: the cuts layout made go; split paragraphs are whole, a widget ke
   assert.deepEqual([view.book.revision, view.panels.map((panel) => panel.placement)], [7, [{ kind: 'page', pageId: 'p1', column: 1, top: 0, blockId: 'b' }]]);
   assert.equal(db.prepare("SELECT page_id FROM widget WHERE id = 'w'").get().page_id, 'p1');
   bookFile.closeBook(db);
+});
+
+test('ordered-block format 2 retains its aliases and reading position through the merge migration', () => {
+  const file = path.join(temp(), 'ordered.librorum');
+  const first = line('root', 'First ', { logicalId: 'root' });
+  const tail = line('tail', 'second', { logicalId: 'root' });
+  formatOne(file, [['p1', 'c1', 0, JSON.stringify([first])], ['p2', 'c1', 1, JSON.stringify([tail])],
+    ['p3', 'c2', 0, JSON.stringify([line('other', 'Another chapter')])]]);
+  const old = new DatabaseSync(file);
+  require('./chapter-blocks.cjs').migrate(old);
+  old.exec('PRAGMA user_version=2');
+  const original = old.prepare('SELECT * FROM block ORDER BY chapter_id,position').all();
+  old.close();
+  const db = bookFile.openBook(file);
+  try {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
+    assert.deepEqual(db.prepare('SELECT * FROM block ORDER BY chapter_id,position').all(), original);
+    const store = new BookStore(db);
+    const view = store.view();
+    assert.equal(view.chapter.blockId, 'root');
+    assert.equal(store.locate('tail').pageId, view.chapter.pageId);
+    assert.equal(view.panels[0].placement.pageId, view.chapter.pageId);
+  } finally { bookFile.closeBook(db); }
 });
 
 test('format 2: a book whose pages cannot be read is left in format 1, rows and all', () => {

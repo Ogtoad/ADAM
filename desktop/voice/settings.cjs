@@ -95,6 +95,8 @@ function preferences(input, voices) {
   }
   // Starting the voice when the app opens is on unless it was switched off, so off is stored.
   if (input.autoStart === false) result.autoStart = false
+  if (input.helperMode === 'orchestrator') result.helperMode = 'orchestrator'
+  else if (input.helperMode && input.helperMode !== 'shadow') throw Error('Unknown helper mode')
   // Memory across calls is on unless switched off.
   if (input.memory === false) result.memory = false
   for (const key of ['showTranscripts', 'greetingEnabled']) {

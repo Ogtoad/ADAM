@@ -42,7 +42,7 @@
 // with an API key and writes the session itself) and pipeline (pipeline-backend.cjs; no realtime
 // session: hearing, thinking and speaking are separate services and the loop is Adam's).
 const SESSIONS = [
-  ['codex', 'Your ChatGPT sign-in', 'The voice connection is opened on your ChatGPT sign-in. No key and no charge per use for the call. This is only the voice: the model that does the work is chosen under Models, “Thinking in a call”, from any provider.'],
+  ['codex', 'Your ChatGPT sign-in', 'The voice connection is opened on your ChatGPT sign-in. No key and no charge per use for the call. This is only the voice: the model that does the work is chosen under Helper Models, from any provider.'],
   ['realtime', 'Adam, with an API key', 'Adam opens the call itself against the endpoint of Settings, Models, and writes the session: turn detection, the voice, the tools. Charged per use by the endpoint.'],
   ['pipeline', 'Adam, with separate hearing and speaking', 'No realtime service: what you say while the talk key is held is transcribed, any model thinks, and the answer is read aloud. Each part can be its own service, a local speech server included. Slower to answer than a realtime session.'],
 ]

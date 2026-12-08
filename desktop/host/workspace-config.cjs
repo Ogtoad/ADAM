@@ -1,6 +1,5 @@
 // How the workspace looks: column count, typefaces, sizes and text formatting. Stored per
 // workspace, changed from the settings dialog or by an agent, and applied live by the renderer.
-const fs = require('node:fs');
 const path = require('node:path');
 
 const { NAME: THEME_NAME, DEFAULT: DEFAULT_THEME, DENSITIES } = require('./themes.cjs');

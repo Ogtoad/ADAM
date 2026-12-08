@@ -43,6 +43,19 @@ function arrangePlacement(placement, patch) {
   return next;
 }
 
+// A panel needs one contiguous gap. Older geometry reports only the space
+// beneath the last item, which is still usable as a placement hint.
+function suggestedPlacement(geometry) {
+  let best;
+  for (const column of geometry?.columns ?? []) {
+    const gap = column.largestFree ?? { top: column.occupied, height: column.available };
+    if (!best || gap.height > best.gap.height) best = { column, gap };
+  }
+  if (!best) return null;
+  const height = Math.max(1, best.column.height || geometry.height || 1);
+  return { column: best.column.column, top: Math.min(.95, Math.round(best.gap.top / height * 1000) / 1000) };
+}
+
 function registerPanelLayout({ add, canvas, save }) {
   const int = { type: 'integer' };
   const num = { type: 'number' };
@@ -69,4 +82,4 @@ function registerPanelLayout({ add, canvas, save }) {
     'Move or size a panel on the canvas. column (1 to 8) and top (0 to 1 of the column height) place it; columnSpan makes it that many columns wide, up to the columns the layout has (a wide panel that would run off the right edge starts further left); height and padding are in pixels (height 60 to 1600, padding 0 to 120). automatic lists fields to clear back to their automatic value. Returns the placement now in effect.');
 }
 
-module.exports = { LIMITS, validateSize, sizeSummary, arrangePlacement, registerPanelLayout };
+module.exports = { suggestedPlacement, LIMITS, validateSize, sizeSummary, arrangePlacement, registerPanelLayout };

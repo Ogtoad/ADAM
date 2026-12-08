@@ -69,10 +69,11 @@ test('with a turn running the signal is delivered to it; what it never read gets
   arrive(mail('m2', 'urgent two'));
   await sleep(30);
   assert.equal(turns.length, 1, 'no second turn while one is active');
-  const inbox = triggers.inbox();
+  assert.throws(() => triggers.inbox('another-turn'), /active wake turn/);
+  const inbox = triggers.inbox(turns[0].id);
   assert.equal(inbox.turnId, turns[0].id);
   assert.equal(inbox.signals[0].events[0].entry.subject, 'urgent two');
-  assert.deepEqual(triggers.inbox().signals, [], 'read once');
+  assert.deepEqual(triggers.inbox(turns[0].id).signals, [], 'read once');
   arrive(mail('m3', 'urgent three'));
   await sleep(30);
   done();

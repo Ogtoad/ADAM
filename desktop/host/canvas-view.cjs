@@ -1,3 +1,4 @@
+const { suggestedPlacement } = require('./panel-layout.cjs');
 // What agents can see of the canvas: the document, where each block and panel currently sits in
 // the rendered columns (from the renderer's measurements), how much room each column has, and
 // what the user has selected. The selection is live state, not part of the document.
@@ -44,6 +45,7 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
         height: Math.round(column.height),
         occupied: Math.round(column.occupied),
         available: Math.round(column.available),
+        ...(column.freeRegions && { freeRegions: column.freeRegions, largestFree: column.largestFree }),
         overflow: column.overflow,
         items: (column.items ?? []).map((item) => ({
           ...item,
@@ -53,7 +55,6 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
         })),
       }))
     : [];
-  const roomiest = columns.length ? columns.reduce((best, c) => (c.available > best.available ? c : best)) : null;
   return {
     canvasId: doc.id,
     viewId,
@@ -65,8 +66,7 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
       columnCount: columns.length,
       columnHeight: fresh ? Math.round(geometry.height) : undefined,
       columns,
-      // Where a new panel would fit best right now: the column with the most free space, just below its content.
-      suggestedPlacement: roomiest ? { column: roomiest.column, top: Math.round((roomiest.occupied / Math.max(1, roomiest.height)) * 1000) / 1000 } : null,
+      suggestedPlacement: suggestedPlacement(fresh ? geometry : null),
     },
     selection: selectionOf(doc, selection, geometry?.sheets),
   };

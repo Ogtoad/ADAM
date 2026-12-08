@@ -127,6 +127,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       routes[role] = { provider: known ? given.provider : 'codex', model: known && str(given.model, 200) ? given.model : '',
         // Who runs the steps between tool calls on Codex or Claude: that tool's own agent, or Adam
         // (completeOwnLoop). On the endpoint it is always Adam.
+        ...(known && typeof given.effort === 'string' && /^[a-z0-9_-]{1,40}$/i.test(given.effort) ? { effort: given.effort } : {}),
         ...(known && given.provider !== 'openai' && given.loop === 'own' ? { loop: 'own' } : {}) };
     }
     return { providers, routes };
@@ -166,7 +167,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       if (!route || !KINDS.includes(route.provider)) throw Error('Unknown provider for the ' + role);
       if (route.model !== undefined && !str(route.model, 200)) throw Error('Invalid model for the ' + role);
       if (route.loop !== undefined && !['own', 'provider', ''].includes(route.loop)) throw Error('Unknown choice of who runs the steps for the ' + role);
-      next.routes[role] = { provider: route.provider, model: (route.model ?? '').trim(), ...(route.provider !== 'openai' && route.loop === 'own' ? { loop: 'own' } : {}) };
+      if (route.effort && !/^[a-z0-9_-]{1,40}$/i.test(route.effort)) throw Error('Invalid reasoning effort');
+      next.routes[role] = { provider: route.provider, model: (route.model ?? '').trim(), ...(route.effort ? { effort: route.effort } : {}), ...(route.provider !== 'openai' && route.loop === 'own' ? { loop: 'own' } : {}) };
     }
     for (const role of ROLES) {
       const { provider, model } = next.routes[role];
@@ -174,6 +176,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       if (provider === 'openai' && !model) throw Error('Choose a model for the ' + role + ' on the OpenAI-compatible endpoint');
     }
     const keyChanged = next.providers.openai.apiKey !== config.providers.openai.apiKey;
+    cachedChoices = null;
     config = next;
     if (keyStore && keyChanged) keyStore.write(config.providers.openai.apiKey);
     persist();
@@ -435,7 +438,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     // Not --bare: that mode reads only an API key and ignores the signed-in account, which is
     // the login this provider exists to use. Settings and other MCP servers are switched off
     // by the flags below instead.
-    const common = ['--strict-mcp-config', ...(effort ? ['--effort', effort] : []),
+    const common = ['--strict-mcp-config', ...(session.coordinator ? ['--tools', ''] : []), ...(effort ? ['--effort', effort] : []),
       ...(mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { adam: { type: 'stdio', ...mcp } } })] : []),
       ...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
       '--setting-sources', '',
@@ -750,6 +753,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       // above that, so Codex never gives up on a call Adam is still answering (a 50 s
       // shell.wait plus the time to reach it) and leaves the model with no result.
       ...(mcp || workspace ? { config: {
+        ...(session.coordinator ? { web_search: 'disabled', features: { shell_tool: false, unified_exec: false,
+          multi_agent: false, apps: false, plugins: false, image_generation: false, js_repl: false, view_image: false } } : {}),
         ...(mcp ? { mcp_servers: { adam: { ...mcp, default_tools_approval_mode: 'approve', tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } } } : {}),
         // The app-server starts with its shell off (the voice has no use for one); a run that
         // works in the folder gets it back for its own thread.
@@ -876,7 +881,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // session of the completion this one follows up ({ provider, model, id, fingerprint }), used
   // when everything the fingerprint covers is unchanged. onSession(session): told the session
   // as soon as it is known, so a run that fails midway can still be followed up.
-  async function complete({ role = 'worker', provider, model, effort, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
+  async function complete({ role = 'worker', provider, model, effort, coordinator = false, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
     cacheKey, measure, keep = false, resume = null, onSession, live = null, warm: wantsWarm = false, base = null, record = null, callId = base, forkParent = false, recoverPrompt = null } = {}) {
     // base, record: a record that only grows (the parts of it, oldest first) to which this prompt
     // adds what is new, and a name for whose record it is. Codex holds it in a base thread and
@@ -888,10 +893,11 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const route = at(role);
     const kind = KINDS.includes(provider) ? provider : route.provider;
     const chosen = str(model, 200) ? model : (route.provider === kind ? route.model : '');
+    if (provider === undefined && model === undefined) effort ??= route.effort;
     const tokens = Math.min(8192, Math.max(16, Number.isSafeInteger(maxTokens) ? maxTokens : 1024));
     const controller = new AbortController();
     // Adam runs the steps itself on Codex or Claude when the route says so (completeOwnLoop).
-    const own = kind !== 'openai' && route.provider === kind && route.loop === 'own' && Array.isArray(tools) && tools.length > 0 && typeof callTool === 'function';
+    const own = !coordinator && kind !== 'openai' && route.provider === kind && route.loop === 'own' && Array.isArray(tools) && tools.length > 0 && typeof callTool === 'function';
     if (recorded && !((kind === 'codex' || kind === 'claude') && !own)) prompt = withRecord(record, prompt);
     const usesTools = own || (Array.isArray(tools) && tools.length > 0 && (kind === 'openai' ? typeof callTool === 'function' : typeof mcpServer === 'function'));
     const limit = usesTools ? LIMITS.toolTimeoutMs : LIMITS.timeoutMs;
@@ -905,7 +911,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const fresh = !resume ? undefined : continued ? undefined : !kept ? 'sessions are not kept for this completion'
       : resume.provider !== kind ? 'the provider changed' : 'the model, instructions, folder or tools changed';
     if (!continued && recoverPrompt) prompt = recoverPrompt(prompt);
-    const session = { recoverPrompt, keep: kept, id: continued, fork: kind === 'claude' && forkParent && Boolean(continued), onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
+    const session = { coordinator, recoverPrompt, keep: kept, id: continued, fork: kind === 'claude' && forkParent && Boolean(continued), onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
     const started = Date.now();
     try {
       const run = own ? (given) => completeOwnLoop({ kind, callId, ...given, tools, callTool }) : { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
@@ -994,8 +1000,11 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         if (response?.request_id !== 'catalog' || !Array.isArray(response.response?.models)) continue;
         const models = new Map();
         for (const m of response.response.models) {
-          const options = { label: m.displayName, efforts: m.supportedEffortLevels ?? [] };
-          for (const id of [m.value, m.resolvedModel].filter(Boolean)) models.set(id, { id, ...options });
+          const id = m.resolvedModel || m.value;
+          if (!id) continue;
+          const previous = models.get(id);
+          models.set(id, { id, label: m.displayName || id, efforts: m.supportedEffortLevels ?? previous?.efforts ?? [],
+            aliases: [...(previous?.aliases ?? []), m.value].filter(Boolean) });
         }
         return [...models.values()];
       }
@@ -1006,37 +1015,87 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return options.filter(m => m.id).map(m => ({ ...m, efforts: m.efforts ?? (provider === 'openai' ? null : []) }));
   }
 
-  async function helperCatalog({ provider: only, query = '' } = {}) {
-    const ready = await status(only);
-    const match = query.trim().toLowerCase();
-    const providers = await Promise.all((only ? [only] : KINDS).map(async provider => {
-      if (!ready[provider]?.ready) return { provider, available: false, models: [] };
-      try {
-        const options = await helperOptions(provider);
-        return { provider, available: true, models: options.filter(m => !match || (m.id + ' ' + m.label).toLowerCase().includes(match)) };
-      } catch { return { provider, available: false, models: [], reason: 'Model discovery failed' }; }
-    }));
-    return { defaultRoute: route('worker'), providers, effortDefault: 'default',
-      endpointEfforts: 'When efforts is null the endpoint does not publish per-model levels. Standard values include none, minimal, low, medium, high, xhigh and max. The endpoint validates your choice.' };
+  // Compare published versions only within a recognizable family and variant.
+  // An undated id at the same version is the rolling alias for its snapshots.
+  function release(id) {
+    const snapshot = id.match(/-(\d{4}-\d{2}-\d{2}|\d{8})$/);
+    const base = snapshot ? id.slice(0, -snapshot[0].length) : id;
+    const gpt = base.match(/^(gpt)-(\d+(?:\.\d+)*)([-a-z].*)?$/i);
+    const claude = base.match(/^(claude-(?:opus|sonnet|haiku|fable))-(\d+(?:[.-]\d+)*)(.*)$/i);
+    const gemini = base.match(/^(gemini)-(\d+(?:\.\d+)*)(-.*)?$/i);
+    const tagged = base.match(/^(.+)-v(\d+(?:\.\d+)*)(-.*)?$/i);
+    const version = gpt || claude || gemini || tagged;
+    return { family: version ? version[1] + (version[3] || '') : base,
+      version: version?.[2].replaceAll('-', '.') || '', date: snapshot?.[1].replaceAll('-', '') || 'latest' };
   }
 
-  async function selectHelper({ provider, model, effort }, inherited, role) {
-    if (provider === undefined && model === undefined && effort === undefined) return inherited;
+  let cachedChoices = null;
+  function helperChoices() {
+    if (!cachedChoices || Date.now() >= cachedChoices.until) {
+      cachedChoices = { until: Date.now() + 60000, promise: discoverChoices() };
+    }
+    return cachedChoices.promise;
+  }
+
+  async function discoverChoices() {
+    const ready = await status();
+    const catalogs = await Promise.all(KINDS.map(async provider => {
+      if (!ready[provider]?.ready) return [];
+      try { return (await helperOptions(provider)).map(option => ({ ...option, provider })); }
+      catch { return []; }
+    }));
+    const families = new Map();
+    for (const option of catalogs.flat()) {
+      if (option.id === 'default') continue;
+      const r = release(option.id);
+      if (option.provider === 'claude' && ['opus', 'sonnet', 'haiku'].includes(r.family)) r.family = 'claude-' + r.family;
+      const old = families.get(r.family);
+      const cmp = old ? r.version.localeCompare(old.version, 'en', { numeric: true }) || r.date.localeCompare(old.date) : 1;
+      if (cmp > 0) families.set(r.family, { ...r, id: option.id, options: [option] });
+      else if (!cmp && old.id === option.id) old.options.push(option);
+    }
+    const choices = [...families.values()];
+    for (const choice of choices) {
+      const short = choice.family.match(/^(?:claude|gpt)-([a-z]+)$/)?.[1];
+      if (short && !choices.some(other => other !== choice && (other.id === short || other.family.endsWith('-' + short)))) choice.short = short;
+    }
+    return choices;
+  }
+
+  async function helperCatalog({ query = '' } = {}) {
+    const match = query.trim().toLowerCase();
+    const models = (await helperChoices()).filter(({ id, options }) =>
+      [id, ...options.flatMap(o => [o.label, ...(o.aliases ?? [])])].some(s => s?.toLowerCase().includes(match))
+    ).map(({ id, short, options }) => ({
+      id, ...(short ? { short } : {}), label: options[0].label || id, efforts: [...new Set(options.flatMap(o => o.efforts ?? []))],
+      ...(options.some(o => o.efforts === null) ? { effortLevelsUnreported: true } : {})
+    })).sort((a, b) => a.id.localeCompare(b.id));
+    return { models, effortDefault: 'default' };
+  }
+
+  async function selectHelper({ model, effort }, inherited, role) {
+    if (model === undefined && effort === undefined) return inherited;
     const before = inherited ?? at(role);
-    provider ??= before.provider;
-    if (!KINDS.includes(provider)) throw Error('Unknown helper provider');
-    model ??= before.provider === provider ? before.model : '';
-    if (!(await status(provider))[provider]?.ready) throw Error('Helper provider is unavailable: ' + provider);
-    const options = await helperOptions(provider);
     if (effort === 'default') effort = undefined;
-    // Resolve the adapter default when an effort is requested without a concrete model.
-    if (!model && effort && provider === 'codex') model = options.find(m => m.isDefault)?.id;
-    if (!model && provider === 'claude') model = 'default';
-    const chosen = options.find(m => m.id === model);
-    if (!chosen && (model || effort || provider === 'openai')) throw Error('Choose a listed model with helper.models');
-    if (effort !== undefined && (!/^[a-z0-9_-]{1,40}$/i.test(effort) || (Array.isArray(chosen?.efforts) && !chosen.efforts.includes(effort))))
-      throw Error('Unsupported effort for this model. See helper.models.');
-    return { provider, model: model || '', ...(effort ? { effort } : {}) };
+    let options;
+    if (model === undefined) {
+      // An effort-only follow-up keeps the actual route, including an older saved model.
+      const provider = before.provider;
+      if (!(await status(provider))[provider]?.ready) throw Error('The selected model is unavailable');
+      const available = await helperOptions(provider);
+      model = before.model || (provider === 'codex' ? available.find(o => o.isDefault)?.id : 'default');
+      options = available.filter(o => o.id === model || o.aliases?.includes(model)).map(o => ({ ...o, provider }));
+      if (!model && !effort) return { provider, model: '' };
+    } else {
+      options = (await helperChoices()).find(o => o.id === model || o.short === model)?.options ?? [];
+    }
+    if (!options.length) throw Error('Choose a model listed in the dispatch tool parameters');
+    const supported = options.filter(o => !effort || (/^[a-z0-9_-]{1,40}$/i.test(effort) && (o.efforts === null || o.efforts.includes(effort))));
+    if (!supported.length) throw Error('Unsupported effort for this model. See the dispatch tool parameters.');
+    const published = effort ? supported.filter(o => o.efforts?.includes(effort)) : supported;
+    const candidates = published.length ? published : supported;
+    const chosen = candidates.find(o => o.provider === before.provider) ?? candidates[0];
+    return { provider: chosen.provider, model: chosen.id, ...(effort ? { effort } : {}) };
   }
 
   // One tiny real completion, timed.
@@ -1091,7 +1150,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, login, prewarm, cool, sweep, codexToolNotes,
+  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, helperOptions, login, prewarm, cool, sweep, codexToolNotes,
     close() { const done = [codex?.close?.(), cool()]; codex = null; return Promise.all(done).then(() => undefined); }, KINDS };
 }
 

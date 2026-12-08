@@ -36,8 +36,7 @@ function handle(db, vault) { return { db, docs: bookFile.documents(db), files: b
 function documentIds(db) {
   const ids = new Set();
   for (const row of db.prepare('SELECT id FROM chapter').all()) ids.add(row.id);
-  const store = new BookStore(db, { readOnly: true });
-  for (const chapter of store.chapters()) for (const page of store.pages(chapter.id)) { ids.add(page.id); for (const block of page.blocks) ids.add(block.id); }
+  for (const row of db.prepare('SELECT id, blocks FROM page').all()) { ids.add(row.id); for (const block of JSON.parse(row.blocks)) ids.add(block.id); }
   for (const row of db.prepare('SELECT id FROM widget').all()) ids.add(row.id);
   return ids;
 }
@@ -47,16 +46,13 @@ function writePages(dst, chapterId, pages, widgets, renames, position) {
   const taken = documentIds(dst.db);
   const id = (old) => { if (!taken.has(old)) { taken.add(old); return old; } const next = fresh(); taken.add(next); return next; };
   const pageIds = new Map();
-  const store = new BookStore(dst.db, { readOnly: true });
-  const added = pages.map((page) => {
+  const blockIds = new Map(pages.flatMap(page => page.blocks.map(block => [block.id, id(block.id)])));
+  const insertPage = dst.db.prepare('INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)');
+  let at = position ?? Number(dst.db.prepare('SELECT coalesce(max(position) + 1, 0) AS n FROM page WHERE chapter_id = ?').get(chapterId).n);
+  for (const page of pages) {
     const pageId = id(page.id);
     pageIds.set(page.id, pageId);
-    return { id: pageId, blocks: page.blocks.map((block) => ({ ...block, id: id(block.id) })) };
-  });
-  if (added.length) {
-    const list = store.pages(chapterId);
-    list.splice(position ?? list.length, 0, ...added);
-    store.writeText(chapterId, list);
+    insertPage.run(pageId, chapterId, at++, JSON.stringify(page.blocks.map((block) => ({ ...block, id: blockIds.get(block.id), ...(block.logicalId && {logicalId: blockIds.get(block.logicalId) ?? blockIds.get(block.id)}) }))));
   }
   const insertWidget = dst.db.prepare(`INSERT INTO widget (id, kind, page_id, position, placement, definition, settings, state, extra)
     VALUES (?,?,?,?,?,?,?,?,?)`);
@@ -65,6 +61,11 @@ function writePages(dst, chapterId, pages, widgets, renames, position) {
     const placement = JSON.parse(row.placement);
     const pageId = row.page_id && (pageIds.get(row.page_id) ?? renames.page?.get(row.page_id) ?? row.page_id);
     if (placement?.kind === 'page') placement.pageId = pageId;
+    if (placement?.passage) {
+      const target = blockIds.get(placement.passage.id);
+      if (target) placement.passage.id = target;
+      else delete placement.passage;
+    }
     const settings = rewriteWidget(JSON.parse(row.settings), renames);
     const definition = row.definition && JSON.stringify(rewriteSpec(JSON.parse(row.definition), renames));
     insertWidget.run(id(row.id), row.kind, pageId ?? null, next + index, JSON.stringify(placement), definition, JSON.stringify(settings), row.state, row.extra);
@@ -214,15 +215,14 @@ const KINDS = [
       return { id: page.id, label: 'Page ' + (index + 1) + ' of “' + chapter.title + '”' + (textOf(page.blocks) ? ': ' + textOf(page.blocks) : ''),
         detail: widgets.length + (widgets.length === 1 ? ' widget' : ' widgets'), needs: uniqueNeeds(widgets.flatMap(widgetNeeds)) };
     })),
-    exists: (book, id) => book.store.pageChapter(id) ? id : null,
+    exists: (book, id) => book.db.prepare('SELECT 1 FROM page WHERE id = ?').get(id) ? id : null,
     write(src, dst, id, { mode, target, renames }) {
-      const from = src.store.pageChapter(id);
-      const row = from && src.store.pages(from).find((page) => page.id === id);
+      const row = src.db.prepare('SELECT id, blocks FROM page WHERE id = ?').get(id);
       if (!row) throw named('The other book has no page ' + id, 'MISSING_ASSET');
       if (mode === 'replace') removePages(dst.db, [target]);
       // Added at the end of the chapter showing in this book.
       const store = new BookStore(dst.db);
-      const [pageId] = writePages(dst, store.book().chapterId, [row], widgetsOn(src.db, new Set([id])), renames);
+      const [pageId] = writePages(dst, store.book().chapterId, [{ id: row.id, blocks: JSON.parse(row.blocks) }], widgetsOn(src.db, new Set([id])), renames);
       return pageId;
     } },
   { kind: 'chapter', label: 'Chapters',
@@ -238,6 +238,8 @@ const KINDS = [
       const store = new BookStore(dst.db);
       if (mode === 'replace' && store.chapters().some((item) => item.id === target)) {
         removePages(dst.db, store.pages(target).map((page) => page.id));
+        dst.db.prepare('DELETE FROM content_alias WHERE chapter_id = ?').run(target);
+        dst.db.prepare('DELETE FROM block WHERE chapter_id = ?').run(target);
         dst.db.prepare('DELETE FROM chapter WHERE id = ?').run(target);
       }
       const taken = documentIds(dst.db);
@@ -255,18 +257,11 @@ const KINDS = [
     } },
 ];
 const KIND = new Map(KINDS.map((kind) => [kind.kind, kind]));
-const GROUPS = { 'Document': ['chapter', 'page', 'widget'], 'Widgets': ['widget-type', 'widget-library'], 'APIs': ['api-contract', 'utility'],
-  'Connections': ['connection', 'mcp-server'], 'Automation': ['trigger', 'schedule'], 'Secrets': ['secret'], 'Settings': ['settings'] };
 
 function removePages(db, ids) {
   const set = new Set(ids);
   for (const row of db.prepare('SELECT id, page_id FROM widget').all()) if (row.page_id && set.has(row.page_id)) db.prepare('DELETE FROM widget WHERE id = ?').run(row.id);
-  const store = new BookStore(db, { readOnly: true });
-  for (const chapter of store.chapters()) {
-    const pages = store.pages(chapter.id);
-    const kept = pages.filter((page) => !set.has(page.id));
-    if (kept.length < pages.length) store.writeText(chapter.id, kept);
-  }
+  for (const id of ids) db.prepare('DELETE FROM page WHERE id = ?').run(id);
 }
 
 // What a source book holds, by kind, and what of it the destination already has.
@@ -329,6 +324,7 @@ function apply(src, dst, sourceId, chosen) {
     }
     dst.docs.write('imports', provenance);
     if (done.some((item) => ['chapter', 'page', 'widget'].includes(item.kind) && !item.skipped)) dst.db.prepare('UPDATE book SET revision = revision + 1, modified = ?').run(new Date().toISOString());
+    require('./chapter-blocks.cjs').flushProjection(dst.db);
     dst.db.exec('COMMIT');
   } catch (error) { try { dst.db.exec('ROLLBACK'); } catch {} throw error; }
   return { imported: done.filter((item) => !item.skipped), skipped: done.filter((item) => item.skipped), broughtAlong, missing, note: OFF_AGAIN };
@@ -447,4 +443,4 @@ function createImporter({ host, timeoutMs = 10 * 60_000 }) {
   };
 }
 
-module.exports = { KINDS, survey, apply, createImporter, handle };
+module.exports = { KINDS, survey, apply, createImporter, handle, NOT_IMPORTED };

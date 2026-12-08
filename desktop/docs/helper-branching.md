@@ -6,7 +6,7 @@ Investigation of 8 December 2026, using Codex CLI 0.174.0 with GPT-6.2 Astra and
 
 ## Starting point of the experiments
 
-The embedded Rust adapter delivers the voice model’s handoff to Adam. Adam selects the helper on the **Thinking in a call** route. The provider adapter controls branching. “Remember across calls” controls the book’s voice memory. A temporary provider session serves a separate purpose during a call. [Rust handoff](../native/adam-realtime/src/client.rs) · [Call routing and record](../voice/codex-backend.cjs) · [Book memory](../host/voice-memory.cjs)
+The embedded Rust adapter delivers the voice model’s handoff to Adam. Adam selects the helper on the **Helper model** route. The provider adapter controls branching. “Remember across calls” controls the book’s voice memory. A temporary provider session serves a separate purpose during a call. [Rust handoff](../native/adam-realtime/src/client.rs) · [Call routing and record](../voice/codex-backend.cjs) · [Book memory](../host/voice-memory.cjs)
 
 For an unprotected book, Codex prepares one saved base thread and appends the shared call record with `thread/inject_items`. The first helper works while the base is primed. Once the base is ready, each handoff forks it with `ephemeral: true`. Siblings see the shared record as of their fork. A tool result seen by one sibling reaches another when Adam puts that information into the shared record.
 
@@ -53,6 +53,16 @@ On Claude, independent turns of an unprotected call fork one temporary parent co
 Codex retains its temporary parent in Adam’s Codex profile. Call turns fork it ephemerally when available. The book’s cross-call briefing and recall use its SQLite records. The protected-book path sends the shared context with each request.
 
 The book’s `cache.metrics` response now includes `calls`, grouping retained helper measurements by call ID. Prime, fresh, fork and continuation usage are counted separately. Unreported token totals are null. The first-answer time starts at the first nonempty handoff and ends when the voice transport accepts a helper message intended for the user. It excludes silent notes, automatic status updates and passes. It measures delivery to the voice model, ahead of speech synthesis and playback. Counts cover the selected metrics window and bounded retention period.
+
+## Optional voice orchestrator
+
+Under **Settings → Helper Models**, choose **Orchestrator** in **ChatGPT voice helper workflow** for the ChatGPT voice session. The default workflow, **Mitosis**, lets helpers handle requests directly and delegate parallel work. The orchestrator uses the **Helper model** route. It reads finalized transcript entries, handoffs and worker results in order, and delegates workspace actions through the helper tools. Start a worker with `helper.start({ instruction })`. The tool schema lists the available model names and their reasoning efforts. When Adam lists Haiku, for example, use `helper.start({ instruction, model: "haiku", effort: "low" })`. Omit both options to use the configured worker route or inherit the parent selection. Worker results return to the coordinator by default.
+
+Both workflows use one ordered helper inbox per call in the book. Mitosis assigns each batch to a free turn and records its sequence range, run ID and outcome. Up to four turns can work at once and finish in any order. Orchestrator advances its cursor after the coordinator records a decision. New speech queues during that decision. A retry reads the same batch, and repeating a dispatch with its stable task key returns the existing worker. Each new call has a separate inbox. With cross-call memory disabled the operational inbox is cleared when the call closes.
+
+For parallel work within a task, `helper.fork({ from, instruction })` captures the parent worker’s recorded context and log position. The parent continues running. The child receives a bounded excerpt and can page through earlier recorded evidence up to the fork position with `helper.read`. Provider-private context absent from Adam’s records is unavailable to that fork. Finished workers leave the active list and remain accessible through `helper.sessions({ includeFinished: true })`.
+
+Starting or forking a worker automatically subscribes the creating role before the worker runs. An explicit `subscribe: false` mutes progress for that assignment. Its final result still follows the usual delivery path. To resume live updates, use `helper.subscribe({ id })` (the voice calls `subscribe_session`). Pass `enabled: false` to stop future events. An update carries the run ID, event type and AHP sequence. Voice subscriptions deliver context notes. Helper subscriptions enter the same inbox as speech, handoffs and worker results. Subscriptions end with the session or call.
 
 ## Reproducing the probes
 

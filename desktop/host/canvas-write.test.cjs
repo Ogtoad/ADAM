@@ -376,6 +376,33 @@ test('a helper closes the panels its own assignment opened, and no others', asyn
   assert.equal(f.doc().panels.length, 0);
 });
 
+test('search resolves a saved match after reflow and helper edits consume the whole paragraph', async () => {
+  const f = fixture();
+  const original = f.doc().pages[0].blocks[0];
+  original.runs[0].text = 'Alpha Beta';
+  const hit = (await f.call('canvas.search', {text:'Beta'})).results[0];
+  assert.equal(hit.logicalId,'a');
+  assert.equal(hit.offset,6);
+  function split() {
+    const doc = f.doc();
+    const head = doc.pages[0].blocks[0];
+    head.logicalId = head.id;
+    head.runs = [{text:'Alpha ',marks:[]}];
+    doc.pages.splice(1,doc.pages.length-1,{id:'flow:a:6',blocks:[{...head,id:'tail',runs:[{text:'Beta',marks:['italic']}]}]});
+  }
+  split();
+  const nav = await f.call('canvas.goto',{blockId:hit.logicalId,offset:hit.offset});
+  assert.equal(nav.pageId,'flow:a:6');
+  assert.equal(f.effects.at(-1).element.id,'tail');
+  await f.call('canvas.write',{replace:'tail',markdown:'Replacement'});
+  assert.equal(f.doc().pages[0].blocks[0].id,'a');
+  assert.equal((await f.call('canvas.search',{text:'Replacement'})).matches,1);
+  assert(!JSON.stringify(f.doc().pages[1].blocks).includes('Beta'));
+  split();
+  await f.call('canvas.erase',{blockIds:['tail','a']});
+  assert(!f.doc().pages.some(p=>p.blocks.some(b=>b.id==='a'||b.logicalId==='a')));
+});
+
 test('a page number is the window\'s: a stored page that takes three screens is pages 1 to 3 for every command', async () => {
   // The window shows p1 as three pages: a b | c d | e.
   const f = fixture({ blocks: ['a', 'b', 'c', 'd', 'e'], sheets: [{ pageId: 'p1', first: 'a' }, { pageId: 'p1', first: 'c' }, { pageId: 'p1', first: 'e' }] });

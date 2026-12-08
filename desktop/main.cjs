@@ -390,14 +390,15 @@ async function launch() {
   // continuing the run of the turn before so the route keeps the conversation.
   // onRun(runId): the run as soon as it exists, for a call that tells it on its own session.
   // record, base: the call's record, which only grows, and whose it is; the request adds what is new.
-  const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun, record = null, base = null }) => {
+  const thinkOnRoute = async ({ request, opening = '', id, signal, continues, onRun, record = null, base = null, coordinator = null }) => {
     const book = open();
-    if (Array.isArray(record) && record.length) book.callContext.set(id, { record, base });
-    const watch = (run) => { if (typeof run?.commandId === 'string' && run.commandId.startsWith('work-' + id)) try { onRun(run.runId); } catch {} };
+    const view = book.currentVoiceView();
+    if (base || record?.length) book.callContext.set(id, { record, base, coordinator });
+    const watch = (run) => { if (typeof run?.commandId === 'string' && (run.commandId === 'work-' + id || run.commandId === 'work-' + id + '-fresh')) try { onRun(run.runId); } catch {} };
     if (onRun) book.agents.on('added', watch);
     try {
       // A run cut off a moment ago may still be ending: it is waited for briefly, then continued.
-      const attempt = async (left) => book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant').catch(async (error) => {
+      const attempt = async (left) => book.coordinate(request, id, signal, undefined, continues ?? undefined, 'assistant', undefined, view).catch(async (error) => {
         if (!continues || left <= 0 || signal?.aborted || !/is still/.test(String(error?.message))) throw error;
         await new Promise((resolve) => setTimeout(resolve, 100));
         return attempt(left - 1);
@@ -406,10 +407,13 @@ async function launch() {
         // The run before cannot be continued (still ending, or gone): start afresh, with the
         // opening the new conversation has not read.
         if (!continues || !/already continued|is still|not found/.test(String(error?.message))) throw error;
-        return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant');
+        if (book.callContext.has(id)) book.callContext.set(id + '-fresh', book.callContext.get(id));
+        return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant', undefined, view);
       });
+      if (coordinator && !run.tools.some(tool => tool.success && ['helper.subscribe', 'helper.start', 'helper.fork', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'].includes(tool.toolName)))
+        throw Error('The coordinator ended without recording a decision. Its inbox is still pending.');
       return { text: run.output, runId: run.runId };
-    } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); }
+    } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); book.callContext.delete(id + '-fresh'); }
   };
   // A call is a session of the book's AHP host, beside the runs that work for it.
   const callSessions = () => {
@@ -420,10 +424,12 @@ async function launch() {
       on: (fn) => { agents.on('action', fn); return () => agents.off('action', fn); } };
   };
   const codexVoice = (ownBind) => createCodexBackend({
+    onUserTurn: () => books.workspace?.captureVoiceView(),
     userData: stateDir,
     assistantRoute: () => books.workspace?.thinkingRoute() ?? null,
     think: (turn) => thinkOnRoute(turn),
     sessions: callSessions,
+    coordinatorInbox: (key, temporary) => open().orchestration.open(key, temporary),
     profile,
     workspaceRoot: settings.root,
     workspaceTools: voiceTools,
@@ -453,6 +459,7 @@ async function launch() {
     notify: voiceNotify,
   });
   const realtimeVoice = (ownBind) => createRealtimeBackend({
+    onUserTurn: () => books.workspace?.captureVoiceView(),
     userData: stateDir,
     bind: startsWithBook(ownBind),
     notify: voiceNotify,
@@ -471,6 +478,7 @@ async function launch() {
     usageOf: realtimeUsage,
   });
   const pipelineVoice = (ownBind) => createPipelineBackend({
+    onUserTurn: () => books.workspace?.captureVoiceView(),
     userData: stateDir,
     bind: startsWithBook(ownBind),
     notify: voiceNotify,

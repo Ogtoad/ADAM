@@ -8,7 +8,7 @@
 // A right click on a chapter (in the list, or on the selector for the chapter showing) opens that
 // chapter's own menu: rename, export it, move this page there, move it up or down, delete it.
 // Chapters in the list and pages in the strip are also moved by Ctrl-dragging (moves.mjs).
-import { button, call, element, form, get, notice } from './ui.mjs';
+import { button, call, form, get, notice } from './ui.mjs';
 import { explain, exportDocument, openBookMenu } from './books.mjs';
 import { nameInPlace } from './naming.mjs';
 import { layoutKeyName } from './keys.mjs';

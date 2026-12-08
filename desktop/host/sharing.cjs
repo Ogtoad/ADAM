@@ -23,7 +23,6 @@
 // Tokens are 32 random bytes, shown once when made; only their SHA-256 is stored, in a 0600
 // file, and a presented token is compared in constant time. Every call is checked against the
 // client's scope as it stands at that moment, so a change or a revocation applies at once.
-const fs = require('node:fs');
 const { documentOf } = require('./librorum-file.cjs');
 const { EventEmitter } = require('node:events');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');

@@ -229,6 +229,12 @@ async function build(canvas, { format = 'markdown', ...options }, context = {}) 
   const kind = FORMATS[format];
   if (!kind) throw Error('Unknown export format ' + format + '. Formats: ' + Object.keys(FORMATS).join(', '));
   const doc = collect(canvas, options);
+  // Output starts from logical paragraphs. An explicit selection of one page
+  // exports only its excerpt; whole chapters paginate afresh on the paper.
+  for (const chapter of doc.chapters) {
+    chapter.pages = require('../renderer/chapter-flow.mjs').sections(chapter.pages);
+    if (format === 'pdf') chapter.pages = [{ id: chapter.id, blocks: chapter.pages.flatMap(p => p.blocks) }];
+  }
   const bytes = await kind.render(doc, context);
   return { doc, bytes, format, extension: kind.extension, label: kind.label };
 }

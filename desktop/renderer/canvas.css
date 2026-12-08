@@ -536,3 +536,5 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
 /* ---------- settings, Keys (settings.mjs keysPane): one action a row, its keys as buttons ---------- */
 .key-bindings li { gap: var(--space-4); padding-block: var(--space-2); }
 .key-bindings .key-binding { font-variant-numeric: tabular-nums; white-space: pre; }
+
+#page-boundary { position: absolute; bottom: 100%; color: var(--quiet); font-variant-numeric: tabular-nums; pointer-events: none; }

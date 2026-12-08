@@ -137,7 +137,7 @@ Settings, Voice, Microphone, **Where the talk key works**. In a call, with the m
    follows.
 3. With Settings open on Workspace, ask the assistant (typed, or in a call) to switch to the dark
    theme: the Theme list shows dark without reopening Settings.
-4. Settings, Models: the Dispatched helpers model is a list for the chosen provider. Switch the
+4. Settings, Helper Models: the Default dispatch model is a list for the chosen provider. Switch the
    provider to Claude and back to Codex: the list follows. With the OpenAI-compatible endpoint
    and no key, the model is typed and a line says why; after a key and a passing Test it becomes
    a list.
@@ -151,8 +151,8 @@ Settings, Voice, Session: **Adam, with an API key**; Save. This is charged per u
    tools`, then `Voice ready`. Say hello: it answers.
 2. Ask it to write a line on the page: the log shows `Tool · write_canvas` and the line appears.
    No "Helper is working" line: nothing sits between the speaking model and the tool.
-3. Thinking: choose **The Models route "Thinking in a call"**, set that route to Claude under
-   Models, Save, start a new call and ask for the same. The log shows `Assistant is working`,
+3. Under Helper Models, choose **Helper model** for API-key realtime calls, select Claude for
+   that model, save, start a new call and ask for the same. The log shows `Assistant is working`,
    a run appears under Processes, and the voice speaks its answer.
 4. Hearing, **A turn ends**: **Only when the microphone closes**, with **Only while the talk key
    is held**. Hold F9, speak, let go: it answers only after you let go. Hold F9 while it speaks:
@@ -164,7 +164,7 @@ a made-up one, and the event names are taken from the documentation.
 ## 11. Separate hearing and speaking (3 minutes, same key or a local speech server)
 
 Settings, Voice, Session: **Adam, with separate hearing and speaking**; Save. Set the route
-*Thinking in a call* under Models to any provider.
+*Helper model* under Helper Models to any provider.
 
 1. Start a call and ask what is on the page, then stop talking. After a moment the answer is
    read aloud, and the run that thought is under Processes.
@@ -187,7 +187,7 @@ while the answer is read (step 2), and background noise.
 
 ## 11b. Adam runs the steps on Codex or Claude (2 minutes)
 
-Settings, Models, *Dispatched helpers*: under the model, choose **Adam runs the steps**; Save.
+Settings, Helper Models, *Default dispatch model*: under the model, choose **Adam runs the steps**; Save.
 Dispatch something small ("put today's date on the page"). Under Processes the run's log shows
 each tool call as Adam's own; the page changes. Tried for real on 2026-12-03 on both signed-in
 tools with made-up tools (about 13 s for two calls each); not yet with the workspace's own tools.
@@ -205,12 +205,11 @@ is worth knowing.
 
 ## 13. Any model thinks for a Codex call (3 minutes)
 
-Settings, Models, *Thinking in a call*: choose a Claude model (or the endpoint); Save. Settings,
-Voice: the session stays **Codex (your ChatGPT account)**, and *Thinking* says the route answers
-each request. Start a call and ask for something that needs the workspace ("write a page about
+Settings, Helper Models, *Helper model*: choose a Claude model (or the endpoint); Save. Settings,
+Voice: the session stays **Codex (your ChatGPT account)**. Start a call and ask for something that needs the workspace ("write a page about
 kestrels"). The voice says it is on it, the call log shows `Handed to the helper · claude …`
 and `Helper reads the call`, then `Helper tells you · …`, and the voice says that in its own words. Under Processes the run
-is on the route *Thinking in a call*. Speaking while it works does not stop it.
+uses the selected helper model. Speaking while it works does not stop it.
 
 How it works: Codex starts a turn of its own thread for every handoff; Adam interrupts that
 turn as it starts (34 ms in the trial) and answers the request on the route instead. Tried for

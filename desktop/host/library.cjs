@@ -15,7 +15,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const bookFile = require('./librorum-file.cjs');
 const sealing = require('./book-crypto.cjs');
-const { BookSession, replaceFile, shred, wipe } = require('./book-session.cjs');
+const { BookSession, replaceFile, wipe } = require('./book-session.cjs');
 const { current: platform } = require('./platform.cjs');
 
 const named = (message, code) => Object.assign(Error(message), { code });

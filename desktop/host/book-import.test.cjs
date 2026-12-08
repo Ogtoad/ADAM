@@ -197,7 +197,7 @@ test('a protected source: a wrong password reveals nothing; no agent can import;
   assert.deepEqual(result.imported.map((item) => item.kind).sort(), ['page', 'secret']);
   assert.deepEqual(imports(), []);
   const db = books.current.db;
-  assert.ok(db.prepare('SELECT 1 FROM chapter WHERE blocks LIKE ?').get('%Lab page%'));
+  assert.ok(db.prepare('SELECT 1 FROM block WHERE body LIKE ?').get('%Lab page%'));
   assert.ok(db.prepare("SELECT 1 FROM widget WHERE id = 'panel.widget.lab'").get());
   assert.equal(createWallet({ doc: bookFile.documents(db).of('wallet'), vault: PLAIN }).use('Lab login', 'browser:https://lab.example', { origin: 'https://lab.example' }).secret, 'lab-password-value');
   await assert.rejects(books.call('book.import', { importId: third.importId, items: [{ kind: 'page', id: pageId }] }), (error) => error.code === 'IMPORT_ENDED');

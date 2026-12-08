@@ -6,7 +6,6 @@
 // A login saved from the embedded browser belongs to one site (its origin). It is handed out only
 // for that origin: to fill the sign-in form there, or as the credentials of an API contract whose
 // base address is on that origin. Any other site is refused with a "Wrong site" error.
-const fs = require('node:fs');
 const { documentOf } = require('./librorum-file.cjs');
 const { randomUUID } = require('node:crypto');
 const { redactKnown } = require('./browser-devtools.cjs');

@@ -1,13 +1,9 @@
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const crypto = require('node:crypto');
 // gh runs under the process law (processes.cjs): its signal and timeout end its whole tree, and
 // the kernel ends it if Adam dies.
 const { execFile } = require('./processes.cjs');
 const { promisify } = require('node:util');
 const execute = promisify(execFile);
 function providers(settings) {
-  const bodies = new Map();
   const config = {};
   if (settings.workflow)
     config.readWorkflow = async ({ root, signal }) => {

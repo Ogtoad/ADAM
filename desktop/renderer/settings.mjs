@@ -390,6 +390,53 @@ async function microphoneGroup({ current, preview }) {
 const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high' };
 const EFFORTS = ['minimal', 'low', 'medium', 'high'];
 
+async function legacyThreadOptions(saved, assistant) {
+  const offered = await call('models.list', { provider: 'codex' }).catch(() => []);
+  // ----- thinking: which model decides and acts
+  const backendEffort = element('select', 'h-select');
+  backendEffort.dataset.setting = 'backendEffort';
+  const effortField = labelled('Reasoning effort', backendEffort);
+  const offerEfforts = wanted => {
+    const model = (offered ?? []).find(item => item.id === assistant.model);
+    const efforts = model?.efforts?.length ? model.efforts : EFFORTS;
+    const choices = [['', model?.defaultEffort ? 'Default (' + (EFFORT_NAMES[model.defaultEffort] ?? model.defaultEffort) + ')' : 'Default'], ...named(efforts, EFFORT_NAMES)];
+    // With no model chosen, or none to ask, a stored effort is kept as it is.
+    if (wanted && !efforts.includes(wanted) && !model) choices.push([wanted, EFFORT_NAMES[wanted] ?? wanted]);
+    backendEffort.replaceChildren(...choices.map(([id, label]) => new Option(label, id)));
+    backendEffort.value = choices.some(([id]) => id === wanted) ? wanted : '';
+  };
+  offerEfforts(saved.backendEffort ?? '');
+  const helperInstructions = textArea(saved.realtimeStartInstructions, 'Built-in instructions');
+  const instructionsField = labelled('Instructions for the thinking model', helperInstructions, 'Replaces the built-in ones. The tool guide is always added.');
+  // ----- the Codex program's own options: what only a call it makes has (its paired thread)
+  const endInstructions = textArea(saved.realtimeEndInstructions);
+  const baseInstructions = textArea(saved.baseInstructions);
+  const developerInstructions = textArea(saved.developerInstructions);
+  const handoff = selectInput([['', 'Default'], ['thinking', 'Thinking'], ['commentary', 'Commentary'], ['bemTags', 'Channel tags']], saved.codexResponseHandoffMode ?? '');
+  const startupContext = checkbox('Include startup context', saved.includeStartupContext);
+  const reasoningStatus = checkbox('Report the thinking model’s reasoning status', saved.backendReasoningStatus);
+  const flushTail = checkbox('Flush the transcript tail when a call ends', saved.flushTranscriptTailOnSessionEnd);
+  const advancedPair = element('div', 'settings-pair');
+  advancedPair.append(labelled('Handoff mode', handoff));
+  const advanced = element('details', 'settings-group settings-advanced');
+  advanced.append(element('summary', '', 'The Codex program’s own thread'),
+    element('p', 'quiet settings-note', 'These options apply when the Codex program uses its own thread to handle a call.'),
+    labelled('Instructions at call end', endInstructions),
+    labelled('Base instructions of the thinking model', baseInstructions),
+    labelled('Developer instructions of the thinking model', developerInstructions),
+    effortField, instructionsField, advancedPair, startupContext.label, reasoningStatus.label, flushTail.label);
+
+  return { node: advanced, apply(next) {
+    for (const [key, control] of Object.entries({ backendEffort, realtimeStartInstructions: helperInstructions,
+      realtimeEndInstructions: endInstructions, baseInstructions, developerInstructions, codexResponseHandoffMode: handoff })) {
+      if (control.value.trim()) next[key] = control.value.trim();
+      else delete next[key];
+    }
+    Object.assign(next, { includeStartupContext: startupContext.input.checked, backendReasoningStatus: reasoningStatus.input.checked,
+      flushTranscriptTailOnSessionEnd: flushTail.input.checked });
+  } };
+}
+
 async function voicePane(context) {
   const node = element('div', 'settings-pane');
   const microphone = await microphoneGroup(context);
@@ -404,20 +451,6 @@ async function voicePane(context) {
     return { node, live: true, changed: microphone.changed };
   }
   const { saved = {}, voices = [], defaultVoice, memoryLimits: limits, sessions = [{ id: 'codex', label: 'Codex', hint: '' }], realtime = null, pipeline = null, catalogError } = read;
-  // The routes (Models): the one that thinks for a call is shown here and changed there.
-  let routes = (await call('models.read').catch(() => null))?.routes ?? {};
-  // A model chosen here before the route existed moves to the route, where it is chosen now.
-  if (saved.backendModel && routes.assistant && !routes.assistant.model && routes.assistant.provider === 'codex')
-    routes = (await call('models.save', { routes: { assistant: { provider: 'codex', model: saved.backendModel } } }).catch(() => null))?.routes ?? routes;
-  const assistant = routes.assistant ?? { provider: 'codex', model: '' };
-  // Who thinks on this machine, where that is not the route as written (Codex with its default
-  // model, and Codex cannot answer here): filled in when the providers have been asked.
-  let standIn = null;
-  const providerName = { codex: 'Codex', claude: 'Claude', openai: 'the OpenAI-compatible endpoint' };
-  const routeWords = route => (providerName[route.provider] ?? route.provider) + ' · ' + (route.model || 'its default model');
-  const toModels = () => button('Change under Models', () => context.show?.('models'), 'h-button-quiet');
-  // The models Codex offers, for the efforts the thinking model takes; null when they cannot be read.
-  const offered = await call('models.list', { provider: 'codex' }).then(found => found.filter(model => model.id), () => null);
   const picked = (values, stored, names = {}) => {
     const choices = named(values, names);
     if (stored && !values.includes(stored)) choices.push([stored, stored]);
@@ -434,7 +467,7 @@ async function voicePane(context) {
   const speechField = labelled('Speech server', speechServer, 'Where hearing and speaking are done. Empty: the endpoint under Models, with its key. A local speech server that speaks the same API can be named instead, such as http://localhost:8000/v1; no key is sent to it.');
   // Who carries the voice connection is not a choice: Adam's own module where the build has
   // it, the Codex program where it has not, which is said. Who thinks is chosen under Models.
-  const programOnly = element('p', 'quiet settings-note', 'This build has no call module of Adam’s own, so the Codex program carries the voice connection and has to be installed for a call. It does not choose who thinks: that is under Models.');
+  const programOnly = element('p', 'quiet settings-note', 'This build has no call module of Adam’s own, so the Codex program carries the voice connection and has to be installed for a call. It does not choose who thinks: that is under Helper Models.');
   programOnly.hidden = true;
   sessionGroup.append(element('h3', '', 'Session'), labelled('Who opens the call', session), sessionHint, programOnly, speechField);
   const own = () => session.value === 'realtime';
@@ -472,33 +505,6 @@ async function voicePane(context) {
   const hearing = element('section', 'settings-group');
   microphone.node.querySelector('h3')?.remove();
   hearing.append(element('h3', '', 'Hearing'), microphone.node, hearingOwn, hearingParts, turnHint);
-
-  // ----- thinking: which model decides and acts
-  const THINKING_NAMES = { speaker: 'The speaking model itself, with the workspace tools', route: 'The Models route “Thinking in a call”' };
-  const thinking = selectInput(named(realtime?.thinkings ?? ['speaker'], THINKING_NAMES), saved.thinking ?? 'speaker');
-  thinking.dataset.setting = 'thinking';
-  const thinkingField = labelled('Who thinks', thinking);
-  const routeLine = element('p', 'settings-note');
-  routeLine.dataset.setting = 'assistantRoute';
-  const backendEffort = element('select', 'h-select');
-  backendEffort.dataset.setting = 'backendEffort';
-  const effortField = labelled('Reasoning effort', backendEffort);
-  const offerEfforts = wanted => {
-    const model = (offered ?? []).find(item => item.id === assistant.model);
-    const efforts = model?.efforts?.length ? model.efforts : EFFORTS;
-    const choices = [['', model?.defaultEffort ? 'Default (' + (EFFORT_NAMES[model.defaultEffort] ?? model.defaultEffort) + ')' : 'Default'], ...named(efforts, EFFORT_NAMES)];
-    // With no model chosen, or none to ask, a stored effort is kept as it is.
-    if (wanted && !efforts.includes(wanted) && !model) choices.push([wanted, EFFORT_NAMES[wanted] ?? wanted]);
-    backendEffort.replaceChildren(...choices.map(([id, label]) => new Option(label, id)));
-    backendEffort.value = choices.some(([id]) => id === wanted) ? wanted : '';
-  };
-  offerEfforts(saved.backendEffort ?? '');
-  const helperInstructions = textArea(saved.realtimeStartInstructions, 'Built-in instructions');
-  const instructionsField = labelled('Instructions for the thinking model', helperInstructions, 'Replaces the built-in ones. The tool guide is always added.');
-  const thinkingHint = element('p', 'quiet settings-note');
-  const thinkingGroup = element('section', 'settings-group');
-  const followsHint = element('p', 'settings-hint', 'This model follows the call: everything you and the voice say is its to read, in turns. What you say while it works is its next turn, so you can go on speaking without stopping it. Quick things it does itself; longer work it hands to a worker, on the route for dispatched helpers, and stays free. What it wants said it hands to the voice.');
-  thinkingGroup.append(element('h3', '', 'Thinking'), thinkingHint, thinkingField, routeLine, commandList('settings-actions', toModels()), effortField, instructionsField, followsHint);
 
   // ----- speaking: the voice and the model that hears and speaks
   const voice = selectInput([['', defaultVoice ? 'Default (' + defaultVoice + ')' : 'Default'], ...voices.map(name => [name, name])], saved.voice ?? '');
@@ -558,24 +564,6 @@ async function voicePane(context) {
   const memoryGroup = element('section', 'settings-group');
   memoryGroup.append(element('h3', '', 'Memory across calls'), continuity.label, history);
 
-  // ----- the Codex program's own options: what only a call it makes has (its paired thread)
-  const endInstructions = textArea(saved.realtimeEndInstructions);
-  const baseInstructions = textArea(saved.baseInstructions);
-  const developerInstructions = textArea(saved.developerInstructions);
-  const handoff = selectInput([['', 'Default'], ['thinking', 'Thinking'], ['commentary', 'Commentary'], ['bemTags', 'Channel tags']], saved.codexResponseHandoffMode ?? '');
-  const startupContext = checkbox('Include startup context', saved.includeStartupContext);
-  const reasoningStatus = checkbox('Report the thinking model’s reasoning status', saved.backendReasoningStatus);
-  const flushTail = checkbox('Flush the transcript tail when a call ends', saved.flushTranscriptTailOnSessionEnd);
-  const advancedPair = element('div', 'settings-pair');
-  advancedPair.append(labelled('Handoff mode', handoff));
-  const advanced = element('details', 'settings-group settings-advanced');
-  advanced.append(element('summary', '', 'The Codex program’s own thread'),
-    element('p', 'quiet settings-note', 'Only where nothing under Models can think for a call: the Codex program’s own thread answers it then, and these are its options.'),
-    labelled('Instructions at call end', endInstructions),
-    labelled('Base instructions of the thinking model', baseInstructions),
-    labelled('Developer instructions of the thinking model', developerInstructions),
-    advancedPair, startupContext.label, reasoningStatus.label, flushTail.label);
-
   // What shows follows who opens the call: each function names what that adapter lets be chosen.
   const sync = () => {
     const mine = own();
@@ -592,40 +580,16 @@ async function voicePane(context) {
       : !mine ? 'The service decides when a turn ends on this sign-in: its session does not let that be chosen.'
       : turnDetection.value === 'none' ? 'A turn is what you say while the microphone is open. Use it with “Only while the talk key is held” above: letting go hands the turn over, and pressing again interrupts the answer.'
       : 'Speaking while the assistant talks interrupts it.';
-    const byRoute = !mine || thinking.value === 'route';
     const codexOpens = !mine && !split;
-    // The Codex program carries the voice connection: the build has no module of Adam's own.
-    const viaProgram = codexOpens && read.codexEmbeddedAvailable !== true;
-    // Its own thread thinks only where no route can (nothing under Models that works).
-    const paired = viaProgram && !assistant.provider && (!standIn || Boolean(standIn.none));
-    thinkingField.hidden = !mine;
-    routeLine.hidden = !byRoute;
-    routeLine.nextElementSibling.hidden = !byRoute;
-    // The route thinks for the call, whichever provider it names.
-    const other = codexOpens && !paired;
-    routeLine.textContent = standIn?.none ? 'Nothing can think for a call on this machine yet: ' + standIn.reason + '. The voice can talk, but not do things in the workspace.'
-      : standIn ? 'Runs on ' + routeWords(standIn) + ', chosen by Adam: ' + standIn.reason + '.'
-      : 'Runs on ' + routeWords(assistant) + '.';
-    thinkingHint.textContent = split ? 'Each turn goes to the route below as a run with the helpers’ tools, continuing the turn before. Any provider can think for the call.'
-      : other ? 'The speaking model only talks. The model of the route below does the work, with the helpers’ tools, and the voice speaks what it answers. Any provider can think for the call.'
-      : !mine ? 'No model under Models can think for a call yet, so the Codex program’s own thread answers it. Choose a model under Models, “Thinking in a call”.'
-      : thinking.value === 'route' ? 'The speaking model hands each request to the route below, which has the helpers’ tools, and speaks what it answers. Any provider can think for the call this way; an answer takes longer.'
-      : 'The speaking model answers and uses the workspace tools itself. Fastest; nothing else thinks for the call.';
-    effortField.hidden = !paired;
-    followsHint.hidden = !other;
-    instructionsField.hidden = !paired;
     voiceField.hidden = !codexOpens;
     programOnly.hidden = !codexOpens || read.codexEmbeddedAvailable === true;
     signInModelField.hidden = !codexOpens;
     fillerField.hidden = !codexOpens;
     ownVoiceField.hidden = !mine;
     ownModelField.hidden = !mine;
-    advanced.hidden = !paired;
   };
-  for (const control of [session, thinking, turnDetection, partsTurn]) control.addEventListener('change', sync);
+  for (const control of [session, turnDetection, partsTurn]) control.addEventListener('change', sync);
   sync();
-  // Asking starts the providers' own programs, so the pane does not wait for it.
-  call('models.thinking').then(found => { if (found?.automatic) { standIn = found; sync(); } }, () => {});
 
   // What the assistant has stored about this workspace, for the user to see and remove.
   const remembered = element('section', 'settings-group');
@@ -648,36 +612,29 @@ async function voicePane(context) {
         button('Clear everything', () => call('memory.clear', { what: 'all' }).then(loadMemory).catch(notice))));
   }
   await loadMemory().catch(() => remembered.replaceChildren());
-  node.append(sessionGroup, hearing, thinkingGroup, speaking, call_, memoryGroup, remembered, advanced,
+  node.append(sessionGroup, hearing, speaking, call_, memoryGroup, remembered,
     element('p', 'quiet settings-note', 'Apart from the microphone’s two settings, these are saved with Save and take effect on the next call.'));
   return {
     node,
     changed: microphone.changed,
     async save() {
       // Start from what is stored so settings this pane does not show are kept.
-      const next = { ...saved };
-      const text = { voice: voice.value, backendEffort: backendEffort.value,
-        realtimeStartInstructions: helperInstructions.value, model: model.value, prompt: prompt.value,
-        realtimeEndInstructions: endInstructions.value, baseInstructions: baseInstructions.value,
-        developerInstructions: developerInstructions.value, codexResponseHandoffMode: handoff.value,
-        session: session.value, thinking: thinking.value, turnDetection: parts() ? partsTurn.value : turnDetection.value,
+      const next = { ...(await window.voice.settings()).saved };
+      const text = { voice: voice.value, model: model.value, prompt: prompt.value,
+        session: session.value, turnDetection: parts() ? partsTurn.value : turnDetection.value,
         realtimeVoice: ownVoice.value, realtimeModel: ownModel.value, transcriptionModel: transcription.value,
         speechBaseUrl: speechServer.value, hearingModel: hearingModel.input.value, speakingModel: speakingModel.input.value, speakingVoice: speakingVoice.input.value };
       for (const [key, value] of Object.entries(text)) {
         if (value.trim()) next[key] = value.trim();
         else delete next[key];
       }
-      // The thinking model is the Models route now.
-      delete next.backendModel;
       // An explicitly empty voice prompt is a setting of its own; keep it unless text replaces it.
       if (!prompt.value.trim() && saved.prompt === '') next.prompt = '';
       if (filler.value) next.delegationAckFiller = filler.value === 'on';
       else delete next.delegationAckFiller;
       if (autoStart.input.checked) delete next.autoStart;
       else next.autoStart = false;
-      Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked, 
-        includeStartupContext: startupContext.input.checked,
-        backendReasoningStatus: reasoningStatus.input.checked, flushTranscriptTailOnSessionEnd: flushTail.input.checked });
+      Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked });
       delete next.continuityEnabled;   // read by nothing; dropped from files that still carry it
       if (continuity.input.checked) delete next.memory;
       else next.memory = false;
@@ -1013,7 +970,7 @@ async function accessPane() {
   return { node, live: true };
 }
 
-const TABS = [['workspace', 'Workspace', workspacePane], ['keys', 'Keys', keysPane], ['voice', 'Voice', voicePane], ['models', 'Models', modelsPane], ['secrets', 'Secrets', secretsPane], ['connections', 'Connections', connectionsPane], ['mcp', 'MCP', mcpPane], ['sharing', 'Sharing', sharingPane], ['libraries', 'Libraries', librariesPane], ['access', 'Access', accessPane]];
+const TABS = [['workspace', 'Workspace', workspacePane], ['keys', 'Keys', keysPane], ['voice', 'Voice', voicePane], ['helperModels', 'Helper Models', context => modelsPane(context, legacyThreadOptions)], ['models', 'Models', modelsPane], ['secrets', 'Secrets', secretsPane], ['connections', 'Connections', connectionsPane], ['mcp', 'MCP', mcpPane], ['sharing', 'Sharing', sharingPane], ['libraries', 'Libraries', librariesPane], ['access', 'Access', accessPane]];
 
 // A host event, for the panes of an open dialog that follow it (pane.changed).
 let follow = null;
