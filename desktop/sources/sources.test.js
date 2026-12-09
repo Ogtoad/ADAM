@@ -5,7 +5,9 @@ const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { LiveSources, Scheduler, compileCron, installWorkspaceSources, parseFeed } = require('./index');
+const { LiveSources } = require('./store.js');
+const { Scheduler, compileCron } = require('../schedules.js');
+const { installWorkspaceSources, parseFeed } = require('./connectors/adapters.js');
 
 const actor = { kind: 'host', id: 'test' };
 const scope = { workspaceId: 'test' };
@@ -192,8 +194,8 @@ test('RSS and Atom feed parsing uses upstream identities and rejects incomplete 
 });
 
 test('committed AHP actions reconcile once without replaying UI output', () => {
-  const { ManagedAgents } = require('../host/agents.cjs');
-  const { createManagedProjector } = require('./managed-projector');
+  const { ManagedAgents } = require('../agents/helpers/agents.cjs');
+  const { createManagedProjector } = require('./connectors/managed-projector.js');
   const root = mkdtempSync(join(tmpdir(), 'adam-projector-'));
   const live = new LiveSources(':memory:', config);
   const agents = new ManagedAgents({ stateDir: root });
@@ -271,7 +273,7 @@ test('directory index honors Git ignores, retains tracked ignored files, and sup
 });
 
 test('the store stays bounded: old events, their batches and unreferenced content are pruned, cursors before them reset', () => {
-  const { RETENTION } = require('./index');
+  const { RETENTION } = require('./store.js');
   let clock = Date.parse('2026-01-01T00:00:00Z');
   const day = 24 * 3600_000;
   const RealDate = Date;
@@ -334,7 +336,7 @@ test('the store stays bounded: old events, their batches and unreferenced conten
 });
 
 test('a store prunes when it opens and on its timer, and stops when closed', async () => {
-  const { RETENTION } = require('./index');
+  const { RETENTION } = require('./store.js');
   const dir = mkdtempSync(join(tmpdir(), 'adam-live-'));
   try {
     const file = join(dir, 'journal.sqlite');
@@ -358,7 +360,7 @@ test('a store prunes when it opens and on its timer, and stops when closed', asy
 
 test('file entry ids use forward slashes on every system, in a git tree and in a plain folder', async () => {
   const { mkdirSync } = require('node:fs');
-  const { entryPath } = require('./adapters');
+  const { entryPath } = require('./connectors/adapters.js');
   assert.equal(entryPath('', 'src'), 'src');
   assert.equal(entryPath('.', 'src'), 'src');
   assert.equal(entryPath('src', 'lib'), 'src/lib');
@@ -385,8 +387,8 @@ test('file entry ids use forward slashes on every system, in a git tree and in a
 });
 
 test('a session is journaled as session.* signals, and its streaming text is told coalesced and unjournaled', async () => {
-  const { ManagedAgents } = require('../host/agents.cjs');
-  const { createManagedProjector } = require('./managed-projector');
+  const { ManagedAgents } = require('../agents/helpers/agents.cjs');
+  const { createManagedProjector } = require('./connectors/managed-projector.js');
   const root = mkdtempSync(join(tmpdir(), 'adam-session-signals-'));
   const live = new LiveSources(':memory:', config);
   const agents = new ManagedAgents({ stateDir: root });

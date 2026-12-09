@@ -1,14 +1,48 @@
 # Live checks: signals, the eye, pointing, sessions
 
-What the automatic checks cannot see: a real call, a real helper, another host. Each check says
-what to do, what to look for, and what it means if it is not so. They are independent; do them in
-any order. Set the voice card's log to **Debug** first (right-click the card, Show, Debug), so the lines named here
-are visible.
+Run the field checks in the installed app on the target operating system. For call diagnostics,
+set the voice card's log to **Debug** (right-click the card, **Show**, **Debug**). Record the app
+build, OS, voice session and thinking routes, input/output devices, and the log markers or errors
+for each attempted check. Use a disposable book for tests that edit the canvas or launch a command.
 
-Automatic, for comparison: `npm test`, and in the app
-`ADAM_CHECK_ONLY=voice-widget electron desktop --verify-workspace` (the card, the eye, arrivals,
-pointing) and `ADAM_REHEARSE=1 ADAM_CHECK_ONLY=sessions electron desktop --verify-workspace`
-(Settings' agent hosts and the rehearsal).
+## Automated coverage on a disposable profile
+
+From the repository root, run `npm test`. The provider tests inspect the requests Adam assembles
+for mocked Codex, Claude and OpenAI-compatible endpoints. They exercise the stable Codex prefix,
+the selected tool schemas, startup memory and context placement, reconnect and fresh-thread
+decisions, and preservation of saved prompts. The API-key realtime tests inspect Adam's initial
+session payload and direct versus delegated tools. [Codex voice tests](../agents/voice/voice-backend.test.cjs) ·
+[Realtime session tests](../agents/voice/voice-session.test.cjs) ·
+[Model provider tests](../agents/providers/models.test.cjs) ·
+[Startup tests](../agents/voice/voice-startup.test.cjs)
+
+For a focused development check on Linux, open a desktop session and use a fresh state directory
+for each group. Choose `voice-widget`, `voice-session`, `sessions`, `action-routing`, or
+`structure-migration` as the group:
+
+```sh
+adam_check_dir=$(mktemp -d)
+mkdir "$adam_check_dir/ws"
+ADAM_STATE_DIR="$adam_check_dir" ADAM_VOICE_PROFILE="$adam_check_dir/voice" \
+  ADAM_FAKE_MEDIA=1 ADAM_CHECK_ONLY=structure-migration npm start -- \
+  --user-data-dir="$adam_check_dir/profile" --workspace="$adam_check_dir/ws" --verify-workspace
+```
+
+The connected migration fixture runs in the real renderer and host. It checks all shipped guide
+topics, voice using a loopback speech and model fixture, canvas editing, widget interaction,
+command approval, chapter navigation, and lock/reopen. The rehearsal is also available
+interactively with `ADAM_REHEARSE=1`. For the installed build, use the
+[release self-check](../RELEASE.md#proving-a-build).
+
+## Checks that need the target device or signed-in provider
+
+Use physical input and output to verify real-room speech detection, audible playback, interruption,
+and behavior with loudspeaker echo. Exercise global talk on the target OS and compositor with
+the requested device permissions. Use the intended signed-in Codex or Claude profile, authorized
+API credentials or local speech server for provider calls. Use a running, authorized Harness host
+for remote session follow. The disposable automated profiles and loopback fixtures verify
+assembly and integration through controlled responses. The dated observations below record
+earlier field runs and should be retested after provider or device changes.
 
 ## 1. Listening is not hearing speech (a call, 2 minutes)
 
@@ -24,8 +58,8 @@ pointing) and `ADAM_REHEARSE=1 ADAM_CHECK_ONLY=sessions electron desktop --verif
    - No `Heard ·` lines at all: the fallback. A cough held for a third of a second then counts as
      speech. It works, but step 2 will not hold.
 
-Tell Claude which of the three you saw; the first needs nothing, the other two change
-`renderer/voice-state.mjs`.
+Report which event sequence occurred, with the session route and input device. The eye consumes
+voice input state in [voice-state.mjs](../agents/voice/voice-state.mjs).
 
 ## 2. The voice points at what it speaks of (a call, 2 minutes)
 
@@ -35,8 +69,9 @@ Tell Claude which of the three you saw; the first needs nothing, the other two c
    log line `Tool · show_target`. The frame stays while it speaks and goes a moment after.
 4. Scroll while it speaks: the tick keeps pointing at the block.
 
-If it speaks without pointing, the instruction in `voice/startup.cjs` (TOOL_GUIDE, show_target)
-is not strong enough; say so.
+If the voice speaks without pointing, record whether it called `show_target` and whether the
+tool returned an error. The default instructions describe the operation in
+[startup.cjs](../agents/voice/startup.cjs).
 
 ## 3. Something new on the page is marked, and the voice knows (a call, 3 minutes)
 
@@ -64,7 +99,7 @@ Start Adam with `ADAM_REHEARSE=1`, open Settings, Connections, and press **Rehea
 (under Agent hosts). A made-up session goes through the real journal, a step every 2.5 s:
 started, a tool call, waiting for approval, approved, finished, ended.
 
-- Open the Processes list first: the eye turns to it at each step, and firmly at "waiting".
+- Open Activity first: the eye turns to it at each step, and firmly at "waiting".
 - In a call: `data-voice-work` follows (`thinking`, `tool`, `waiting`, `thinking`, `idle`), and
   `Note to voice · …` appears for the waiting, the approval and the end (`ADAM_SESSION`).
 - Asking the assistant to "search the signals for session." shows the six signals.
@@ -83,7 +118,7 @@ assistant turn about three seconds after the waiting (this one costs a model tur
 1. Settings, Connections, Agent hosts, **Follow a host**: name `harness`, and the repository's folder.
 2. It should say **Following** (or "Not reachable, trying again" until Harness2's host runs for
    that repository; it is retried, at most a minute apart. Reopen Settings to see it change).
-3. Start a turn in a Harness2 session. In Adam: a row `harness: <title>` under Processes, running;
+3. Start a turn in a Harness2 session. In Adam: a row `harness: <title>` under Activity, running;
    asking the assistant to "search the signals for session." shows `session.started` with
    `host: "harness"`, its tool calls, and `session.ended`.
 4. In a call, a tool that waits for approval there is told to you by the voice.
@@ -153,7 +188,7 @@ Settings, Voice, Session: **Adam, with an API key**; Save. This is charged per u
    No "Helper is working" line: nothing sits between the speaking model and the tool.
 3. Under Helper Models, choose **Helper model** for API-key realtime calls, select Claude for
    that model, save, start a new call and ask for the same. The log shows `Assistant is working`,
-   a run appears under Processes, and the voice speaks its answer.
+   a run appears under Activity, and the voice speaks its answer.
 4. Hearing, **A turn ends**: **Only when the microphone closes**, with **Only while the talk key
    is held**. Hold F9, speak, let go: it answers only after you let go. Hold F9 while it speaks:
    it stops.
@@ -167,9 +202,10 @@ Settings, Voice, Session: **Adam, with separate hearing and speaking**; Save. Se
 *Helper model* under Helper Models to any provider.
 
 1. Start a call and ask what is on the page, then stop talking. After a moment the answer is
-   read aloud, and the run that thought is under Processes.
+   read aloud, and the run that thought is under Activity.
 2. Speak while it reads: it stops. If it stops by itself (it hears its own voice), or a noisy
-   room keeps starting turns, tell me: the thresholds are in `renderer/media.mjs` (DETECT).
+   room keeps starting turns, record which device and whether speakers were playing. The detector
+   thresholds are in [media.mjs](../agents/voice/media.mjs).
 3. Hearing, **A turn ends**: **Only when the microphone closes**, with **Only while the talk key
    is held**. Hold F9, speak, let go: the turn is what you said while it was held.
 4. With a local speech server (one that serves `/v1/audio/transcriptions` and `/v1/audio/speech`),
@@ -188,7 +224,7 @@ while the answer is read (step 2), and background noise.
 ## 11b. Adam runs the steps on Codex or Claude (2 minutes)
 
 Settings, Helper Models, *Default dispatch model*: under the model, choose **Adam runs the steps**; Save.
-Dispatch something small ("put today's date on the page"). Under Processes the run's log shows
+Dispatch something small ("put today's date on the page"). Under Activity the run's log shows
 each tool call as Adam's own; the page changes. Tried for real on 2026-12-03 on both signed-in
 tools with made-up tools (about 13 s for two calls each); not yet with the workspace's own tools.
 
@@ -208,7 +244,7 @@ is worth knowing.
 Settings, Helper Models, *Helper model*: choose a Claude model (or the endpoint); Save. Settings,
 Voice: the session stays **Codex (your ChatGPT account)**. Start a call and ask for something that needs the workspace ("write a page about
 kestrels"). The voice says it is on it, the call log shows `Handed to the helper · claude …`
-and `Helper reads the call`, then `Helper tells you · …`, and the voice says that in its own words. Under Processes the run
+and `Helper reads the call`, then `Helper tells you · …`, and the voice says that in its own words. Under Activity the run
 uses the selected helper model. Speaking while it works does not stop it.
 
 How it works: Codex starts a turn of its own thread for every handoff; Adam interrupts that
@@ -258,7 +294,7 @@ keeps the experiment listening for a fixed time):
 - A later exchange in the same call is followed again, and the helper's own answer, read aloud
   by the voice, is not fed back to it.
 
-The voice and the helper share the call's session (`voice/call-session.cjs`). Ask for
+The voice and the helper share the call's session ([call-session.cjs](../agents/voice/call-session.cjs)). Ask for
 something with a few steps ("read my page, then add a sentence about where kestrels nest, and
 let me know when you start"). The log shows `Helper tells you · …` while it works and the
 voice says it; then `Helper ended its turn · …` and `Voice told what the helper did · n`. Afterwards
@@ -273,8 +309,8 @@ Seen: when the voice speaks the helper's answer it may repeat what the helper ha
 mid-run. Not tried: `call.tell` on a session Adam opens itself or with separate hearing and
 speaking (there it falls back to the call's own say and note).
 
-The call is an AHP session (`host/agents.cjs` openCall, `voice/call-session.cjs`): under
-Processes a row *Voice call* is there while the call is up, and an AHP client allowed to see
+The call is an AHP session ([agent sessions](../agents/helpers/agents.cjs), [call session](../agents/voice/call-session.cjs)): under
+Activity a row *Voice call* is there while the call is up, and an AHP client allowed to see
 sessions finds it in `listSessions` with role `call` and can subscribe to its chat. The helper
 that follows the call now starts on what you say, while the voice answers. Tried for real on
 2026-12-06 (`ADAM_CHECK_ONLY=codex-route-thinking` prints the session's stream at the end): in
@@ -282,7 +318,7 @@ one call a wrong claim was read in parallel and cut off by the next request, tha
 handed over and answered, and a later wrong claim was corrected by the voice 0.7 s after it
 had finished its own answer (it was about 5 s when the helper waited for the voice). The
 stream had each user turn, the handoff as a tool call inside it, three helper runs as
-children, and closed as complete when the call ended. `host/agents.test.cjs` has two clients
+children, and closed as complete when the call ended. [The host tests](../agents/helpers/agents.test.cjs) have two clients
 following one call over the socket at once. Not tried: a client outside Adam following a real
 call, and a book closed or Adam quit during a call.
 

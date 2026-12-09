@@ -60,6 +60,14 @@ async function verifyCommandStatus({ window, workspace, call }) {
   const seen = { prompts: [] };
   const command = say('helper outcome');
   const server = createServer(async (request, response) => {
+    if (request.method === 'GET' && request.url === '/v1/models') {
+      response.setHeader('content-type', 'application/json');
+      return response.end(JSON.stringify({ data: [{ id: 'stand-in' }] }));
+    }
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
+      response.writeHead(404);
+      return response.end();
+    }
     let body = '';
     for await (const chunk of request) body += chunk;
     // The list of its models is asked for too (a session that can hand work on is told the models): it names none.

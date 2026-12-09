@@ -98,5 +98,5 @@ The same menu has **Save a copy…**, to keep a backup of the book as one file, 
 - "Go and do this in the background and tell me when it's done." (`dispatch`)
 - "Switch to the 1930s theme." (`themes`)
 - "Export this chapter as a PDF." (`export`)
-- Right-click the page and look through the menu: *Terminal*, *Browser…*, *Record a workflow…*, *Dispatch work…*.
+- Right-click empty space and choose *Insert here › Browser…*. Press Ctrl+Shift+P to inspect Activity.
 - Ask the assistant how to do anything else. It can read this guide; the list of topics is in `index`.

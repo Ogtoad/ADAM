@@ -26,7 +26,7 @@ function wav(seconds = 0.5, rate = 8000) {
   return Buffer.concat([header, Buffer.alloc(samples * 2)]);
 }
 
-async function verifyVoiceSession({ window, js, call }) {
+async function verifyVoiceSession({ window, js, call, handsFree = true }) {
   const contents = window.webContents;
   const asked = [];
   const server = http.createServer((request, response) => {
@@ -45,6 +45,7 @@ async function verifyVoiceSession({ window, js, call }) {
   const base = 'http://127.0.0.1:' + server.address().port + '/v1';
   const before = await call('models.read');
   const probe = `document.querySelector('.voice-control').voiceProbe`;
+  const priorVoice = await js('window.voice.settings().then(value => value.saved)');
   try {
     await call('models.save', { providers: { openai: { baseUrl: base, apiKey: 'made-up-key' } }, routes: { assistant: { provider: 'openai', model: 'made-up' } } });
     // ADAM_SPEECH_TURNS=n, with a recording of n utterances as the microphone (ADAM_FAKE_MEDIA=1,
@@ -65,7 +66,8 @@ async function verifyVoiceSession({ window, js, call }) {
       console.log('PASS voice session: recorded speech is heard as the turns it holds, with the detector\'s own limits');
       return;
     }
-    await js(`window.voice.saveSettings({ session: 'pipeline', showTranscripts: true, turnDetection: 'none' })`);
+    const prompt = 'Keep the spoken answer brief for this test.';
+    await js(`window.voice.saveSettings({ session: 'pipeline', showTranscripts: true, turnDetection: 'none', prompt: ${JSON.stringify(prompt)} })`);
     assert.equal(await js(`window.voice.settings().then(read => read.session)`), 'pipeline');
     assert.equal(await js(`window.voice.account()`), true, 'a speech service to reach is what signed in means here');
     await js(`${probe}.start()`);
@@ -83,7 +85,15 @@ async function verifyVoiceSession({ window, js, call }) {
     assert.ok(heard.bytes > 1200, 'the recording reached the speech service (' + heard.bytes + ' bytes)');
     assert.equal(heard.authorization, 'Bearer made-up-key');
     const thought = asked.find((request) => request.url === '/v1/chat/completions');
-    assert.match(thought.text, /What is on the page\?/, 'the transcript is what the route is asked');
+    const payload = JSON.parse(thought.text);
+    assert.equal(payload.model, 'made-up');
+    assert.match(payload.messages.find(message => message.role === 'system').content, /Complete the requested assignment/);
+    const task = payload.messages.find(message => message.role === 'user').content;
+    assert.ok(task.includes(prompt), 'the saved voice prompt is present in the first routed turn');
+    assert.match(task, /What is on the page\?/, 'the transcript is included in the routed turn');
+    const write = payload.tools.find(tool => tool.function?.name === 'canvas_write');
+    assert.equal(write?.function?.parameters?.properties?.markdown?.type, 'string', 'the real workspace write schema reaches the provider');
+    console.log('PASS provider payload: helper instructions, saved voice prompt, transcript and registered canvas tool');
     assert.match(asked.find((request) => request.url === '/v1/audio/speech').text, /The page is empty\./, 'the route\'s answer is what is spoken');
     await wait(() => js(`${probe}.call().played === 1`));
     await pause(900);
@@ -94,6 +104,7 @@ async function verifyVoiceSession({ window, js, call }) {
     await js(`${probe}.stop()`);
     await wait(() => js(`${probe}.call().state === 'Idle' || !${probe}.call().connected`));
     console.log('PASS voice session: with separate hearing and speaking, a turn held on the talk key is transcribed, thought about on the Models route and answered aloud');
+    if (!handsFree) return;
 
     // Hands-free: with a pause ending the turn, the microphone opens with the call, and the
     // sound of the (made-up) microphone becomes a turn with no key pressed.
@@ -109,7 +120,7 @@ async function verifyVoiceSession({ window, js, call }) {
     await js(`${probe}.stop()`);
     console.log('PASS voice session: with a pause ending the turn, what the microphone hears is a turn by itself');
   } finally {
-    await js(`window.voice.saveSettings({})`).catch(() => {});
+    await js(`window.voice.saveSettings(${JSON.stringify(priorVoice ?? {})})`).catch(() => {});
     await call('models.save', { routes: { assistant: before.routes.assistant }, providers: { openai: { baseUrl: before.providers.openai.baseUrl, apiKey: '-' } } }).catch(() => {});
     server.close();
   }

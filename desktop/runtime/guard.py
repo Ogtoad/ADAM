@@ -1,4 +1,4 @@
-"""The process guard: the kernel's half of the process law (desktop/host/processes.cjs).
+"""The process guard: the kernel's half of the process law (desktop/runtime/processes.cjs).
 
 Run as `python3 -I guard.py COMMAND [ARG...]`, it starts COMMAND as its child and stays its parent
 until the end. It is a child subreaper (PR_SET_CHILD_SUBREAPER), so everything COMMAND starts, at

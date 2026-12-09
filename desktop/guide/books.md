@@ -20,7 +20,7 @@ From the book menu (click the book's title in the footer):
 
 - *New book*, *Switch to* another book, *Open a .librorum file…*, *Save a copy…*, *Rename*, *Delete this book…*;
 - *Set password…*, *Change password…*, *Remove password…*, *Lock now*, *Unlock…*;
-- *Export…* and *Import from another book…* (also in the page's right-click menu).
+- *Export…* and *Import from another book…*.
 
 Opening another book closes this workspace completely: the voice call ends, helper runs are cancelled and recorded as cancelled, terminals and commands stop. That is why no agent can do it: an agent that switched books would end its own call and its own work.
 

@@ -60,7 +60,9 @@ const FOCUSED = String.raw`(() => {
   const field = /^(input|select|textarea)$/i.test(node.tagName) && !/^(checkbox|radio|range)$/.test(node.type);
   const border = field && [style.borderTopColor, style.borderBottomColor].some((c) => !/rgba\([^)]*,\s*0\)|transparent/.test(c)) && (parseFloat(style.borderBottomWidth) > 0 || parseFloat(style.borderTopWidth) > 0);
   const voice = node.classList.contains('voice-control') && getComputedStyle(node.querySelector('.voice-state')).textDecorationLine.includes('underline');
-  return { name, shown: outline || ring || underline || border || voice, colour: outline ? style.outlineColor : field ? style.borderBottomColor : style.color };
+  return { name, shown: outline || ring || underline || border || voice, keyboard: node.matches(':focus-visible'),
+    windowFocused: document.hasFocus(), focusRing: style.getPropertyValue('--focus-ring'),
+    colour: outline ? style.outlineColor : field ? style.borderBottomColor : style.color };
 })()`;
 
 // The role classes on the page's elements (bar, canvas, strip), to show a theme switch changed none of them.
@@ -84,11 +86,11 @@ async function acceptance({ js, key, configure, themes = ['dark', '1930s', 'plai
     for (let i = 0; i < 8; i++) { await key('Tab'); await wait(120); stops.push(await js(FOCUSED)); }
     await key('Escape');
     await wait(300);
-    const unseen = stops.filter((stop) => !stop.none && !stop.shown).map((stop) => stop.name);
+    const unseen = stops.filter((stop) => !stop.none && !stop.shown);
     report[theme] = { texts: page.checked + dialog.checked, contrast: [...page.failures, ...dialog.failures], focusStops: stops.length, unseen };
     log(theme, report[theme]);
     if (page.failures.length || dialog.failures.length) throw Error('Contrast in ' + theme + ': ' + [...page.failures, ...dialog.failures].join('; '));
-    if (unseen.length) throw Error('Focus not visible in ' + theme + ': ' + unseen.join('; '));
+    if (unseen.length) throw Error('Focus not visible in ' + theme + ': ' + JSON.stringify(unseen));
   }
   await configure({ theme: 'dark' });
   await wait(600);

@@ -63,7 +63,7 @@ async function verifyMcp({ js, workspace, call, stateDir }) {
   assert(config?.servers?.some((server) => server.name === 'Check Tools'), 'the server configuration is stored in the book');
   assert.equal(JSON.stringify(config).includes('from-wallet'), false);
   // POSIX modes mean nothing on Windows, where the user profile's ACL keeps these files private (platform.cjs).
-  if (require('../host/platform.cjs').current.posixModes) assert.equal(fs.statSync(workspace.books.entry.file).mode & 0o777, 0o600, 'the book file is private');
+  if (require('../runtime/platform.cjs').current.posixModes) assert.equal(fs.statSync(workspace.books.entry.file).mode & 0o777, 0o600, 'the book file is private');
   assert.equal(await call('mcp.checktools.echo', { text: 'owner' }), 'owner from-wallet');
   assert.equal(await workspace.callAsVoice('mcp.call', { tool: 'mcp.checktools.echo', arguments: { text: 'voice' } }), 'voice from-wallet');
   const run = { runId: 'check-run', parentRunId: null };

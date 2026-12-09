@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 // runtime/win/adam-win.exe and ConPTY on Windows), which guards its own tree and ends it when
 // Adam dies; stop() and close() end the whole tree and resolve once it is gone.
 const require = createRequire(import.meta.url);
-const processes = require('../host/processes.cjs');
+const processes = require('./processes.cjs');
 const { pty, mergeEnv } = require('./platform/index.cjs');
 
 class ByteHistory {

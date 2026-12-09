@@ -18,6 +18,12 @@ async function verifyLayout({ window, call }) {
   const contents = window.webContents;
   const js = (source) => contents.executeJavaScript(source, true);
   const send = (event) => contents.sendInputEvent(event);
+  const focus = async () => {
+    window.focus();
+    contents.focus();
+    await wait(() => js('document.hasFocus()'));
+  };
+  await focus();
   // The window is maximised after it loads: aim at nothing until its size has settled.
   let width = -1;
   await wait(async () => { const now = await js('innerWidth + "x" + innerHeight'); const settled = now === width; width = now; if (!settled) await pause(400); return settled; });
@@ -91,7 +97,7 @@ async function verifyLayout({ window, call }) {
   const headAt = () => js(`(()=>{ const r=document.querySelector(${selector}).querySelector('.panel-head').getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + r.height / 2) } })()`);
   let head = await headAt();
   const outlined = () => js(`document.body.classList.contains('layout-outlines')`);
-  contents.focus();
+  await focus();
   send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   await wait(outlined);
   send({ type: 'mouseMove', x: head.x, y: head.y, modifiers: [MOD] });
@@ -129,6 +135,7 @@ async function verifyLayout({ window, call }) {
     const y=Math.round(two.top + two.height * .8); return { text: { x: Math.round(two.left + two.width / 2), y }, edge: { x: Math.round(two.left + 3), y }, gap: { x: Math.round((two.right + next.left) / 2), y } } })()`);
   const region = () => js(`(() => { const band = document.querySelector('#canvas > .layout-region'); return { band: band?.dataset.part ?? null, outlined: document.querySelector('[data-layout-target="true"]')?.className ?? null, readout: document.querySelector('.layout-readout:not([hidden])')?.textContent ?? null }; })()`);
   const wheelOver = async (spot, notches) => {
+    await focus();
     send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
     send({ type: 'mouseMove', x: spot.x + 1, y: spot.y, modifiers: [MOD] });
     send({ type: 'mouseMove', x: spot.x, y: spot.y, modifiers: [MOD] });

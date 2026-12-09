@@ -7,7 +7,7 @@
   },
   "scripts": {
     "start": "electron43 desktop",
-    "test": "node --test desktop/host/*.test.cjs desktop/sources/*.test.js desktop/runtime/*.test.mjs desktop/renderer/*.test.mjs desktop/packaging/*.test.cjs desktop/voice/*.test.cjs",
+    "test": "node --test \"desktop/**/*.test.{js,cjs,mjs}\"",
     "check": "node desktop/dev/check.cjs",
     "build": "npm run build:linux",
     "build:linux": "node desktop/packaging/build.cjs linux",

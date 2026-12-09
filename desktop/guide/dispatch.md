@@ -17,7 +17,7 @@ A failure or cancellation always arrives as an `ADAM_RESULT` note with an error.
 
 `voice.dispatches {}` lists the assignments of this call with their state and what each helper is doing now.
 
-The user can also dispatch directly: right-click the page, *Dispatch work…*.
+Tell the assistant what you need. Open Activity to follow the run.
 
 ## What a helper is
 

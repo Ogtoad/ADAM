@@ -20,6 +20,9 @@ async function verifySpanning({ window, call }) {
   const contents = window.webContents;
   const js = (source) => contents.executeJavaScript(source, true);
   const send = (event) => contents.sendInputEvent(event);
+  window.focus();
+  contents.focus();
+  await wait(() => js('document.hasFocus()'));
   let size = '';
   await wait(async () => { const now = await js('innerWidth + "x" + innerHeight'); const settled = now === size; size = now; if (!settled) await pause(400); return settled; });
   const config = await call('workspace.config', {});
@@ -111,13 +114,27 @@ async function verifySpanning({ window, call }) {
   send({ type: 'mouseMove', x: middle.x, y: middle.y });
   for (const clickCount of [1, 2]) { send({ type: 'mouseDown', x: middle.x, y: middle.y, button: 'left', clickCount }); send({ type: 'mouseUp', x: middle.x, y: middle.y, button: 'left', clickCount }); }
   await wait(async () => (await caretIn()) === across);
+  await wait(() => js('document.querySelector("#canvas").dataset.editing === "true"'));
+  // An arrow crosses the span from the block's first or last painted line. A double-click
+  // can leave a word selected, and wrapping can place the click on any line of the block.
+  const caretAtEdge = (id, end) => js(`(() => {
+    const node = document.querySelector('#canvas [data-block-id="' + ${JSON.stringify(id)} + '"]');
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const text = ${end} ? walker.lastChild() : walker.firstChild();
+    const selection = getSelection();
+    selection.collapse(text, ${end} ? text.length : 0);
+  })()`);
   const key = (keyCode) => { send({ type: 'keyDown', keyCode }); send({ type: 'keyUp', keyCode }); };
+  await caretAtEdge(across, true);
   key('Down');
   await wait(async () => (await caretIn()) === four);
+  await caretAtEdge(four, false);
   key('Up');
   await wait(async () => (await caretIn()) === across);
+  await caretAtEdge(across, false);
   key('Up');
   await wait(async () => (await caretIn()) === two);
+  await caretAtEdge(two, true);
   key('Down');
   await wait(async () => (await caretIn()) === across);
   key('Escape');

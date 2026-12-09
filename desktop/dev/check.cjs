@@ -7,7 +7,7 @@
 //   npm run check -- fit --verify-model   what follows the name goes to the app
 //
 // The check is the app itself at work (--verify-workspace). On Linux the app runs it on a
-// display of its own that is on no screen (host/check-display.cjs), so nothing comes up on the
+// display of its own that is on no screen (app/electron/check-display.cjs), so nothing comes up on the
 // desktop of whoever is at the machine; ADAM_CHECK_VISIBLE=1 shows it there after all, for
 // looking at a step. This command adds what a run needs around it: state, workspace and voice
 // profile in folders of its own in the temporary folder, removed when it ends
@@ -17,7 +17,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { available } = require('../host/check-display.cjs');
+const { available } = require('../app/electron/check-display.cjs');
 
 const [name, ...rest] = process.argv.slice(2);
 const only = name && !name.startsWith('-') ? name : '';

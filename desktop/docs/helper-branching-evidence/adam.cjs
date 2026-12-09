@@ -19,8 +19,8 @@ if (process.argv[2] === 'mcp') {
 } else main().catch(e=>{console.error(e.message);process.exitCode=1;});
 async function main(){
   const checkout=process.env.ADAM_CHECKOUT || '/home/toad/Documents/Projects/harness-workspace';
-  const {createModels}=require(path.join(checkout,'desktop/host/models.cjs'));
-  const {Codex}=require(path.join(checkout,'desktop/voice/codex.cjs'));
+  const {createModels}=require(path.join(checkout,'desktop/agents/providers/models.cjs'));
+  const {Codex}=require(path.join(checkout,'desktop/agents/voice/codex.cjs'));
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'adam-adapter-'));
   const profile=path.join(tmp,'profile');fs.mkdirSync(profile);fs.symlinkSync(path.join(process.env.CODEX_HOME||path.join(os.homedir(),'.codex'),'auth.json'),path.join(profile,'auth.json'));
   const emit=x=>{console.log(JSON.stringify(x));fs.appendFileSync(path.join(__dirname,'adam.jsonl'),JSON.stringify(x)+'\n');};

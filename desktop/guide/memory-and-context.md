@@ -16,7 +16,7 @@ memory.remember { "text": "The user wants summaries in Swedish and no longer tha
 
 Remember what will matter in a later call. Do not store secrets (they are masked if they match the wallet, but do not rely on that) or things the page already says.
 
-The user sees everything stored in Settings › Voice and can remove single notes, clear the conversation, or clear everything. Those are the user's alone.
+The user sees everything stored in Settings › Voice and can remove single notes, clear the conversation, or clear everything. Expand **Read stored conversation** to see the time, role and text of the latest entries. **Read earlier entries** loads the preceding entries. These controls belong to the user.
 
 Memory belongs to the book: another book has its own, and a protected book's password covers it.
 

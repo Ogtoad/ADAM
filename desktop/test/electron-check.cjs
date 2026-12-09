@@ -36,6 +36,35 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // A new book starts in the default theme (unit-tested). The steps below were written against
   // the dark theme's layout, and switch themes themselves where a theme is what they check.
   await call('workspace.configure', { theme: 'dark' });
+  if (process.env.ADAM_CHECK_ONLY === 'action-routing') {
+    await require('./action-routing-check.cjs').verifyActionRouting({ window, js, call, wait });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'settings-review') {
+    await verifySettingsReview({ workspace, js, call, stateDir });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'migrated-book') {
+    await verifyMigratedBook({ window, js, call, stateDir });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'structure-migration') {
+    await require('./structure-migration-check.cjs').verifyStructureMigration({ window, workspace, call, js, wait });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'context-copy') {
+    await call('canvas.write', { markdown: 'Durable formatted document' });
+    await verifyContextCopy(js, require('electron').clipboard);
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'themes') {
+    await verifyThemes({ window, js, call });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'command-status') {
+    await require('./command-status-check.cjs').verifyCommandStatus({ window, workspace, call });
+    return;
+  }
   // ADAM_CHECK_ONLY=canvas-features runs that one group (while working on it).
   if (process.env.ADAM_CHECK_ONLY === 'book-followups') {
     await verifyBookFollowups({window,call,js});
@@ -49,7 +78,28 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     await verifyPageReference({ call, workspace, js });
     return;
   }
-  if (process.env.ADAM_CHECK_ONLY === 'canvas-features') { await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call }); return; }
+  if (process.env.ADAM_CHECK_ONLY === 'panel-search') {
+    await verifyPanelSearch({ window, js, call });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'widget-placements') {
+    await verifyWidgetPlacements({ js, call, stateDir });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'selection-export') {
+    await verifySelectionExport({ window, js, call, stateDir });
+    return;
+  }
+  if (process.env.ADAM_CHECK_ONLY === 'canvas-refactor') {
+    await require('./canvas-refactor-check.cjs').verifyCanvasRefactor({ window, workspace, call, js });
+    return;
+  }
+  if (['canvas-features', 'canvas-geometry'].includes(process.env.ADAM_CHECK_ONLY)) {
+    await require('./canvas-features-check.cjs').verifyCanvasFeatures({
+      window, call, geometryOnly: process.env.ADAM_CHECK_ONLY === 'canvas-geometry',
+    });
+    return;
+  }
   // ADAM_CHECK_ONLY=voice-wrap: the page text around the voice widget, in every body face and at
   // several sizes, since what fits beside the keyhole depends on the face's widths.
   if (process.env.ADAM_CHECK_ONLY === 'voice-wrap') {
@@ -85,7 +135,6 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // ADAM_CHECK_ONLY=codex-embedded: the setting for the Codex call made by Adam's own module (no call is made).
   if (process.env.ADAM_CHECK_ONLY === 'codex-embedded') { await require('./codex-embedded-check.cjs').verifyCodexEmbedded({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'voice-session') { await require('./voice-session-check.cjs').verifyVoiceSession({ window, js, call }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'command-status') { await require('./command-status-check.cjs').verifyCommandStatus({ window, workspace, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'connector') { await require('./connector-check.cjs').verifyConnector({ call, wait }); return; }
@@ -118,24 +167,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call });
   // The voice checks size the window themselves; a small screen's size is put back after them.
   if (/^\d+x\d+$/.test(process.env.ADAM_CHECK_SIZE ?? '')) { window.setContentSize(...process.env.ADAM_CHECK_SIZE.split('x').map(Number)); await delay(400); }
-  // Copy from the context menu puts the selection on the clipboard, as the keyboard shortcut does.
   const { clipboard } = require('electron');
-  const menuCopy = (label, select) => js(`(async()=>{
-    const block=[...document.querySelectorAll('#canvas .block')].find(node=>node.textContent.includes('Durable formatted document'))
-    const selection=getSelection(); selection.removeAllRanges()
-    if (${select}) { const range=document.createRange(); range.selectNodeContents(block); selection.addRange(range) }
-    const box=block.getBoundingClientRect()
-    block.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.x+4,clientY:box.y+4}))
-    const item=[...document.querySelectorAll('#context button')].find(node=>node.textContent===${JSON.stringify('LABEL')}.replace('LABEL', '${label}'))
-    item.click()
-  })()`);
-  clipboard.writeText('stale');
-  await menuCopy('Copy', true);
-  await wait(() => clipboard.readText().includes('Durable formatted document'));
-  clipboard.writeText('stale');
-  await menuCopy('Copy text', false);
-  await wait(() => clipboard.readText().includes('Durable formatted document'));
-  console.log('PASS context-menu Copy reaches the clipboard for a selection and for a block');
+  await verifyContextCopy(js, clipboard);
   await verifyTextColour({ window, js, call, clipboard });
   await require('./undo-check.cjs').verifyUndo({ window, call });
   if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
@@ -315,7 +348,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // Electron's own executable runs the bridge as Node, so a packaged app needs no Node installed.
   const client = spawn(
     process.execPath,
-    [path.join(__dirname, '..', 'mcp-client.cjs'), workspace.api.descriptor],
+    [path.join(__dirname, '../integrations/mcp-client.cjs'), workspace.api.descriptor],
     { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } },
   );
   const lines = createInterface({ input: client.stdout })[Symbol.asyncIterator]();
@@ -414,19 +447,40 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     }
   }
 }
-// Dispatched helpers end to end in the app, on a stand-in OpenAI-compatible endpoint served here:
-// the provider calls a workspace tool, which goes through the run's broker; the answer, the tool
-// call and the log are recorded; a run cancelled mid-completion has its request aborted; the
-// access report and the diagnosis say where helpers run.
-// Text colour from the page menu, with real input: select a word, right-click it, click a swatch;
-// the colour is in the document and on the page after a reload, and copying gives plain text.
-// Themes (renderer/DESIGN.md, "Theme contract"): dark, 1930s and plain each applied through
-// workspace.configure with no element changed, every visible text at its contrast, focus visible
-// at every keyboard stop, widget frames switched with the page; menus work by keyboard.
+// Click inside the rendered text so the menu receives the same target as it does from a pointer.
+async function verifyContextCopy(js, clipboard) {
+  for (const [label, selected] of [['Copy', true], ['Copy text', false]]) {
+    clipboard.writeText('stale');
+    await wait(() => js(`(() => {
+      const block = [...document.querySelectorAll('#canvas .block')].find(node => node.textContent.includes('Durable formatted document'));
+      if (!block?.textContent) return false;
+      const range = document.createRange();
+      range.selectNodeContents(block);
+      const rect = [...range.getClientRects()].find(box => box.width > 0 && box.height > 0);
+      if (!rect) return false;
+      const selection = getSelection();
+      selection.removeAllRanges();
+      if (${selected}) selection.addRange(range);
+      block.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+        clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2 }));
+      const item = [...document.querySelectorAll('#context button')].find(node => node.firstChild?.textContent === ${JSON.stringify(label)});
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`));
+    await wait(() => clipboard.readText().includes('Durable formatted document'));
+  }
+  console.log('PASS context-menu Copy reaches the clipboard for a selection and for a block');
+}
+
+// Themes (ui/DESIGN.md, "Theme contract"): live changes preserve text contrast, focus,
+// synced widget frame themes and keyboard menu navigation.
 async function verifyThemes({ window, js, call }) {
   const { acceptance, menuKeys } = require('./theme-acceptance.cjs');
   const key = async (keyCode) => { window.webContents.sendInputEvent({ type: 'keyDown', keyCode }); window.webContents.sendInputEvent({ type: 'keyUp', keyCode }); };
+  window.focus();
   window.webContents.focus();
+  await wait(() => js('document.hasFocus()'));
   const frameClasses = async () => Promise.all(window.webContents.mainFrame.framesInSubtree
     .filter((frame) => frame.url.startsWith('adam-widget:')).map((frame) => frame.executeJavaScript('document.documentElement.className').catch(() => null)));
   const report = await acceptance({ js, key, configure: async (patch) => {
@@ -441,6 +495,7 @@ async function verifyThemes({ window, js, call }) {
     ' switched live with no element changed, contrast and focus held, frames followed; menu keys reached the ' + keys.submenuRow + ' submenu and back');
 }
 
+// Choose and clear a selection's colour through the page menu.
 async function verifyTextColour({ window, js, call, clipboard }) {
   const mouse = (type, button, { x, y }) => window.webContents.sendInputEvent({ type, button, x: Math.round(x), y: Math.round(y), clickCount: 1 });
   const click = async (button, point) => { mouse('mouseDown', button, point); mouse('mouseUp', button, point); };
@@ -727,7 +782,7 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
 // page with a widget and a saved login are imported from it, through the menu, into another book.
 async function verifyPasswords({ js, call, stateDir, menuEntry, openMenu, home, workspace }) {
   const books = workspace.books;
-  const bookFile = require('../host/librorum-file.cjs');
+  const bookFile = require('../books/librorum-file.cjs');
   const PASSWORD = 'verify-pass-2';
   const SECRET = 'Sealed whole: periwinkle harmonium';
   const fill = (values) => js(`(()=>{const inputs=[...document.querySelectorAll('#dialog input')]; ${JSON.stringify(values)}.forEach((value,index)=>{inputs[index].value=value}); document.querySelector('#dialog .error').textContent=''; document.getElementById('dialog-form').requestSubmit()})()`);
@@ -880,7 +935,7 @@ async function verifySessionPurge({ call, stateDir, books }) {
   assert.equal(result.protected, true);
   // Codex threads are deleted by Codex itself. On a machine without the Codex CLI (a build
   // runner, a tester's machine) those two cannot be, and the answer must say so by name.
-  const codex = Boolean(require('../host/platform.cjs').current.resolveCommand('codex'));
+  const codex = Boolean(require('../runtime/platform.cjs').current.resolveCommand('codex'));
   if (!codex) {
     assert.equal(result.sessions.removed, 1, JSON.stringify(result.sessions));
     assert.deepEqual(result.sessions.failed.map((item) => [item.provider, /Codex could not be reached/.test(item.error)]), [['codex', true], ['codex', true]], JSON.stringify(result.sessions));
@@ -939,6 +994,249 @@ async function verifyImport({ js, call, books, fill, dialogError, menuEntry, ope
   console.log('PASS import from a protected book through the menu: wrong password refused, a page with its widget and a saved login imported, the temporary copy removed');
 }
 
+async function verifyWidgetPlacements({ js, call, stateDir }) {
+  const original = (await call('canvas.read', {})).bookId;
+  await call('workspace.configure', { columns: 2 });
+  const spec = { elements: [{ kind: 'checklist', key: 'tasks', items: [{ id: 'done', label: 'Done' }] }] };
+  const first = await call('widget.create', { title: 'Shared checklist', spec, column: 1 });
+  const second = await call('widget.mount', { panelId: first.panelId, column: 2, pinned: true });
+  assert.notEqual(first.panelId, second.panelId);
+  assert.equal(first.widgetId, second.widgetId);
+  const panel = id => '.panel[data-panel-id="' + id + '"]';
+  const checkbox = id => panel(id) + ' input[type="checkbox"]';
+  const read = id => call('widget.read', { panelId: id });
+  const click = selector => js('document.querySelector(' + JSON.stringify(selector) + ').click()');
+  const seen = (id, checked) => js('document.querySelector(' + JSON.stringify(checkbox(id)) + ')?.checked === ' + checked);
+  await wait(async () => await seen(first.panelId, false) && await seen(second.panelId, false));
+  await click(checkbox(first.panelId));
+  await wait(() => seen(second.panelId, true));
+  await click(checkbox(second.panelId));
+  await wait(() => seen(first.panelId, false));
+  await click(checkbox(first.panelId));
+  await wait(() => seen(second.panelId, true));
+  await click(panel(first.panelId) + ' [aria-label="Close panel"]');
+  await wait(() => read(first.panelId).then(() => false, () => true));
+  assert.deepEqual((await read(second.panelId)).values, { tasks: ['done'] });
+
+  const { saved } = await call('book.saveCopy', { file: path.join(stateDir, 'widget-copy.librorum') });
+  const copy = await call('book.openFile', { file: saved });
+  assert.notEqual(copy.bookId, original);
+  assert.deepEqual((await read(second.panelId)).values, { tasks: ['done'] });
+
+  const importedBook = await call('book.create', { title: 'Widget import destination' });
+  const result = await call('book.import', { bookId: original, items: [{ kind: 'widget', id: second.panelId }] });
+  const importedId = result.imported[0].as;
+  assert.deepEqual((await read(importedId)).values, { tasks: ['done'] });
+  await call('book.open', { bookId: original });
+  assert.deepEqual((await read(second.panelId)).values, { tasks: ['done'] });
+  await call('book.open', { bookId: importedBook.bookId });
+  assert.deepEqual((await read(importedId)).values, { tasks: ['done'] });
+  await call('widget.close', { panelId: importedId });
+  await assert.rejects(read(importedId), /Unknown widget/);
+  assert.deepEqual(await call('widget.list', {}), []);
+  console.log('PASS both widget views share live checklist state, and the surviving view retains it through copy, import and reopen');
+}
+
+async function verifySettingsReview({ workspace, js, call, stateDir }) {
+  await call('theme.save', { name: 'review-theme', css: ':root { --ink: #eee; }' });
+  workspace.voiceMemory.record({ role: 'user', text: 'Read this before clearing.' });
+  const click = label => js(`[...document.querySelectorAll('#dialog button')].find(n => n.textContent === ${JSON.stringify(label)}).click()`);
+  const tab = name => js(`document.querySelector('[data-tab="' + ${JSON.stringify(name)} + '"]').click()`);
+  await js("document.getElementById('settings').click()");
+  await wait(() => js("!![...document.querySelectorAll('#dialog button')].find(n=>n.textContent==='Approve')"));
+  await click('Approve');
+  await wait(() => js("!!document.querySelector('option[value=review-theme]')"));
+  await js(`(() => {const s=document.querySelector('option[value=review-theme]').parentNode; s.value='review-theme'; s.dispatchEvent(new Event('change', {bubbles:true}));})()`);
+  await wait(async () => (await call('workspace.config', {})).theme === 'review-theme');
+  await click('Remove selected book theme');
+  await wait(async () => !(await call('theme.list', {})).themes.some(t => t.name === 'review-theme') && (await call('workspace.config', {})).theme !== 'review-theme');
+
+  await tab('voice');
+  await wait(() => js("!![...document.querySelectorAll('#dialog summary')].find(n=>n.textContent==='Read stored conversation')"));
+  await js("[...document.querySelectorAll('#dialog summary')].find(n=>n.textContent==='Read stored conversation').click()");
+  await wait(() => js("document.querySelector('#dialog').innerText.includes('Read this before clearing.')"));
+  for (const route of ['realtime', 'pipeline', 'codex']) {
+    assert.equal(await js(`(() => {
+      const session=document.querySelector('#dialog option[value="realtime"]').parentNode;
+      session.value=${JSON.stringify(route)}; session.dispatchEvent(new Event('change',{bubbles:true}));
+      return [...document.querySelectorAll('#dialog label')].find(n=>n.textContent.includes('Spoken turns replayed')).checkVisibility();
+    })()`), route === 'codex');
+  }
+  await tab('connections');
+  const draft = 'input[placeholder="harness"]';
+  await wait(() => js('!!document.querySelector(' + JSON.stringify(draft) + ')'));
+  await js(`(() => { const field=document.querySelector(${JSON.stringify(draft)}); field.closest('details').open=true; field.value='unfinished'; field.focus(); })()`);
+  await call('sessions.host.add', { name: 'review-status', socket: path.join(stateDir, 'absent.sock') });
+  await wait(() => js("document.querySelector('.settings-holder:not([hidden])').innerText.includes('review-status')"));
+  assert.equal(await js('document.activeElement === document.querySelector(' + JSON.stringify(draft) + ') && document.activeElement.value'), 'unfinished');
+  console.log('PASS Settings theme removal, route-specific replay, stored conversation inspection and Connections draft focus after a live update');
+}
+
+async function verifyMigratedBook({ window, js, call, stateDir }) {
+  const { DatabaseSync } = require('node:sqlite');
+  const { formatOne } = require('./fixtures/format-one.cjs');
+  const file = path.join(stateDir, 'old-pages.librorum');
+  const line = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
+  formatOne(file, [
+    ['p1', 'c1', 0, JSON.stringify([line('intro', 'Opening chapter')])],
+    ['p2', 'c1', 1, JSON.stringify([line('third', 'Third line')])],
+    ['p3', 'c2', 0, JSON.stringify([line('first', 'First line'), line('second', 'Second line')])],
+  ]);
+  const raw = new DatabaseSync(file);
+  raw.exec("INSERT INTO meta VALUES ('id','b'), ('title','Old book')");
+  raw.prepare('UPDATE widget SET definition=?, settings=?, state=? WHERE id=?').run(
+    JSON.stringify({ elements: [{ kind: 'text', key: 'note', text: 'Original' }] }),
+    JSON.stringify({ title: 'Review list', spec: true, by: 'owner' }),
+    JSON.stringify({ id: 'w', kind: 'widget', title: 'Review list', text: { note: 'Retained note' } }), 'w');
+  raw.close();
+  await call('book.openFile', { file });
+  await call('workspace.configure', { columns: 1 });
+  const doc = () => call('canvas.read', {});
+  const ids = async () => (await doc()).pages.flatMap(page => page.blocks.map(block => block.id));
+  assert.deepEqual(await ids(), ['intro', 'third']);
+  const placement = (await doc()).panels.find(panel => panel.id === 'w').placement;
+  assert.equal(placement.blockId, 'third');
+  await call('chapter.open', { chapterId: 'c2' });
+  const order = ['first', 'second'];
+  assert.deepEqual(await ids(), order);
+  await call('canvas.revise', { edits: [{ blockId: 'first', find: 'First line', with: 'Edited first line' }] });
+  const rect = id => js(`(() => {
+    const node = document.querySelector('[data-block-id="' + ${JSON.stringify(id)} + '"]');
+    if (!node) return null;
+    const r = node.getBoundingClientRect();
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), bottom: Math.round(r.bottom) };
+  })()`);
+  await wait(() => js('document.querySelector("#canvas").textContent.includes("Edited first line")'));
+  window.focus();
+  window.webContents.focus();
+  await wait(() => js('document.hasFocus() && document.querySelector("#canvas").dataset.editing === "false"'));
+  await wait(async () => {
+    const before = await rect('first');
+    await delay(200);
+    return JSON.stringify(before) === JSON.stringify(await rect('first'));
+  });
+  await require('./undo-check.cjs').dragBelow(window.webContents, await wait(() => rect('first')), await wait(() => rect('second')));
+  await wait(async () => (await ids()).join() === 'second,first');
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'z', modifiers: [MOD] });
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'z', modifiers: [MOD] });
+  await wait(async () => (await ids()).join() === order.join());
+  await call('chapter.open', { chapterId: 'c1' });
+  assert.deepEqual((await doc()).panels.find(panel => panel.id === 'w').placement, placement);
+  assert.equal((await call('widget.read', { panelId: 'w' })).text.note, 'Retained note');
+  const exported = await call('document.export', { what: 'book', format: 'markdown' });
+  assert.match(fs.readFileSync(exported.saved, 'utf8'), /Opening chapter[\s\S]*Third line[\s\S]*Edited first line[\s\S]*Second line/);
+  console.log('PASS format-1 book migrated, edited, moved, undone and exported with original identities, placement and widget value');
+
+  // Exercise wrapping with real navigation buttons and a change to both width and column count.
+  const layout = await doc();
+  const enoughToWrap = await js("Math.ceil(innerWidth / document.querySelector('#pages ol button').getBoundingClientRect().width) + 2");
+  for (let n = 0; n < enoughToWrap; n++) layout.pages.push({ id: 'footer-page-' + n, blocks: [line('footer-line-' + n, 'Footer check')] });
+  await call('canvas.save', { baseRevision: layout.revision, canvas: layout });
+  for (const [columns, pageWidth] of [[2, 80], [4, 60]]) {
+    await call('workspace.configure', { columns, pageWidth });
+    await wait(() => js(`(() => {
+      const cols = [...document.querySelectorAll('#canvas > .column')];
+      const buttons = [...document.querySelectorAll('#pages ol button')];
+      const marker = document.getElementById('page-boundary');
+      return cols.length === ${columns} && buttons.length >= ${enoughToWrap} && buttons[0].getBoundingClientRect().top !== buttons.at(-1).getBoundingClientRect().top
+        && marker.textContent === document.querySelector('#pages [aria-current="page"]').textContent
+        && Math.abs(marker.getBoundingClientRect().right - cols[1].getBoundingClientRect().right) <= 1;
+    })()`));
+  }
+  console.log('PASS page boundary aligned after width and column changes with wrapped navigation');
+}
+
+async function verifyPanelSearch({ window, js, call }) {
+  const firstChapter = (await call('canvas.read', {})).chapterId;
+  const chapter = await call('chapter.create', { title: 'Search destination' });
+  const { pageId } = await call('page.new', {});
+  const text = 'Orchid monitor';
+  const { panelId } = await call('panel.open', { sourceId: 'workspace.processes', title: text });
+  assert.equal((await call('canvas.search', { text, page: 1 })).matches, 0);
+  assert.deepEqual((await call('canvas.search', { text, page: 2 })).results.map(hit => hit.panelId), [panelId]);
+  await call('chapter.open', { chapterId: firstChapter });
+  assert.equal((await call('canvas.search', { text, chapter: chapter.number, page: 1 })).matches, 0);
+  assert.deepEqual((await call('canvas.search', { text, chapter: chapter.number, page: 2 })).results.map(hit => hit.panelId), [panelId]);
+
+  async function selectHit(text, selector) {
+    window.focus();
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: [MOD] });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: [MOD] });
+    await wait(() => js('!document.querySelector("#search").hidden'));
+    await js(`(() => {
+      const input = document.querySelector('#search input');
+      input.value = ${JSON.stringify(text)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await wait(() => js(`document.querySelector('.search-excerpt')?.textContent === ${JSON.stringify(text)}`));
+    await js(`(() => {
+      delete document.querySelector('#search').dataset.panelSearchHighlight;
+      const watcher = new MutationObserver(() => {
+        if (!document.querySelector(${JSON.stringify(selector)})) return;
+        document.querySelector('#search').dataset.panelSearchHighlight = 'true';
+        watcher.disconnect();
+      });
+      watcher.observe(document.querySelector('#canvas'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      document.querySelector('.search-result').click();
+    })()`);
+    await wait(() => js('document.querySelector("#search").hidden && document.querySelector("#search").dataset.panelSearchHighlight === "true"'));
+  }
+  await selectHit(text, '.panel[data-panel-id="' + panelId + '"].highlight');
+  const shown = await call('canvas.read', {});
+  assert.equal(shown.chapterId, chapter.chapterId);
+  assert.equal(shown.pageId, pageId);
+  const image = await call('canvas.write', { markdown: '![Orchid illustration](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)' });
+  const pin = await call('panel.open', { sourceId: 'workspace.processes', title: 'Orchid dashboard', pinned: true });
+  await call('chapter.open', { chapterId: firstChapter });
+  await selectHit('Orchid dashboard', '.panel[data-panel-id="' + pin.panelId + '"].highlight');
+  assert.equal((await call('canvas.read', {})).chapterId, firstChapter);
+  await selectHit('Orchid illustration', '.block[data-block-id="' + image.blockIds[0] + '"].highlight');
+  assert.equal((await call('canvas.read', {})).chapterId, chapter.chapterId);
+  console.log('PASS page-scoped panel search and search-bar navigation to a cross-chapter panel, image and workspace pin');
+}
+
+async function verifySelectionExport({ window, js, call, stateDir }) {
+  await call('chapter.create', { title: 'Export test' });
+  const { blockIds: [first, last] } = await call('canvas.write', {
+    markdown: 'omit **Alpha😀** and link\n\nOmega hide',
+  });
+  const selectors = [first, last].map(id => '#canvas [data-block-id="' + id + '"]');
+  await wait(() => js(`${JSON.stringify(selectors)}.every(selector => document.querySelector(selector))`));
+  window.focus();
+  await js(`(() => {
+    const [first, last] = ${JSON.stringify(selectors)}.map(selector => document.querySelector(selector));
+    const range = document.createRange();
+    range.setStart(first.querySelector('strong').firstChild, 0);
+    range.setEnd(last.firstChild, 5);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    const rect = range.getClientRects()[0];
+    first.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+  })()`);
+  const entry = `[...document.querySelectorAll('#context button')].find(item => item.textContent === 'Export selection…')`;
+  await wait(() => js(`Boolean(${entry})`));
+  await js(`(${entry}).click()`);
+  await wait(() => js("document.querySelector('#dialog').open"));
+  await js(`(() => {
+    getSelection().removeAllRanges();
+    const dialog = document.querySelector('#dialog-form');
+    dialog.querySelector('select').value = 'html';
+    dialog.requestSubmit();
+  })()`);
+  const saved = path.join(stateDir, 'verify-exports', 'Export test selection.html');
+  await wait(() => {
+    if (fs.existsSync(saved)) return true;
+    return js("document.querySelector('#dialog-form .error')?.textContent")
+      .then(error => { if (error) throw Error(error); });
+  });
+  const html = fs.readFileSync(saved, 'utf8');
+  assert.match(html, /<strong>Alpha😀<\/strong> and link/);
+  assert.match(html, /<p>Omega<\/p>/);
+  assert.doesNotMatch(html, /omit|Omega hide/);
+  console.log('PASS selection export preserves the captured rich-text range after the export dialog takes focus');
+}
+
 async function verifyBookFollowups({window,call,js}) {
   await call('workspace.configure',{columns:1,fontSize:18});
   await call('chapter.create',{title:'Field notes'});
@@ -955,12 +1253,38 @@ async function verifyBookFollowups({window,call,js}) {
   await wait(async () => widget(await call('canvas.read',{}))?.placement.passage?.id===target);
   const terms = 'Stable searchable passage. '.repeat(180) + 'Lighthouse at the end.';
   await call('canvas.write',{replace:opening,markdown:terms});
-  const match = await wait(async () => {
-    const d = await call('canvas.read',{});
-    const owner = d.pages.find(p=>p.blocks.some(b=>b.id===target));
-    if (d.pages.length < 3 || owner?.id === g.pageId || widget(d)?.placement.pageId !== owner?.id) return false;
-    return (await call('canvas.search',{text:'Lighthouse'})).results[0];
-  });
+  const followup = async () => {
+    const doc = await call('canvas.read',{});
+    const owner = doc.pages.find(page => page.blocks.some(block => block.id === target));
+    const placement = widget(doc)?.placement;
+    return {
+      viewport: await js('[innerWidth, innerHeight]'),
+      pageCount: doc.pages.length,
+      originalPage: g.pageId,
+      passagePage: owner?.id,
+      anchor: placement?.passage,
+      panelPage: placement?.pageId,
+    };
+  };
+  const followed = await wait(async () => {
+    const observed = await followup();
+    return observed.passagePage && observed.passagePage !== observed.originalPage &&
+      observed.panelPage === observed.passagePage && observed;
+  }).catch(async error => { throw Error(error.message + ' ' + JSON.stringify(await followup())); });
+  assert(followed.pageCount >= 2, JSON.stringify(followed));
+  assert.equal(followed.anchor.id, target);
+  const targetText = (await call('read.block', { blockId: target })).text;
+  assert.equal(targetText, 'Passage beside the panel.');
+  await call('canvas.goto', { blockId: target });
+  const selector = JSON.stringify('.panel[data-panel-id="' + panel.panelId + '"]');
+  const bounds = await wait(() => js(`(() => {
+    const node = document.querySelector(${selector});
+    if (!node) return null;
+    const rect = node.getBoundingClientRect();
+    return rect.width && rect.height && { width: rect.width, height: rect.height, top: rect.top };
+  })()`));
+  console.log('BOOK_FOLLOWUP ' + JSON.stringify({ ...followed, targetText, bounds }));
+  const match = (await call('canvas.search',{text:'Lighthouse'})).results[0];
   window.setContentSize(1450,980);
   const hit = await wait(async () => {
     const r = (await call('canvas.search',{text:'Lighthouse'})).results[0];
@@ -1074,6 +1398,51 @@ async function verifyChapterFlow({ window, js, call }) {
         boxes:g.columns?.map(c=>c.items.map(i=>[i.id===panelId?'pin':i.kind,i.top,i.height]))}));
     });
   }
+  // Type through a page break while the pin occupies both columns of the sheet.
+  await call('page.new', {});
+  await wait(() => js(`!!document.querySelector('#canvas .block:empty')`));
+  const starting = await call('canvas.read', {});
+  await js(`document.querySelector('#canvas .block:empty').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
+  const typed = 'A pinned panel leaves room for this sentence. '.repeat(240);
+  await js(`document.execCommand('insertText', false, ${JSON.stringify(typed)})`);
+  await wait(async () => {
+    const doc = await call('canvas.read', {});
+    return doc.pages.length > starting.pages.length && doc.pageId !== starting.pageId;
+  });
+  async function clearOfPin(columns) {
+    const g = await call('canvas.geometry', {});
+    if (!g.measured || g.columns.length !== columns) return false;
+    return g.columns.every(column => {
+      const pin = column.items.find(item => item.id === panelId);
+      return pin && column.items.filter(item => item.kind === 'block' && item.visible)
+        .every(item => item.top + item.height <= pin.top + 2 || item.top >= pin.top + pin.height - 2);
+    });
+  }
+  await wait(() => clearOfPin(2));
+  view.attach();
+  try {
+    await view.sendCommand('Emulation.setDeviceMetricsOverride', { width:540, height:620, deviceScaleFactor:1, mobile:false });
+    await wait(() => clearOfPin(1));
+    const pinnedPage = (await call('canvas.read', {})).pageId;
+    const blankPage = await call('page.show', { number:1 });
+    const withPin = await wait(async () => {
+      const g = await call('canvas.geometry', {});
+      return g.measured && g.pageId === blankPage.pageId && g.columns[0].items.some(i => i.id === panelId) && g;
+    });
+    await call('canvas.goto', { pageId:pinnedPage });
+    await wait(async () => {
+      const g = await call('canvas.geometry', {});
+      return g.measured && g.pageId === pinnedPage && g.columns[0].items.some(i => i.id === panelId);
+    });
+    await js(`[...document.querySelector('[data-panel-id="${panelId}"]').querySelectorAll('button')].find(b => b.textContent === 'Unpin').click()`);
+    await wait(async () => (await call('canvas.read', {})).panels.find(p => p.id === panelId)?.placement.kind === 'page');
+    const other = await call('page.show', { number:1 });
+    await wait(async () => {
+      const g = await call('canvas.geometry', {});
+      return g.measured && g.pageId === other.pageId && g.freeSpace > withPin.freeSpace &&
+        g.columns.every(col => col.items.every(i => i.id !== panelId));
+    });
+  } finally { await view.sendCommand('Emulation.clearDeviceMetricsOverride'); view.detach(); }
   console.log('PASS blank click, sentence overflow, caret following, stable paragraph, viewport reflow and a two-column pin across page turns');
 }
 

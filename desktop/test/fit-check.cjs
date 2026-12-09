@@ -55,7 +55,7 @@ async function verifyFit({ window, call }) {
   };
 
   // The window chooses the pages across: a wide one shows two pages, an upright one a single page.
-  await call('workspace.configure', { autoColumns: true, stretchLines: true });
+  await call('workspace.configure', { autoColumns: true, stretchLines: true, pageWidth: 100 });
   let [wide] = await at(1700, 1000);
   if (got) assert.equal(wide.columns, 4, 'a wide window shows two pages side by side: ' + JSON.stringify(wide));
   let [upright] = await at(1000, 1150);
@@ -132,7 +132,8 @@ async function verifyFit({ window, call }) {
   console.log('PASS with the stretch turned off the lines keep their spacing, and the page stands in the middle of the height the window has (' + Math.round(above) + ' above, ' + Math.round(below) + ' below)');
 
   window.setContentSize(size[0], size[1]);
-  await call('workspace.configure', { columns: was.columns, autoColumns: was.autoColumns !== false, stretchLines: was.stretchLines !== false });
+  await call('workspace.configure', { columns: was.columns, autoColumns: was.autoColumns !== false, stretchLines: was.stretchLines !== false,
+    pageWidth: was.pageWidth ?? 100 });
   // The checks after this one count on which pages stand side by side in the view: this one
   // leaves an even number behind, its own with only its title (how many pages its text took
   // depends on the view the voice widget is in) and a blank one.
