@@ -139,10 +139,12 @@ export function installTables(ctx) {
     if (!found.block) return;
     editing = { cell, id: node.dataset.blockId, row, column, before: structuredClone(found.block.rows[row]?.[column] ?? []) };
     cell.contentEditable = 'true';
+    // Chromium needs a line box to accept typing in an empty nested editing host.
+    if (!cell.hasChildNodes()) cell.append(document.createElement('br'));
     cell.focus();
     const range = document.createRange();
     range.selectNodeContents(cell);
-    range.collapse(false);
+    range.collapse(!cell.textContent);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   };

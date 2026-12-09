@@ -680,7 +680,8 @@ function writeAtTarget(target) {
 // Inputs inside panels fire their own input events; only edits to the host itself are block edits.
 function onBeforeInput(event) {
   // The page is the editing host; a paste is announced at the element holding the selection.
-  if (!canvas.contains(event.target)) return;
+  const host = event.target.closest?.('input, textarea, select, [contenteditable="true"], .panel');
+  if (!canvas.contains(event.target) || (host && host !== canvas)) return;
   commitSpot();
   const type = event.inputType;
   if (type === 'insertFromDrop') { event.preventDefault(); return; }

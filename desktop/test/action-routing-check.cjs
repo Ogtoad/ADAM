@@ -78,8 +78,14 @@ async function verifyActionRouting({ js, call, wait }) {
   await wait(async () => (await stored('table')).rows.length === 4);
   const cell = byId('table') + ' .cell[data-row="1"][data-column="0"]';
   await js(`${get(cell)}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  assert.equal(await js(`${get(cell)} === document.activeElement`), true, 'the cell owns the keyboard');
+  assert(await js("document.execCommand('insertText', false, 'keep this cell edit')"));
+  assert.equal(await js(`${get(cell)}.textContent`), 'keep this cell edit');
   await key(cell, { key: 'F8', code: 'F8' });
-  await wait(async () => (await stored('table')).rows.length === 5);
+  await wait(async () => {
+    const table = await stored('table');
+    return table.rows.length === 5 && table.rows[1][0].some(run => run.text.includes('keep this cell edit'));
+  });
   await key('#canvas', { key: 'F6', code: 'F6' });
   await wait(() => js("!!document.querySelector('#chapter + input')"));
   await js("document.querySelector('#chapter + input').value = 'Keyboard chapter'");

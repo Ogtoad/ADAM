@@ -77,7 +77,7 @@ async function check(scenario) {
   return 1;
 }
 async function main() {
-  const groups = process.env.ADAM_CHECK_ONLY ? [process.env.ADAM_CHECK_ONLY] : require('../test/regression-groups.cjs');
+  const groups = process.env.ADAM_CHECK_ONLY ? [process.env.ADAM_CHECK_ONLY] : require('./regression-groups.cjs');
   for (const group of groups) {
     console.log('Checking ' + (group || 'workspace'));
     const code = await check(group);

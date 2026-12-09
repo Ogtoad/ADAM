@@ -23,11 +23,11 @@ const only = name && !name.startsWith('-') ? name : '';
 const args = only ? rest : process.argv.slice(2);
 // Each scenario owns its book, profile and window. A failing scenario stops the suite.
 if (!only && !process.env.ADAM_CHECK_ONLY && !process.env.ADAM_CHECK_BASE) {
-  const scenarios = require('../test/regression-groups.cjs');
+  const scenarios = require('../packaging/regression-groups.cjs');
   for (const scenario of scenarios) {
     console.log('Checking ' + (scenario || 'workspace'));
     const env = { ...process.env, ADAM_CHECK_BASE: '1' };
-    if (scenario === 'structure-migration') env.ADAM_FAKE_MEDIA = '1';
+    if (['voice-session', 'structure-migration'].includes(scenario)) env.ADAM_FAKE_MEDIA = '1';
     const result = spawnSync(process.execPath, [__filename, ...(scenario ? [scenario] : []), ...args], { stdio: 'inherit', env });
     if (result.status !== 0) process.exit(result.status ?? 1);
   }
