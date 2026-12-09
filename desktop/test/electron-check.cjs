@@ -1192,6 +1192,20 @@ async function verifyPanelSearch({ window, js, call }) {
   assert.equal((await call('canvas.read', {})).chapterId, firstChapter);
   await selectHit('Orchid illustration', '.block[data-block-id="' + image.blockIds[0] + '"].highlight');
   assert.equal((await call('canvas.read', {})).chapterId, chapter.chapterId);
+  await call('memory.remember', { text: 'Orchid cross-scope note' });
+  // Use the same platform-specific search shortcut as the page checks.
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: [MOD] });
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: [MOD] });
+  await wait(() => js("!document.querySelector('#search').hidden"));
+  await js(`(() => {
+    const scope = document.querySelector('#search select'), input = document.querySelector('#search input');
+    input.value = 'Orchid cross-scope note';
+    scope.value = 'all'; scope.dispatchEvent(new Event('change'));
+  })()`);
+  await wait(() => js("!!document.querySelector('#search [data-kind=note]')"));
+  await js("document.querySelector('#search [data-kind=note]').click()");
+  await wait(() => js("document.querySelector('.search-record').textContent === 'Orchid cross-scope note'"));
+  assert.equal((await call('canvas.read', {})).chapterId, chapter.chapterId);
   console.log('PASS page-scoped panel search and search-bar navigation to a cross-chapter panel, image and workspace pin');
 }
 

@@ -11,11 +11,20 @@ const { folderFiles } = require('../../books/librorum-file.cjs');
 const ID = /^res-[0-9a-f]{8}$/;
 
 // files: the kept-file store to use (the book's, under results/); without one, the folder dir.
-function createResults({ dir, files = folderFiles(dir), keep = 60, maxAgeMs = 24 * 3_600_000, preview = 4000 }) {
+function createResults({ dir, files = folderFiles(dir), ownership, keep = 60, maxAgeMs = 24 * 3_600_000, preview = 4000 }) {
+  let owners = {};
+  if (ownership) {
+    try { owners = ownership.read() ?? {}; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
   const nameOf = (resultId) => resultId + (files.exists(resultId + '.txt') ? '.txt' : '.json');
   const prune = () => {
     const kept = files.list('').map((item) => ({ name: item.path, at: Date.parse(item.modified) })).sort((a, b) => b.at - a.at);
-    kept.forEach((item, index) => { if (index >= keep || Date.now() - item.at > maxAgeMs) files.remove(item.name); });
+    for (const [index, item] of kept.entries()) {
+      if (index >= keep || Date.now() - item.at > maxAgeMs) {
+        files.remove(item.name);
+        delete owners[item.name.split('.')[0]];
+      }
+    }
   };
   prune();
   const load = (resultId) => {
@@ -25,7 +34,7 @@ function createResults({ dir, files = folderFiles(dir), keep = 60, maxAgeMs = 24
   };
 
   // The value itself when it is small; otherwise a handle to where the whole of it is kept.
-  function hold(value, { threshold = 60000, tool } = {}) {
+  function hold(value, { threshold = 60000, tool, owner } = {}) {
     const compact = typeof value === 'string' ? value : JSON.stringify(value ?? null);
     if (compact.length <= threshold) return value;
     const text = typeof value === 'string' ? value : JSON.stringify(value, null, 1);
@@ -33,7 +42,9 @@ function createResults({ dir, files = folderFiles(dir), keep = 60, maxAgeMs = 24
     const name = resultId + (typeof value === 'string' ? '.txt' : '.json');
     files.write(name, text);
     const file = files.materialise(name);
+    if (owner) owners[resultId] = owner;
     prune();
+    ownership?.write(owners);
     const part = text.slice(0, Math.min(preview, threshold));
     return {
       partial: true, resultId, ...(tool ? { tool } : {}), file, format: typeof value === 'string' ? 'text' : 'json',
@@ -85,7 +96,17 @@ function createResults({ dir, files = folderFiles(dir), keep = 60, maxAgeMs = 24
     return { resultId, pattern, totalLines: all.length, matchingLines: total, matches, ...(total > matches.length ? { note: 'Showing the first ' + matches.length + ' of ' + total + ' matching lines; narrow the pattern or raise limit.' } : {}) };
   }
 
-  return { hold, read, search };
+  function mayFind(id, caller) {
+    return caller.window || owners[id] === (caller.kind === 'worker' ? caller.runId : caller.kind === 'voice' ? 'voice' : null);
+  }
+  function* searchable(caller) {
+    prune();
+    for (const file of files.list('')) {
+      const id = file.path.replace(/\.(txt|json)$/, '');
+      if (ID.test(id) && mayFind(id, caller)) yield { id, text: load(id) };
+    }
+  }
+  return { hold, read, search, searchable, mayFind };
 }
 
 function registerResults({ add, results }) {

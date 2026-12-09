@@ -528,6 +528,7 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
 .search-result[aria-selected="true"] { background: var(--selected); }
 .search-where { display: flex; gap: var(--space-4); justify-content: space-between; color: var(--faint); font-size: var(--size-label); letter-spacing: var(--tracking-field); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-excerpt { color: var(--ink-soft); font: var(--size-text)/var(--leading-ui) var(--serif); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.search-record { white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; max-height: 45vh; }
 .search-result[data-kind^="heading"] .search-excerpt { color: var(--ink); font-weight: var(--weight-medium); }
 .search-excerpt mark { background: none; color: var(--ink); text-decoration: underline; text-decoration-color: var(--quiet); text-underline-offset: 3px; }
 

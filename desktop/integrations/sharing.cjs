@@ -29,10 +29,10 @@ const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:c
 
 const DATA = ['canvas', 'sources', 'signals', 'sessions'];
 const DATA_TOOLS = {
-  canvas: ['canvas.read', 'canvas.overview', 'page.list', 'page.read', 'canvas.search', 'content.read'],
-  sources: ['sources.list', 'sources.snapshot'],
-  signals: ['signals.poll', 'changes.search'],
-  sessions: ['agent.status', 'agent.sessions', 'agent.follow', 'agent.logs', 'agent.diagnose', 'content.read'],
+  canvas: ['book.search', 'book.readHit', 'canvas.read', 'canvas.overview', 'page.list', 'page.read', 'canvas.search', 'content.read'],
+  sources: ['book.search', 'book.readHit', 'sources.list', 'sources.snapshot'],
+  signals: ['book.search', 'book.readHit', 'signals.poll', 'changes.search'],
+  sessions: ['book.search', 'book.readHit', 'agent.status', 'agent.sessions', 'agent.follow', 'agent.logs', 'agent.diagnose', 'content.read'],
 };
 const IMPLIED = new Set(Object.values(DATA_TOOLS).flat());
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
@@ -212,7 +212,7 @@ function createExposure({ sharing, commands, pages, sourcesList, sessions, owner
     if (name === 'sources.snapshot' && !sourceAllowed(scope, args.sourceId)) throw denied(client, 'read the source ' + args.sourceId);
     if (name === 'content.read') {
       const kind = args.ref?.kind;
-      const ok = ['page', 'block'].includes(kind) ? scope.canvas : kind === 'worker.result' ? scope.sessions : scope.allSources;
+      const ok = ['page', 'block', 'panel'].includes(kind) ? scope.canvas : kind === 'worker.result' ? scope.sessions : scope.allSources;
       if (!ok) throw denied(client, 'read content of kind ' + kind);
     }
     if (name === 'signals.poll') {

@@ -102,6 +102,14 @@ function createVoiceMemory({ db, redact = (text) => text, now = () => new Date()
       return { forgotten: id };
     },
     // Notes and earlier conversation; with a query, only what contains all its words.
+    *searchable() {
+      for (const note of notes()) yield { ...note, kind: 'note' };
+      for (const turn of db.prepare('SELECT id, at, call, role, text FROM voice_turns ORDER BY id DESC').iterate()) yield { ...turn, kind: 'turn' };
+    },
+    readRecord(kind, id) {
+      return kind === 'note' ? db.prepare('SELECT id, at, text FROM voice_notes WHERE id = ?').get(id) :
+        db.prepare('SELECT id, at, call, role, text FROM voice_turns WHERE id = ?').get(id);
+    },
     recall({ query, limit = LIMITS.results } = {}) {
       const max = Math.max(1, Math.min(limit, 100));
       const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);

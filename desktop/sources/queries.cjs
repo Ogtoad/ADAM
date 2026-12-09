@@ -1,3 +1,26 @@
+const { tablePlain } = require('../canvas/blocks/tables.cjs');
+
+function readBookItem(canvas, ref) {
+  const id = ref.id ?? ref.blockId;
+  if (ref.kind === 'panel') {
+    const panel = canvas.panels().find(item => item.id === id);
+    if (!panel) throw Error('Unknown panel ' + id);
+    return { id, kind: panel.kind, title: panel.config?.title, placement: panel.placement };
+  }
+  for (const chapter of canvas.whole().chapters) {
+    if (ref.chapterId && ref.chapterId !== chapter.id) continue;
+    const blocks = Array.isArray(chapter.blocks) ? chapter.blocks : chapter.pages.flatMap(page => page.blocks);
+    const target = blocks.find(block => block.id === id || block.logicalId === id);
+    if (!target) continue;
+    const logicalId = target.logicalId ?? target.id;
+    const parts = blocks.filter(block => (block.logicalId ?? block.id) === logicalId);
+    const text = parts.map(block => block.kind === 'table' ? tablePlain(block) : block.kind === 'image' ? block.alt ?? '' :
+      (block.runs ?? []).map(run => run.text).join('')).join('');
+    return { chapterId: chapter.id, ...(chapter.pages && { pageId: chapter.pages.find(page => page.blocks.includes(target))?.id }), id: logicalId, kind: target.kind, text };
+  }
+  throw Error('content.read: unknown block ' + id);
+}
+
 function registerSourceQueries({ add, sources, user, scope, bookSources, adapters, agents, canvas, call }) {
   const str = { type: 'string' };
   const int = { type: 'integer' };
@@ -49,14 +72,7 @@ function registerSourceQueries({ add, sources, user, scope, bookSources, adapter
     if (ref.kind === 'worker.result') return agents.get(ref.id)?.output;
     // A page or a block of the document can be read by reference too.
     if (ref.kind === 'page') return call('page.read', ref.pageId ? { pageId: ref.pageId } : ref.number ? { number: ref.number } : {});
-    if (ref.kind === 'block') {
-      const id = ref.id ?? ref.blockId;
-      for (const page of canvas.read().pages) {
-        const block = page.blocks.find((item) => item.id === id);
-        if (block) return { pageId: page.id, id: block.id, kind: block.kind, text: block.kind === 'image' ? (block.alt ?? '') : block.runs.map((run) => run.text).join('') };
-      }
-      throw Error('content.read: unknown block ' + id);
-    }
+    if (['block', 'panel'].includes(ref.kind)) return readBookItem(canvas, ref);
     // Anything else is a reference carried by a source entry. Nothing found is an error with
     // the kinds that can be read, not an empty answer.
     let found;
@@ -68,4 +84,4 @@ function registerSourceQueries({ add, sources, user, scope, bookSources, adapter
   }, 'Read content by reference: a page ({ kind: "page", pageId or number }), a block ({ kind: "block", id }), a worker result, or a reference carried by a source entry such as a diff or a mail body.');
 }
 
-module.exports = { registerSourceQueries };
+module.exports = { readBookItem, registerSourceQueries };

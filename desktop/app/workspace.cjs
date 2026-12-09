@@ -103,6 +103,8 @@ const publicTools = [
   'trigger.list',
   'trigger.save',
   'canvas.search',
+  'book.search',
+  'book.readHit',
   'read.page',
   'read.block',
   'canvas.move',
@@ -169,6 +171,8 @@ const workerTools = [
   'shell.stop',
   'shell.list',
   'canvas.search',
+  'book.search',
+  'book.readHit',
   'read.page',
   'read.block',
   // The whole text of a page, which changing what is on it needs: the overview and a search give
@@ -451,13 +455,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const apis = createApis({ doc: docOf('apis'), wallet, sources, scope, scheduler, notify: send });
   registerSchedules({ add, docs, scope, scheduler });
   // A result too long to hand a model whole is kept in a file it can search and read in ranges.
-  const results = require('../agents/helpers/results.cjs').createResults({ files: within(kept, 'results/') });
+  const results = require('../agents/helpers/results.cjs').createResults({ files: within(kept, 'results/'), ownership: docOf('result-owners') });
   require('../agents/helpers/results.cjs').registerResults({ add, results });
   // The guide: read on request, never placed in a prompt.
   require('../guide/guide.cjs').registerGuide({ add });
   const lookups = ['result.read', 'result.search'];
   // threshold: how much the caller's model should be handed at once.
-  const held = (name, value, threshold) => lookups.includes(name) ? value : results.hold(value, { threshold, tool: name });
+  const held = (name, value, threshold, owner) => lookups.includes(name) ? value : results.hold(value, { threshold, tool: name, owner });
   const diagnose = require('../agents/helpers/diagnosis.cjs').registerRunDiagnosis({ add, agents, models, sources, user, scope, send });
   registerOperationStatus({ add, cmds });
   registerWallet({ add, wallet });
@@ -810,7 +814,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         // protected book leaves nothing with a provider, so its turns are told it each time.
         ...(callContext.get(run.origin)?.record ? { record: callContext.get(run.origin).record, ...(book.entry().protected || manager ? {} : { base: callContext.get(run.origin).base }) } : {}), ...(live ? { live } : {}),
         tools: descriptors,
-        callTool: async (name, args) => held(name, await agents.broker({ attemptId: run.runId, ...throughBroker(name, args) }), 60000),
+        callTool: async (name, args) => held(name, await agents.broker({ attemptId: run.runId, ...throughBroker(name, args) }), 60000, run.runId),
         workspace: manager ? undefined : settings.root,
         mcpServer: () => {
           attachment = api.grantRun({ runId: run.runId, tools: names, descriptors });
@@ -843,6 +847,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   });
   require('../canvas/layout/canvas-view.cjs').registerMeasurements({ add, canvas, viewId,
     getGeometry: () => geometry, setGeometry: value => { geometry = value; } });
+  require('../books/book-search.cjs').registerBookSearch({ add, memory: voiceMemory, sessions: sessionView, results,
+    readBookItem: ref => require('../sources/queries.cjs').readBookItem(canvas, ref),
+    bookId: () => book.entry().id, redact: text => wallet.redact(text),
+    allowed: (caller, tool) => caller.grants.has(tool) && (caller.kind !== 'voice' || Object.values(voiceProfile.tools).includes(tool)),
+    invoke: (caller, name, args) => caller.kind === 'client' ?
+      exposure.callTool(caller.clientId, name, args, (tool, given, client) => cmds.call(tool, given, client)) : cmds.call(name, args, caller),
+  });
   require('../sources/queries.cjs').registerSourceQueries({ add, sources, user, scope, bookSources, adapters, agents, canvas, call });
   require('../agents/helpers/assignments.cjs').registerAssignments({ add, agents });
   require('./window/effects.cjs').registerWindowEffects({ add, sources, user, canvas, scope, viewId });
@@ -936,7 +947,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // An attachment bound to a worker run acts as that run, through its broker; an outside
     // client acts under its own principal, whose grants are its scope.
     invoke: (id, name, args, grant) => grant?.runId
-      ? agents.broker({ attemptId: grant.runId, ...throughBroker(name, args) }).then((value) => held(name, value, 60000))
+      ? agents.broker({ attemptId: grant.runId, ...throughBroker(name, args) }).then((value) => held(name, value, 60000, grant.runId))
       : grant?.kind === 'client' ? cmds.call(name, args, grant)
         : cmds.call(name, args, { id, grants: new Set(ownerTools()) }),
   });
@@ -1063,7 +1074,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const panelId = voicePoints[name]?.(args, value);
       if (typeof panelId === 'string' && panelId)
         call('ui.effect', { action: 'point', stay: true, target: { canvasId: 'workspace', element: { kind: 'panel', id: panelId } } }).catch(() => {});
-      return held(name, value, 10000);
+      return held(name, value, 10000, 'voice');
     },
     observeVoiceCommand: (event) => shell.observe(event).catch(() => {}),
     access,

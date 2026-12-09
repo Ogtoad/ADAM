@@ -1,6 +1,6 @@
 import { button, call, commandList, element, get } from '../../ui/ui.mjs';
 
-export function openActivity({ subscribe, setModal }) {
+export function openActivity({ subscribe, setModal, runId }) {
   const dialog = get('dialog');
   if (dialog.open) return dialog.dataset.view === 'activity';
   if (document.querySelector('dialog[open]')) return false;
@@ -33,6 +33,7 @@ export function openActivity({ subscribe, setModal }) {
     if (!entries.length) list.append(element('li', 'quiet', error?.message || 'No activity'));
   });
   dialog.addEventListener('close', () => { selection = null; delete dialog.dataset.view; stop(); setModal(false); }, { once: true });
+  if (runId) readLog(runId);
   dialog.showModal();
   setModal(true);
   return true;

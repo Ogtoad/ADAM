@@ -3263,7 +3263,7 @@ async function boot() {
     if (!turn) return;
     turnSheet(turn);
   }, { passive: true });
-  installSearch();
+  installSearch({ openSession: runId => openActivity({ subscribe, setModal, runId }) });
   installTables({ canvas, model: () => model, findBlock, queueOperation, readRuns, writeRuns });
   installMoves({
     canvas, model: () => model, renderedPage, queueOperation, changePanel, dropPanel, panelById, isNarrow, closeMenu,

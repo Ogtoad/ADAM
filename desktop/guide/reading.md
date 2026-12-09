@@ -56,3 +56,9 @@ The user's own search is Ctrl+F.
 ## The raw document
 
 `canvas.read {}` returns the active chapter as currently paginated, with its revision. `canvas.geometry {}` returns the last layout the window measured. Most work does not need them: prefer `canvas.overview` and `page.read`, and use the revision from `canvas.read` only for tools that take `baseRevision`.
+
+## Find records throughout the book
+
+Open Find and choose **Entire book** or a scope. Pages is the default. Choose a passage or panel to navigate there. Choosing another record opens its details inside Find and keeps the chapter in place.
+
+Agents use `book.search { text, scopes?, limit? }`. The scopes are `pages`, `resources`, `sessions`, `conversation`, `changes` and `results`. Pass a result's `ref` to `book.readHit` to read it without navigating. A reference belongs to its book, and both operations use the caller's current permissions. Resource search covers names and descriptions. Credential values stay in the wallet. A helper can discover retained results it created. The user can also find retained files from earlier versions.

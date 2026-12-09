@@ -101,29 +101,55 @@
   },
   "addedTools": {
     "owner": [
+      "book.readHit 3962928b45b8d106f2e47a799571f6621f96ccb99258ab7d3b29b1c3d3842acf",
+      "book.search 1a82c59eea8250717c8e61239b64f0cb31e26788e475a6c7bb261d7ec8192339",
       "widget.mount 0cd1bf7e17b9809fb1522e36520e282a4fa793483bd32405870ae42c1e2dbd2d"
     ],
     "helper": [
+      "book_readHit d52ab3767e56ef2892d4b17f05c0b764a10ab9754633482ea3802a075967ea9e",
+      "book_search 8d0ddef8471cefbc39a4e57e67d54bba19a35b1ce0f01d2f1a2450486d3c7d89",
       "widget_mount 8528d03064b6872ca1aa8fda227c579d7e449bc3f1162a9bd0bdd4729a741ca2"
     ],
     "voice": [
-      "mount_widget 91a8069405503517c4c10e5e3c005749dc68f76c7e1039e22838958013033fc5"
+      "mount_widget 91a8069405503517c4c10e5e3c005749dc68f76c7e1039e22838958013033fc5",
+      "read_book_hit cc750d2cc2e90fe4eb80ad3dfc9464142228216bdd24c8d11d4f1739a73f4da8",
+      "search_book 52d58f7b879c1c29c9c7b4ea58dc605344cd61a944248c9b618d9cf051344a9c"
+    ],
+    "restricted": [
+      "book.readHit 3962928b45b8d106f2e47a799571f6621f96ccb99258ab7d3b29b1c3d3842acf",
+      "book.search 1a82c59eea8250717c8e61239b64f0cb31e26788e475a6c7bb261d7ec8192339"
     ]
   },
   "addedVoiceAliases": {
-    "mount_widget": "widget.mount"
+    "mount_widget": "widget.mount",
+    "search_book": "book.search",
+    "read_book_hit": "book.readHit"
   },
   "changedTools": {
     "voice": [
       {
         "before": "export_document 1ec7504d45913573ced3cead9ee3f1fe42e42fc97f690fc4b818f816364218c0",
         "after": "export_document 25f778be9f88ffff1e102e90ed9396698fe39f03a98fa14ea3d44faa04468b7d"
+      },
+      {
+        "before": "configure_workspace 9a819c5894af2e48a967f3befbd182dc1e572cc06ae6d9c56052040f915f2d27",
+        "after": "configure_workspace c5a30765cbc99b04e3b6d37f0880a075306cd2989771ecf8e80d08a0c72c53ba"
       }
     ],
     "owner": [
       {
         "before": "document.export 4119ee2fd8d1c98395f92d5368bf84fd0fd62b85d9e8f6c44d8c9fd4902ab906",
         "after": "document.export 0463721f9fd9cd92ea389a62b745e267542e5cf2d81eeb0b7d35662480260080"
+      },
+      {
+        "before": "workspace.configure a56507345bac9602639724e7161c43b9e6715ee5305d56f7ec30f77d498d5fc7",
+        "after": "workspace.configure 57d536c6aa8d139bc64926bd7ca9ced86bbc6fc09e87049d6535f5fde93bcf17"
+      }
+    ],
+    "helper": [
+      {
+        "before": "workspace_configure adfc77757fd8d899d4e34845a895498538259b861a7c42a83a7aab71729ab885",
+        "after": "workspace_configure 866856c24ede811d1891995281c9699328ddfd9c0a3856b097f25a4756567cac"
       }
     ]
   }

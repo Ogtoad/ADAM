@@ -92,7 +92,7 @@ function createSessionView({ agents, shown = () => {} }) {
       done: terminal.has(current.state), ...(terminal.has(current.state) && current.state === 'complete' ? { result: tail(current.output, 4000) } : {}),
       ...(current.error ? { error: current.error } : {}) };
   }
-  return { tree, follow, node };
+  return { tree, follow, node, searchable: principal => agents.list().filter(visible(principal)) };
 }
 
 function registerSessionView({ add, view }) {

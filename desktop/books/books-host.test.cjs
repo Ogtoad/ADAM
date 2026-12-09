@@ -192,3 +192,30 @@ test('page references hold the request chapter and overflow paragraph across a d
   assert.equal((await ws.call('read.page', {})).chapterTitle, 'Elsewhere');
   await assert.rejects(ws.call('read.page', { number: 2 }), /Unknown page/);
 });
+
+test('book search follows a passage, note, spoken turn and resource across chapters without moving the reader', async t => {
+  const { books, made, dir } = app();
+  t.after(async () => { await books.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await books.start();
+  await books.call('canvas.write', { markdown: '| telescope | colour |\n| --- | --- |\n| mirror | blue |' });
+  await books.call('chapter.create', { title: 'Second' });
+  const workspace = made[0].workspace;
+  await workspace.callAsVoice('memory.remember', { text: 'telescope note' });
+  workspace.voiceMemory.record({ call: 'search-test', role: 'user', text: 'telescope conversation' });
+  const before = await books.call('canvas.read');
+  const found = await books.call('book.search', { text: 'telescope', scopes: ['pages', 'conversation'] });
+  assert.deepEqual(found.results.map(hit => hit.ref.kind).sort(), ['block', 'note', 'turn']);
+  for (const hit of found.results) {
+    const record = await books.call('book.readHit', { ref: hit.ref });
+    assert.match(record.text, /telescope/);
+    if (hit.ref.kind === 'block') assert.match(record.text, /mirror/);
+  }
+  const themes = await books.call('book.search', { text: 'dark', scopes: ['resources'] });
+  const theme = themes.results.find(item => item.kind === 'theme');
+  assert.equal((await books.call('book.readHit', { ref: theme.ref })).id, 'dark');
+  const after = await books.call('canvas.read');
+  assert.equal(after.chapterId, before.chapterId);
+  assert.equal(after.revision, before.revision);
+  await books.call('book.create', { title: 'Other book' });
+  await assert.rejects(books.call('book.readHit', { ref: theme.ref }), /different book/);
+});

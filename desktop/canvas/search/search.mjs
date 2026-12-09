@@ -28,7 +28,7 @@ function markWords(text, words) {
   return pieces;
 }
 
-export function installSearch() {
+export function installSearch({ openSession } = {}) {
   const bar = element('section', 'search h-dialog');
   bar.id = 'search';
   bar.hidden = true;
@@ -40,13 +40,21 @@ export function installSearch() {
   input.setAttribute('aria-controls', 'search-results');
   input.setAttribute('aria-autocomplete', 'list');
   input.spellcheck = false;
+  const scope = element('select');
+  scope.setAttribute('aria-label', 'Search scope');
+  const scopes = { pages: 'Pages', all: 'Entire book', resources: 'Book resources', sessions: 'Helper sessions',
+    conversation: 'Conversations and notes', changes: 'Changes', results: 'Retained results' };
+  for (const [value, label] of Object.entries(scopes)) scope.add(new Option(label, value));
+  const detail = element('pre', 'search-record');
+  detail.tabIndex = 0;
+  detail.hidden = true;
   const status = element('p', 'search-status');
   status.setAttribute('role', 'status');
   const list = element('ol', 'search-results');
   list.id = 'search-results';
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', 'Results');
-  bar.append(input, status, list);
+  bar.append(input, scope, status, list, detail);
   document.body.append(bar);
   attachScrollbar(list, { label: 'Results' });
 
@@ -73,7 +81,7 @@ export function installSearch() {
       item.setAttribute('role', 'option');
       item.dataset.kind = result.kind;
       const chapter = result.chapter ? result.chapter + '. ' + result.chapterTitle + ' · ' : '';
-      const where = result.pinned ? 'Pinned' : chapter + 'Page ' + result.page + (result.title ? ' · ' + result.title : '');
+      const where = result.label ?? (result.pinned ? 'Pinned' : chapter + 'Page ' + result.page + (result.title ? ' · ' + result.title : ''));
       const head = element('span', 'search-where', where);
       if (!result.blockId) head.append(element('span', 'search-kind', result.kind));
       const excerpt = element('span', 'search-excerpt');
@@ -86,7 +94,7 @@ export function installSearch() {
     }));
     const shown = results.length;
     status.dataset.empty = String(!shown);
-    status.textContent = !shown ? 'Nothing on any page matches “' + input.value.trim() + '”.'
+    status.textContent = !shown ? 'No matches for “' + input.value.trim() + '”.'
       : found.matches > shown ? 'Showing ' + shown + ' of ' + found.matches + ' matches. Keep typing to narrow them.'
         : shown === 1 ? '1 match' : shown + ' matches';
     select(0);
@@ -95,6 +103,9 @@ export function installSearch() {
   const search = async () => {
     const text = input.value.trim();
     const mine = ++asked;
+    detail.hidden = true;
+    detail.textContent = '';
+    list.hidden = false;
     if (!text) {
       results = [];
       list.replaceChildren();
@@ -104,7 +115,8 @@ export function installSearch() {
       return;
     }
     try {
-      const found = await call('canvas.search', { text: text.slice(0, 200), limit: LIMIT });
+      const found = await call('book.search', { text: text.slice(0, 200), limit: LIMIT,
+        scopes: scope.value === 'all' ? Object.keys(scopes).filter(name => name !== 'all') : [scope.value] });
       if (mine === asked && !bar.hidden) show(found, text.split(/\s+/));
     } catch (err) {
       if (mine !== asked) return;
@@ -146,7 +158,27 @@ export function installSearch() {
 
   async function go(index) {
     const result = results[index];
-    if (!result) return;
+    if (!result || bar.hidden) return;
+    if (result.label !== undefined) {
+      const mine = ++asked;
+      try {
+        const record = await call('book.readHit', { ref: result.ref });
+        if (mine !== asked || bar.hidden) return;
+        if (result.kind === 'session' && openSession) {
+          close({ restore: false });
+          openSession(result.ref.id);
+          return;
+        }
+        detail.textContent = record.text ?? record.part ?? JSON.stringify(record, null, 2);
+        detail.hidden = false;
+        list.hidden = true;
+        status.textContent = result.label;
+        detail.focus();
+      } catch (error) {
+        if (mine === asked) status.textContent = error.message;
+      }
+      return;
+    }
     const where = result.blockId ? { blockId: result.logicalId ?? result.blockId, offset: result.offset ?? 0 }
       : result.panelId ? { panelId: result.panelId } : { pageId: result.pageId };
     if (result.chapterId) where.chapterId = result.chapterId;
@@ -159,7 +191,18 @@ export function installSearch() {
     }
   }
 
+  scope.addEventListener('change', () => { clearTimeout(timer); timer = null; running = search(); });
+  bar.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && event.target !== input) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (detail.hidden) close();
+      else { detail.hidden = true; list.hidden = false; input.focus(); }
+    }
+  });
   input.addEventListener('input', () => {
+    asked++;
+    results = [];
     clearTimeout(timer);
     timer = setTimeout(() => { timer = null; running = search(); }, WAIT);
   });
@@ -172,7 +215,8 @@ export function installSearch() {
       // Enter before the pause is over searches now; either way it opens the chosen result of
       // what is typed, never of an older search.
       if (timer) { clearTimeout(timer); timer = null; running = search(); }
-      const chosen = running.then(() => go(Math.max(active, 0)));
+      const mine = asked;
+      const chosen = running.then(() => { if (mine === asked && !bar.hidden) return go(Math.max(active, 0)); });
       chosen.catch(() => {});
     }
   });

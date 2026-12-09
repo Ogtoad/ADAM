@@ -316,15 +316,11 @@ Resolve “page 3” against the view associated with a voice request or helper 
 
 #### 14. Find resources and history throughout a book
 
-Search permitted book content even when it has no canvas placement. This is an agreed direction with partial readers today.
+Find chooses pages, resources, helper sessions, conversations, changes or retained results. Selecting a page hit navigates to it. Reading another hit keeps the chapter in place.
 
-**Lifecycle.** Today separate operations search canvas content, recall conversations, follow runs, query changes and search retained output. The desired flow selects scopes, queries the owning features under caller permissions, returns typed hits with safe snippets and opens the relevant block, session or resource on selection. A headless read should leave the canvas in place.
+**Lifecycle.** The renderer and authorized assistants call `book.search`. Each scope uses the corresponding reader's grant. Shared-client reads pass through the sharing scope, and worker session visibility follows the run tree. Each result carries a book ID and a typed reference. `book.readHit` validates the book and checks the caller's current grant again before resolving the reference. Credential search uses names only.
 
-**Consumers and constraints.** User and permitted assistants; external clients only within their grants. Wallet values must stay out of an index and results. A single combined query, ranking and destination resolver have not been established by the current traces.
-
-**Dependencies.** Individual authorized readers → proposed scope selector → typed hit/destination. A shared cross-feature search index is an open design question.
-
-**Implementation.** [canvas/editing/canvas-write.cjs](../desktop/canvas/editing/canvas-write.cjs) · [agents/memory/voice-memory.cjs](../desktop/agents/memory/voice-memory.cjs) · [agents/helpers/session-view.cjs](../desktop/agents/helpers/session-view.cjs) · [agents/helpers/results.cjs](../desktop/agents/helpers/results.cjs) · [integrations/sharing.cjs](../desktop/integrations/sharing.cjs) · [wallet/wallet.cjs](../desktop/wallet/wallet.cjs)
+**Implementation.** [Book search](../desktop/books/book-search.cjs) · [Find](../desktop/canvas/search/search.mjs) · [Book-switch and retrieval checks](../desktop/books/books-host.test.cjs)
 
 **Product reference.** [guide/reading.md](../desktop/guide/reading.md) · [guide/memory-and-context.md](../desktop/guide/memory-and-context.md) · [guide/access.md](../desktop/guide/access.md)
 

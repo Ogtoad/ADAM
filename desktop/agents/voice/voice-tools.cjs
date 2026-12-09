@@ -6,6 +6,8 @@ const VOICE_COMMANDS = Object.freeze({
   show_processes: 'workspace.processes',
   workspace_layout: 'canvas.overview',
   read_selection: 'canvas.selection',
+  search_book: 'book.search',
+  read_book_hit: 'book.readHit',
   recent_changes: 'changes.search',
   show_target: 'ui.effect',
   handoff_status: 'agent.status',
