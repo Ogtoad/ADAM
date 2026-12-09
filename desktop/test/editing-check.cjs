@@ -25,6 +25,7 @@ async function verifyEditing({ window, call, clipboard }) {
   const page = async () => { const d = await call('canvas.read', {}); return d.pages.find((item) => item.id === d.pageId); };
   const blocks = async () => (await page()).blocks.filter((block) => text(block));
   const lines = async () => (await blocks()).map(text);
+  const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
   const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
   const blockWith = (start) => `[...document.querySelectorAll('#canvas .block')].find(node => node.textContent.startsWith(${JSON.stringify(start)}))`;
   // A selection or caret set in the page's own text: from offset a of the block starting with

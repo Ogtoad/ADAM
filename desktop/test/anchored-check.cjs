@@ -141,8 +141,10 @@ async function verifyAnchored({ window, call }) {
   await wait(async () => after((await order())[base], two) === first);
   console.log('PASS a box two columns wide spans the page where its paragraph ends');
 
-  // Its paragraph taken away, it is anchored to the one before.
-  await call('canvas.write', { replace: two, markdown: 'In its place.' });
+  // Its paragraph taken away, it is anchored to the one before. Erased, not replaced: a block
+  // written in the place of another keeps that block's id (canvas.write replace), and a box
+  // anchored to it stays where it is.
+  await call('canvas.erase', { blockIds: [two] });
   await wait(async () => { const p = await placed(first); return p && p.blockId !== two; });
   const anchor = (await placed(first)).blockId;
   const blocks = (await doc()).pages.find((page) => page.id === pageId).blocks.map((item) => item.id);

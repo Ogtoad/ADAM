@@ -39,7 +39,7 @@ export function attachResize(node, { canvas, onResize }) {
   handle.addEventListener('pointerdown', event => {
     // Sizing is a layout gesture: like moving, it needs Ctrl held (the handle shows then).
     if (event.button !== 0 || !layoutHeld(event)) return;
-    const columns = columnsOf(canvas);
+    let columns = columnsOf(canvas);
     if (columns.length < 2) return;
     event.preventDefault();
     event.stopPropagation();
@@ -63,12 +63,15 @@ export function attachResize(node, { canvas, onResize }) {
     ghost.append(label);
     canvas.append(ghost);
     let next = span;
+    let box = pageRect(node);
     const paint = () => {
-      // A re-render while dragging rebuilds the canvas and drops the outline: put it back.
+      // A re-render while dragging rebuilds the canvas and drops the outline: put it back, and
+      // measure against the columns that are there now, not the ones the drag began with.
       if (!ghost.isConnected) canvas.append(ghost);
+      if (!columns[0].isConnected) { const now = columnsOf(canvas); if (now.length === columns.length) columns = now; }
       const from = side === 'end' ? start : start + span - next;
       const canvasBox = pageRect(canvas);
-      const box = pageRect(node);
+      if (node.isConnected) box = pageRect(node);
       const left = edges(columns[from - 1]).left;
       const right = edges(columns[from + next - 2]).right;
       ghost.style.left = Math.round(left - canvasBox.left) + 'px';
@@ -79,6 +82,11 @@ export function attachResize(node, { canvas, onResize }) {
       ghost.dataset.changed = String(next !== span);
     };
     paint();
+    // The outline is put back when the re-render happens, not at the next move of the pointer:
+    // held still, a drag had no outline left (the page is laid out again whenever the window
+    // reports its pages, which a drag does not wait for).
+    const kept = new MutationObserver(() => { if (!ghost.isConnected) paint(); });
+    kept.observe(canvas, { childList: true });
     const pointerId = event.pointerId;
     try { handle.setPointerCapture(pointerId); } catch {}
     node.dataset.resizing = 'true';
@@ -94,6 +102,7 @@ export function attachResize(node, { canvas, onResize }) {
       document.removeEventListener('pointerup', stop, true);
       document.removeEventListener('pointercancel', stop, true);
       window.removeEventListener('blur', stop);
+      kept.disconnect();
       ghost.remove();
       delete node.dataset.resizing;
       document.body.classList.remove('resizing');

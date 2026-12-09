@@ -176,7 +176,13 @@ async function verifyLayout({ window, call }) {
     await wait(() => call('workspace.config', {}).then((value) => (value.pageWidth ?? 100) < widthBefore)).catch((error) => { throw Error(error.message + ' — beside the page at ' + JSON.stringify(beside)); });
     // The page is drawn smaller for it, and laid out as it was: the same columns hold the same blocks.
     await wait(async () => Number(await js(`getComputedStyle(document.getElementById('canvas')).getPropertyValue('--page-scale')`)) < Number(beside.scale));
+    // Both turns of the wheel are saved before the width is put back: the second may arrive after
+    // the key is let go and is held a moment before it is saved, and saved after this it left
+    // the page narrower for every check that follows (the fit check found a page that did not
+    // fill its window).
+    await wait(() => call('workspace.config', {}).then((value) => (value.pageWidth ?? 100) <= widthBefore - 4));
     await call('workspace.configure', { pageWidth: widthBefore });
+    await wait(() => call('workspace.config', {}).then((value) => (value.pageWidth ?? 100) === widthBefore));
     console.log('PASS Ctrl+wheel beside the page changes how much of the window the page takes; the page is drawn at that scale');
   }
 

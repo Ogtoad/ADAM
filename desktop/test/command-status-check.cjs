@@ -62,6 +62,8 @@ async function verifyCommandStatus({ window, workspace, call }) {
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
+    // The list of its models is asked for too (a session that can hand work on is told the models): it names none.
+    if (request.method !== 'POST') { response.end(JSON.stringify({ data: [] })); return; }
     const { messages } = JSON.parse(body);
     const prompt = messages.find((message) => message.role === 'user')?.content ?? '';
     seen.prompts.push(prompt);

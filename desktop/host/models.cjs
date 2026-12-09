@@ -979,7 +979,9 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     }
     if (provider === 'openai') {
       if (!config.providers.openai.apiKey) throw Error('Set an API key to list models');
-      const data = await http('GET', config.providers.openai.baseUrl + '/models', bearer());
+      // Bounded: the list is read before a session of a call is given its tools (helperCatalog),
+      // and an endpoint that takes the request and never answers it held every such session.
+      const data = await http('GET', config.providers.openai.baseUrl + '/models', bearer(), undefined, AbortSignal.timeout(8000));
       return (data?.data ?? []).map((m) => ({ id: m.id, label: m.display_name || m.id,
         ...(Array.isArray(m.supported_reasoning_efforts) ? { efforts: m.supported_reasoning_efforts.filter(v => typeof v === 'string') } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
     }

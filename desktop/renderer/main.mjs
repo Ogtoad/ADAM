@@ -835,7 +835,7 @@ function crossSpan(event) {
   if (!editing || (!down && event.key !== 'ArrowUp') || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
   const selection = getSelection();
   const node = currentBlock();
-  if (!selection?.rangeCount || !selection.isCollapsed || !node || islandNode(node)) return false;
+  if (!selection?.rangeCount || !node || islandNode(node)) return false;
   const match = findBlock(model, node.dataset.blockId);
   const other = match.page?.blocks[match.index + (down ? 1 : -1)];
   const across = block => spansPage(block) || halved.has(block.id);
@@ -850,7 +850,10 @@ function crossSpan(event) {
     return { top: box.top + (Number.parseFloat(style.paddingTop) || 0) * k, bottom: box.bottom - (Number.parseFloat(style.paddingBottom) || 0) * k, left: box.left, line };
   };
   const here = inner(node);
-  const range = selection.getRangeAt(0);
+  // With words selected (a double click in a block being written in selects one) the arrow
+  // leaves from the end of them it points to, as it does within a column.
+  const range = selection.getRangeAt(0).cloneRange();
+  if (!range.collapsed) { if (!node.contains(range.startContainer) || !node.contains(range.endContainer)) return false; range.collapse(!down); }
   const caret = range.getClientRects()[0] ?? null;
   // No caret rectangle (an empty block): it is on the block's only line.
   if (caret && (down ? here.bottom - caret.bottom > here.line * .6 : caret.top - here.top > here.line * .6)) return false;
