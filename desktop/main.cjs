@@ -60,7 +60,13 @@ app.on('open-file', (event, file) => {
 // Where it is recorded that the user removed Adam's launcher and file type (file-type.cjs ensure).
 const launcherDeclined = () => path.join(app.getPath('userData'), 'launcher-removed');
 if (process.platform === 'win32') app.setAppUserModelId(require('./packaging/release.json').appUserModelId);
-if (process.argv.includes('--register-file-type') || process.argv.includes('--unregister-file-type')) {
+// The real-app check runs on a display of its own where there is one to be had, however it was
+// started (host/check-display.cjs): this process only starts that one and ends with its result.
+const checkDisplay = require('./host/check-display.cjs');
+checkDisplay.reportExit();
+if (process.argv.includes('--verify-workspace') && checkDisplay.available()) {
+  checkDisplay.run(process.execPath, process.argv.slice(1)).then((code) => app.exit(code));
+} else if (process.argv.includes('--register-file-type') || process.argv.includes('--unregister-file-type')) {
   try {
     for (const line of fileType.register({ remove: process.argv.includes('--unregister-file-type'), appDir: __dirname, packaged: fileType.isPackaged({ appDir: __dirname }), declined: launcherDeclined() })) console.log(line);
     app.exit(0);
