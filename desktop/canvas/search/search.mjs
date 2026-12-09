@@ -94,7 +94,7 @@ export function installSearch({ openSession } = {}) {
     }));
     const shown = results.length;
     status.dataset.empty = String(!shown);
-    status.textContent = !shown ? 'No matches for “' + input.value.trim() + '”.'
+    status.textContent = !shown ? (scope.value === 'pages' ? 'Nothing on any page matches “' : 'No matches for “') + input.value.trim() + '”.'
       : found.matches > shown ? 'Showing ' + shown + ' of ' + found.matches + ' matches. Keep typing to narrow them.'
         : shown === 1 ? '1 match' : shown + ' matches';
     select(0);
