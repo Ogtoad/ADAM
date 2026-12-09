@@ -17,7 +17,6 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { available } = require('../app/electron/check-display.cjs');
 
 const [name, ...rest] = process.argv.slice(2);
 const only = name && !name.startsWith('-') ? name : '';
@@ -37,7 +36,6 @@ if (!only && !process.env.ADAM_CHECK_ONLY && !process.env.ADAM_CHECK_BASE) {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-check-'));
 for (const folder of ['state', 'ws', 'voice']) fs.mkdirSync(path.join(dir, folder));
 const env = { ...process.env, ADAM_STATE_DIR: path.join(dir, 'state'), ADAM_VOICE_PROFILE: process.env.ADAM_VOICE_PROFILE || path.join(dir, 'voice'), ...(only ? { ADAM_CHECK_ONLY: only } : {}) };
-if (process.platform === 'linux' && !env.ADAM_CHECK_VISIBLE && !available(env)) console.error('No kwin_wayland here: the check runs on the display in use, and its window will come up there.');
 const end = (code) => {
   if (process.env.ADAM_CHECK_KEEP) console.log('Kept: ' + dir);
   else fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

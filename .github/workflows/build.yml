@@ -162,7 +162,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends xvfb
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          xvfb-run -a -s "-screen 0 1920x1200x24" node desktop/packaging/self-check.cjs --exe="$(ls -d work/dist/*-linux-x64)/adam"
+          xvfb-run -a -s "-screen 0 1920x1200x24" env ADAM_CHECK_INSIDE=1 node desktop/packaging/self-check.cjs --exe="$(ls -d work/dist/*-linux-x64)/adam"
       # The call module as the package carries it, loaded by the package's own Electron.
       - name: Load the packaged call module (Linux)
         if: runner.os == 'Linux'

@@ -67,6 +67,10 @@ const checkDisplay = require('./check-display.cjs');
 checkDisplay.reportExit();
 if (process.argv.includes('--verify-workspace') && checkDisplay.available()) {
   checkDisplay.run(process.execPath, process.argv.slice(1)).then((code) => app.exit(code));
+} else if (process.argv.includes('--verify-workspace') && process.platform === 'linux' &&
+    !process.env.ADAM_CHECK_INSIDE && !process.env.ADAM_CHECK_VISIBLE) {
+  console.error('The real-app check needs a private display. Install kwin_wayland or start it inside a dedicated virtual display.');
+  app.exit(1);
 } else if (process.argv.includes('--register-file-type') || process.argv.includes('--unregister-file-type')) {
   try {
     for (const line of fileType.register({ remove: process.argv.includes('--unregister-file-type'), appDir, packaged: fileType.isPackaged({ appDir }), declined: launcherDeclined() })) console.log(line);
