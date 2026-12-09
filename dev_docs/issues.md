@@ -113,3 +113,13 @@ The Electron chapter-flow check clicks low in blank space, verifies that the cli
 
 
 Helper edits gather all fragments of a targeted paragraph before replacing, erasing or moving it. Embedded panels use the nearest measured passage in their column when placed. Its logical block ID and character offset persist with the panel and determine its page after reflow. The book-followups Electron check exercises these behaviors after a viewport resize.
+
+## Decision audit, 9 December 2026
+
+| Decision | Gap found in the merge | Verification |
+| --- | --- | --- |
+| Click blank space to write. Use right-click for applicable actions and make keyboard shortcuts configurable. | The menu still offered “Write here”. Four table actions and Rename chapter lacked key routing. An empty table cell could take focus and still discard typing. | The action-routing check types into an empty cell, invokes a rebound Add row shortcut, and reads back the cell and row count. It also checks primary-click writing and chapter renaming. |
+| Keep voice memory in the book and pass the live conversation to the helper. | A branch contained the ephemeral-thread fix outside its issue list. Routed helpers also missed book and call context. | A real Codex thread-start/list check found no saved provider thread. A live call with controlled audio delegated a canvas edit, saved a paragraph containing “blue lantern” and read it back. The separate physical microphone attempt produced no matching transcript. |
+| Search book content and authorized history across chapters without moving the reader. | Find and the helper tools did not follow all supported result types. | The book-host check follows a passage, note, voice turn and resource, rejects a reference to another book, and checks restricted access after scope revocation. Retained-result tests reopen the store under different owners and exercise expiration. |
+| Preserve later bug fixes and verify the shipping app. | Several regression checks ran only when selected separately. Packaged checks needed their own scenario list and session rehearsal. A provider closing stdin during discovery could terminate the app. | Source and package runners now use a shared scenario list. The provider test forces a closed input pipe. The canvas measurement replay opens the historical 60-paragraph fixture under both renderer versions and verifies typing, search and passage identity. |
+| Start hosted builds manually. | Push and pull-request triggers had returned. | The build workflow declares a manual dispatch trigger. |
