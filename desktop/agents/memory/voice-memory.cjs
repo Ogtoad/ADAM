@@ -108,7 +108,12 @@ function createVoiceMemory({ db, redact = (text) => text, now = () => new Date()
       const has = (text) => words.every((word) => text.toLowerCase().includes(word));
       const allNotes = notes();
       if (!words.length) return { notes: allNotes, conversation: lastTurns(max), stored: count().n };
-      const found = db.prepare('SELECT at, call, role, text FROM voice_turns ORDER BY id DESC').all().filter((turn) => has(turn.text)).slice(0, max).reverse();
+      const found = [];
+      for (const turn of db.prepare('SELECT at, call, role, text FROM voice_turns ORDER BY id DESC').iterate()) {
+        if (has(turn.text)) found.push(turn);
+        if (found.length === max) break;
+      }
+      found.reverse();
       return { notes: allNotes.filter((note) => has(note.text)), conversation: found, stored: count().n };
     },
     // What the helper is told when a call starts, in two parts that always come in this order
