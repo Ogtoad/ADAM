@@ -25,7 +25,7 @@ function realtime(t, { settings = {}, key = 'sk-test', extra = {} } = {}) {
     },
     workspaceTools: [{ name: 'write_canvas', description: 'Write', inputSchema: { type: 'object', properties: { markdown: { type: 'string' } } } }, { name: 'workspace_layout', description: 'Look' }],
     callWorkspaceTool: async (name, args) => { called.push({ name, args }); if (args.fail) throw Error('No such page'); return { ok: true }; },
-    think: async ({ request }) => { called.push({ think: request }); return 'The plan is on the page.'; },
+    think: async ({ request, record }) => { called.push({ think: request, record }); return 'The plan is on the page.'; },
     memory: { record: (turn) => recorded.push(turn), briefing: async () => ({ recap: 'Earlier: the user is Ada.', snapshot: 'One page.' }) },
     contextBriefing: () => 'Linked: notes.md',
     attachVoice: (value) => { relay = value; },
@@ -99,7 +99,8 @@ test('thinking on the Models route: the speaking model has one tool, and what th
   assert.equal(session.audio.input.turn_detection, null, 'no detection: the talk key ends a turn');
   handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c1', name: ASK, arguments: '{"request":"Write the plan."}', at: 1 });
   await tick();
-  assert.deepEqual(called, [{ think: 'Write the plan.' }]);
+  assert.equal(called[0].think, 'Write the plan.');
+  assert.match(called[0].record.join('\n'), /Earlier: the user is Ada\.[\s\S]*One page\.[\s\S]*Linked: notes.md/);
   assert.equal(sent()[0].item.output, 'The plan is on the page.');
   handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c2', name: 'write_canvas', arguments: '{}', at: 2 });
   await tick();
@@ -191,7 +192,8 @@ test('separate hearing and speaking: a recorded turn is transcribed, thought abo
   const heardBy = requests.find((request) => request.url.endsWith('/audio/transcriptions'));
   assert.equal(heardBy.init.body.get('model'), 'whisper-1');
   assert.equal(heardBy.init.headers.authorization, 'Bearer sk-test');
-  assert.match(thought[0].request, /This is a voice call[\s\S]*Earlier: the user is Ada\.[\s\S]*Put the plan on the page\.$/, 'the first turn carries what the route should know');
+  assert.match(thought[0].record[0], /This is a voice call[\s\S]*Earlier: the user is Ada\./);
+  assert.equal(thought[0].request, 'Put the plan on the page.');
   assert.equal(thought[0].continues, undefined);
   assert.equal(JSON.parse(requests.find((request) => request.url.endsWith('/audio/speech')).init.body).voice, 'nova');
   assert.deepEqual(played(), ['mp3:It is on the page.']);

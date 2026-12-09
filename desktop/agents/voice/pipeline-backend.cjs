@@ -91,10 +91,13 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
       notify({ kind: 'work', working: true, callKey: key })
       // What Adam was told to pass on since the last turn (a page change, a result) goes first.
       const notes = session.notes.splice(0)
-      const request = [session.turns ? '' : session.opening, ...notes.map(note => 'Note from Adam: ' + note), text].filter(Boolean).join('\n\n')
-      const answer = await think({ base: 'call-' + key, request, id: 'voice-' + key + '-' + (session.turns = (session.turns ?? 0) + 1), signal: mine.signal, continues: session.lastRun })
+      const request = [...notes.map(note => 'Note from Adam: ' + note), text].filter(Boolean).join('\n\n')
+      const record = session.record.slice()
+      session.record.push('User: ' + request)
+      const answer = await think({ base: 'call-' + key, record, request, id: 'voice-' + key + '-' + (session.turns = (session.turns ?? 0) + 1), signal: mine.signal, continues: session.lastRun })
       if (answer?.runId) session.lastRun = answer.runId
       if (!live()) return
+      if (answer?.text) session.record.push('Assistant: ' + answer.text)
       notify({ kind: 'mark', label: 'Assistant answered · ' + String(answer?.text ?? '').replace(/\s+/g, ' ').slice(0, 80), callKey: key })
       await say(session, answer?.text || 'That is done.', mine.signal)
     } catch (error) {
@@ -148,6 +151,7 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
       const snapshot = typeof brief === 'string' ? '' : brief?.snapshot ?? ''
       // The first turn carries what the route should know of the call; later turns continue it.
       session.opening = [typeof saved.prompt === 'string' && saved.prompt.trim() ? saved.prompt.trim() : '', SPOKEN, startupNote({ recap, snapshot, linked })].filter(Boolean).join('\n\n')
+      session.record = [session.opening]
       if (call !== session) throw new Error('The call was stopped while it was starting.')
       notify({ kind: 'mark', label: 'Session by Adam · hearing ' + session.hearingModel + ' · speaking ' + session.speakingModel, callKey: key })
       // The page ends the turns either way: by the pause it hears, or by the microphone closing.

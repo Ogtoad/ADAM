@@ -88,7 +88,7 @@ function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImp
       notify({ kind: 'mark', label: 'Assistant is working', callKey: key })
       notify({ kind: 'work', working: true, callKey: key })
       try {
-        const thought = await think({ base: 'call-' + key, request: String(args.request ?? '').slice(0, 8000), id: 'voice-' + key + '-' + callId, signal: session.aborter.signal, continues: session.lastRun })
+        const thought = await think({ base: 'call-' + key, record: session.record.slice(), request: String(args.request ?? '').slice(0, 8000), id: 'voice-' + key + '-' + callId, signal: session.aborter.signal, continues: session.lastRun })
         if (thought?.runId) session.lastRun = thought.runId
         const text = typeof thought === 'string' ? thought : thought?.text
         notify({ kind: 'mark', label: 'Assistant answered · ' + String(text ?? '').replace(/\s+/g, ' ').slice(0, 80), callKey: key })
@@ -130,6 +130,7 @@ function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImp
         if (!session.viewCaptured) onUserTurn()
         session.viewCaptured = false
       }
+      session.record.push((event.role === 'user' ? 'User: ' : 'Assistant: ') + event.text)
       if (session.remember && memory) try { memory.record({ call: key, role: event.role, text: event.text }) } catch {}
       notify({ kind: 'mark', label: (event.role === 'user' ? 'User transcript final' : 'Assistant transcript final') + (session.showTranscripts ? ' · ' + event.text : '') })
       // A spoken "never mind" is the speaking model's to act on: it has the cancel tool.
@@ -164,9 +165,11 @@ function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImp
       try { linked = contextBriefing() } catch {}
       const recap = typeof brief === 'string' ? brief : brief?.recap ?? ''
       const snapshot = typeof brief === 'string' ? '' : brief?.snapshot ?? ''
+      const opening = startupNote({ recap, snapshot, linked })
+      session.record = [saved.prompt, opening].filter(Boolean)
       const config = {
         type: 'realtime', model: session.model,
-        instructions: instructions({ prompt: saved.prompt, thinking: session.thinking, note: startupNote({ recap, snapshot, linked }) }),
+        instructions: instructions({ prompt: saved.prompt, thinking: session.thinking, note: opening }),
         audio: {
           input: { transcription: { model: saved.transcriptionModel || REALTIME.defaultTranscription }, turn_detection: turnDetection(saved.turnDetection) },
           output: { voice: REALTIME.voices.includes(saved.realtimeVoice) ? saved.realtimeVoice : REALTIME.defaultVoice },
@@ -194,7 +197,7 @@ function createRealtimeBackend({ userData, bind, notify, access, fetch: fetchImp
       attachVoice({
         callId: 'call-' + key,
         say: value => { notify({ kind: 'mark', label: 'Speaking a result', callKey: key }); speak(session, value); return Promise.resolve() },
-        note: value => { notify({ kind: 'mark', label: 'Note to voice · ' + String(value).split(' — ').at(-1).slice(0, 90), callKey: key }); note(session, value); return Promise.resolve() },
+        note: value => { session.record.push('Note from Adam: ' + value); notify({ kind: 'mark', label: 'Note to voice · ' + String(value).split(' — ').at(-1).slice(0, 90), callKey: key }); note(session, value); return Promise.resolve() },
       })
     } catch (error) { if (call === session) stop(); throw error }
   })
