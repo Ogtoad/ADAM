@@ -13,7 +13,7 @@
 // profile in folders of its own in the temporary folder, removed when it ends
 // (ADAM_CHECK_KEEP=1 keeps them and says where). ADAM_ELECTRON names the Electron to run
 // (default electron43).
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -22,6 +22,18 @@ const { available } = require('../app/electron/check-display.cjs');
 const [name, ...rest] = process.argv.slice(2);
 const only = name && !name.startsWith('-') ? name : '';
 const args = only ? rest : process.argv.slice(2);
+// Each scenario owns its book, profile and window. A failing scenario stops the suite.
+if (!only && !process.env.ADAM_CHECK_ONLY && !process.env.ADAM_CHECK_BASE) {
+  const scenarios = require('../test/regression-groups.cjs');
+  for (const scenario of scenarios) {
+    console.log('Checking ' + (scenario || 'workspace'));
+    const env = { ...process.env, ADAM_CHECK_BASE: '1' };
+    if (scenario === 'structure-migration') env.ADAM_FAKE_MEDIA = '1';
+    const result = spawnSync(process.execPath, [__filename, ...(scenario ? [scenario] : []), ...args], { stdio: 'inherit', env });
+    if (result.status !== 0) process.exit(result.status ?? 1);
+  }
+  process.exit(0);
+}
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-check-'));
 for (const folder of ['state', 'ws', 'voice']) fs.mkdirSync(path.join(dir, folder));
 const env = { ...process.env, ADAM_STATE_DIR: path.join(dir, 'state'), ADAM_VOICE_PROFILE: process.env.ADAM_VOICE_PROFILE || path.join(dir, 'voice'), ...(only ? { ADAM_CHECK_ONLY: only } : {}) };

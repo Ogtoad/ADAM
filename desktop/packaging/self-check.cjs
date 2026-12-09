@@ -34,7 +34,7 @@ function killTree(child) {
   else try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
 }
 
-async function main() {
+async function check(scenario) {
   if (!fs.existsSync(exe)) throw Error('No packaged executable at ' + exe + ' (pass --exe=<path>)');
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-check-'));
   const workspace = path.join(state, 'ws');
@@ -42,6 +42,7 @@ async function main() {
   const log = path.join(state, 'check.log');
   const out = fs.createWriteStream(log);
   const env = { ...process.env, ADAM_STATE_DIR: state, ADAM_VOICE_PROFILE: path.join(state, 'voice'), ADAM_FAKE_MEDIA: '1' };
+  if (scenario) env.ADAM_CHECK_ONLY = scenario;
   delete env.ELECTRON_RUN_AS_NODE; // this script may run under it; the app must not
   console.log('Adam self-check\n  executable: ' + exe + '\n  state:      ' + state);
   const started = Date.now();
@@ -74,5 +75,14 @@ async function main() {
   ].join('\n'));
   console.log(`\nSELF-CHECK FAILED (${timedOut ? 'timeout' : 'exit ' + code}). Send this file: ${report}`);
   return 1;
+}
+async function main() {
+  const groups = process.env.ADAM_CHECK_ONLY ? [process.env.ADAM_CHECK_ONLY] : require('../test/regression-groups.cjs');
+  for (const group of groups) {
+    console.log('Checking ' + (group || 'workspace'));
+    const code = await check(group);
+    if (code) return code;
+  }
+  return 0;
 }
 main().then((code) => { process.exitCode = code; }, (error) => { console.error(error.message); process.exitCode = 2; });
