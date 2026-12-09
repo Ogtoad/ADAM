@@ -781,3 +781,22 @@ test('the first Claude turn of a call does not wait for the call\'s setup sessio
   const id = prime.args[prime.args.indexOf('--session-id') + 1];
   assert.equal(commands.at(-1).args[commands.at(-1).args.indexOf('--resume') + 1], id, 'the next turn forks the setup session');
 });
+
+test('a provider closing stdin during discovery leaves the app running and returns the available aliases', async t => {
+  const processes = require('../../runtime/processes.cjs');
+  t.mock.method(processes, 'launch', () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = new EventEmitter();
+    child.stdin.end = () => {
+      process.nextTick(() => {
+        child.stdin.emit('error', Object.assign(Error('write EPIPE'), { code: 'EPIPE' }));
+        child.emit('close', 1);
+      });
+    };
+    return child;
+  });
+  const choices = await createModels({ stateDir: dir() }).helperOptions('claude');
+  assert(choices.some(choice => choice.id === 'sonnet'));
+});

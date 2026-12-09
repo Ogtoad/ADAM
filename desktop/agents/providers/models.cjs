@@ -52,6 +52,8 @@ function defaultClaudeRunner({ args, input = '', cwd, signal }) {
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.once('error', reject);
     child.once('close', (code) => resolve({ stdout, stderr, code }));
+    // A CLI can exit before it reads stdin. Its close event still carries the exit status.
+    child.stdin.on('error', error => { if (error.code !== 'EPIPE') reject(error); });
     child.stdin.end(input);
   });
 }
