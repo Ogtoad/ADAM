@@ -3,7 +3,7 @@ The voice assistant keeps notes and the conversation across calls, and the user 
 
 ## Notes
 
-The assistant's notes about this workspace and its user are kept in the book and shown to it at the start of every call.
+When **Remember across calls** is on, Adam supplies notes and recent conversation from the open book to each new call. Turning it off leaves saved history available in Settings and starts the next call without replaying it. Each Codex voice call opens a fresh ephemeral provider thread.
 
 - `memory.remember { text, id? }`: keep a note: a preference, a name, a decision, what is being worked on. One fact per note, in a full sentence, under 600 characters. Give `id` to replace an existing note. A book holds at most 100 notes.
 - `memory.recall { query?, limit? }`: look into memory: the notes and the conversation from earlier calls. With `query`, only what contains all its words; without, the notes and the latest conversation.

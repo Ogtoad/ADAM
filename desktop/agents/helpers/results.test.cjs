@@ -54,3 +54,24 @@ test('a large result is kept whole in a file that can be searched and read in ra
   assert.equal(fs.readdirSync(dir).length, 3);
   assert.throws(() => results.read({ resultId: handle.resultId }), /Unknown result/);
 });
+
+test('searching retained results respects the original owner after reopening and drops expired results', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-result-search-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let saved;
+  const ownership = { read: () => structuredClone(saved), write: value => { saved = structuredClone(value); } };
+  const make = () => createResults({ dir, ownership });
+  const result = make();
+  const worker = { kind: 'worker', runId: 'reader' };
+  const mine = result.hold('result from a worker', { threshold: 1, owner: worker.runId });
+  const voice = result.hold('result from a call', { threshold: 1, owner: 'voice' });
+  const reopened = make();
+  const ids = caller => [...reopened.searchable(caller)].map(row => row.id);
+  assert.deepEqual(ids(worker), [mine.resultId]);
+  assert.deepEqual(ids({ kind: 'voice' }), [voice.resultId]);
+  assert.deepEqual(ids({ kind: 'worker', runId: 'other' }), []);
+  assert.deepEqual(new Set(ids({ window: true })), new Set([mine.resultId, voice.resultId]));
+  fs.utimesSync(mine.file, new Date(0), new Date(0));
+  assert.deepEqual(ids(worker), []);
+  assert.equal(reopened.mayFind(mine.resultId, worker), false);
+});
