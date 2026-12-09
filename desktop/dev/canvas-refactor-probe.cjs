@@ -13,7 +13,6 @@ const locate = (...paths) => {
   return match;
 };
 const rendererPath = locate('app/window/main.mjs', 'renderer/main.mjs');
-const flowPath = locate('canvas/layout/chapter-flow.mjs', 'renderer/chapter-flow.mjs');
 function replace(source, old, updated) {
   assert(source.includes(old), 'Probe location moved: ' + old);
   return source.replace(old, updated);
@@ -23,10 +22,22 @@ renderer = replace(renderer, "    const committed = await call('canvas.save', { 
     globalThis.__adamCanvasProbe?.sent(payload);
     const committed = await call('canvas.save', payload);
     globalThis.__adamCanvasProbe?.committed((committed?.canvas ?? committed).revision);`);
-renderer = replace(renderer, '  const measure = (block, room, span, column, y) => {', `  const measure = (block, room, span, column, y) => {
-    globalThis.__adamCanvasProbe?.measured();`);
+const oldMeasure = '  const measure = (block, room, span, column, y) => {';
+if (!renderer.includes(oldMeasure)) {
+  // The current layout measures rendered block elements in their columns.
+  const measurement = '      const bounds = node.getBoundingClientRect();';
+  const pageStart = renderer.indexOf('function measurePage()');
+  assert(pageStart >= 0, 'Cannot locate the page measurement');
+  renderer = renderer.slice(0, pageStart) + replace(renderer.slice(pageStart), measurement,
+    "      if (node.classList.contains('block')) globalThis.__adamCanvasProbe?.measured();\n" + measurement);
+  renderer += '\nglobalThis.__adamCanvasReflow = () => render();\n';
+  fs.writeFileSync(rendererPath, renderer);
+  return;
+}
+renderer = replace(renderer, oldMeasure, oldMeasure + '\n    globalThis.__adamCanvasProbe?.measured();');
 renderer += '\nglobalThis.__adamCanvasReflow = () => { lastPagination = null; repaginate(); };\n';
 fs.writeFileSync(rendererPath, renderer);
+const flowPath = locate('canvas/layout/chapter-flow.mjs', 'renderer/chapter-flow.mjs');
 const flow = replace(fs.readFileSync(flowPath, 'utf8'), '  if (fit >= text.length) return text.length;', `  if (fit >= text.length) return text.length;
   if (globalThis.__adamCanvasProbe?.splitAtFit) {
     globalThis.__adamCanvasProbe.ruleUsed = true;
