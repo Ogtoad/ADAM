@@ -387,13 +387,13 @@ test('orchestrated workers fork a live parent at its recorded position and prune
   ws.agents.log(parent.runId, 'event', 'Later result: 764');
   const b = await until(() => ws.agents.list().find(r => r.origin === fork.id && r.providerSession));
   const evidence = await ws.agents.broker({ attemptId: b.runId, operation: 'helper.read', args: { id: a.id, after: 0 } });
-  assert.match(JSON.stringify(evidence), /831/);
-  assert.doesNotMatch(JSON.stringify(evidence), /764/);
+  assert.match(JSON.stringify(evidence), /Private result from the receipt: 831/);
+  assert.doesNotMatch(JSON.stringify(evidence), /Later result: 764/);
   const nested = await tool('helper.fork', { taskKey: 'cross-check', assignment: 'Cross-check the receipt', from: fork.id });
   const c = await until(() => ws.agents.list().find(r => r.origin === nested.id && r.providerSession));
   const inherited = await ws.agents.broker({ attemptId: c.runId, operation: 'helper.read', args: { id: a.id, after: 0 } });
-  assert.match(JSON.stringify(inherited), /831/);
-  assert.doesNotMatch(JSON.stringify(inherited), /764/);
+  assert.match(JSON.stringify(inherited), /Private result from the receipt: 831/);
+  assert.doesNotMatch(JSON.stringify(inherited), /Later result: 764/);
   const repeat = await tool('helper.fork', { taskKey: 'verify', assignment: 'Verify the receipt', from: a.id });
   assert.equal(repeat.id, fork.id);
   assert.equal(ws.agents.list().filter(r => r.origin === fork.id).length, 1);
