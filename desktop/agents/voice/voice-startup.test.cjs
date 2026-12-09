@@ -1,11 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { helperPrefix, fingerprint, startupNote, helperStart, CONTINUE } = require('./startup.cjs');
+const { helperPrefix, fingerprint, startupNote } = require('./startup.cjs');
 const { createCacheMetrics } = require('../providers/cache-metrics.cjs');
 
-const MIN = 60_000;
-const saved = (over = {}) => ({ threadId: 'th', fingerprint: 'f', created: 0, lastActive: 0, ended: 'user', ...over });
-const decide = (over, now) => helperStart({ saved: saved(over), fingerprint: 'f', now });
 
 test('the stable prefix depends on settings and tools only, in a fixed order', () => {
   const tools = [{ name: 'b', inputSchema: { type: 'object', properties: { y: {}, x: {} } } }, { name: 'a', description: 'A.' }];
@@ -19,23 +16,6 @@ test('the stable prefix depends on settings and tools only, in a fixed order', (
   assert.equal(helperPrefix({ thread: {}, role: 'Custom role.' }).developerInstructions.split('\n\n')[0], 'Custom role.');
   assert.equal(startupNote({ linked: 'L', recap: 'R', snapshot: 'S' }), 'R\n\nS\n\nL', 'always recap, workspace, links');
   assert.equal(startupNote({ snapshot: 'S' }), 'S');
-});
-
-test('a start continues the helper thread only when it continues the same task', () => {
-  assert.deepEqual(decide({}, 3 * MIN), { resume: true, threadId: 'th', reason: 'quick reconnect' });
-  assert.equal(decide({}, CONTINUE.afterUserStopMs).resume, true, 'up to the window');
-  assert.deepEqual(decide({}, 11 * MIN), { resume: false, persist: true, discard: 'th', reason: 'the last call ended 11 min ago' });
-  for (const ended of [null, 'interrupted']) {
-    assert.deepEqual(decide({ ended }, 45 * MIN), { resume: true, threadId: 'th', reason: 'the last call was cut off' }, 'Adam quit or crashed mid-call');
-    assert.equal(decide({ ended }, 61 * MIN).reason, 'the last call was cut off 61 min ago');
-  }
-  assert.equal(decide({ ended: null, lastActive: 13 * 60 * MIN - MIN }, 13 * 60 * MIN).reason, 'the earlier thread is older than 720 min');
-  assert.equal(decide({ fingerprint: 'g' }, MIN).reason, 'the helper settings or tools changed');
-  assert.equal(decide({ discard: true }, MIN).reason, 'the memory was cleared');
-  assert.equal(decide({ lastActive: undefined }, MIN).resume, false, 'a damaged record is not continued');
-  assert.deepEqual(helperStart({ saved: null, fingerprint: 'f', now: 0 }), { resume: false, persist: true, discard: null, reason: 'no earlier helper thread' });
-  assert.deepEqual(helperStart({ saved: saved(), fingerprint: 'f', now: MIN, remember: false }), { resume: false, persist: false, discard: 'th', reason: 'memory is off' });
-  assert.deepEqual(helperStart({ saved: saved(), fingerprint: 'f', now: MIN, protectedBook: true }), { resume: false, persist: false, discard: 'th', reason: 'the book is password-protected' });
 });
 
 test('cache metrics keep counts by name only, with the optional breakdown, and sum them per route and kind', () => {

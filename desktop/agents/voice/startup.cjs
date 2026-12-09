@@ -82,37 +82,4 @@ const fingerprint = prefix => createHash('sha256').update(JSON.stringify(canonic
 // the context links. Empty parts are left out; their order never changes.
 const startupNote = ({ recap = '', snapshot = '', linked = '' } = {}) => [recap, snapshot, linked].filter(Boolean).join('\n\n')
 
-// What a resumed thread is told: it already holds the earlier conversation, so only what is
-// new about the workspace. Appended after its history, which keeps the history's cache.
-const resumeNote = ({ snapshot = '', linked = '' } = {}) => ['The voice call was reconnected and this conversation continues.', snapshot, linked].filter(Boolean).join('\n\n')
-
-// When a start continues the same task. A call the user ended continues if they start again
-// soon (a quick reconnect); a call that was cut off (Adam quit or crashed, Codex
-// disconnected, the session expired) continues for longer, since nobody chose to end it.
-const CONTINUE = { afterUserStopMs: 10 * 60_000, afterInterruptionMs: 60 * 60_000, maxThreadAgeMs: 12 * 3600_000 }
-const minutes = ms => Math.round(ms / 60_000) + ' min'
-
-// saved: the book's record of the helper thread the previous call used, or null:
-//   { threadId, fingerprint, created, lastActive, ended: null | 'user' | 'interrupted', discard? }
-// A password-protected book never keeps a helper thread: resuming needs Codex to store the thread
-// (its whole conversation) in the Codex profile, outside the book's encryption. Its helper is an
-// ephemeral thread, as before, and starts from the recap every time.
-// Answers { resume: true, threadId, reason } or { resume: false, persist, discard, reason }:
-// persist says whether the new thread is kept for the next start, discard names a saved thread
-// that is no longer wanted (Adam deletes it from the Codex profile).
-function helperStart({ saved = null, fingerprint: wanted, now, remember = true, protectedBook = false, limits = CONTINUE }) {
-  const discard = saved?.threadId ?? null
-  const fresh = (reason) => ({ resume: false, persist: remember && !protectedBook, discard, reason })
-  if (!remember) return fresh('memory is off')
-  if (protectedBook) return fresh('the book is password-protected')
-  if (!saved?.threadId) return fresh('no earlier helper thread')
-  if (saved.discard) return fresh('the memory was cleared')
-  if (saved.fingerprint !== wanted) return fresh('the helper settings or tools changed')
-  if (!(now - saved.created <= limits.maxThreadAgeMs)) return fresh('the earlier thread is older than ' + minutes(limits.maxThreadAgeMs))
-  const idle = now - saved.lastActive
-  const window = saved.ended === 'user' ? limits.afterUserStopMs : limits.afterInterruptionMs
-  if (!(idle <= window)) return fresh((saved.ended === 'user' ? 'the last call ended ' : 'the last call was cut off ') + minutes(idle) + ' ago')
-  return { resume: true, threadId: saved.threadId, reason: saved.ended === 'user' ? 'quick reconnect' : 'the last call was cut off' }
-}
-
-module.exports = { TOOL_GUIDE, canonical, helperPrefix, fingerprint, startupNote, resumeNote, helperStart, CONTINUE }
+module.exports = { TOOL_GUIDE, canonical, helperPrefix, fingerprint, startupNote }

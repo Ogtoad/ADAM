@@ -8,7 +8,7 @@ const { EmbeddedCodex, available: embeddedAvailable } = require('./codex-embedde
 const { HandoffDesk } = require('./handoff.cjs')
 
 const { dynamicTools } = require('./turn-tools.cjs')
-const { helperPrefix, fingerprint, startupNote, resumeNote, helperStart } = require('./startup.cjs')
+const { helperPrefix, startupNote } = require('./startup.cjs')
 const { createCallSession } = require('./call-session.cjs')
 
 // Reading tools are not worth remembering; what changed something or was asked for is.
@@ -81,10 +81,6 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
   function finish(session, ended) {
     if (session.finished) return
     session.finished = true
-    if (session.persisted) {
-      const record = memory?.helperThread?.()
-      if (record?.threadId === session.thread) memory.saveHelperThread({ ...record, lastActive: now(), ended })
-    }
     // The voice reported its usage without token counts: one sample with what it did report.
     if (session.voiceAudioMs != null && !session.voiceCounted)
       sample({ route: 'realtime', model: session.voiceModel, kind: 'control', countersMissing: true, audioDurationMs: session.voiceAudioMs })
@@ -653,13 +649,9 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
         session.helperSampled = true
         sample({ route: 'codex', model: session.helperModel, kind: first ? 'startup' : 'control', step: session.helperSteps = (session.helperSteps ?? 0) + 1,
           inputTokens: last.inputTokens, cachedInputTokens: last.cachedInputTokens, cacheWriteTokens: last.cacheWriteInputTokens, outputTokens: last.outputTokens,
-          latencyMs: first ? session.helperReadyMs : now() - session.turns.get(p.turnId), resumed: session.resumed === true,
+          latencyMs: first ? session.helperReadyMs : now() - session.turns.get(p.turnId), resumed: false,
           countersMissing: typeof last.cachedInputTokens !== 'number' })
-        if (first) notify({ kind: 'mark', label: 'Helper cache · ' + (last.cachedInputTokens ?? '?') + ' of ' + (last.inputTokens ?? '?') + ' input tokens reused' + (session.resumed ? ' (resumed thread)' : ' (new thread)'), callKey: key })
-      }
-      if (method === 'turn/completed' && session.persisted) {
-        const record = memory.helperThread()
-        if (record?.threadId === session.thread) memory.saveHelperThread({ ...record, lastActive: now() })
+        if (first) notify({ kind: 'mark', label: 'Helper cache · ' + (last.cachedInputTokens ?? '?') + ' of ' + (last.inputTokens ?? '?') + ' input tokens reused' + ' (new thread)', callKey: key })
       }
       if (method === 'item/completed' && p.item?.type === 'commandExecution')
         observeCommand({ phase: 'end', id: p.item.id, exitCode: p.item.exitCode, status: p.item.status, output: p.item.aggregatedOutput })
@@ -858,49 +850,21 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
       try { linked = contextBriefing() } catch {}
       // What the route is told on its first turn when another provider thinks (feed).
       if (session.outside) session.opening = [session.orchestrator ? 'You coordinate this call. Delegate workspace tasks to workers.' : SHARED, startupNote({ recap, snapshot, linked })].filter(Boolean).join('\n\n')
-      const print = fingerprint(prefix)
-      const previous = memory?.helperThread?.() ?? null
-      // Without a Codex thread there is none to continue, and one kept from a call the Codex
-      // program made is left as it is.
-      let decision = threadless ? { resume: false, persist: false, discard: null, reason: 'Adam makes the call itself' }
-        : helperStart({ saved: previous, fingerprint: print, now: now(), remember: session.remember && typeof memory?.saveHelperThread === 'function',
-          protectedBook: memory?.protected?.() === true })
-      let thread
-      if (decision.resume) {
+      const note = startupNote({ recap, snapshot, linked })
+      if (note) options.realtimeStartInstructions = note
+      // Only a legacy call can have a saved provider thread. A clear or book protection
+      // requests its removal; a failed deletion must remain pending for the next CLI call.
+      const legacy = memory?.helperThread?.()
+      if (!threadless && legacy?.threadId && (legacy.discard || memory?.protected?.())) {
         try {
-          ({ thread } = await server.request('thread/resume', { threadId: decision.threadId, ...helperSandbox, approvalPolicy: 'never', excludeTurns: true }))
-        } catch (error) {
-          decision = { resume: false, persist: true, discard: null, reason: 'resuming it failed (' + String(error?.message ?? error).slice(0, 80) + ')' }
-        }
+          await server.request('thread/delete', { threadId: legacy.threadId })
+          if (memory.helperThread()?.threadId === legacy.threadId) memory.saveHelperThread(null)
+        } catch { notify({ kind: 'mark', label: 'Could not remove the legacy helper thread', callKey: key }) }
       }
-      if (thread) {
-        session.resumed = true
-        session.persisted = true
-        memory.saveHelperThread({ ...previous, lastActive: now(), ended: null })
-        // The resumed thread holds the conversation; it is told only what is new, after it.
-        await server.request('thread/inject_items', { threadId: thread.id, items: [{ type: 'message', role: 'developer',
-          content: [{ type: 'input_text', text: resumeNote({ snapshot, linked }) }] }] })
-          .catch(() => notify({ kind: 'mark', label: 'The resumed helper was not told about the workspace now', callKey: key }))
-      } else {
-        // The previous thread is not continued: it is deleted from the Codex profile.
-        if (decision.discard) {
-          server.request('thread/delete', { threadId: decision.discard }).catch(() => {})
-          memory?.saveHelperThread?.(null)
-        }
-        const note = startupNote({ recap, snapshot, linked })
-        if (note) options.realtimeStartInstructions = note
-        ;({ thread } = await server.request('thread/start', { ...prefix, ephemeral: !decision.persist }))
-        if (decision.persist) {
-          session.persisted = true
-          memory.saveHelperThread({ threadId: thread.id, fingerprint: print, created: now(), lastActive: now(), ended: null })
-          // Adam keeps its own memory; Codex is not to make its own from this thread.
-          server.request('thread/memoryMode/set', { threadId: thread.id, mode: 'disabled' }).catch(() => {})
-        }
-      }
+      const { thread } = await server.request('thread/start', { ...prefix, ephemeral: true })
       session.thread = thread.id
       session.helperModel = thread.model ?? prefix.model ?? 'default'
-      notify({ kind: 'mark', label: (threadless ? 'No helper thread · ' : session.resumed ? 'Helper thread resumed · ' : 'Helper thread new · ') + decision.reason, callKey: key })
-      // Which of the two makes this call is said, so a call on the Codex program is never mistaken for Adam's own.
+      notify({ kind: 'mark', label: threadless ? 'Adam makes the call itself' : 'Helper started on an ephemeral thread', callKey: key })
       if (!threadless) notify({ kind: 'mark', label: 'The Codex program carries the voice connection · ' + (wantsProgram() ? 'asked for by ADAM_CODEX_EMBEDDED=0' : 'Adam’s own call module is not in this build'), callKey: key })
       // Adam's own call is Adam's voice, not Codex's assistant: its instructions are Adam's unless the user wrote their own.
       if ((threadless || session.outside) && typeof options.prompt !== 'string') options.prompt = VOICE

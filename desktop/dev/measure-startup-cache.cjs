@@ -7,7 +7,7 @@
 //   cp ~/.config/"Adam Voice"/codex-profile/auth.json <copy>/   (a copy; the live profile is never used)
 //   ADAM_MEASURE_PROFILE=<copy> electron43 desktop/dev/measure-startup-cache.cjs [--later-minutes 12] [--skip-later]
 //
-// It uses the ChatGPT subscription behind that login: five calls of about 15 seconds of voice and
+// It uses the ChatGPT subscription behind that login: four calls of about 15 seconds of voice and
 // one short helper turn each. The helper is given the real role and tool guide with a tool list
 // sized like the workspace's (the real tools need a whole workspace); the voice gets the recap.
 // No microphone: a silent tone keeps the session open, so the voice model is never asked to
@@ -145,14 +145,8 @@ async function main() {
     backend.close();
     console.log('   waiting ' + laterMinutes + ' min for a later restart');
     await delay(laterMinutes * 60_000);
-    // What resuming would have given after the gap: the record says the call was cut off.
-    const record = memory.helperThread();
-    memory.saveHelperThread({ ...record, ended: 'interrupted' });
     boot();
-    await oneCall('4. later restart, resumed (' + laterMinutes + ' min idle)');
-    // And what the decision does after a user-ended call that long ago: a fresh thread.
-    memory.saveHelperThread({ ...memory.helperThread(), ended: 'user', lastActive: Date.now() - laterMinutes * 60_000 });
-    await oneCall('5. later restart, fresh (decision after ' + laterMinutes + ' min)');
+    await oneCall('4. later restart (' + laterMinutes + ' min idle)');
   }
   backend.close();
 

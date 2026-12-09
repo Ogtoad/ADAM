@@ -404,93 +404,26 @@ test('two starts with the same settings and nothing new send byte-identical pref
     memory.recap + '\n10:05 User: And Rome?\n\nThe workspace right now:\n- 3 pages\n\nContext linked to this conversation: /plan.md');
 });
 
-test('a quick reconnect resumes the helper thread and measures its reuse; a later restart starts fresh and deletes the old one', async (t) => {
-  let clock = 1_000_000;
+test('a reconnect starts an ephemeral helper and reads updated book memory even with a legacy thread', async (t) => {
   const memory = bookMemory();
-  const samples = [];
-  const { server, servers, handlers, marks } = await call(t, { memory, metrics: { record: (value) => samples.push(value) }, now: () => clock });
-  assert.equal(startParams(server).ephemeral, false, 'kept, so the next call can continue it');
-  assert.deepEqual(sent(server, 'thread/memoryMode/set'), [{ threadId: 'thread-1', mode: 'disabled' }], 'Codex makes no memory of its own from it');
-  assert.equal(memory.thread.threadId, 'thread-1');
-  assert.equal(memory.thread.ended, null);
-  assert.ok(marks.includes('Helper thread new · no earlier helper thread'));
-  // The helper's first turn: cold.
-  clock += 1000;
-  server.notice('turn/started', { turn: { id: 't1' } });
-  server.notice('thread/tokenUsage/updated', { turnId: 't1', tokenUsage: { last: { inputTokens: 20000, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 9 } } });
-  assert.deepEqual(samples.at(-1), { route: 'codex', model: 'gpt-helper', kind: 'startup', step: 1, inputTokens: 20000, cachedInputTokens: 0, cacheWriteTokens: 0,
-    outputTokens: 9, latencyMs: 0, resumed: false, countersMissing: false });
-  clock += 4000;
-  await handlers.stop('user');
-  assert.equal(memory.thread.ended, 'user');
-  assert.equal(memory.thread.lastActive, clock);
-
-  // A quick reconnect, three minutes later.
-  clock += 3 * 60_000;
+  memory.thread = { threadId: 'legacy' };
+  const { server, servers, handlers } = await call(t, { memory });
+  await handlers.stop();
+  memory.recap = 'The previous call chose Rome.';
   await handlers.start('v=0\r\n', 'call-2');
-  const resumed = servers.at(-1);
-  assert.equal(startParams(resumed), undefined, 'no new thread');
-  assert.equal(sent(resumed, 'thread/resume')[0].threadId, 'thread-1');
-  const [injected] = sent(resumed, 'thread/inject_items');
-  assert.match(injected.items[0].content[0].text, /^The voice call was reconnected[\s\S]*The workspace right now/, 'told what is new, after its history');
-  assert.equal(realtimeParams(resumed).realtimeStartInstructions, undefined, 'no recap: the thread holds the conversation');
-  assert.ok(marks.includes('Helper thread resumed · quick reconnect'));
-  // The resumed thread replays its last turn's usage first; that is not this call's.
-  resumed.notice('thread/tokenUsage/updated', { turnId: 't1', tokenUsage: { last: { inputTokens: 20000, cachedInputTokens: 0 } } });
-  assert.equal(samples.length, 1);
-  resumed.notice('turn/started', { turn: { id: 't2' } });
-  resumed.notice('thread/tokenUsage/updated', { turnId: 't2', tokenUsage: { last: { inputTokens: 20030, cachedInputTokens: 19968, outputTokens: 4 } } });
-  assert.equal(samples.at(-1).resumed, true);
-  assert.equal(samples.at(-1).cachedInputTokens, 19968);
-  assert.ok(marks.includes('Helper cache · 19968 of 20030 input tokens reused (resumed thread)'));
-  resumed.notice('turn/completed', { turn: { id: 't2', status: 'completed' } });
-  resumed.notice('turn/started', { turn: { id: 't3' } });
-  clock += 700;
-  resumed.notice('thread/tokenUsage/updated', { turnId: 't3', tokenUsage: { last: { inputTokens: 20100, cachedInputTokens: 20096 } } });
-  assert.deepEqual([samples.at(-1).kind, samples.at(-1).step, samples.at(-1).latencyMs], ['control', 2, 700], 'later turns are control samples');
-  await handlers.stop('user');
-
-  // Twenty minutes later the user starts again: a new task, a new thread; the old one is deleted.
-  clock += 20 * 60_000;
+  for (const started of [server, servers.at(-1)]) {
+    assert.equal(startParams(started).ephemeral, true);
+    assert.deepEqual(sent(started, 'thread/resume'), []);
+  }
+  assert.equal(realtimeParams(servers.at(-1)).realtimeStartInstructions, memory.recap + '\n\n' + memory.snapshot);
+  assert.deepEqual(memory.thread, { threadId: 'legacy' });
+  await handlers.stop();
+  memory.thread.discard = true;
   await handlers.start('v=0\r\n', 'call-3');
-  const later = servers.at(-1);
-  assert.equal(sent(later, 'thread/resume').length, 0);
-  assert.deepEqual(sent(later, 'thread/delete'), [{ threadId: 'thread-1' }]);
-  assert.equal(memory.thread.threadId, 'thread-1', 'the fake server numbers threads per process');
-  assert.ok(marks.includes('Helper thread new · the last call ended 20 min ago'));
-  assert.equal(realtimeParams(later).realtimeStartInstructions, memory.recap + '\n\n' + memory.snapshot);
+  assert.deepEqual(sent(servers.at(-1), 'thread/delete'), [{ threadId: 'legacy' }]);
+  assert.equal(memory.thread, null);
 });
 
-test('a call cut off continues for longer; changed tools, a failed resume and a cleared memory start fresh', async (t) => {
-  let clock = 0;
-  const memory = bookMemory();
-  const { servers, handlers, marks } = await call(t, { memory, now: () => clock });
-  handlers.stop('lost');
-  assert.equal(memory.thread.ended, 'interrupted');
-  clock += 40 * 60_000;
-  await handlers.start('v=0\r\n', 'call-2');
-  assert.equal(sent(servers.at(-1), 'thread/resume').length, 1, 'cut off 40 minutes ago: continued');
-  assert.ok(marks.includes('Helper thread resumed · the last call was cut off'));
-  // Adam quits with the call running (close), and is started again with other tools.
-  handlers.stop();
-  const other = await call(t, { memory, now: () => clock, workspaceTools: [{ name: 'dispatch_work' }] });
-  assert.equal(sent(other.server, 'thread/resume').length, 0);
-  assert.ok(other.marks.includes('Helper thread new · the helper settings or tools changed'));
-  // The saved thread is gone from the Codex profile: the start falls back to a fresh thread.
-  other.handlers.stop();
-  const refusing = await call(t, { memory, now: () => clock, workspaceTools: [{ name: 'dispatch_work' }], refuseResume: true });
-  assert.equal(sent(refusing.server, 'thread/resume').length, 1);
-  assert.equal(startParams(refusing.server).ephemeral, false);
-  assert.ok(refusing.marks.some((label) => label.startsWith('Helper thread new · resuming it failed')));
-  assert.match(realtimeParams(refusing.server).realtimeStartInstructions, /^Your memory of this workspace/, 'a fresh thread gets the recap');
-  // A cleared memory discards the thread.
-  refusing.handlers.stop();
-  const kept = memory.thread.threadId;
-  memory.thread = { ...memory.thread, discard: true };
-  const cleared = await call(t, { memory, now: () => clock, workspaceTools: [{ name: 'dispatch_work' }] });
-  assert.ok(cleared.marks.includes('Helper thread new · the memory was cleared'));
-  assert.deepEqual(sent(cleared.server, 'thread/delete'), [{ threadId: kept }]);
-});
 
 test('a password-protected book keeps no helper thread', async (t) => {
   const memory = bookMemory({ isProtected: true });
@@ -500,7 +433,7 @@ test('a password-protected book keeps no helper thread', async (t) => {
   assert.equal(sent(server, 'thread/resume').length, 0);
   assert.deepEqual(sent(server, 'thread/delete'), [{ threadId: 'old' }]);
   assert.equal(memory.thread, null);
-  assert.ok(marks.includes('Helper thread new · the book is password-protected'));
+  assert.ok(marks.includes('Helper started on an ephemeral thread'));
 });
 
 test('the voice records its startup latency and the usage it reports', async (t) => {
