@@ -1,0 +1,130 @@
+{
+  "testMoves": {
+    "desktop/host/access.test.cjs": "desktop/access/access.test.cjs",
+    "desktop/host/agents.test.cjs": "desktop/agents/helpers/agents.test.cjs",
+    "desktop/host/ahp-follow.test.cjs": "desktop/integrations/ahp-follow.test.cjs",
+    "desktop/host/api.test.cjs": "desktop/api-programs/api.test.cjs",
+    "desktop/host/book-crypto.test.cjs": "desktop/books/book-crypto.test.cjs",
+    "desktop/host/book-import.test.cjs": "desktop/books/book-import.test.cjs",
+    "desktop/host/book-portability.test.cjs": "desktop/books/book-portability.test.cjs",
+    "desktop/host/book-sources.test.cjs": "desktop/sources/connectors/book-sources.test.cjs",
+    "desktop/host/books-commands.test.cjs": "desktop/books/books-commands.test.cjs",
+    "desktop/host/books-host.test.cjs": "desktop/books/books-host.test.cjs",
+    "desktop/host/browser-devtools.test.cjs": "desktop/browser/browser-devtools.test.cjs",
+    "desktop/host/browser-recordings.test.cjs": "desktop/browser/browser-recordings.test.cjs",
+    "desktop/host/browser-signin.test.cjs": "desktop/browser/browser-signin.test.cjs",
+    "desktop/host/cache-metrics.test.cjs": "desktop/agents/providers/cache-metrics.test.cjs",
+    "desktop/host/cancel.test.cjs": "desktop/runtime/cancel.test.cjs",
+    "desktop/host/canvas-diff.test.cjs": "desktop/canvas/editing/canvas-diff.test.cjs",
+    "desktop/host/canvas-updated.test.cjs": "desktop/canvas/editing/canvas-updated.test.cjs",
+    "desktop/host/canvas-view.test.cjs": "desktop/canvas/layout/canvas-view.test.cjs",
+    "desktop/host/canvas-write.test.cjs": "desktop/canvas/editing/canvas-write.test.cjs",
+    "desktop/host/canvas.test.cjs": "desktop/canvas/blocks/canvas.test.cjs",
+    "desktop/host/chapter-blocks.test.cjs": "desktop/canvas/blocks/chapter-blocks.test.cjs",
+    "desktop/host/chapter-flow.test.cjs": "desktop/canvas/layout/chapter-flow.test.cjs",
+    "desktop/host/command-status.test.cjs": "desktop/shell/command-status.test.cjs",
+    "desktop/host/commands.test.cjs": "desktop/access/commands.test.cjs",
+    "desktop/host/connections.test.cjs": "desktop/sources/connectors/connections.test.cjs",
+    "desktop/host/context-links.test.cjs": "desktop/agents/memory/context-links.test.cjs",
+    "desktop/host/coordinate.test.cjs": "desktop/agents/helpers/coordinate.test.cjs",
+    "desktop/host/export.test.cjs": "desktop/canvas/export/export.test.cjs",
+    "desktop/host/global-talk.test.cjs": "desktop/app/electron/global-talk.test.cjs",
+    "desktop/host/guide.test.cjs": "desktop/guide/guide.test.cjs",
+    "desktop/host/helper-sessions.test.cjs": "desktop/agents/helpers/helper-sessions.test.cjs",
+    "desktop/host/library.test.cjs": "desktop/books/library.test.cjs",
+    "desktop/host/librorum-file.test.cjs": "desktop/books/librorum-file.test.cjs",
+    "desktop/host/local-api.test.cjs": "desktop/integrations/local-api.test.cjs",
+    "desktop/host/mailbox.test.cjs": "desktop/sources/connectors/mailbox.test.cjs",
+    "desktop/host/mcp-servers.test.cjs": "desktop/integrations/mcp-servers.test.cjs",
+    "desktop/host/models.test.cjs": "desktop/agents/providers/models.test.cjs",
+    "desktop/host/orchestrator.test.cjs": "desktop/agents/helpers/orchestrator.test.cjs",
+    "desktop/host/page-history.test.cjs": "desktop/canvas/editing/page-history.test.cjs",
+    "desktop/host/page-reference.test.cjs": "desktop/canvas/layout/page-reference.test.cjs",
+    "desktop/host/panel-layout.test.cjs": "desktop/canvas/layout/panel-layout.test.cjs",
+    "desktop/host/platform.test.cjs": "desktop/runtime/platform.test.cjs",
+    "desktop/host/processes.test.cjs": "desktop/runtime/processes.test.cjs",
+    "desktop/host/provider-sessions.test.cjs": "desktop/agents/providers/provider-sessions.test.cjs",
+    "desktop/host/results.test.cjs": "desktop/agents/helpers/results.test.cjs",
+    "desktop/host/session-notes.test.cjs": "desktop/agents/helpers/session-notes.test.cjs",
+    "desktop/host/session-view.test.cjs": "desktop/agents/helpers/session-view.test.cjs",
+    "desktop/host/settings.test.cjs": "desktop/app/settings.test.cjs",
+    "desktop/host/sharing.test.cjs": "desktop/integrations/sharing.test.cjs",
+    "desktop/host/shell.test.cjs": "desktop/shell/shell.test.cjs",
+    "desktop/host/text-colours.test.cjs": "desktop/canvas/blocks/text-colours.test.cjs",
+    "desktop/host/themes.test.cjs": "desktop/ui/themes.test.cjs",
+    "desktop/host/triggers.test.cjs": "desktop/agents/triggers/triggers.test.cjs",
+    "desktop/host/voice-backend.test.cjs": "desktop/agents/voice/voice-backend.test.cjs",
+    "desktop/host/voice-memory.test.cjs": "desktop/agents/memory/voice-memory.test.cjs",
+    "desktop/host/voice-results.test.cjs": "desktop/agents/voice/voice-results.test.cjs",
+    "desktop/host/voice-session.test.cjs": "desktop/agents/voice/voice-session.test.cjs",
+    "desktop/host/voice-startup.test.cjs": "desktop/agents/voice/voice-startup.test.cjs",
+    "desktop/host/wake-listener.test.cjs": "desktop/agents/triggers/wake-listener.test.cjs",
+    "desktop/host/wallet.test.cjs": "desktop/wallet/wallet.test.cjs",
+    "desktop/host/widget-actions.test.cjs": "desktop/widgets/widget-actions.test.cjs",
+    "desktop/host/widget-libraries.test.cjs": "desktop/widgets/widget-libraries.test.cjs",
+    "desktop/host/widget-rows.test.cjs": "desktop/widgets/widget-rows.test.cjs",
+    "desktop/host/widgets-create.test.cjs": "desktop/widgets/widgets-create.test.cjs",
+    "desktop/host/widgets.test.cjs": "desktop/widgets/widgets.test.cjs",
+    "desktop/host/window-pages.test.cjs": "desktop/canvas/layout/window-pages.test.cjs",
+    "desktop/host/workspace-config.test.cjs": "desktop/app/workspace-config.test.cjs",
+    "desktop/renderer/address.test.mjs": "desktop/browser/address.test.mjs",
+    "desktop/renderer/anchors.test.mjs": "desktop/canvas/layout/anchors.test.mjs",
+    "desktop/renderer/attention.test.mjs": "desktop/agents/voice/attention.test.mjs",
+    "desktop/renderer/chapter-flow.test.mjs": "desktop/canvas/layout/chapter-flow.test.mjs",
+    "desktop/renderer/columns.test.mjs": "desktop/canvas/layout/columns.test.mjs",
+    "desktop/renderer/context-links.test.mjs": "desktop/agents/memory/context-links.test.mjs",
+    "desktop/renderer/design.test.mjs": "desktop/ui/design.test.mjs",
+    "desktop/renderer/document.test.mjs": "desktop/canvas/blocks/document.test.mjs",
+    "desktop/renderer/drag.test.mjs": "desktop/canvas/views/drag.test.mjs",
+    "desktop/renderer/fit.test.mjs": "desktop/canvas/layout/fit.test.mjs",
+    "desktop/renderer/history.test.mjs": "desktop/canvas/editing/history.test.mjs",
+    "desktop/renderer/keys.test.mjs": "desktop/ui/keys.test.mjs",
+    "desktop/renderer/layout.test.mjs": "desktop/canvas/layout/layout.test.mjs",
+    "desktop/renderer/lists.test.mjs": "desktop/canvas/blocks/lists.test.mjs",
+    "desktop/renderer/media.test.mjs": "desktop/agents/voice/media.test.mjs",
+    "desktop/renderer/move-set.test.mjs": "desktop/canvas/views/move-set.test.mjs",
+    "desktop/renderer/page-wheel.test.mjs": "desktop/canvas/views/page-wheel.test.mjs",
+    "desktop/renderer/pointing.test.mjs": "desktop/agents/voice/pointing.test.mjs",
+    "desktop/renderer/projection.test.mjs": "desktop/sources/projection.test.mjs",
+    "desktop/renderer/scrollbar.test.mjs": "desktop/ui/scrollbar.test.mjs",
+    "desktop/renderer/settle.test.mjs": "desktop/canvas/views/settle.test.mjs",
+    "desktop/renderer/spelling.test.mjs": "desktop/ui/spelling.test.mjs",
+    "desktop/renderer/subscriptions.test.mjs": "desktop/sources/subscriptions.test.mjs",
+    "desktop/renderer/theme.test.mjs": "desktop/ui/theme.test.mjs",
+    "desktop/renderer/voice-eye.test.mjs": "desktop/agents/voice/voice-eye.test.mjs",
+    "desktop/renderer/voice-levels.test.mjs": "desktop/agents/voice/voice-levels.test.mjs",
+    "desktop/renderer/voice-log.test.mjs": "desktop/agents/voice/voice-log.test.mjs",
+    "desktop/renderer/voice-state.test.mjs": "desktop/agents/voice/voice-state.test.mjs",
+    "desktop/renderer/voice-wrap.test.mjs": "desktop/agents/voice/voice-wrap.test.mjs",
+    "desktop/voice/codex-backend.test.cjs": "desktop/agents/voice/codex-backend.test.cjs",
+    "desktop/voice/codex-embedded.test.cjs": "desktop/agents/voice/codex-embedded.test.cjs"
+  },
+  "addedTools": {
+    "owner": [
+      "widget.mount 0cd1bf7e17b9809fb1522e36520e282a4fa793483bd32405870ae42c1e2dbd2d"
+    ],
+    "helper": [
+      "widget_mount 8528d03064b6872ca1aa8fda227c579d7e449bc3f1162a9bd0bdd4729a741ca2"
+    ],
+    "voice": [
+      "mount_widget 91a8069405503517c4c10e5e3c005749dc68f76c7e1039e22838958013033fc5"
+    ]
+  },
+  "addedVoiceAliases": {
+    "mount_widget": "widget.mount"
+  },
+  "changedTools": {
+    "voice": [
+      {
+        "before": "export_document 1ec7504d45913573ced3cead9ee3f1fe42e42fc97f690fc4b818f816364218c0",
+        "after": "export_document 25f778be9f88ffff1e102e90ed9396698fe39f03a98fa14ea3d44faa04468b7d"
+      }
+    ],
+    "owner": [
+      {
+        "before": "document.export 4119ee2fd8d1c98395f92d5368bf84fd0fd62b85d9e8f6c44d8c9fd4902ab906",
+        "after": "document.export 0463721f9fd9cd92ea389a62b745e267542e5cf2d81eeb0b7d35662480260080"
+      }
+    ]
+  }
+}

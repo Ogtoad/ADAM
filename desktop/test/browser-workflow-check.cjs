@@ -114,7 +114,7 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     const fromMenu = async (typed) => {
       const before = new Set((await call('canvas.read', {})).panels.map((item) => item.id));
       await js(`(()=>{const box=document.getElementById('canvas').getBoundingClientRect(); document.getElementById('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.right-40,clientY:box.bottom-40}))})()`);
-      await wait(() => js(`(()=>{const item=[...document.querySelectorAll('#context button')].find(node=>node.firstChild?.textContent==='Browser…'); if(!item) return false; item.click(); return true})()`));
+      await wait(() => js(`(()=>{const buttons=[...document.querySelectorAll('#context button')]; const submenu=buttons.find(node=>node.firstChild?.textContent==='Insert here'); if(!submenu) return false; submenu.click(); const item=buttons.find(node=>node.firstChild?.textContent==='Browser…'); if(!item) return false; item.click(); return true})()`));
       await wait(() => js('document.getElementById("dialog").open'));
       await js(`(()=>{const form=document.getElementById('dialog-form'); const input=form.querySelector('input'); input.value=${JSON.stringify(typed)}; form.requestSubmit(); return true})()`);
       const made = await wait(async () => (await call('canvas.read', {})).panels.find((item) => item.kind === 'browser' && !before.has(item.id)), 10000)
@@ -138,33 +138,66 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     assert(browser.views.has(dead.sessionId), 'its browser is there to be sent somewhere else');
     for (const opened of [hop, dead]) await call('browser.close', { sessionId: opened.sessionId });
     console.log('PASS a browser opens on a page that sends it on, and keeps its session when the address cannot be reached');
-    // A right click on the panel opens its menu, with recording in it.
-    await js(`${panel}.querySelector('.panel-head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }))`);
-    await wait(() => js(`!document.getElementById('context').hidden && [...document.querySelectorAll('#context button')].some((b) => b.textContent === 'Record a workflow…')`));
-    await js(`[...document.querySelectorAll('#context button')].find((b) => b.textContent === 'Record a workflow…').click()`);
+    // The toolbar moves the same signed-in session into a window overlay and back again.
+    const overlay = 'document.getElementById("recording-overlay")';
+    const stopButton = `[...${overlay}.querySelectorAll('button')].find(node => node.textContent === 'Stop')`;
+    const overlayBounds = async id => {
+      const expected = await js(`(() => { const r = ${overlay}.querySelector('.recording-surface').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+      const view = browser.views.get(id)?.view;
+      const zoom = window.webContents.getZoomFactor();
+      return view?.getVisible() && expected.width > 100 && expected.height > 60 &&
+        Object.keys(expected).every(key => Math.abs(view.getBounds()[key] - expected[key] * zoom) <= 2);
+    };
+    const placedBrowser = pageOf(shown.sessionId);
+    await placedBrowser.executeJavaScript(`sessionStorage.setItem('test-session', 'same session')`);
+    await js(`${panel}.querySelector('.browser-record').focus(); ${panel}.querySelector('.browser-record').click()`);
     await wait(() => js(`document.getElementById('dialog').open`));
     await js(`(() => { const f = document.getElementById('dialog-form'); f.querySelector('input').value = 'Panel workflow'; f.requestSubmit(); })()`);
-    await wait(async () => (await call('browser.recordings', {})).find((item) => item.name === 'Panel workflow' && item.status === 'recording'));
-    await wait(() => js(`${panel}.querySelector('.browser-record').getAttribute('aria-pressed') === 'true'`));
-    await signInOn(pageOf(shown.sessionId));
+    const recording = await wait(async () => (await call('browser.recordings', {})).find((item) => item.name === 'Panel workflow' && item.status === 'recording'));
+    assert.equal(recording.sessionId, shown.sessionId);
+    await wait(() => overlayBounds(shown.sessionId));
+    assert.equal(pageOf(recording.sessionId), placedBrowser, 'the native browser session was reused');
+    assert.equal(await placedBrowser.executeJavaScript(`sessionStorage.getItem('test-session')`), 'same session');
+    await signInOn(placedBrowser);
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.deepEqual((await call('wallet.list', {})).credentials.filter((item) => item.site === base), [], 'nothing saved while saving is off');
-    await js(`${panel}.querySelector('.browser-record').click()`);
+    await js(`${stopButton}.click()`);
     const panelRecording = await wait(async () => (await call('browser.recordings', {})).find((item) => item.name === 'Panel workflow' && item.status === 'stopped'));
     assert(panelRecording.apiCalls >= 3, 'the API calls of the workflow are in the recording');
     clean(fs.readFileSync(panelRecording.har, 'utf8'), 'the panel recording');
     assert((await call('canvas.read', {})).panels.some((item) => item.id === panelId), 'a browser the user opened stays open after recording');
+    await wait(() => js(`!${overlay}.open && document.activeElement === ${panel}.querySelector('.browser-record')`), 5000)
+      .catch(async () => assert.fail('focus did not return to the browser: ' + JSON.stringify(await js(`({
+        overlay: ${overlay}.open, form: document.getElementById('dialog').open,
+        active: document.activeElement?.outerHTML.slice(0, 180), panel: !!${panel}
+      })`))));
+    await wait(async () => (await placed()).ok);
     await call('panel.close', { panelId });
     await wait(() => !browser.views.has(shown.sessionId));
-    console.log('PASS workflow recording from the browser panel\'s menu and controls; typed sign-in redacted with saving off');
+    console.log('PASS recording reused the placed browser, restored its bounds and focus, and redacted a typed sign-in');
 
-    // 2. An agent records a workflow in a browser opened for it; the user signs in; the login
-    //    is saved for that site with a quiet notice; stopping closes the browser.
+    // The book menu starts a temporary browser without adding a panel or committing a canvas edit.
+    const canvasBefore = await call('canvas.read', {});
+    await js(`document.getElementById('book').click()`);
+    await wait(() => js(`(() => { const item = [...document.querySelectorAll('#context button')].find(node => node.textContent === 'Record a workflow…'); if (!item) return false; item.click(); return true; })()`));
+    await wait(() => js(`document.getElementById('dialog').open`));
+    await js(`(() => { const f = document.getElementById('dialog-form'); const fields = f.querySelectorAll('input'); fields[0].value = 'Book workflow'; fields[1].value = ${JSON.stringify(base + '/login')}; f.requestSubmit(); })()`);
+    const menuRecording = await wait(async () => (await call('browser.recordings', {})).find(item => item.name === 'Book workflow' && item.status === 'recording'));
+    await wait(() => overlayBounds(menuRecording.sessionId));
+    await js(`${stopButton}.click()`);
+    await wait(() => js(`!${overlay}.open`));
+    assert(!browser.views.has(menuRecording.sessionId), 'the temporary browser closes');
+    const canvasAfter = await call('canvas.read', {});
+    assert.deepEqual({ panels: canvasAfter.panels, revision: canvasAfter.revision }, { panels: canvasBefore.panels, revision: canvasBefore.revision });
+    console.log('PASS recording from the book menu leaves no browser panel or canvas revision');
+
+    // 2. An agent records a workflow and the user signs in inside the overlay.
     await call('wallet.setOptions', { saveLogins: true });
     const started = await workspace.callAsVoice('browser.record', { name: 'Check invoices', url: base + '/login' });
     assert.deepEqual([started.status, started.temporary], ['recording', true]);
     const page = pageOf(started.sessionId);
-    await wait(() => js(`[...document.querySelectorAll('.browser-recording')].some((node) => !node.hidden && node.textContent.includes('Check invoices'))`));
+    await wait(() => js(`${overlay}.open && ${overlay}.textContent.includes('Check invoices')`));
+    await wait(() => overlayBounds(started.sessionId));
     await signInOn(page);
     if (process.env.ADAM_CHECK_SHOTS) fs.writeFileSync(process.env.ADAM_CHECK_SHOTS, (await window.webContents.capturePage()).toPNG());
     const saved = await wait(async () => (await call('wallet.list', {})).credentials.find((item) => item.site === base));
@@ -177,19 +210,27 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     assert.equal((await call('wallet.list', {})).credentials.filter((item) => item.site === base).length, 1);
     const agentView = JSON.stringify(await workspace.callAsVoice('wallet.names', {}));
     assert(agentView.includes('"site":"' + base + '"') && !agentView.includes(ACCOUNT.password) && !agentView.includes(ACCOUNT.email), 'agents see the name and site only');
-    // A right click inside the page opens Adam's menu for the panel.
-    page.emit('context-menu', { preventDefault() {} }, { x: 20, y: 20 });
-    await wait(() => js(`!document.getElementById('context').hidden && document.getElementById('context').textContent.includes('Stop recording “Check invoices”')`));
-    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
     const stopped = await workspace.callAsVoice('browser.stopRecording', { recording: 'Check invoices' });
     assert.equal(stopped.browserClosed, true);
     assert(stopped.apiCalls >= 6 && stopped.signIns >= 2, 'two sign-ins and their API calls: ' + JSON.stringify(stopped));
-    await wait(() => call('canvas.read', {}).then((doc) => !doc.panels.some((item) => item.kind === 'browser')));
+    await wait(() => js(`!${overlay}.open`));
+    assert.deepEqual((await call('canvas.read', {})).panels, canvasBefore.panels);
     assert(!browser.views.has(started.sessionId), 'the temporary browser is gone');
     const har = fs.readFileSync(stopped.har, 'utf8');
     clean(har, 'the recording archive');
     assert.equal(JSON.parse(har).log.version, '1.2');
     console.log('PASS agent-started recording in a temporary browser; sign-in saved for its site with a notice, updated not duplicated');
+
+    const kept = await call('browser.record', { name: 'Keep session', url: base + '/login' });
+    const keptPage = pageOf(kept.sessionId);
+    await wait(() => overlayBounds(kept.sessionId));
+    await js(`${overlay}.querySelector('input[type="checkbox"]').click(); ${stopButton}.click()`);
+    const keptPanel = await wait(async () => (await call('canvas.read', {})).panels.find(item => item.config?.sessionId === kept.sessionId));
+    await wait(() => js(`!${overlay}.open && !!document.querySelector('[data-panel-id="${keptPanel.id}"] .browser-surface')`));
+    assert.equal(pageOf(kept.sessionId), keptPage, 'keeping the browser places its original session');
+    await call('panel.close', { panelId: keptPanel.id });
+    await wait(() => !browser.views.has(kept.sessionId));
+    console.log('PASS the explicit Keep choice places the same browser session after recording');
 
     // 3. Agents study the recording and build a utility that signs in with the saved login.
     const listed = await workspace.callAsVoice('browser.recordings', {});

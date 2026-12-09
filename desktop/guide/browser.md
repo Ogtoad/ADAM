@@ -31,9 +31,9 @@ If the user signs in by hand and saving of sign-ins is on, the login is saved to
 
 To learn how a site's own interface talks to its server, have the user do the task once while Adam records.
 
-1. `browser.record { name, url? | sessionId? }` starts a recording under a name such as "Export invoices". With `url` a browser is opened for it and closes again when it stops; with `sessionId` an open session is recorded.
-2. Tell the user to carry out the workflow in that browser.
-3. `browser.stopRecording { recording, keep? }` finishes it and returns how many requests and API calls it holds. `keep: true` leaves the browser open.
+1. `browser.record { name, url? | sessionId? }` starts a recording in a window overlay under a name such as "Export invoices". With `url` Adam opens a temporary browser. With `sessionId` the overlay uses the open session, including its current page and sign-in state.
+2. Tell the user to carry out the workflow and choose **Stop** in the overlay.
+3. `browser.stopRecording { recording, keep? }` can also finish the archive and report its request and API counts. The overlay closes and a placed browser returns to its frame. To place a temporary browser on the page after recording, select **Keep browser on the page** or use `keep: true`.
 
 Then inspect it:
 
@@ -42,7 +42,7 @@ Then inspect it:
 
 From there, `api.workflows { recording }` turns it into an API contract and utilities (`apis`).
 
-The user can start a recording too: right-click, *Record a workflow…*.
+Choose **Record a workflow…** from the book menu to start at an address, or **Record** in an open browser to use its current session.
 
 ## What an agent does not do
 

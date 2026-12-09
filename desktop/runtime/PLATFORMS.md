@@ -1,7 +1,7 @@
 # Processes and terminals on Linux and Windows
 
 Adam's process and terminal layer, and why each part is what it is. The law it serves is at the top
-of `desktop/host/processes.cjs`: no process outlives its owner (a command call, a helper run, the voice
+of `desktop/runtime/processes.cjs`: no process outlives its owner (a command call, a helper run, the voice
 call, the book session, Adam itself). Facts below were checked on 2026-11-30 against the packages and
 documentation named; versions matter, so check again before changing a choice.
 
@@ -11,7 +11,7 @@ documentation named; versions matter, so check again before changing a choice.
 which system it runs on for processes or terminals. Two interfaces (described in that file):
 
 - `trees`: start a process tree with an owner and end all of it (`prepare`, `prepareExec`, `endTree`,
-  `alive`, `descendants`, `sweep`). `host/processes.cjs` builds `launch`, `execFile`, `killTree` and
+  `alive`, `descendants`, `sweep`). `runtime/processes.cjs` builds `launch`, `execFile`, `killTree` and
   `Owner` on it, and every spawn site uses those.
 - `pty`: a pseudoterminal session (`launch`, `encode`, `environment`, `defaultShell`), run as a tree that
   guards itself. `runtime/terminal.mjs` builds `TerminalSessions` on it.
@@ -140,12 +140,12 @@ Candidates considered:
   spawn fail with a message that names it: Adam never starts a Windows process unguarded.
 - **Environment variable case:** names are case-insensitive on Windows, but a plain copy of
   `process.env` is not: `{ ...process.env, PATH: x }` can hold both `Path` and `PATH`. `mergeEnv` merges
-  by name regardless of case (later wins, first spelling kept). A small environment (as `voice/codex.cjs`
+  by name regardless of case (later wins, first spelling kept). A small environment (as `agents/voice/codex.cjs`
   builds) also gets the variables Windows programs need and a caller would not think of, from Adam's
   own: `SystemRoot` (without it Winsock and the crypto libraries fail), `windir`, `ComSpec`, `PATHEXT`,
   `TEMP`/`TMP`, `USERPROFILE` (Windows' HOME), `APPDATA`, `LOCALAPPDATA`, `ProgramData`, the program
   folders.
-- **Shells:** the shell is chosen by the host (`platform.shell`, see `desktop/host/PLATFORMS.md`) and passed to
+- **Shells:** the shell is chosen by the host (`platform.shell`, see `desktop/app/electron/PLATFORMS.md`) and passed to
   `TerminalSessions`; the layer only knows how each kind runs. cmd: interactive as is, a command as
   `/d /s /c "command"`. PowerShell (powershell.exe, pwsh.exe): interactive with `-NoLogo`, a command as
   `-NoLogo -NoProfile -EncodedCommand <UTF-16LE base64>`, so no quoting rule can interfere; its exit code

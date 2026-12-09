@@ -1,6 +1,6 @@
 """PTY bridge for Linux and macOS. All policy and retention are owned by the Node host.
 
-The process law (desktop/host/processes.cjs) holds here as in guard.py, whose functions this uses:
+The process law (desktop/runtime/processes.cjs) holds here as in guard.py, whose functions this uses:
 the bridge is a child subreaper and gets SIGTERM when Adam dies, so the shell and everything it
 starts (background jobs, nohup, double forks, setsid) die when the session is stopped, when the
 shell exits, when the host closes its end, and when Adam crashes or is killed.

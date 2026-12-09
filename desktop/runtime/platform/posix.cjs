@@ -27,7 +27,7 @@ let python;   // whether python3 runs the guard here (checked once)
 let systemd;  // whether a systemd user manager can give a tree a scope (checked once)
 let unitPrefix = 'adam-' + process.pid;
 
-const cancelFree = (fn) => require('../../host/cancel.cjs').detached(fn);
+const cancelFree = (fn) => require('../cancel.cjs').detached(fn);
 const signalAll = (pids, signal) => { for (const pid of pids) try { process.kill(pid, signal); } catch {} };
 const killUnit = (unit) => cancelFree(() => childProcess.execFile('systemctl', ['--user', 'kill', '--signal=SIGKILL', unit + '.scope'], () => {}));
 

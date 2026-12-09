@@ -2,7 +2,7 @@
 
 This inventory describes what someone can do with an open book and what has to happen for it to work. A book includes its settings, credentials, signals, history, connections and running services as well as its visible pages. The working tree reviewed is based on commit `85743fc` and includes its local chapter and pagination changes.
 
-**Evidence.** Desired behavior comes from the [user and agent guide](../desktop/guide/index.md), the [recorded UX decisions](issues.md) and the [editable design discussion](project-structure-plan.md). The traces below follow current implementation files and consumers. Proposed behavior is identified where it diverges. Related commands are grouped under the outcome they serve. A link to an Electron check identifies its coverage; the verification section records which checks ran in this investigation.
+**Evidence.** Desired behavior comes from the [guide/index.md](../desktop/guide/index.md), the [recorded UX decisions](issues.md) and the [editable design discussion](project-structure-plan.md). The traces below follow current implementation files and consumers. Proposed behavior is identified where it diverges. Related commands are grouped under the outcome they serve. A link to an Electron check identifies its coverage; the verification section records which checks ran in this investigation.
 
 ## Desired features
 
@@ -25,7 +25,7 @@ This inventory describes what someone can do with an open book and what has to h
 - [12. Search placed content and navigate to a match](#feature-12)
 - [13. Read a page as the user meant it](#feature-13)
 - [14. Find resources and history throughout a book](#feature-14)
-- [15. Export a page, chapter or book](#feature-15)
+- [15. Export a selection, page, chapter or book](#feature-15)
 - [16. Configure appearance, spelling, keys and themes](#feature-16)
 
 ### Display live information and interact through widgets
@@ -88,11 +88,11 @@ Work in one book within a project folder, with all book-owned work scoped to the
 
 **Dependencies.** Project-folder selection → library metadata → open-book session → workspace constructor → disposal of services and database.
 
-**Implementation.** [host/settings.cjs](../desktop/host/settings.cjs) · [host/library.cjs](../desktop/host/library.cjs) · [host/books-host.cjs](../desktop/host/books-host.cjs) · [host/workspace.cjs](../desktop/host/workspace.cjs)
+**Implementation.** [app/settings.cjs](../desktop/app/settings.cjs) · [books/library.cjs](../desktop/books/library.cjs) · [books/books-host.cjs](../desktop/books/books-host.cjs) · [app/workspace.cjs](../desktop/app/workspace.cjs)
 
 **Product reference.** [guide/books.md](../desktop/guide/books.md)
 
-**Related checks.** [host/books-host.test.cjs](../desktop/host/books-host.test.cjs)
+**Related checks.** [books/books-host.test.cjs](../desktop/books/books-host.test.cjs)
 
 <a id="feature-02"></a>
 
@@ -106,11 +106,11 @@ Seal a book with a password and control copies of its conversations kept outside
 
 **Dependencies.** User-only book controls → crypto and platform runtime storage → database image → provider-session purge for the book’s known IDs.
 
-**Implementation.** [host/book-crypto.cjs](../desktop/host/book-crypto.cjs) · [host/book-session.cjs](../desktop/host/book-session.cjs) · [host/provider-sessions.cjs](../desktop/host/provider-sessions.cjs)
+**Implementation.** [books/book-crypto.cjs](../desktop/books/book-crypto.cjs) · [books/book-session.cjs](../desktop/books/book-session.cjs) · [agents/providers/provider-sessions.cjs](../desktop/agents/providers/provider-sessions.cjs)
 
 **Product reference.** [guide/books.md](../desktop/guide/books.md) · [guide/user-only.md](../desktop/guide/user-only.md)
 
-**Related checks.** [host/book-portability.test.cjs](../desktop/host/book-portability.test.cjs) · [host/provider-sessions.test.cjs](../desktop/host/provider-sessions.test.cjs)
+**Related checks.** [books/book-portability.test.cjs](../desktop/books/book-portability.test.cjs) · [agents/providers/provider-sessions.test.cjs](../desktop/agents/providers/provider-sessions.test.cjs)
 
 <a id="feature-03"></a>
 
@@ -124,11 +124,11 @@ Move an entire book or bring selected resources into another without losing thei
 
 **Dependencies.** Format/version recognition → chapter and asset readers → chosen import kinds and conflict handling → destination write/reopen.
 
-**Implementation.** [host/book-import.cjs](../desktop/host/book-import.cjs) · [host/book-store.cjs](../desktop/host/book-store.cjs) · [host/librorum-file.cjs](../desktop/host/librorum-file.cjs) · [host/books-host.cjs](../desktop/host/books-host.cjs)
+**Implementation.** [books/book-import.cjs](../desktop/books/book-import.cjs) · [books/book-store.cjs](../desktop/books/book-store.cjs) · [books/librorum-file.cjs](../desktop/books/librorum-file.cjs) · [books/books-host.cjs](../desktop/books/books-host.cjs)
 
 **Product reference.** [guide/books.md](../desktop/guide/books.md)
 
-**Related checks.** [host/librorum-file.test.cjs](../desktop/host/librorum-file.test.cjs)
+**Related checks.** [books/librorum-file.test.cjs](../desktop/books/librorum-file.test.cjs)
 
 <a id="feature-04"></a>
 
@@ -142,11 +142,11 @@ Let each actor discover what it can do and run an operation with the right autho
 
 **Dependencies.** Caller identity and current grants → command descriptor and validation → executable handler → cancellation/status registry.
 
-**Implementation.** [host/access.cjs](../desktop/host/access.cjs) · [host/commands.cjs](../desktop/host/commands.cjs) · [host/cancel.cjs](../desktop/host/cancel.cjs) · [host/workspace.cjs](../desktop/host/workspace.cjs)
+**Implementation.** [access/access.cjs](../desktop/access/access.cjs) · [access/commands.cjs](../desktop/access/commands.cjs) · [runtime/cancel.cjs](../desktop/runtime/cancel.cjs) · [app/workspace.cjs](../desktop/app/workspace.cjs)
 
 **Product reference.** [guide/access.md](../desktop/guide/access.md) · [guide/user-only.md](../desktop/guide/user-only.md) · [guide/troubleshooting.md](../desktop/guide/troubleshooting.md)
 
-**Related checks.** [host/access.test.cjs](../desktop/host/access.test.cjs) · [host/local-api.test.cjs](../desktop/host/local-api.test.cjs)
+**Related checks.** [access/access.test.cjs](../desktop/access/access.test.cjs) · [integrations/local-api.test.cjs](../desktop/integrations/local-api.test.cjs)
 
 <a id="feature-05"></a>
 
@@ -160,11 +160,11 @@ Give the user and participating agents the same inspectable description of the t
 
 **Dependencies.** Packaged guide directory → topic name validation → filesystem read → workspace guide registration.
 
-**Implementation.** [host/guide.cjs](../desktop/host/guide.cjs) · [packaging/build.cjs](../desktop/packaging/build.cjs)
+**Implementation.** [guide/guide.cjs](../desktop/guide/guide.cjs) · [packaging/build.cjs](../desktop/packaging/build.cjs)
 
 **Product reference.** [guide/index.md](../desktop/guide/index.md) · [guide/overview.md](../desktop/guide/overview.md) · [guide/tutorial.md](../desktop/guide/tutorial.md)
 
-**Related checks.** [host/guide.test.cjs](../desktop/host/guide.test.cjs)
+**Related checks.** [guide/guide.test.cjs](../desktop/guide/guide.test.cjs)
 
 ### Arrange, edit and retrieve canvas content
 
@@ -180,11 +180,11 @@ Keep a stable reading order and return to the intended passage after changing ch
 
 **Dependencies.** Chapter order and stable IDs → book store/revision → renderer footer and page projection.
 
-**Implementation.** [renderer/chapters.mjs](../desktop/renderer/chapters.mjs) · [renderer/moves.mjs](../desktop/renderer/moves.mjs) · [host/books-commands.cjs](../desktop/host/books-commands.cjs) · [host/book-store.cjs](../desktop/host/book-store.cjs)
+**Implementation.** [books/chapters.mjs](../desktop/books/chapters.mjs) · [canvas/views/moves.mjs](../desktop/canvas/views/moves.mjs) · [books/books-commands.cjs](../desktop/books/books-commands.cjs) · [books/book-store.cjs](../desktop/books/book-store.cjs)
 
 **Product reference.** [guide/chapters-and-pages.md](../desktop/guide/chapters-and-pages.md)
 
-**Related checks.** [host/books-commands.test.cjs](../desktop/host/books-commands.test.cjs)
+**Related checks.** [books/books-commands.test.cjs](../desktop/books/books-commands.test.cjs)
 
 <a id="feature-07"></a>
 
@@ -198,7 +198,7 @@ Author paragraphs, headings, lists, tables, code, formulae and images as stable 
 
 **Dependencies.** Markdown/inline-run parser or DOM editor → validated block payload → revisioned SQLite save → canvas.updated; viewport renderers handle maths and code.
 
-**Implementation.** [renderer/document.mjs](../desktop/renderer/document.mjs) · [renderer/page-blocks.mjs](../desktop/renderer/page-blocks.mjs) · [host/canvas-write.cjs](../desktop/host/canvas-write.cjs) · [host/canvas.cjs](../desktop/host/canvas.cjs) · [host/logical-edit.cjs](../desktop/host/logical-edit.cjs) · [host/chapter-blocks.cjs](../desktop/host/chapter-blocks.cjs)
+**Implementation.** [canvas/blocks/document.mjs](../desktop/canvas/blocks/document.mjs) · [canvas/blocks/page-blocks.mjs](../desktop/canvas/blocks/page-blocks.mjs) · [canvas/editing/canvas-write.cjs](../desktop/canvas/editing/canvas-write.cjs) · [canvas/blocks/canvas.cjs](../desktop/canvas/blocks/canvas.cjs) · [canvas/editing/logical-edit.cjs](../desktop/canvas/editing/logical-edit.cjs) · [canvas/blocks/chapter-blocks.cjs](../desktop/canvas/blocks/chapter-blocks.cjs)
 
 **Product reference.** [guide/writing.md](../desktop/guide/writing.md)
 
@@ -216,7 +216,7 @@ Start in writable space and continue typing as paragraphs flow around occupied r
 
 **Dependencies.** Click geometry and type metrics → chapter-flow projection → logical IDs and offsets → renderer caret and footer.
 
-**Implementation.** [renderer/columns.mjs](../desktop/renderer/columns.mjs) · [renderer/chapter-flow.mjs](../desktop/renderer/chapter-flow.mjs) · [renderer/main.mjs](../desktop/renderer/main.mjs) · [host/chapter-blocks.cjs](../desktop/host/chapter-blocks.cjs) · [host/page-reference.cjs](../desktop/host/page-reference.cjs)
+**Implementation.** [canvas/layout/columns.mjs](../desktop/canvas/layout/columns.mjs) · [canvas/layout/chapter-flow.mjs](../desktop/canvas/layout/chapter-flow.mjs) · [app/window/main.mjs](../desktop/app/window/main.mjs) · [canvas/blocks/chapter-blocks.cjs](../desktop/canvas/blocks/chapter-blocks.cjs) · [canvas/layout/page-reference.cjs](../desktop/canvas/layout/page-reference.cjs)
 
 **Product reference.** [guide/writing.md](../desktop/guide/writing.md) · [guide/keys-and-gestures.md](../desktop/guide/keys-and-gestures.md)
 
@@ -234,7 +234,7 @@ Position objects relative to passages and reserve the occupied columns across pa
 
 **Dependencies.** Panel IDs and passage anchors → placement records → measured column footprint → layout and geometry reports.
 
-**Implementation.** [host/panel-layout.cjs](../desktop/host/panel-layout.cjs) · [renderer/panel-anchor.mjs](../desktop/renderer/panel-anchor.mjs) · [renderer/layout.mjs](../desktop/renderer/layout.mjs) · [renderer/resize.mjs](../desktop/renderer/resize.mjs) · [renderer/voice-wrap.mjs](../desktop/renderer/voice-wrap.mjs)
+**Implementation.** [canvas/layout/panel-layout.cjs](../desktop/canvas/layout/panel-layout.cjs) · [canvas/layout/panel-anchor.mjs](../desktop/canvas/layout/panel-anchor.mjs) · [canvas/layout/layout.mjs](../desktop/canvas/layout/layout.mjs) · [canvas/views/resize.mjs](../desktop/canvas/views/resize.mjs) · [agents/voice/voice-wrap.mjs](../desktop/agents/voice/voice-wrap.mjs)
 
 **Product reference.** [guide/panels.md](../desktop/guide/panels.md)
 
@@ -252,11 +252,11 @@ Let the user reverse editing steps while preserving selection and other actors�
 
 **Dependencies.** Before/after model diff and selection capture → scoped in-memory history → revision-aware edit queue. Changing chapter, locking or reloading clears the stack.
 
-**Implementation.** [renderer/history.mjs](../desktop/renderer/history.mjs) · [renderer/settle.mjs](../desktop/renderer/settle.mjs) · [renderer/main.mjs](../desktop/renderer/main.mjs)
+**Implementation.** [canvas/editing/history.mjs](../desktop/canvas/editing/history.mjs) · [canvas/views/settle.mjs](../desktop/canvas/views/settle.mjs) · [app/window/main.mjs](../desktop/app/window/main.mjs)
 
 **Product reference.** [guide/tutorial.md](../desktop/guide/tutorial.md) · [guide/keys-and-gestures.md](../desktop/guide/keys-and-gestures.md)
 
-**Related checks.** [renderer/history.test.mjs](../desktop/renderer/history.test.mjs) · [test/undo-check.cjs](../desktop/test/undo-check.cjs)
+**Related checks.** [canvas/editing/history.test.mjs](../desktop/canvas/editing/history.test.mjs) · [test/undo-check.cjs](../desktop/test/undo-check.cjs)
 
 <a id="feature-11"></a>
 
@@ -270,7 +270,7 @@ Apply an available action to the intended cell, selection, chapter, block or bla
 
 **Dependencies.** Book key settings and platform modifiers → focus or pointer target → feature action → handler and permission check where needed.
 
-**Implementation.** [renderer/keys.mjs](../desktop/renderer/keys.mjs) · [renderer/main.mjs](../desktop/renderer/main.mjs) · [renderer/chapters.mjs](../desktop/renderer/chapters.mjs) · [renderer/search.mjs](../desktop/renderer/search.mjs) · [renderer/page-blocks.mjs](../desktop/renderer/page-blocks.mjs)
+**Implementation.** [ui/keys.mjs](../desktop/ui/keys.mjs) · [app/window/main.mjs](../desktop/app/window/main.mjs) · [books/chapters.mjs](../desktop/books/chapters.mjs) · [canvas/search/search.mjs](../desktop/canvas/search/search.mjs) · [canvas/blocks/page-blocks.mjs](../desktop/canvas/blocks/page-blocks.mjs)
 
 **Product reference.** [guide/keys-and-gestures.md](../desktop/guide/keys-and-gestures.md)
 
@@ -282,17 +282,17 @@ Apply an available action to the intended cell, selection, chapter, block or bla
 
 Find a passage across chapters and navigate explicitly even after the layout changes.
 
-**Lifecycle.** Typing in the search bar debounces canvas.search. The host searches chapter content, produces locations and snippets, and returns matches without navigating. Picking a hit invokes canvas.goto with logical identity and offset where available; the renderer opens the destination and highlights it.
+**Lifecycle.** Typing in the search bar debounces canvas.search. The host searches chapter content, produces locations and snippets, and returns matches without navigating. A page filter selects text and panels on the requested page. Workspace pins are searchable without a page filter. Picking a hit invokes canvas.goto with the destination chapter and either a widget placement or a logical passage offset. The destination opens and the target is highlighted.
 
 **Consumers and constraints.** Keyboard users, voice search and dispatched helpers share the operation. Current-page text alone cannot answer a book-wide query. A helper can read a match without taking over the user’s window.
 
 **Dependencies.** Search bar/voice alias → workspace command registry → canvas.search → logical hit → optional canvas.goto.
 
-**Implementation.** [renderer/search.mjs](../desktop/renderer/search.mjs) · [host/canvas-write.cjs](../desktop/host/canvas-write.cjs) · [host/voice-tools.cjs](../desktop/host/voice-tools.cjs) · [host/workspace.cjs](../desktop/host/workspace.cjs)
+**Implementation.** [canvas/search/search.mjs](../desktop/canvas/search/search.mjs) · [canvas/search/query.cjs](../desktop/canvas/search/query.cjs) · [canvas/editing/canvas-write.cjs](../desktop/canvas/editing/canvas-write.cjs) · [agents/voice/voice-tools.cjs](../desktop/agents/voice/voice-tools.cjs) · [app/workspace.cjs](../desktop/app/workspace.cjs)
 
 **Product reference.** [guide/reading.md](../desktop/guide/reading.md)
 
-**Related checks.** [host/canvas-write.test.cjs](../desktop/host/canvas-write.test.cjs)
+**Related checks.** [canvas/editing/canvas-write.test.cjs](../desktop/canvas/editing/canvas-write.test.cjs) · [test/electron-check.cjs](../desktop/test/electron-check.cjs) (panel-search)
 
 <a id="feature-13"></a>
 
@@ -306,11 +306,11 @@ Resolve “page 3” against the view associated with a voice request or helper 
 
 **Dependencies.** Invocation/assignment context → captured chapter revision and optional geometry → pageReference → visible slices or complete logical block.
 
-**Implementation.** [host/page-reference.cjs](../desktop/host/page-reference.cjs) · [host/workspace.cjs](../desktop/host/workspace.cjs) · [renderer/chapter-flow.mjs](../desktop/renderer/chapter-flow.mjs)
+**Implementation.** [canvas/layout/page-reference.cjs](../desktop/canvas/layout/page-reference.cjs) · [app/workspace.cjs](../desktop/app/workspace.cjs) · [canvas/layout/chapter-flow.mjs](../desktop/canvas/layout/chapter-flow.mjs)
 
 **Product reference.** [guide/reading.md](../desktop/guide/reading.md)
 
-**Related checks.** [host/page-reference.test.cjs](../desktop/host/page-reference.test.cjs) · [host/books-host.test.cjs](../desktop/host/books-host.test.cjs)
+**Related checks.** [canvas/layout/page-reference.test.cjs](../desktop/canvas/layout/page-reference.test.cjs) · [books/books-host.test.cjs](../desktop/books/books-host.test.cjs)
 
 <a id="feature-14"></a>
 
@@ -324,27 +324,27 @@ Search permitted book content even when it has no canvas placement. This is an a
 
 **Dependencies.** Individual authorized readers → proposed scope selector → typed hit/destination. A shared cross-feature search index is an open design question.
 
-**Implementation.** [host/canvas-write.cjs](../desktop/host/canvas-write.cjs) · [host/voice-memory.cjs](../desktop/host/voice-memory.cjs) · [host/session-view.cjs](../desktop/host/session-view.cjs) · [host/results.cjs](../desktop/host/results.cjs) · [host/sharing.cjs](../desktop/host/sharing.cjs) · [host/wallet.cjs](../desktop/host/wallet.cjs)
+**Implementation.** [canvas/editing/canvas-write.cjs](../desktop/canvas/editing/canvas-write.cjs) · [agents/memory/voice-memory.cjs](../desktop/agents/memory/voice-memory.cjs) · [agents/helpers/session-view.cjs](../desktop/agents/helpers/session-view.cjs) · [agents/helpers/results.cjs](../desktop/agents/helpers/results.cjs) · [integrations/sharing.cjs](../desktop/integrations/sharing.cjs) · [wallet/wallet.cjs](../desktop/wallet/wallet.cjs)
 
 **Product reference.** [guide/reading.md](../desktop/guide/reading.md) · [guide/memory-and-context.md](../desktop/guide/memory-and-context.md) · [guide/access.md](../desktop/guide/access.md)
 
 <a id="feature-15"></a>
 
-#### 15. Export a page, chapter or book
+#### 15. Export a selection, page, chapter or book
 
 Publish authored content as Markdown, standalone HTML or PDF.
 
-**Lifecycle.** Menu or document.export resolves the requested scope. The formatter serializes blocks and table cells; HTML embeds content and renders maths as MathML. Electron presents a save dialog and uses a hidden print window for PDF. A page export uses its projected excerpt; chapter/book print uses paper pagination. Cancel returns control without a chosen output.
+**Lifecycle.** Menu or document.export resolves the requested scope. A text selection captures logical block IDs and UTF-16 offsets and rechecks the selected content before export. The formatter serializes blocks and table cells; HTML embeds content and renders maths as MathML. Electron presents a save dialog and uses a hidden print window for PDF. A page export uses its projected excerpt; chapter/book print uses paper pagination. Cancel returns control without a chosen output.
 
 **Consumers and constraints.** User chooses the destination; permitted tools request an export. Live interactive panels are omitted. Exported files live outside the book and its password protection.
 
 **Dependencies.** Scope and projection → format serializer and KaTeX for maths → save dialog or Electron PDF print → external file.
 
-**Implementation.** [host/export.cjs](../desktop/host/export.cjs) · [host/export-window.cjs](../desktop/host/export-window.cjs) · [renderer/books.mjs](../desktop/renderer/books.mjs)
+**Implementation.** [canvas/export/selection.mjs](../desktop/canvas/export/selection.mjs) · [canvas/export/export.cjs](../desktop/canvas/export/export.cjs) · [canvas/export/export-window.cjs](../desktop/canvas/export/export-window.cjs) · [canvas/export/export.mjs](../desktop/canvas/export/export.mjs)
 
 **Product reference.** [guide/export.md](../desktop/guide/export.md)
 
-**Related checks.** [host/export.test.cjs](../desktop/host/export.test.cjs)
+**Related checks.** [canvas/export/export.test.cjs](../desktop/canvas/export/export.test.cjs)
 
 <a id="feature-16"></a>
 
@@ -358,11 +358,11 @@ Keep editable per-book preferences and apply them to the window and widgets.
 
 **Dependencies.** Book settings and approved assets → validation → renderer styles, OS spelling and shortcut routing → live layout.
 
-**Implementation.** [host/workspace-config.cjs](../desktop/host/workspace-config.cjs) · [host/themes.cjs](../desktop/host/themes.cjs) · [renderer/settings.mjs](../desktop/renderer/settings.mjs) · [renderer/spelling.mjs](../desktop/renderer/spelling.mjs) · [renderer/theme.mjs](../desktop/renderer/theme.mjs)
+**Implementation.** [app/workspace-config.cjs](../desktop/app/workspace-config.cjs) · [ui/themes.cjs](../desktop/ui/themes.cjs) · [app/window/settings.mjs](../desktop/app/window/settings.mjs) · [ui/spelling.mjs](../desktop/ui/spelling.mjs) · [ui/theme.mjs](../desktop/ui/theme.mjs)
 
 **Product reference.** [guide/themes.md](../desktop/guide/themes.md) · [guide/keys-and-gestures.md](../desktop/guide/keys-and-gestures.md)
 
-**Related checks.** [host/themes.test.cjs](../desktop/host/themes.test.cjs)
+**Related checks.** [ui/themes.test.cjs](../desktop/ui/themes.test.cjs)
 
 ### Display live information and interact through widgets
 
@@ -378,7 +378,7 @@ Show a filtered list or count of source entries at a place in the canvas.
 
 **Dependencies.** Source catalogue and placement → renderer view factory → snapshot/delta projection → teardown on unmount.
 
-**Implementation.** [host/layout.cjs](../desktop/host/layout.cjs) · [renderer/panels.mjs](../desktop/renderer/panels.mjs) · [renderer/subscriptions.mjs](../desktop/renderer/subscriptions.mjs) · [renderer/projection.mjs](../desktop/renderer/projection.mjs) · [sources/index.js](../desktop/sources/index.js)
+**Implementation.** [canvas/layout/layout.cjs](../desktop/canvas/layout/layout.cjs) · [canvas/views/panels.mjs](../desktop/canvas/views/panels.mjs) · [sources/subscriptions.mjs](../desktop/sources/subscriptions.mjs) · [sources/projection.mjs](../desktop/sources/projection.mjs) · [sources/store.js](../desktop/sources/store.js)
 
 **Product reference.** [guide/panels.md](../desktop/guide/panels.md) · [guide/sources.md](../desktop/guide/sources.md)
 
@@ -388,17 +388,17 @@ Show a filtered list or count of source entries at a place in the canvas.
 
 Place a reusable interactive form, table, chart or checklist in the book.
 
-**Lifecycle.** widget.create validates the spec and source fields, writes the widget definition and returns its ID. Reads combine placement, definition and live values. widget.set changes the live entry; mounted views refresh. Widget rows retain a copy for portability, updated after changes and flushed on close. Reopening restores live values from the widget row if needed.
+**Lifecycle.** widget.create validates the spec and source fields and returns a widget ID and placement ID. widget.mount adds another placement. Reads combine the placement, definition and shared values. A widget.set or user interaction commits one live entry, which refreshes every view. Closing the final placement removes the live entry. Copy preserves the book database. Import reads the source live entry and stages it under the destination resource ID. Startup seeds any missing values from legacy or imported rows before reconciling placements.
 
 **Consumers and constraints.** Widget builder, user, assistant, bound source and cross-book import. Replacing the widget structure and ticking a field go through different paths. An explicit matching panel ID makes creation retryable.
 
-**Dependencies.** Widget ID, author and spec → canvas definition plus live source → row snapshot/restore → import/reopen.
+**Dependencies.** Widget ID, author and spec → independent canvas placements plus a shared SQLite live entry → direct copy, or import with remapped widget IDs.
 
-**Implementation.** [host/widgets.cjs](../desktop/host/widgets.cjs) · [host/widget-rows.cjs](../desktop/host/widget-rows.cjs) · [renderer/panels.mjs](../desktop/renderer/panels.mjs)
+**Implementation.** [widgets/widgets.cjs](../desktop/widgets/widgets.cjs) · [widgets/widget-rows.cjs](../desktop/widgets/widget-rows.cjs) · [canvas/views/panels.mjs](../desktop/canvas/views/panels.mjs)
 
 **Product reference.** [guide/widgets.md](../desktop/guide/widgets.md)
 
-**Related checks.** [host/widgets-create.test.cjs](../desktop/host/widgets-create.test.cjs) · [host/widget-rows.test.cjs](../desktop/host/widget-rows.test.cjs)
+**Related checks.** [widgets/widgets-create.test.cjs](../desktop/widgets/widgets-create.test.cjs) · [widgets/widget-rows.test.cjs](../desktop/widgets/widget-rows.test.cjs) · [books/book-import.test.cjs](../desktop/books/book-import.test.cjs) · [test/electron-check.cjs](../desktop/test/electron-check.cjs) (widget-placements)
 
 <a id="feature-19"></a>
 
@@ -412,11 +412,11 @@ Let a click or field change report an answer or call a permitted workspace opera
 
 **Dependencies.** Event binding and method → author principal → workspace command or state patch → recorded response and waiting consumers.
 
-**Implementation.** [host/widget-actions.cjs](../desktop/host/widget-actions.cjs) · [host/widgets.cjs](../desktop/host/widgets.cjs) · [renderer/panels.mjs](../desktop/renderer/panels.mjs)
+**Implementation.** [widgets/widget-actions.cjs](../desktop/widgets/widget-actions.cjs) · [widgets/widgets.cjs](../desktop/widgets/widgets.cjs) · [canvas/views/panels.mjs](../desktop/canvas/views/panels.mjs)
 
 **Product reference.** [guide/widgets.md](../desktop/guide/widgets.md) · [guide/widget-scripts.md](../desktop/guide/widget-scripts.md)
 
-**Related checks.** [host/widget-actions.test.cjs](../desktop/host/widget-actions.test.cjs)
+**Related checks.** [widgets/widget-actions.test.cjs](../desktop/widgets/widget-actions.test.cjs)
 
 <a id="feature-20"></a>
 
@@ -430,7 +430,7 @@ Allow custom drawing and interaction within a bounded frame that follows the boo
 
 **Dependencies.** User approval → pinned library bytes/hash → sandboxed frame → scoped bridge, shared CSS and resize reporting.
 
-**Implementation.** [host/widget-frame.cjs](../desktop/host/widget-frame.cjs) · [host/widget-libraries.cjs](../desktop/host/widget-libraries.cjs) · [host/style-classes.cjs](../desktop/host/style-classes.cjs) · [renderer/libraries-pane.mjs](../desktop/renderer/libraries-pane.mjs) · [renderer/panels.mjs](../desktop/renderer/panels.mjs)
+**Implementation.** [widgets/widget-frame.cjs](../desktop/widgets/widget-frame.cjs) · [widgets/widget-libraries.cjs](../desktop/widgets/widget-libraries.cjs) · [ui/style-classes.cjs](../desktop/ui/style-classes.cjs) · [widgets/libraries-pane.mjs](../desktop/widgets/libraries-pane.mjs) · [canvas/views/panels.mjs](../desktop/canvas/views/panels.mjs)
 
 **Product reference.** [guide/widget-scripts.md](../desktop/guide/widget-scripts.md) · [guide/widget-libraries.md](../desktop/guide/widget-libraries.md)
 
@@ -448,7 +448,7 @@ Show the user what the assistant is attending to while keeping nearby text legib
 
 **Dependencies.** Canvas target IDs → transient effect delivery → DOM attention/pointing state. Voice activity and measured card bounds also feed rendering.
 
-**Implementation.** [renderer/attention.mjs](../desktop/renderer/attention.mjs) · [renderer/pointing.mjs](../desktop/renderer/pointing.mjs) · [renderer/voice-state.mjs](../desktop/renderer/voice-state.mjs) · [renderer/voice-eye.mjs](../desktop/renderer/voice-eye.mjs) · [renderer/voice-wrap.mjs](../desktop/renderer/voice-wrap.mjs) · [sources/index.js](../desktop/sources/index.js)
+**Implementation.** [agents/voice/attention.mjs](../desktop/agents/voice/attention.mjs) · [agents/voice/pointing.mjs](../desktop/agents/voice/pointing.mjs) · [agents/voice/voice-state.mjs](../desktop/agents/voice/voice-state.mjs) · [agents/voice/voice-eye.mjs](../desktop/agents/voice/voice-eye.mjs) · [agents/voice/voice-wrap.mjs](../desktop/agents/voice/voice-wrap.mjs) · [sources/store.js](../desktop/sources/store.js)
 
 **Product reference.** [guide/panels.md](../desktop/guide/panels.md)
 
@@ -468,7 +468,7 @@ Expose current state, availability and an ordered account of what changed to aut
 
 **Dependencies.** Source schema and scope → SQLite entries/journal → authorization, selector and cursor → subscription transport and client projection.
 
-**Implementation.** [sources/index.js](../desktop/sources/index.js) · [renderer/subscriptions.mjs](../desktop/renderer/subscriptions.mjs) · [renderer/projection.mjs](../desktop/renderer/projection.mjs) · [preload.cjs](../desktop/preload.cjs)
+**Implementation.** [sources/store.js](../desktop/sources/store.js) · [sources/subscriptions.mjs](../desktop/sources/subscriptions.mjs) · [sources/projection.mjs](../desktop/sources/projection.mjs) · [app/electron/preload.cjs](../desktop/app/electron/preload.cjs)
 
 **Product reference.** [sources/SOURCES.md](../desktop/sources/SOURCES.md) · [guide/sources.md](../desktop/guide/sources.md)
 
@@ -486,7 +486,7 @@ Expose project activity as records that a person or assistant can display and in
 
 **Dependencies.** Project path and native tools → adapters → normalized source entries; the process projector also depends on agent/command lifecycle events.
 
-**Implementation.** [sources/adapters.js](../desktop/sources/adapters.js) · [sources/managed-projector.js](../desktop/sources/managed-projector.js) · [host/providers.cjs](../desktop/host/providers.cjs) · [host/connections.cjs](../desktop/host/connections.cjs)
+**Implementation.** [sources/connectors/adapters.js](../desktop/sources/connectors/adapters.js) · [sources/connectors/managed-projector.js](../desktop/sources/connectors/managed-projector.js) · [agents/providers/providers.cjs](../desktop/agents/providers/providers.cjs) · [sources/connectors/connections.cjs](../desktop/sources/connectors/connections.cjs)
 
 **Product reference.** [guide/sources.md](../desktop/guide/sources.md)
 
@@ -504,11 +504,11 @@ Keep external articles and messages available as book data.
 
 **Dependencies.** Feed parser or Maildir ingestion → connection record → book-owned entries and kept bodies → snapshots and status.
 
-**Implementation.** [host/connections.cjs](../desktop/host/connections.cjs) · [host/mailbox.cjs](../desktop/host/mailbox.cjs) · [sources/adapters.js](../desktop/sources/adapters.js)
+**Implementation.** [sources/connectors/connections.cjs](../desktop/sources/connectors/connections.cjs) · [sources/connectors/mailbox.cjs](../desktop/sources/connectors/mailbox.cjs) · [sources/connectors/adapters.js](../desktop/sources/connectors/adapters.js)
 
 **Product reference.** [guide/sources.md](../desktop/guide/sources.md)
 
-**Related checks.** [host/mailbox.test.cjs](../desktop/host/mailbox.test.cjs) · [host/connections.test.cjs](../desktop/host/connections.test.cjs)
+**Related checks.** [sources/connectors/mailbox.test.cjs](../desktop/sources/connectors/mailbox.test.cjs) · [sources/connectors/connections.test.cjs](../desktop/sources/connectors/connections.test.cjs)
 
 <a id="feature-25"></a>
 
@@ -522,11 +522,11 @@ Let an approved external program refresh a book-owned data source independently 
 
 **Dependencies.** Saved command and approval → book-owned child tree → narrow socket attachment → batch ingestion plus checkpoint → restart/backoff.
 
-**Implementation.** [host/connections.cjs](../desktop/host/connections.cjs) · [host/book-sources.cjs](../desktop/host/book-sources.cjs) · [host/shell.cjs](../desktop/host/shell.cjs) · [adam-call.cjs](../desktop/adam-call.cjs)
+**Implementation.** [sources/connectors/connections.cjs](../desktop/sources/connectors/connections.cjs) · [sources/connectors/book-sources.cjs](../desktop/sources/connectors/book-sources.cjs) · [shell/shell.cjs](../desktop/shell/shell.cjs) · [integrations/adam-call.cjs](../desktop/integrations/adam-call.cjs)
 
 **Product reference.** [guide/sources.md](../desktop/guide/sources.md)
 
-**Related checks.** [host/book-sources.test.cjs](../desktop/host/book-sources.test.cjs) · [test/connector-check.cjs](../desktop/test/connector-check.cjs)
+**Related checks.** [sources/connectors/book-sources.test.cjs](../desktop/sources/connectors/book-sources.test.cjs) · [test/connector-check.cjs](../desktop/test/connector-check.cjs)
 
 <a id="feature-26"></a>
 
@@ -540,11 +540,11 @@ Let an agent or shared client ask what changed without holding a live UI subscri
 
 **Dependencies.** Producer and event scope → journal sequence and retention → authorized query/cursor → polling client.
 
-**Implementation.** [sources/index.js](../desktop/sources/index.js) · [host/sharing.cjs](../desktop/host/sharing.cjs) · [host/canvas-diff.cjs](../desktop/host/canvas-diff.cjs) · [host/workspace.cjs](../desktop/host/workspace.cjs)
+**Implementation.** [sources/store.js](../desktop/sources/store.js) · [integrations/sharing.cjs](../desktop/integrations/sharing.cjs) · [canvas/editing/canvas-diff.cjs](../desktop/canvas/editing/canvas-diff.cjs) · [app/workspace.cjs](../desktop/app/workspace.cjs)
 
 **Product reference.** [guide/sources.md](../desktop/guide/sources.md) · [guide/mcp-and-sharing.md](../desktop/guide/mcp-and-sharing.md)
 
-**Related checks.** [sources/sources.test.js](../desktop/sources/sources.test.js) · [host/sharing.test.cjs](../desktop/host/sharing.test.cjs)
+**Related checks.** [sources/sources.test.js](../desktop/sources/sources.test.js) · [integrations/sharing.test.cjs](../desktop/integrations/sharing.test.cjs)
 
 <a id="feature-27"></a>
 
@@ -558,7 +558,7 @@ Tell the active conversation when a selected source changes.
 
 **Dependencies.** Source subscription → short batching timer → active voice relay → counts and notes.
 
-**Implementation.** [host/source-watch.cjs](../desktop/host/source-watch.cjs) · [host/workspace.cjs](../desktop/host/workspace.cjs) · [host/voice-tools.cjs](../desktop/host/voice-tools.cjs)
+**Implementation.** [agents/voice/source-watch.cjs](../desktop/agents/voice/source-watch.cjs) · [app/workspace.cjs](../desktop/app/workspace.cjs) · [agents/voice/voice-tools.cjs](../desktop/agents/voice/voice-tools.cjs)
 
 **Product reference.** [guide/sources.md](../desktop/guide/sources.md)
 
@@ -574,11 +574,11 @@ Wake an interested listener when a publisher flags a qualifying signal.
 
 **Dependencies.** Wake-marked event → listener type/predicate and coalescing → listener callback or assistant delivery.
 
-**Implementation.** [host/wake-listener.cjs](../desktop/host/wake-listener.cjs) · [host/workspace.cjs](../desktop/host/workspace.cjs) · [sources/session-events.js](../desktop/sources/session-events.js)
+**Implementation.** [agents/triggers/wake-listener.cjs](../desktop/agents/triggers/wake-listener.cjs) · [app/workspace.cjs](../desktop/app/workspace.cjs) · [sources/session-events.js](../desktop/sources/session-events.js)
 
 **Product reference.** [guide/triggers-and-schedules.md](../desktop/guide/triggers-and-schedules.md)
 
-**Related checks.** [host/wake-listener.test.cjs](../desktop/host/wake-listener.test.cjs)
+**Related checks.** [agents/triggers/wake-listener.test.cjs](../desktop/agents/triggers/wake-listener.test.cjs)
 
 <a id="feature-29"></a>
 
@@ -588,15 +588,15 @@ Save an instruction such as “investigate when CI fails” and let the user ena
 
 **Lifecycle.** trigger.save validates an approved source, change types, filters and instruction; the definition starts disabled. Enabling installs a source subscription. Matching changes are claimed, batched and delivered to a call, the running wake turn’s inbox, or a new turn. Completion is recorded and Settings can show the outcome. Disable/close removes the listener.
 
-**Consumers and constraints.** User, proposing agent, source producer, voice or wake route, trigger.inbox and Settings. Current identity hashes rule, operation, entry ID and contents. A repeated delivery and a genuinely later identical payload need separate acceptance cases. A durable claim precedes in-memory batching.
+**Consumers and constraints.** User, proposing agent, source producer, voice or wake route, trigger.inbox and Settings. Delivery identity combines the saved rule and journal event ID. Distinct failures with identical payloads each qualify. On reopen, managed deliveries reconcile against admitted commands. A voice handoff reserves its events before sending. If the receiver cannot confirm the handoff, history shows `unconfirmed` and recovery suppresses automatic redelivery. An explicit refusal before acceptance falls back to a managed turn.
 
 **Dependencies.** Approved connector → persisted enabled condition → live subscription → claim and batch → voice relay or wake route → history.
 
-**Implementation.** [host/triggers.cjs](../desktop/host/triggers.cjs) · [host/wake-listener.cjs](../desktop/host/wake-listener.cjs) · [host/workspace.cjs](../desktop/host/workspace.cjs) · [renderer/settings.mjs](../desktop/renderer/settings.mjs)
+**Implementation.** [agents/triggers/triggers.cjs](../desktop/agents/triggers/triggers.cjs) · [agents/triggers/wake-listener.cjs](../desktop/agents/triggers/wake-listener.cjs) · [app/workspace.cjs](../desktop/app/workspace.cjs) · [app/window/settings.mjs](../desktop/app/window/settings.mjs)
 
 **Product reference.** [guide/triggers-and-schedules.md](../desktop/guide/triggers-and-schedules.md)
 
-**Related checks.** [host/triggers.test.cjs](../desktop/host/triggers.test.cjs)
+**Related checks.** [agents/triggers/triggers.test.cjs](../desktop/agents/triggers/triggers.test.cjs)
 
 **Observed in this investigation.** A temporary SQLite store registered an authorized CI source. One enabled instruction matched updates whose status equaled `failed`. Four distinct batches for the same entry produced `ready → failed → ready → failed`, with time between changes for a turn to finish. A second subscriber observed all four statuses. The rule dispatched once; its history contained one start and one finish. The second failure had the same entry contents as the first. The existing test covers repeated delivery across restart. This fixture distinguishes that case from a later occurrence with identical contents. The assistant callback was a local stand-in.
 
@@ -612,7 +612,7 @@ Run work at a UTC cron time, interval or one-time deadline while the book is ope
 
 **Dependencies.** Book definition and UTC time rule → occurrence identity and SQLite state → dispatch/deadline/cancellation → completion event.
 
-**Implementation.** [sources/schedules.js](../desktop/sources/schedules.js) · [host/workspace.cjs](../desktop/host/workspace.cjs) · [host/api.cjs](../desktop/host/api.cjs)
+**Implementation.** [schedules.js](../desktop/schedules.js) · [app/workspace.cjs](../desktop/app/workspace.cjs) · [api-programs/api.cjs](../desktop/api-programs/api.cjs)
 
 **Product reference.** [guide/triggers-and-schedules.md](../desktop/guide/triggers-and-schedules.md)
 
@@ -632,11 +632,11 @@ Choose how call thinking, background helpers and wake turns run for this book.
 
 **Dependencies.** Saved role routes → CLI account or wallet-backed endpoint credentials → model adapter and tool exposure → diagnostics.
 
-**Implementation.** [host/models.cjs](../desktop/host/models.cjs) · [host/provider-sessions.cjs](../desktop/host/provider-sessions.cjs) · [renderer/models.mjs](../desktop/renderer/models.mjs) · [host/wallet.cjs](../desktop/host/wallet.cjs)
+**Implementation.** [agents/providers/models.cjs](../desktop/agents/providers/models.cjs) · [agents/providers/provider-sessions.cjs](../desktop/agents/providers/provider-sessions.cjs) · [agents/providers/models.mjs](../desktop/agents/providers/models.mjs) · [wallet/wallet.cjs](../desktop/wallet/wallet.cjs)
 
 **Product reference.** [guide/models.md](../desktop/guide/models.md)
 
-**Related checks.** [host/models.test.cjs](../desktop/host/models.test.cjs)
+**Related checks.** [agents/providers/models.test.cjs](../desktop/agents/providers/models.test.cjs)
 
 <a id="feature-32"></a>
 
@@ -650,11 +650,11 @@ Use one card to establish a call, talk, mute and end it with the chosen voice ba
 
 **Dependencies.** Media devices and key mode → preload bridge → voice session selector → chosen backend → UI events and teardown.
 
-**Implementation.** [renderer/voice.mjs](../desktop/renderer/voice.mjs) · [renderer/media.mjs](../desktop/renderer/media.mjs) · [preload.cjs](../desktop/preload.cjs) · [voice/session.cjs](../desktop/voice/session.cjs) · [host/global-talk.cjs](../desktop/host/global-talk.cjs)
+**Implementation.** [agents/voice/voice.mjs](../desktop/agents/voice/voice.mjs) · [agents/voice/media.mjs](../desktop/agents/voice/media.mjs) · [app/electron/preload.cjs](../desktop/app/electron/preload.cjs) · [agents/voice/session.cjs](../desktop/agents/voice/session.cjs) · [app/electron/global-talk.cjs](../desktop/app/electron/global-talk.cjs)
 
 **Product reference.** [guide/models.md](../desktop/guide/models.md) · [guide/keys-and-gestures.md](../desktop/guide/keys-and-gestures.md)
 
-**Related checks.** [host/voice-startup.test.cjs](../desktop/host/voice-startup.test.cjs)
+**Related checks.** [agents/voice/voice-startup.test.cjs](../desktop/agents/voice/voice-startup.test.cjs)
 
 <a id="feature-33"></a>
 
@@ -668,11 +668,11 @@ Use an existing ChatGPT sign-in for a conversation with a workspace-aware thinki
 
 **Dependencies.** Codex executable/profile → account and realtime negotiation → call-session stream and thinking route → voice response.
 
-**Implementation.** [voice/codex.cjs](../desktop/voice/codex.cjs) · [voice/codex-backend.cjs](../desktop/voice/codex-backend.cjs) · [voice/call-session.cjs](../desktop/voice/call-session.cjs) · [voice/startup.cjs](../desktop/voice/startup.cjs)
+**Implementation.** [agents/voice/codex.cjs](../desktop/agents/voice/codex.cjs) · [agents/voice/codex-backend.cjs](../desktop/agents/voice/codex-backend.cjs) · [agents/voice/call-session.cjs](../desktop/agents/voice/call-session.cjs) · [agents/voice/startup.cjs](../desktop/agents/voice/startup.cjs)
 
 **Product reference.** [guide/models.md](../desktop/guide/models.md) · [guide/dispatch.md](../desktop/guide/dispatch.md)
 
-**Related checks.** [voice/codex-backend.test.cjs](../desktop/voice/codex-backend.test.cjs) · [test/voice-readback/README.md](../desktop/test/voice-readback/README.md)
+**Related checks.** [agents/voice/codex-backend.test.cjs](../desktop/agents/voice/codex-backend.test.cjs) · [test/LIVE-CHECKS.md](../desktop/test/LIVE-CHECKS.md)
 
 <a id="feature-34"></a>
 
@@ -686,11 +686,11 @@ Allow a book to use a realtime API session or a pipeline with separate speech se
 
 **Dependencies.** Microphone and turn detection → realtime endpoint or recognition service → model/tool calls → audio output and teardown.
 
-**Implementation.** [voice/realtime-backend.cjs](../desktop/voice/realtime-backend.cjs) · [voice/pipeline-backend.cjs](../desktop/voice/pipeline-backend.cjs) · [renderer/media.mjs](../desktop/renderer/media.mjs) · [voice/session.cjs](../desktop/voice/session.cjs)
+**Implementation.** [agents/voice/realtime-backend.cjs](../desktop/agents/voice/realtime-backend.cjs) · [agents/voice/pipeline-backend.cjs](../desktop/agents/voice/pipeline-backend.cjs) · [agents/voice/media.mjs](../desktop/agents/voice/media.mjs) · [agents/voice/session.cjs](../desktop/agents/voice/session.cjs)
 
 **Product reference.** [guide/models.md](../desktop/guide/models.md)
 
-**Related checks.** [host/voice-backend.test.cjs](../desktop/host/voice-backend.test.cjs) · [test/voice-session-check.cjs](../desktop/test/voice-session-check.cjs)
+**Related checks.** [agents/voice/voice-backend.test.cjs](../desktop/agents/voice/voice-backend.test.cjs) · [test/voice-session-check.cjs](../desktop/test/voice-session-check.cjs)
 
 <a id="feature-35"></a>
 
@@ -698,17 +698,17 @@ Allow a book to use a realtime API session or a pipeline with separate speech se
 
 Let a person interrupt delegated work and continue or replace a prior request.
 
-**Lifecycle.** A finalized human turn reaches voice routing. Intent classification and timing decide whether to dispatch, replace or cancel; provider observations alone have different authority. A follow-up can name an earlier dispatch. Active runs receive cancellation, the call updates its activity, and a terminal outcome can still be inspected.
+**Lifecycle.** A finalized human turn reaches the call backend and its tools. The assistant can dispatch, replace or cancel work according to the request. A follow-up can name an earlier dispatch. Active runs receive cancellation, the call updates its activity, and a terminal outcome can still be inspected.
 
-**Consumers and constraints.** Speaker, voice backend, handoff desk and helper coordinator. Spoken correction patterns are language-dependent; timing, turn ordering and already-started work matter.
+**Consumers and constraints.** Speaker, voice backend, handoff desk and helper coordinator. Timing, turn ordering and already-started work affect which assignments remain eligible for cancellation.
 
-**Dependencies.** Turn identity/order and final transcript → intent and handoff routing → dispatch/cancel → observed result.
+**Dependencies.** Turn identity, order and transcript → handoff and assistant tools → dispatch or cancel → observed result.
 
-**Implementation.** [voice/intent.cjs](../desktop/voice/intent.cjs) · [voice/routing.cjs](../desktop/voice/routing.cjs) · [voice/handoff.cjs](../desktop/voice/handoff.cjs) · [voice/turn-tools.cjs](../desktop/voice/turn-tools.cjs)
+**Implementation.** [agents/voice/call-session.cjs](../desktop/agents/voice/call-session.cjs) · [agents/helpers/coordinate.cjs](../desktop/agents/helpers/coordinate.cjs) · [agents/voice/handoff.cjs](../desktop/agents/voice/handoff.cjs) · [agents/voice/turn-tools.cjs](../desktop/agents/voice/turn-tools.cjs)
 
 **Product reference.** [guide/dispatch.md](../desktop/guide/dispatch.md)
 
-**Related checks.** [host/voice-routing.test.cjs](../desktop/host/voice-routing.test.cjs) · [test/voice-correction-check.cjs](../desktop/test/voice-correction-check.cjs)
+**Related checks.** [agents/voice/voice-session.test.cjs](../desktop/agents/voice/voice-session.test.cjs) · [agents/helpers/coordinate.test.cjs](../desktop/agents/helpers/coordinate.test.cjs)
 
 <a id="feature-36"></a>
 
@@ -722,11 +722,11 @@ Run background work with its own tools, identity, deadline and observable progre
 
 **Dependencies.** Captured context and grants → managed run store → provider plus scoped tools → journal → dispatch result or late delivery.
 
-**Implementation.** [host/coordinate.cjs](../desktop/host/coordinate.cjs) · [host/agents.cjs](../desktop/host/agents.cjs) · [host/local-api.cjs](../desktop/host/local-api.cjs) · [host/voice-results.cjs](../desktop/host/voice-results.cjs) · [host/session-view.cjs](../desktop/host/session-view.cjs)
+**Implementation.** [agents/helpers/coordinate.cjs](../desktop/agents/helpers/coordinate.cjs) · [agents/helpers/agents.cjs](../desktop/agents/helpers/agents.cjs) · [integrations/local-api.cjs](../desktop/integrations/local-api.cjs) · [agents/voice/voice-results.cjs](../desktop/agents/voice/voice-results.cjs) · [agents/helpers/session-view.cjs](../desktop/agents/helpers/session-view.cjs)
 
 **Product reference.** [guide/dispatch.md](../desktop/guide/dispatch.md)
 
-**Related checks.** [host/helper-sessions.test.cjs](../desktop/host/helper-sessions.test.cjs)
+**Related checks.** [agents/helpers/helper-sessions.test.cjs](../desktop/agents/helpers/helper-sessions.test.cjs)
 
 <a id="feature-37"></a>
 
@@ -740,11 +740,11 @@ Inspect a run’s actual work and retrieve long outputs without rerunning the as
 
 **Dependencies.** Run ID, journal and kept result files → scoped reads → range or search response. A temporary file path also depends on the open runtime directory.
 
-**Implementation.** [host/agents.cjs](../desktop/host/agents.cjs) · [host/session-view.cjs](../desktop/host/session-view.cjs) · [host/results.cjs](../desktop/host/results.cjs) · [host/librorum-file.cjs](../desktop/host/librorum-file.cjs)
+**Implementation.** [agents/helpers/agents.cjs](../desktop/agents/helpers/agents.cjs) · [agents/helpers/session-view.cjs](../desktop/agents/helpers/session-view.cjs) · [agents/helpers/results.cjs](../desktop/agents/helpers/results.cjs) · [books/librorum-file.cjs](../desktop/books/librorum-file.cjs)
 
 **Product reference.** [guide/dispatch.md](../desktop/guide/dispatch.md) · [guide/troubleshooting.md](../desktop/guide/troubleshooting.md)
 
-**Related checks.** [host/results.test.cjs](../desktop/host/results.test.cjs)
+**Related checks.** [agents/helpers/results.test.cjs](../desktop/agents/helpers/results.test.cjs)
 
 <a id="feature-38"></a>
 
@@ -754,15 +754,15 @@ Carry useful facts and user-selected file references across calls and assignment
 
 **Lifecycle.** Conversation events and explicit notes are kept with the book. Startup builds a briefing from permitted history and settings; recall retrieves notes/turns. File/folder links store a path and metadata, can become missing, and are attached to a helper assignment. Removing a link leaves the external file intact. The user can clear history or notes.
 
-**Consumers and constraints.** Voice, helpers, user Settings and file picker. Replay behavior depends on voice route. The UX inventory records gaps in inspecting stored conversations and in showing replay settings only where consumed.
+**Consumers and constraints.** Voice, helpers, user Settings and file picker. Replay behavior depends on voice route. Settings shows replay limits for Codex-opened calls and lets the user inspect stored conversation entries before clearing them.
 
 **Dependencies.** Book memory records and linked paths → startup limits and briefing → selected route and assignment context → user inspect/clear.
 
-**Implementation.** [host/voice-memory.cjs](../desktop/host/voice-memory.cjs) · [host/context-links.cjs](../desktop/host/context-links.cjs) · [voice/startup.cjs](../desktop/voice/startup.cjs) · [renderer/context-links.mjs](../desktop/renderer/context-links.mjs)
+**Implementation.** [agents/memory/voice-memory.cjs](../desktop/agents/memory/voice-memory.cjs) · [agents/memory/context-links.cjs](../desktop/agents/memory/context-links.cjs) · [agents/voice/startup.cjs](../desktop/agents/voice/startup.cjs) · [agents/memory/context-links.mjs](../desktop/agents/memory/context-links.mjs)
 
 **Product reference.** [guide/memory-and-context.md](../desktop/guide/memory-and-context.md)
 
-**Related checks.** [host/voice-memory.test.cjs](../desktop/host/voice-memory.test.cjs) · [host/context-links.test.cjs](../desktop/host/context-links.test.cjs)
+**Related checks.** [agents/memory/voice-memory.test.cjs](../desktop/agents/memory/voice-memory.test.cjs) · [agents/memory/context-links.test.cjs](../desktop/agents/memory/context-links.test.cjs)
 
 <a id="feature-39"></a>
 
@@ -776,11 +776,11 @@ Observe work owned by another AHP host in the local book’s session and signal 
 
 **Dependencies.** User’s host selection → local socket/AHP client → event normalization → book journal and session projection.
 
-**Implementation.** [host/ahp-follow.cjs](../desktop/host/ahp-follow.cjs) · [sources/session-events.js](../desktop/sources/session-events.js) · [sources/managed-projector.js](../desktop/sources/managed-projector.js) · [host/session-view.cjs](../desktop/host/session-view.cjs)
+**Implementation.** [integrations/ahp-follow.cjs](../desktop/integrations/ahp-follow.cjs) · [sources/session-events.js](../desktop/sources/session-events.js) · [sources/connectors/managed-projector.js](../desktop/sources/connectors/managed-projector.js) · [agents/helpers/session-view.cjs](../desktop/agents/helpers/session-view.cjs)
 
 **Product reference.** [guide/dispatch.md](../desktop/guide/dispatch.md)
 
-**Related checks.** [host/ahp-follow.test.cjs](../desktop/host/ahp-follow.test.cjs) · [test/sessions-check.cjs](../desktop/test/sessions-check.cjs)
+**Related checks.** [integrations/ahp-follow.test.cjs](../desktop/integrations/ahp-follow.test.cjs) · [test/sessions-check.cjs](../desktop/test/sessions-check.cjs)
 
 <a id="feature-40"></a>
 
@@ -794,11 +794,11 @@ See whether repeated provider calls reuse cached input and what that means for l
 
 **Dependencies.** Provider counters → normalization and sample limits → per-book metrics → summary by route.
 
-**Implementation.** [host/cache-metrics.cjs](../desktop/host/cache-metrics.cjs) · [host/endpoint-cache.cjs](../desktop/host/endpoint-cache.cjs) · [host/models.cjs](../desktop/host/models.cjs) · [dev/measure-startup-cache.cjs](../desktop/dev/measure-startup-cache.cjs)
+**Implementation.** [agents/providers/cache-metrics.cjs](../desktop/agents/providers/cache-metrics.cjs) · [agents/providers/endpoint-cache.cjs](../desktop/agents/providers/endpoint-cache.cjs) · [agents/providers/models.cjs](../desktop/agents/providers/models.cjs) · [dev/measure-startup-cache.cjs](../desktop/dev/measure-startup-cache.cjs)
 
 **Product reference.** [guide/models.md](../desktop/guide/models.md)
 
-**Related checks.** [host/cache-metrics.test.cjs](../desktop/host/cache-metrics.test.cjs)
+**Related checks.** [agents/providers/cache-metrics.test.cjs](../desktop/agents/providers/cache-metrics.test.cjs)
 
 ### Execute, integrate and share
 
@@ -814,11 +814,11 @@ Let an agent request a local operation while the user sees, approves or stops it
 
 **Dependencies.** Caller policy → approval surface → OS process owner → shell output/state → source projection and command notes.
 
-**Implementation.** [host/shell.cjs](../desktop/host/shell.cjs) · [host/processes.cjs](../desktop/host/processes.cjs) · [host/command-notes.cjs](../desktop/host/command-notes.cjs)
+**Implementation.** [shell/shell.cjs](../desktop/shell/shell.cjs) · [runtime/processes.cjs](../desktop/runtime/processes.cjs) · [shell/command-notes.cjs](../desktop/shell/command-notes.cjs)
 
 **Product reference.** [guide/commands.md](../desktop/guide/commands.md) · [guide/secrets.md](../desktop/guide/secrets.md)
 
-**Related checks.** [host/command-status.test.cjs](../desktop/host/command-status.test.cjs) · [host/shell.test.cjs](../desktop/host/shell.test.cjs) · [test/command-status-check.cjs](../desktop/test/command-status-check.cjs)
+**Related checks.** [shell/command-status.test.cjs](../desktop/shell/command-status.test.cjs) · [shell/shell.test.cjs](../desktop/shell/shell.test.cjs) · [test/command-status-check.cjs](../desktop/test/command-status-check.cjs)
 
 <a id="feature-42"></a>
 
@@ -826,13 +826,13 @@ Let an agent request a local operation while the user sees, approves or stops it
 
 Give the user a live terminal inside a placed block and preserve the placement across sessions.
 
-**Lifecycle.** Opening Terminal creates a terminal panel and launches a platform PTY. Keystrokes and resize messages go to the session; retained bytes and streamed output feed xterm. Shell exit leaves a stopped view offering restart. Book close ends the shell, while reopening can still show the saved panel.
+**Lifecycle.** A saved terminal panel or user setup flow invokes the terminal service, which launches a platform PTY. Keystrokes and resize messages go to the session; retained bytes and streamed output feed xterm. Shell exit leaves a stopped view offering restart. Book close ends the shell, while reopening can still show the saved panel.
 
 **Consumers and constraints.** User, terminal renderer and OS shell. Agent shell.run follows a separate request/approval path. Native helpers or platform fallbacks determine process and PTY behavior.
 
 **Dependencies.** Terminal view and geometry → terminal service → POSIX/Windows PTY → byte history and xterm.
 
-**Implementation.** [runtime/terminal.mjs](../desktop/runtime/terminal.mjs) · [runtime/platform/index.cjs](../desktop/runtime/platform/index.cjs) · [renderer/panels.mjs](../desktop/renderer/panels.mjs) · [host/processes.cjs](../desktop/host/processes.cjs)
+**Implementation.** [runtime/terminal.mjs](../desktop/runtime/terminal.mjs) · [runtime/platform/index.cjs](../desktop/runtime/platform/index.cjs) · [canvas/views/panels.mjs](../desktop/canvas/views/panels.mjs) · [runtime/processes.cjs](../desktop/runtime/processes.cjs)
 
 **Product reference.** [guide/commands.md](../desktop/guide/commands.md)
 
@@ -850,11 +850,11 @@ Keep named credentials in the book and let approved features use them without ex
 
 **Dependencies.** Book wallet, OS key storage where available and allowed-use list → purpose-specific consumer → redacted outward result.
 
-**Implementation.** [host/wallet.cjs](../desktop/host/wallet.cjs) · [host/books-host.cjs](../desktop/host/books-host.cjs) · [host/api.cjs](../desktop/host/api.cjs) · [host/browser.cjs](../desktop/host/browser.cjs)
+**Implementation.** [wallet/wallet.cjs](../desktop/wallet/wallet.cjs) · [books/books-host.cjs](../desktop/books/books-host.cjs) · [api-programs/api.cjs](../desktop/api-programs/api.cjs) · [browser/browser.cjs](../desktop/browser/browser.cjs)
 
 **Product reference.** [guide/secrets.md](../desktop/guide/secrets.md)
 
-**Related checks.** [host/wallet.test.cjs](../desktop/host/wallet.test.cjs)
+**Related checks.** [wallet/wallet.test.cjs](../desktop/wallet/wallet.test.cjs)
 
 <a id="feature-44"></a>
 
@@ -868,11 +868,11 @@ Embed an isolated browser, navigate a site, inspect its page or network and sign
 
 **Dependencies.** Panel bounds and owner → Electron embedded view/session → devtools or isolated preload → redaction and wallet origin checks.
 
-**Implementation.** [host/browser.cjs](../desktop/host/browser.cjs) · [host/browser-preload.cjs](../desktop/host/browser-preload.cjs) · [host/browser-devtools.cjs](../desktop/host/browser-devtools.cjs) · [renderer/panels.mjs](../desktop/renderer/panels.mjs)
+**Implementation.** [browser/browser.cjs](../desktop/browser/browser.cjs) · [browser/browser-preload.cjs](../desktop/browser/browser-preload.cjs) · [browser/browser-devtools.cjs](../desktop/browser/browser-devtools.cjs) · [canvas/views/panels.mjs](../desktop/canvas/views/panels.mjs)
 
 **Product reference.** [guide/browser.md](../desktop/guide/browser.md)
 
-**Related checks.** [host/browser-signin.test.cjs](../desktop/host/browser-signin.test.cjs) · [test/browser-workflow-check.cjs](../desktop/test/browser-workflow-check.cjs)
+**Related checks.** [browser/browser-signin.test.cjs](../desktop/browser/browser-signin.test.cjs) · [test/browser-workflow-check.cjs](../desktop/test/browser-workflow-check.cjs)
 
 <a id="feature-45"></a>
 
@@ -880,17 +880,17 @@ Embed an isolated browser, navigate a site, inspect its page or network and sign
 
 Turn a user-demonstrated web task into repeatable declared API requests.
 
-**Lifecycle.** Start recording, perform the task, then stop and inspect the captured redacted traffic. The assistant proposes a contract and parameterized steps. The user reviews the contract and enables the utility, with review for mutations. program.run resolves inputs and credentials, executes steps and may publish normalized rows to a book source. A cron occurrence can invoke the same program; failures identify the step.
+**Lifecycle.** Start from an existing browser or an address in the book menu. The window opens a recording overlay, reusing the existing browser session when available. Perform the task, stop capture, and inspect the redacted traffic. The overlay restores focus and any existing browser frame. The assistant proposes a contract and parameterized steps. The user reviews the contract and enables the utility, with review for mutations. program.run resolves inputs and credentials, executes steps and may publish normalized rows to a book source. A cron occurrence can invoke the same program; failures identify the step.
 
 **Consumers and constraints.** User, browser recorder, assistants authoring drafts, wallet, API runner, source views and triggers. Revised contracts return to draft. Replaying browser gestures is outside the documented flow.
 
 **Dependencies.** Recorded requests → contract and utility definitions → user approval → HTTP request(s) and wallet → optional published source.
 
-**Implementation.** [host/browser-recordings.cjs](../desktop/host/browser-recordings.cjs) · [host/browser-devtools.cjs](../desktop/host/browser-devtools.cjs) · [host/api.cjs](../desktop/host/api.cjs) · [renderer/settings.mjs](../desktop/renderer/settings.mjs)
+**Implementation.** [app/window/recording.mjs](../desktop/app/window/recording.mjs) · [browser/browser-recordings.cjs](../desktop/browser/browser-recordings.cjs) · [browser/browser-devtools.cjs](../desktop/browser/browser-devtools.cjs) · [api-programs/api.cjs](../desktop/api-programs/api.cjs) · [app/window/settings.mjs](../desktop/app/window/settings.mjs)
 
 **Product reference.** [guide/apis.md](../desktop/guide/apis.md) · [guide/browser.md](../desktop/guide/browser.md)
 
-**Related checks.** [host/api.test.cjs](../desktop/host/api.test.cjs) · [host/browser-recordings.test.cjs](../desktop/host/browser-recordings.test.cjs)
+**Related checks.** [api-programs/api.test.cjs](../desktop/api-programs/api.test.cjs) · [browser/browser-recordings.test.cjs](../desktop/browser/browser-recordings.test.cjs) · [test/browser-workflow-check.cjs](../desktop/test/browser-workflow-check.cjs)
 
 <a id="feature-46"></a>
 
@@ -904,11 +904,11 @@ Connect servers and grant their tools to selected caller roles.
 
 **Dependencies.** User’s server config and role grants → MCP transport/discovery → command broker → external server response.
 
-**Implementation.** [host/mcp-servers.cjs](../desktop/host/mcp-servers.cjs) · [host/commands.cjs](../desktop/host/commands.cjs) · [host/models.cjs](../desktop/host/models.cjs) · [renderer/mcp-settings.mjs](../desktop/renderer/mcp-settings.mjs)
+**Implementation.** [integrations/mcp-servers.cjs](../desktop/integrations/mcp-servers.cjs) · [access/commands.cjs](../desktop/access/commands.cjs) · [agents/providers/models.cjs](../desktop/agents/providers/models.cjs) · [integrations/mcp-settings.mjs](../desktop/integrations/mcp-settings.mjs)
 
 **Product reference.** [guide/mcp-and-sharing.md](../desktop/guide/mcp-and-sharing.md)
 
-**Related checks.** [host/mcp-servers.test.cjs](../desktop/host/mcp-servers.test.cjs) · [test/mcp-check.cjs](../desktop/test/mcp-check.cjs)
+**Related checks.** [integrations/mcp-servers.test.cjs](../desktop/integrations/mcp-servers.test.cjs) · [test/mcp-check.cjs](../desktop/test/mcp-check.cjs)
 
 <a id="feature-47"></a>
 
@@ -922,11 +922,11 @@ Expose only user-selected content and operations to a named, revocable client.
 
 **Dependencies.** Sharing maximum and client token/scope → local transport authentication → authorization per operation or resource → revocation.
 
-**Implementation.** [host/sharing.cjs](../desktop/host/sharing.cjs) · [host/local-api.cjs](../desktop/host/local-api.cjs) · [host/stdio-client.cjs](../desktop/host/stdio-client.cjs) · [mcp-client.cjs](../desktop/mcp-client.cjs) · [ahp-client.cjs](../desktop/ahp-client.cjs)
+**Implementation.** [integrations/sharing.cjs](../desktop/integrations/sharing.cjs) · [integrations/local-api.cjs](../desktop/integrations/local-api.cjs) · [integrations/stdio-client.cjs](../desktop/integrations/stdio-client.cjs) · [integrations/mcp-client.cjs](../desktop/integrations/mcp-client.cjs) · [integrations/ahp-client.cjs](../desktop/integrations/ahp-client.cjs)
 
 **Product reference.** [guide/mcp-and-sharing.md](../desktop/guide/mcp-and-sharing.md) · [guide/access.md](../desktop/guide/access.md)
 
-**Related checks.** [host/sharing.test.cjs](../desktop/host/sharing.test.cjs)
+**Related checks.** [integrations/sharing.test.cjs](../desktop/integrations/sharing.test.cjs)
 
 <a id="feature-48"></a>
 
@@ -954,9 +954,10 @@ Run the same book-oriented desktop app on supported platforms and check what a p
 
 **A scheduled utility populates a chart.** A user demonstrates an API operation → the recorded traffic informs a contract → the user approves the contract and enables its program → a due occurrence dispatches that program → the wallet supplies its credential at execution → normalized rows update the source → a chart consumes the subscribed rows. After reopening the book the saved setup can register again. A chart redraw has no reason to repeat the HTTP operation. [Contracts](#feature-45) · [Scheduler](#feature-30) · [Wallet](#feature-43) · [Widgets](#feature-18)
 
-## Verification and coverage limits
+## Verification and coverage
 
-- Ran the repository’s default `npm test` with Node 24.20.0. It discovered **541 tests: 529 passed, 12 skipped, zero failures**. The skips cover platform-specific and conditional runtime cases. This result applies to this working tree.
-- Ran the isolated CI failure/recovery probe described in [feature 29](#feature-29) against the actual source and trigger implementations using a disposable store and a local assistant callback.
-- Inspected the Electron entry points, renderer consumers and packaged verification scripts. Interactive packaged runs, actual account sign-in, physical microphone/playback and cross-platform release checks were outside this pass. The release self-check and [live checks guide](../desktop/test/LIVE-CHECKS.md) describe their separate coverage.
-- Open behavioral questions include the undo contract, the extent of unified search across resources within an open book, precise placement around pins, and whether a second identical failure after recovery should dispatch again. Each is attached to its feature above.
+All 48 workflows have current implementation links. The connected [migration check](../desktop/test/structure-migration-check.cjs) reads all 27 shipped guide topics and exercises a fixture-backed voice call, passage editing, widget interaction, shell approval, chapter navigation and lock/unlock. Use the [release self-check](../desktop/packaging/self-check.cjs) to replay it against the package.
+
+Targeted Electron checks cover page-scoped panel search, cross-chapter highlights, shared widget views and portability, capture across viewport changes, and recording with both a fresh URL and an existing browser session. The source-trigger tests cover identical payloads on distinct events, replay and interrupted delivery. [Migration evidence](project-structure-plan.md#first-refactor-checks)
+
+Live account sign-in, physical audio, and platform-specific deployment have their own acceptance checks. [Live checks](../desktop/test/LIVE-CHECKS.md) · [Release guide](../desktop/RELEASE.md)

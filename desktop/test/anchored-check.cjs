@@ -142,7 +142,7 @@ async function verifyAnchored({ window, call }) {
   console.log('PASS a box two columns wide spans the page where its paragraph ends');
 
   // Its paragraph taken away, it is anchored to the one before.
-  await call('canvas.write', { replace: two, markdown: 'In its place.' });
+  await call('canvas.erase', { blockIds: [two] });
   await wait(async () => { const p = await placed(first); return p && p.blockId !== two; });
   const anchor = (await placed(first)).blockId;
   const blocks = (await doc()).pages.find((page) => page.id === pageId).blocks.map((item) => item.id);

@@ -27,7 +27,7 @@ A trigger is **saved switched off**. The user switches it on in Settings › Con
 
 When a trigger fires while the workspace is idle, Adam starts a new assistant turn with the instruction and the event. During a voice call or a running turn the event is delivered there instead, as a note beginning `ADAM_TRIGGER`. A turn that a trigger started should call `trigger.inbox {}` before it finishes: it returns further events delivered to this turn since it last looked.
 
-An event fires a trigger once.
+Replaying a journal occurrence fires each enabled trigger once. If CI recovers and fails again with the same status, the later failure can fire it again. When a book reopens, Adam resumes pending deliveries and checks for an existing run before starting work. A voice handoff whose acknowledgement was interrupted appears as **unconfirmed** in Settings. Adam leaves it for inspection and suppresses automatic redelivery.
 
 ## Schedules
 

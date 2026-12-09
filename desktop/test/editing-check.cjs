@@ -159,15 +159,34 @@ async function verifyEditing({ window, call, clipboard }) {
   await js(`[...document.querySelectorAll('#pages ol button[data-page-id=${JSON.stringify(full)}]')][0].click()`);
   await until(async () => (await sheetShown()) === 1);
   await pause(400);
-  const lastLine = await js(`[...document.querySelectorAll('#canvas > .column > .block')].at(-1).textContent`);
-  // Turning to the sheet ended the writing: a double click on the block starts it again.
-  await js(`(() => { const node = [...document.querySelectorAll('#canvas > .column > .block')].at(-1); node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); document.querySelector('#canvas[contenteditable=true]')?.focus(); return true; })()`);
+  // The spread can show adjacent sheets. Find the last text on the selected sheet by
+  // its boundary markers instead of matching a visible block by its (possibly empty) text.
+  const tailId = await js(`(() => {
+    const sheet = document.querySelector('#pages ol button[aria-current="page"]');
+    const nodes = [...document.querySelectorAll('#canvas > .column > .block')];
+    const start = nodes.findIndex(node => node.dataset.blockId === sheet.dataset.start);
+    const next = nodes.findIndex(node => node.dataset.blockId === sheet.dataset.next);
+    return start < 0 ? null : nodes.slice(start, next > start ? next : undefined)
+      .findLast(node => node.textContent.trim())?.dataset.blockId;
+  })()`);
+  assert.ok(tailId, 'the selected sheet has a final paragraph to edit');
+  const tail = 'document.querySelector(' + JSON.stringify('#canvas [data-block-id="' + tailId + '"]') + ')';
+  await js(`(() => {
+    const node = ${tail};
+    node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    document.querySelector('#canvas[contenteditable=true]')?.focus();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    range.collapse(false);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
   await until(() => js(`document.querySelector('#canvas').dataset.editing === 'true'`));
-  await select(lastLine.slice(0, 12), lastLine.length, lastLine.slice(0, 12), lastLine.length);
   const typed = ' Typed on at the end of a full sheet, more than its last column has room for.';
   // More than the room the sheet has left, which is less than one of its paragraphs.
-  type(typed.repeat(14));
-  await until(async () => (await sheetShown()) === 2 && await js(`(() => { const s = getSelection(); const node = s.anchorNode?.parentElement?.closest('.block') ?? s.anchorNode; return !!node?.isConnected && node.textContent.endsWith(${JSON.stringify(typed)}); })()`));
+  await contents.insertText(typed.repeat(14));
+  await until(async () => (await sheetShown()) > 1 && await js(`(() => { const s = getSelection(); const node = s.anchorNode?.parentElement?.closest('.block') ?? s.anchorNode; return !!node?.isConnected && node.textContent.endsWith(${JSON.stringify(typed)}); })()`));
   assert.equal(await count(), pagesBefore, 'no page was made');
   console.log('PASS editing: typing past the end of a sheet takes the caret, and the view, to the next sheet');
 

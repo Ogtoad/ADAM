@@ -34,9 +34,9 @@ The result includes the book ID, chapter ID and title, page number and ID, revis
 
 - `text`: all the words, in any order, case ignored.
 - `kinds`: only blocks of those kinds. With `kinds` and no `text` it lists every such block, so `{ "kinds": ["heading1", "heading2"] }` is the outline.
-- `chapter` limits it to one chapter, `page` to one page.
+- `chapter` limits the search to one chapter. `page` searches one page of that chapter, or of the chapter showing. A page-scoped search includes panels placed on that page. Search without `page` also finds workspace pins.
 
-Results carry the page number within their chapter, IDs and a snippet. A split paragraph can match across page boundaries. Its result includes the logical paragraph ID and the character offset of the match. For a text match, call `canvas.goto` with its `logicalId` as `blockId`, its `offset`, and its `chapterId` when present. This opens the passage even after reflow.
+Results carry the page number within their chapter, IDs and a snippet. A split paragraph can match across page boundaries. Its result includes the logical paragraph ID and the character offset of the match. For a text match, call `canvas.goto` with its `logicalId` as `blockId`, its `offset`, and its `chapterId` when present. This opens the passage even after reflow. For a panel match, pass its `panelId` and, when present, its `chapterId` to open the chapter and highlight the panel.
 
 The user's own search is Ctrl+F.
 

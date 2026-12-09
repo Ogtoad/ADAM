@@ -21,7 +21,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | To do this | The user does |
 |---|---|
 | Edit a paragraph in place | Clicks it. |
-| Start writing at the end of the page | Presses Enter with the page focused, or chooses *Write* from the right-click menu. |
+| Start writing at the end of the page | Presses Enter with the page focused. |
 | Stop writing | Presses Esc. |
 | Start a new paragraph | Presses Enter while writing. |
 | Bold, italic, underline | Selects text and presses Ctrl+B, Ctrl+I or Ctrl+U, or uses the right-click menu. A selection may span several paragraphs. |
@@ -61,17 +61,17 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 
 | To do this | The user does |
 |---|---|
-| Open the page menu | Right-clicks the page. The page's and the blocks' menus open on a right-click only. It holds *Write*, *New page*, *Export…*, *Import from another book…*, *Add here* (*Terminal*, *Browser…*, *Record a workflow…*, *Processes*), *Dispatch work…*, *Add file or directory to context* and *Search recent changes…*. |
-| Open a block's menu | Right-clicks the block: *Edit*, *Insert below*, *Copy text*, *Delete* and more, depending on the block. |
+| Open the page menu | Right-clicks the page. The page's and the blocks' menus open on a right-click only. On empty space choose *Write here*, *Insert here › Browser…*, or add a file to context. Use the book menu for imports. |
+| Open a block's menu | Right-clicks text, a table cell, a formula or an image. Inside a selection the menu applies to the selected content. Outside it the menu applies to the clicked item. |
 | Use a panel's controls | Moves the pointer over the panel, or focuses it: its tools appear in the header. |
-| Open the Processes panel | Presses Ctrl+Shift+P. |
+| Open Activity | Presses Ctrl+Shift+P. |
 | Open Settings | Clicks the cog in the top bar, or presses Ctrl+comma. |
 | Close a menu | Presses Esc. |
 | Scroll a long panel | Turns the wheel over it, drags or clicks its scrollbar, or focuses the scrollbar and uses the arrow keys, Page Up, Page Down, Home and End. |
 
 ## Changing the keys
 
-The user opens Settings, *Keys*. A change there applies at once and is kept with the book.
+The user opens Settings, *Keys*. A change there applies at once and is kept with the book. Menus show the current shortcut beside a bound action.
 
 | To do this | The user does |
 |---|---|
@@ -83,7 +83,7 @@ The user opens Settings, *Keys*. A change there applies at once and is kept with
 | Stop the wheel from turning the page | Unticks *The wheel turns the page* under *Behaviour*. |
 | Talk to the voice assistant only while a key is held | Chooses *Only while the talk key is held* under Settings, Voice, *Microphone*. A call then starts muted, and the microphone is on while the talk key (F9 unless changed) is held. With the microphone open through the call, the same key opens a microphone the user has muted for as long as it is held. |
 
-The actions that have keys: find in the book, open the Processes panel, open Settings, undo, redo, bold, italic, underline, and talking to the voice assistant (a key that is held, F9). A key needs Ctrl, Alt or the Command key, or is a function key; a key another action has is refused until it is removed there; copy, paste, cut and select all keep their own keys. In a terminal the search key goes to the program running there, and opens search with Shift added.
+The actions that have keys: find in the book, open Activity, open Settings, undo, redo, bold, italic, underline, and talking to the voice assistant (a key that is held, F9). A key needs Ctrl, Alt or the Command key, or is a function key; a key another action has is refused until it is removed there; copy, paste, cut and select all keep their own keys. In a terminal the search key goes to the program running there, and opens search with Shift added.
 
 An agent changes them only when the user asks, with `workspace.configure { keys, layoutKey }`: `keys` names the actions to change (`search`, `processes`, `settings`, `undo`, `redo`, `bold`, `italic`, `underline`, `talk`), each with its whole list of keys written like `Mod+Shift+P`, where `Mod` is Cmd on macOS and Ctrl elsewhere; an action left out keeps the keys it has, and `[]` leaves one without a key. A key that is refused in Settings is refused here, by name: one without Ctrl, Alt or Mod that is not a function key, the clipboard's keys, and a key another action already has (give that action other keys in the same call). `layoutKey` is `auto`, `ctrl`, `alt` or `meta`. `wheelTurnsPages` (true or false), `voiceInput` (`open` or `hold`) and `globalTalk` (`off`, `hold` or `toggle`) are set the same way.
 

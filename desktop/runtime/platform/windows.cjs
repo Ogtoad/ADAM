@@ -22,7 +22,7 @@ const MAX_LINE = 32767;
 const taskkillPath = (env) => path.win32.join(command.getEnv(env, 'SystemRoot') || 'C:\\Windows', 'System32', 'taskkill.exe');
 // deps are injected by tests (platform.test.cjs); the defaults are the real system.
 function createWindows({
-  spawnTaskkill = (args) => require('../../host/cancel.cjs').detached(() => childProcess.execFile(taskkillPath(process.env), args, { windowsHide: true }, () => {})),
+  spawnTaskkill = (args) => require('../cancel.cjs').detached(() => childProcess.execFile(taskkillPath(process.env), args, { windowsHide: true }, () => {})),
   exists = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } },
   kill = (pid, signal) => process.kill(pid, signal),
   env: ownEnv = process.env,
@@ -30,7 +30,7 @@ function createWindows({
   helper = process.env.ADAM_WIN_HELPER || HELPER,
   // Finding a program is the host platform layer's (host/platform.cjs): PATH and PATHEXT, and an
   // npm .cmd shim answered as the program it runs, so cmd.exe is needed only for other batch files.
-  resolveCommand = require('../../host/platform.cjs').platformFor({ platform: 'win32', env: ownEnv,
+  resolveCommand = require('../platform.cjs').platformFor({ platform: 'win32', env: ownEnv,
     fs: { ...fs, statSync: (file) => ({ isFile: () => exists(file) }) } }).resolveCommand,
 } = {}) {
   let available;

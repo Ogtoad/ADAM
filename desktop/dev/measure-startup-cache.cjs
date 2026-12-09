@@ -18,10 +18,10 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { DatabaseSync } = require('node:sqlite');
-const { createCodexBackend } = require('../voice/codex-backend.cjs');
-const { Codex } = require('../voice/codex.cjs');
-const { createVoiceMemory } = require('../host/voice-memory.cjs');
-const { createCacheMetrics } = require('../host/cache-metrics.cjs');
+const { createCodexBackend } = require('../agents/voice/codex-backend.cjs');
+const { Codex } = require('../agents/voice/codex.cjs');
+const { createVoiceMemory } = require('../agents/memory/voice-memory.cjs');
+const { createCacheMetrics } = require('../agents/providers/cache-metrics.cjs');
 
 const argv = process.argv.slice(2);
 const option = (name, fallback) => { const i = argv.indexOf('--' + name); return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback; };
@@ -64,7 +64,7 @@ async function main() {
   const window = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false } });
   const page = path.join(scratch, 'call.html');
   writeFileSync(page, `<!doctype html><audio></audio><script type="module">
-    import { AudioCall } from ${JSON.stringify(pathToFileURL(path.join(__dirname, '..', 'renderer', 'media.mjs')).href)};
+    import { AudioCall } from ${JSON.stringify(pathToFileURL(path.join(__dirname, '../agents/voice/media.mjs')).href)};
     const { ipcRenderer } = require('electron');
     let call;
     ipcRenderer.on('begin', async (_e, key) => {

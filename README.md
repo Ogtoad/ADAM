@@ -32,7 +32,7 @@ flowchart LR
 
 ### 1. The workspace is a SQLite database
 
-A **book** (`.librorum`) is an ordinary SQLite database, and it holds everything, not only what you wrote: the widgets, the transcript of every call, every helper's log, the record of commands, connections, saved logins and settings. Nothing of yours is in the program folder, so copying the database moves the whole workspace, any SQLite tool can open it, and giving it a password encrypts all of it (it is then sealed until Adam unlocks it). The text leaves as Markdown, standalone HTML or PDF, by page, chapter or whole book. More in [Your data is the book](#your-data-is-the-book); the schema is in [LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md).
+A **book** (`.librorum`) is an ordinary SQLite database, and it holds everything, not only what you wrote: the widgets, the transcript of every call, every helper's log, the record of commands, connections, saved logins and settings. Nothing of yours is in the program folder, so copying the database moves the whole workspace, any SQLite tool can open it, and giving it a password encrypts all of it (it is then sealed until Adam unlocks it). The text leaves as Markdown, standalone HTML or PDF, by page, chapter or whole book. More in [Your data is the book](#your-data-is-the-book); the schema is in [LIBRORUM-FORMAT.md](desktop/books/LIBRORUM-FORMAT.md).
 
 ### 2. You talk to one assistant; it hands long work to helpers
 
@@ -42,9 +42,9 @@ Small talk is answered at once. Work that takes time is *dispatched* to a **help
 
 ### 3. Widgets are built on the spot and wired to the host
 
-![A release checklist is built and ticked, two commands appear in the Processes list, a table fills with the changed files from Git, and a connected feed arrives](docs/media/widgets.gif)
+![A release checklist is built and ticked, a source panel displays two commands, a table fills with the changed files from Git, and a connected feed arrives](docs/media/widgets.gif)
 
-A **widget** is not picked from a catalogue. You say what you want ("show me the open issues in a table and let me tick the ones to close") and the assistant *describes* it as parts: text, fields, choices, checklists, tables, progress bars, buttons. Adam builds it from that description, and like every **panel** (a terminal, a browser, the Processes list) it takes real room on the page, with the text flowing around it.
+A **widget** is not picked from a catalogue. You say what you want ("show me the open issues in a table and let me tick the ones to close") and the assistant *describes* it as parts: text, fields, choices, checklists, tables, progress bars, buttons. Adam builds it from that description, and the page lays out text around its panel. **Add view** creates another panel for the same widget and live values.
 
 A widget is not a picture of your machine's state; it is connected to it:
 
@@ -121,7 +121,7 @@ Adam only uses the two command-line tools; it does not sign in for you outside t
 
 1. Start Adam. It opens an empty book in a private folder. To work in a project folder, start it with `--workspace=/absolute/path`, or choose the folder in Settings › Workspace.
 2. **Click the voice card** in the middle of the window. If you are not signed in yet it offers *Sign in*, otherwise *Start voice*. Speak; the assistant answers aloud and acts on the page. Click the card again for *Mute microphone* and *End call*.
-3. **Click a paragraph to write** in place. **Right-click the page** for everything else: *Write*, *New page*, *Export…*, *Import from another book…*, *Add here* (*Terminal*, *Browser…*, *Record a workflow…*, *Processes*), *Dispatch work…*, *Add file or directory to context*, *Search recent changes…*. Ctrl+F searches the whole book; Ctrl+Shift+P opens Processes. **Turn the mouse wheel** over a part of the page that does not scroll to go to the next or previous page. Every key and gesture is listed in [desktop/guide/keys-and-gestures.md](desktop/guide/keys-and-gestures.md).
+3. **Double-click a paragraph** to edit it in place. **Right-click empty space** for *Write here*, *Insert here › Browser…* and context actions. Use the book menu in the footer to import or start a workflow recording. Press **Ctrl+F** to search the book or **Ctrl+Shift+P** to open Activity. Turn the mouse wheel over a part of the page that does not scroll to turn a page. See the [keys and gestures guide](desktop/guide/keys-and-gestures.md).
 4. **The footer** holds the book's title (the book menu: new book, open a book file, save a copy, password, lock), the chapter showing (the chapter list) and the page numbers.
 5. **The cog** in the top bar opens Settings, with the tabs Workspace, Voice, Models, Secrets, Connections, MCP, Sharing, Libraries and Access.
 
@@ -135,7 +135,7 @@ A book is an ordinary SQLite database in Adam's own layout, with the extension `
 
 **Give a book a password and the whole file is encrypted** (scrypt and AES-256-GCM): not single fields, the entire database. A protected book is unreadable while it is closed or locked. While it is open, its decrypted contents are held in memory-backed storage and never written to disk, and it is sealed again a few seconds after each change. Without a password the file is plain, like any document.
 
-The format is described in [desktop/host/LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md).
+The format is described in [desktop/books/LIBRORUM-FORMAT.md](desktop/books/LIBRORUM-FORMAT.md).
 
 ### Where the book file is
 
@@ -240,7 +240,6 @@ Adam is a local application that acts with your user account. Read this before p
 - No automatic updates. To update, run a newer installer (or unpack a newer release) over the old one; your books are not in the program folder. On Linux there is no installer or menu entry: Adam is a folder you unpack.
 - Linux and Windows are x64 only. **macOS is a preview**: a package for Apple Silicon is built from source (`npm run build:mac`) and its contents are checked, and CI starts it on a Mac, where the process guard's tests pass. Its self-check does not pass there yet (it stops at the third step, the page text around the voice card), nobody has used it on a Mac, the app is not notarized, and no release carries it. [desktop/RELEASE.md](desktop/RELEASE.md#macos) says what is done and what is left.
 - Voice needs the `codex` tool, a ChatGPT sign-in and a network connection. Without them the pages, panels and terminal still work.
-- The spoken shortcuts for cancelling or correcting dispatched work ("never mind", "actually, instead …") are recognised in English only.
 - Remote access is not provided. Sharing is local; reaching it from another machine needs a tunnel of your own.
 - Keep an open book out of folders that a sync client (OneDrive, Dropbox) is watching; copy it there when it is closed.
 
@@ -259,13 +258,14 @@ npm run build:mac        # work/dist/adam-<version>-darwin-arm64.zip (a preview)
 
 The build commands work on Linux and on Windows and need no installed Electron: they download the pinned Electron once and verify its checksum. Each build also writes checksum files, and the package can check itself (`desktop/packaging/self-check.cjs`).
 
+- [Repository map](dev_docs/repository-map.md) and [feature lifecycles](dev_docs/feature-lifecycles.md) trace workflows to their code and checks.
 - [desktop/README.md](desktop/README.md): how the application is put together, its command-line options and how to verify a build.
 - [desktop/RELEASE.md](desktop/RELEASE.md): packaging, what is pinned, file association, code signing.
 - [desktop/guide/](desktop/guide/index.md): the user and agent guide.
 - [desktop/sources/SOURCES.md](desktop/sources/SOURCES.md): live sources, signals and subscriptions.
-- [desktop/host/LIBRORUM-FORMAT.md](desktop/host/LIBRORUM-FORMAT.md): the book file.
-- [desktop/host/PLATFORMS.md](desktop/host/PLATFORMS.md) and [desktop/runtime/PLATFORMS.md](desktop/runtime/PLATFORMS.md): what differs between Linux and Windows.
-- [desktop/renderer/DESIGN.md](desktop/renderer/DESIGN.md): the design system and themes.
+- [desktop/books/LIBRORUM-FORMAT.md](desktop/books/LIBRORUM-FORMAT.md): the book file.
+- [desktop/app/electron/PLATFORMS.md](desktop/app/electron/PLATFORMS.md) and [desktop/runtime/PLATFORMS.md](desktop/runtime/PLATFORMS.md): what differs between Linux and Windows.
+- [desktop/ui/DESIGN.md](desktop/ui/DESIGN.md): the design system and themes.
 
 ## Licence
 
@@ -279,6 +279,6 @@ The packages contain third-party software under its own licences:
 | KaTeX (maths typesetting, with its fonts) | MIT |
 | xterm.js (`@xterm/xterm`, the terminal) | MIT |
 | highlight.js (`@highlightjs/cdn-assets`, code colouring) | BSD 3-Clause |
-| Liberation Mono, a subset embedded in the 1930s theme as "Adam Title Mono" | SIL Open Font License 1.1 ([text](desktop/renderer/themes/OFL-1930s.txt)) |
-| Caladea, embedded in the 1930s theme | SIL Open Font License 1.1 ([text](desktop/renderer/themes/OFL-Caladea.txt)) |
+| Liberation Mono, a subset embedded in the 1930s theme as "Adam Title Mono" | SIL Open Font License 1.1 ([text](desktop/ui/themes/OFL-1930s.txt)) |
+| Caladea, embedded in the 1930s theme | SIL Open Font License 1.1 ([text](desktop/ui/themes/OFL-Caladea.txt)) |
 | D3 and uPlot, used only as test fixtures (`desktop/test/fixtures/widget-libraries/`) | ISC (D3), MIT (uPlot) |

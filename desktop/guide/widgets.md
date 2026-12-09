@@ -1,5 +1,5 @@
 # Widgets
-A widget is a panel you compose from elements: text, fields, choices, tables, progress, buttons and drawings, with live state the user and agents both change.
+A widget combines elements such as text, fields, choices, tables, progress, buttons and drawings with live state that the user and agents can change. One widget can have several panel views.
 
 **When not to make one.** A report, a summary, findings, or any text for the user to read goes on the page as text (`canvas.write`), where it is part of the document, can be edited, searched and exported. A widget is for something live or interactive: values that update, a form, a chart, buttons.
 
@@ -12,7 +12,7 @@ A widget is a panel you compose from elements: text, fields, choices, tables, pr
 
 ## Create
 
-`widget.create { title, spec, panelId?, column?, top?, pinned? }` returns `{ panelId, created }`.
+`widget.create { title, spec, panelId?, column?, top?, pinned? }` returns `{ panelId, widgetId, created }`.
 
 `spec.elements` is a list of up to 40 elements. Each has a `kind`; elements whose value you want to read or update carry a `key` (a letter, then letters, digits, `-` or `_`).
 
@@ -48,6 +48,12 @@ widget.create {
 ```
 
 Creating is safe to retry: give your own `panelId` and a second call with the same title and spec returns the existing widget with `created: false`. If a call fails, `widget.list` shows what exists.
+
+## Place another view
+
+Choose **Add view** in a widget’s panel controls or call `widget.mount { panelId, newPanelId?, column?, top?, pinned? }`. The command places another view on the current page or pins it to the workspace. Each view has a different `panelId` and the same `widgetId`. Use the panel ID to move, highlight, or close that particular view. Changing a value or replacing the widget definition affects all its views.
+
+Closing one view keeps the widget and its live values while another view exists. Closing the last view removes the widget and its live values. A book copy retains the original links between views in the copied book. Related views imported together share a resource in the destination book.
 
 ## Bind to a source
 

@@ -115,12 +115,12 @@ jobs:
       # systemd scope).
       - name: Tests (macOS)
         if: runner.os == 'macOS'
-        run: node --test desktop/packaging/*.test.cjs desktop/host/platform.test.cjs
+        run: node --test desktop/packaging/*.test.cjs desktop/runtime/platform.test.cjs
       - name: Process helper tests (macOS, preview)
         if: runner.os == 'macOS'
         continue-on-error: true
         run: |
-          node --test --test-name-pattern='without a|does not lead' desktop/host/processes.test.cjs
+          node --test --test-name-pattern='without a|does not lead' desktop/runtime/processes.test.cjs
           node --test --test-name-pattern='PTY handles' desktop/runtime/runtime.test.mjs
       - uses: actions/cache@v6
         with:

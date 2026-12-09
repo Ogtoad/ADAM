@@ -15,7 +15,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const processes = require('../host/processes.cjs');
+const processes = require('./processes.cjs');
 const windows = processes.platform === 'windows';
 const skip = !windows ? 'Windows only: checks Job Objects, ConPTY and console control events (on Linux, runtime.test.mjs and host/processes.test.cjs check the same law)'
   : !processes.guardAvailable() ? 'runtime/win/adam-win.exe is not built: run node desktop/runtime/win/build.cjs first' : false;
@@ -86,8 +86,8 @@ test('Windows: stopping asks first (CTRL_BREAK reaches the command), then the jo
 });
 
 test('Windows: a cancelled or timed-out command kills its tree; a raw child_process spawn in a handler is ended with taskkill', options, async () => {
-  const cancel = require('../host/cancel.cjs');
-  const { Commands } = require('../host/commands.cjs');
+  const cancel = require('./cancel.cjs');
+  const { Commands } = require('../access/commands.cjs');
   cancel.install();
   const commands = new Commands({ timeoutMs: 1500 });
   const principal = { id: 'agent', grants: new Set(['slow', 'raw']) };
@@ -111,7 +111,7 @@ test('Windows: a cancelled or timed-out command kills its tree; a raw child_proc
 
 test('Windows: Adam killed (TerminateProcess) leaves nothing running: each helper ends its job when its parent ends', options, async (t) => {
   const script = `
-    const processes = require(${JSON.stringify(require.resolve('../host/processes.cjs'))});
+    const processes = require(${JSON.stringify(require.resolve('./processes.cjs'))});
     const child = processes.launch(process.execPath, [${JSON.stringify(TREE)}], { stdio: ['ignore', 'inherit', 'inherit'] });
     console.log('GUARD=' + child.pid);
     setInterval(() => {}, 1000);`;

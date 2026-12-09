@@ -281,6 +281,7 @@ test('a package carries of desktop/test only the checks the packaged app runs, w
   // On a made-up app folder: what main.cjs refers to is followed, the rest is left.
   const fake = tmp();
   fs.mkdirSync(path.join(fake, 'test', 'data', 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(fake, 'package.json'), JSON.stringify({ main: 'main.cjs' }));
   fs.writeFileSync(path.join(fake, 'main.cjs'), "require('./test/entry.cjs'); require('./host/other.cjs');");
   fs.writeFileSync(path.join(fake, 'test', 'entry.cjs'), "require('./used.cjs'); const d = path.join(__dirname, 'data'); require('../host/x.cjs'); import('./late.mjs');");
   for (const name of ['used.cjs', 'unused.cjs', 'late.mjs', 'notes.sh', 'data/a.txt', 'data/sub/b.txt']) fs.writeFileSync(path.join(fake, 'test', name), '');

@@ -14,9 +14,9 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { createModels } = require('../host/models.cjs');
-const { createCacheMetrics } = require('../host/cache-metrics.cjs');
-const { profileFor, readUsage, inputCost } = require('../host/endpoint-cache.cjs');
+const { createModels } = require('../agents/providers/models.cjs');
+const { createCacheMetrics } = require('../agents/providers/cache-metrics.cjs');
+const { profileFor, readUsage, inputCost } = require('../agents/providers/endpoint-cache.cjs');
 const { fakeCacheEndpoint } = require('../test/fake-cache-endpoint.cjs');
 
 const argv = process.argv.slice(2);

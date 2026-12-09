@@ -7,6 +7,8 @@
 // as it was saved. It works in a chapter of its own, deleted again at the end, so it can run again
 // on the same state.
 const assert = require('node:assert/strict');
+const { isDeepStrictEqual } = require('node:util');
+const { passageAt } = require('../canvas/layout/panel-anchor.mjs');
 const { MOD, MOD_KEY } = require('./mod.cjs');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -18,6 +20,21 @@ async function wait(check, ms = 15000) {
     if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
     await pause(80);
   }
+}
+
+async function dragBelow(contents, from, below) {
+  const send = event => contents.sendInputEvent(event);
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+  send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: [MOD] });
+  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+  await pause(60);
+  const to = { x: below.x, y: below.bottom + 6 };
+  for (let i = 1; i <= 10; i++) {
+    send({ type: 'mouseMove', x: Math.round(from.x + (to.x - from.x) * i / 10), y: Math.round(from.y + (to.y - from.y) * i / 10), button: 'left', modifiers: [MOD, 'leftButtonDown'] });
+    await pause(25);
+  }
+  send({ type: 'mouseUp', x: to.x, y: to.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
 }
 
 async function verifyUndo({ window, call }) {
@@ -105,17 +122,7 @@ async function verifyUndo({ window, call }) {
   await wait(() => js(`document.querySelector('#canvas').dataset.editing === 'false'`));
   const from = await at(blockWith('Hello undo'));
   const below = await at(blockWith('Agent line between'));
-  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
-  send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: [MOD] });
-  send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: [MOD] });
-  await pause(60);
-  const to = { x: below.x, y: below.bottom + 6 };
-  for (let i = 1; i <= 10; i++) {
-    send({ type: 'mouseMove', x: Math.round(from.x + (to.x - from.x) * i / 10), y: Math.round(from.y + (to.y - from.y) * i / 10), button: 'left', modifiers: [MOD, 'leftButtonDown'] });
-    await pause(25);
-  }
-  send({ type: 'mouseUp', x: to.x, y: to.y, button: 'left', clickCount: 1, modifiers: [MOD] });
-  send({ type: 'keyUp', keyCode: MOD_KEY });
+  await dragBelow(contents, from, below);
   await wait(async () => JSON.stringify(await lines()) === JSON.stringify(['Agent line between', 'Hello undo world']));
   await pause(300);
   undo();
@@ -128,16 +135,42 @@ async function verifyUndo({ window, call }) {
 
   // ---------- a panel closed and brought back ----------
   const created = await call('widget.create', { title: 'Undo frame', panelId: 'panel.widget.undocheck', column: 3, top: 0.2, spec: { elements: [{ kind: 'html', html: '<p class="h-text">Undo me</p>' }] } });
-  const sorted = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))));
-  const placed = await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement);
+  const widget = state => state.panels.find(panel => panel.id === created.panelId);
+  const initial = await wait(async () => widget(await doc())?.placement);
   const close = `() => document.querySelector('.panel[data-panel-id="${created.panelId}"] .panel-tools button[aria-label="Close panel"]')`;
-  click(await wait(() => at(close)));
-  await wait(async () => !(await doc()).panels.some((panel) => panel.id === created.panelId));
+  // A new widget can be read before its passage is materialized in a canvas save. Resolve
+  // the expected anchor against this revision's measurements without arranging the widget.
+  const placed = await wait(async () => {
+    const current = await doc();
+    const geometry = await call('canvas.geometry', {});
+    const placement = widget(current)?.placement;
+    if (!placement || !geometry.measured || geometry.revision !== current.revision) return;
+    const passage = placement.passage ?? passageAt(current.pages, placement, geometry);
+    return passage && { ...placement, passage };
+  });
+  const { passage: originalPassage, ...initialPosition } = initial;
+  const { passage: measuredPassage, ...measuredPosition } = placed;
+  assert.deepEqual(measuredPosition, initialPosition, 'measurement keeps the original placement');
+  if (originalPassage) assert.deepEqual(measuredPassage, originalPassage);
+  const before = await wait(() => at(close));
+  click(before);
+  await wait(async () => !widget(await doc()));
   await pause(300);
   undo();
-  await wait(async () => (await doc()).panels.some((panel) => panel.id === created.panelId && sorted(panel.placement) === sorted(placed)));
-  await wait(() => at(close));
-  console.log('PASS undo: a panel closed from its × comes back with Ctrl+Z, where it was');
+  const restored = await wait(async () => {
+    const placement = widget(await doc())?.placement;
+    return isDeepStrictEqual(placement, placed) && placement;
+  }).catch(async error => {
+    throw Error(error.message + ' ' + JSON.stringify({
+      viewport: await js('[innerWidth, innerHeight]'), initial, expected: placed, restored: widget(await doc())?.placement,
+    }));
+  });
+  const after = await wait(() => at(close));
+  assert(Math.abs(after.x - before.x) <= 1 && Math.abs(after.y - before.y) <= 1,
+    'undo restores the visible widget position: ' + JSON.stringify({ before, after }));
+  console.log('PASS undo: a panel closed from its × comes back with Ctrl+Z, where it was ' +
+    JSON.stringify({ viewport: await js('[innerWidth, innerHeight]'), initiallyAnchored: Boolean(initial.passage),
+      column: restored.column, top: restored.top, passage: restored.passage }));
 
   // ---------- an agent changes the block the step touched: the undo is refused ----------
   click(await at(blockWith('Hello undo')), { count: 2 });
@@ -179,4 +212,4 @@ async function verifyUndo({ window, call }) {
   await wait(() => js(`document.getElementById('chapter').textContent !== 'Undo check'`));
 }
 
-module.exports = { verifyUndo };
+module.exports = { dragBelow, verifyUndo };

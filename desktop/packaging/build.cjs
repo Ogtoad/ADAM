@@ -130,7 +130,8 @@ function packagedTestFiles(app = APP) {
     for (const match of text.matchAll(/path\.join\(\s*__dirname((?:\s*,\s*(['"])[^'"]+\2)+)\s*\)/g))
       take(path.resolve(from, ...[...match[1].matchAll(/(['"])([^'"]+)\1/g)].map((part) => part[2])));
   };
-  follow(path.join(app, 'main.cjs'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8'));
+  follow(path.resolve(app, manifest.main));
   while (queue.length) follow(queue.pop());
   return [...found].map((file) => path.relative(app, file).split(path.sep).join('/')).sort();
 }

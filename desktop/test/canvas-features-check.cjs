@@ -23,7 +23,7 @@ async function wait(check, ms = 15000) {
   }
 }
 
-async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHOTS }) {
+async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots = process.env.ADAM_SHOTS }) {
   const contents = window.webContents;
   const js = (source) => contents.executeJavaScript(source, true);
   const send = (event) => contents.sendInputEvent(event);
@@ -72,6 +72,7 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   const config = await call('workspace.config', {});
   if (config.columns < 3) await call('workspace.configure', { columns: 4 });
   for (const id of ['panel.widget.tall', 'panel.widget.ghost']) await call('panel.close', { panelId: id }).catch(() => {});
+  window.focus();
   contents.focus();
   await theme('dark');
 
@@ -81,8 +82,19 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   const tableMarkdown = '| ' + ['Name', 'Kind', 'Where', 'When', 'Who', 'Notes'].join(' | ') + ' |\n| --- | --- | --- | --- | --- | ---: |\n' +
     [1, 2, 3, 4].map((n) => '| ' + [cell(n), cell(n + 10), cell(n + 20), cell(n + 30), cell(n + 40), String(n * 1000)].join(' | ') + ' |').join('\n');
   const after = Array.from({ length: 8 }, (_, n) => 'Following paragraph ' + n + ' of the table check, long enough to wrap over a few lines in a column.').join('\n\n');
-  const tablePage = await freshPage(intro + '\n\n' + tableMarkdown + '\n\n' + after);
-  const tableId = (await doc()).pages.find((page) => page.id === tablePage).blocks.find((block) => block.kind === 'table').id;
+  const authoredTablePage = await freshPage(intro + '\n\n' + tableMarkdown + '\n\n' + after);
+  const projectedTable = async () => {
+    const canvas = await doc();
+    for (const page of canvas.pages) {
+      const table = page.blocks.find((block) => block.kind === 'table' && text(block.rows[0][0]) === 'Name');
+      if (table) return { pageId: page.id, table };
+    }
+  };
+  const initialTable = await wait(projectedTable);
+  const { id: tableId } = initialTable.table;
+  const tablePage = initialTable.pageId;
+  if (tablePage !== authoredTablePage) await call('page.show', { pageId: tablePage });
+  console.log('TABLE_LOCATION ' + JSON.stringify({ authoredTablePage, tablePage, tableId, viewport: await js('[innerWidth, innerHeight]') }));
   const why = () => js(`(() => { const t = document.querySelector('#canvas .block[data-kind="table"]'); const c = document.querySelector('#canvas > .column');
     return JSON.stringify({ parent: t?.parentElement?.className, wants: t?.dataset.wants, span: t?.dataset.span, width: t?.getBoundingClientRect().width, column: c?.clientWidth, columns: document.querySelectorAll('#canvas > .column').length, inner: innerWidth }); })()`);
   const layout = await wait(() => js(`(()=>{
@@ -104,8 +116,13 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   assert(layout.width > layout.column * 1.5, 'it is wider than a column: ' + JSON.stringify(layout));
   assert.equal(layout.tables, 1, 'one continuous table');
   assert.deepEqual(layout.overlapping, [], 'no text under the table');
-  assert(layout.above.some((line) => line.startsWith('Table check')), 'the paragraph before it is above it');
+  if (tablePage === authoredTablePage) assert(layout.above.some((line) => line.startsWith('Table check')), 'the paragraph before it is above it');
   assert(layout.below.some((line) => line.startsWith('Following paragraph')), 'text flows on below it: ' + JSON.stringify(layout));
+  if (geometryOnly) {
+    console.log('TABLE_BOUNDS ' + JSON.stringify(layout));
+    const { tallPage } = await verifyTallBounds();
+    return { tablePage, tallPage };
+  }
   // A cell is written in place: a double click, a word, Enter.
   const target = await at(`() => document.querySelector('.block[data-kind="table"] .cell[data-row="1"][data-column="0"]')`);
   click(target, { count: 2 });
@@ -113,8 +130,8 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   key('End');
   type(' edited');
   key('Enter');
-  await wait(async () => text((await doc()).pages.find((page) => page.id === tablePage).blocks.find((block) => block.id === tableId).rows[1][0]).endsWith('edited'));
-  const read = await call('page.read', { pageId: tablePage });
+  const edited = await wait(async () => { const current = await projectedTable(); return current?.table.id === tableId && text(current.table.rows[1][0]).endsWith('edited') && current; });
+  const read = await call('page.read', { pageId: edited.pageId });
   assert.match(read.blocks.find((block) => block.kind === 'table').markdown, /^\| Name \| Kind \| Where \| When \| Who \| Notes \|\n\| --- \| --- \| --- \| --- \| --- \| ---: \|/);
   await shot('table-dark');
   await theme('1930s');
@@ -186,21 +203,7 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   console.log('PASS list items nest with Tab and lift with Shift+Tab (never two below their parent); 1930s draws circles and square branches');
 
   // ---------- a widget taller than the page stays in its column and scrolls inside ----------
-  // In a small window the floating voice card and its log can lie over part of the widget. These
-  // steps are about the widget under the pointer, so the card lets the pointer through meanwhile.
-  await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = 'none'; return true; })()`);
-  const tallPage = await freshPage('Tall widget check');
-  const rows = Array.from({ length: 180 }, (_, n) => ['Row ' + (n + 1), String(n * 7)]);
-  await call('widget.create', { title: 'Tall widget', panelId: 'panel.widget.tall', column: 2, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
-  const panel = `document.querySelector('.panel[data-panel-id="panel.widget.tall"]')`;
-  await wait(() => js(`${panel}?.dataset.capped === 'true'`));
-  await settled();
-  const sizes = await js(`(() => { const p = ${panel}; const column = p.closest('.column'); const body = p.querySelector('.panel-body');
-    // (Both as drawn: the page is drawn at a scale, and clientHeight is the page's own.)
-    return { panel: p.getBoundingClientRect().height, column: column.getBoundingClientRect().height, columnScrolls: column.scrollHeight > column.clientHeight + 3, body: body.clientHeight, content: body.scrollHeight }; })()`);
-  assert(sizes.panel <= sizes.column + 1, 'the panel fits its column: ' + JSON.stringify(sizes));
-  assert.equal(sizes.columnScrolls, false, 'the column does not scroll');
-  assert(sizes.content > sizes.body + 100, 'its body holds the rest and scrolls: ' + JSON.stringify(sizes));
+  const { tallPage, panel, sizes } = await verifyTallBounds();
   const bar = `${panel}.querySelector(':scope > .h-scrollbar')`;
   assert.equal(await js(`getComputedStyle(${bar}).display`), 'none', 'dark keeps the native scrollbar');
   assert.equal(await js(`${panel}.querySelector('.panel-body').dataset.scrollbar`), 'native');
@@ -239,6 +242,9 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   console.log('PASS a widget taller than its column is capped there and scrolls inside (' + Math.round(sizes.content) + 'px in ' + Math.round(sizes.body) + 'px); in 1930s its segmented scrollbar follows the wheel, jumps on a click and takes Home');
 
   // ---------- the wheel turns pages where nothing scrolls ----------
+  // The wheel moves by a spread. Draw one two-column sheet at a time for the adjacent-page checks.
+  await call('workspace.configure', { autoColumns: false, columns: 2 });
+  await wait(() => js("document.getElementById('canvas').dataset.columns === '2'"));
   const blankPage = await freshPage();
   const shownPage = () => js(`document.getElementById('canvas').dataset.pageId`);
   const pagesInOrder = (await doc()).pages.map((item) => item.id);
@@ -300,9 +306,17 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   console.log('PASS the page an agent brings the window to becomes the current page for the host, as a page the user turns to does');
 
   // ---------- a widget placed by itself keeps clear of the voice card ----------
-  await settled();
-  const covered = await js(`[...document.querySelectorAll('#canvas > .column')].filter(c => c.querySelector(':scope > .voice-wrap:not([hidden])')).map(c => Number(c.dataset.column))`);
-  assert(covered.length, 'the voice card reaches into some column of this page');
+  // At 1024×720 the voice card can occupy both columns of a two-column view.
+  // Provide empty columns so there is a real choice, and read the measured geometry used for placement.
+  await call('workspace.configure', { autoColumns: false, columns: 4 });
+  await freshPage();
+  const voiceGeometry = await wait(async () => {
+    const current = await doc();
+    const view = await call('canvas.geometry', {});
+    return view.measured && view.revision === current.revision && view.columns.length === 4 && view;
+  });
+  const covered = voiceGeometry.columns.filter(c => c.items.some(item => item.id === 'panel.voice')).map(c => c.column);
+  assert(covered.length && covered.length < voiceGeometry.columns.length, 'the voice card leaves some columns clear: ' + JSON.stringify(covered));
   const overviewNow = await call('canvas.overview', {});
   assert(overviewNow.view.columns.filter((c) => covered.includes(c.column)).every((c) => c.items.some((item) => item.id === 'panel.voice')), 'the overview lists the voice card in the columns it covers');
   const auto = await call('widget.create', { title: 'Placed by itself', panelId: 'panel.widget.auto', spec: { elements: [{ kind: 'text', text: 'No column asked for.' }] } });
@@ -310,6 +324,8 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   assert(!covered.includes(placedIn), 'placed in column ' + placedIn + ', clear of the voice card in ' + covered.join(', '));
   await call('widget.close', { panelId: auto.panelId });
   console.log('PASS a widget placed without a column goes clear of the voice card, which the overview lists in the columns it covers');
+
+  await call('workspace.configure', { autoColumns: false, columns: 2 });
 
   // ---------- a scripted widget shows whole, and follows a height the panel is given ----------
   await freshPage('Frame fit check');
@@ -401,9 +417,46 @@ async function verifyCanvasFeatures({ window, call, shots = process.env.ADAM_SHO
   console.log('PASS dragging a panel shows a ghost above everything outside its column, the panel dimmed in place (its frame kept running) until the drop');
 
   for (const id of ['panel.widget.tall', 'panel.widget.ghost']) await call('panel.close', { panelId: id }).catch(() => {});
-  await call('workspace.configure', { theme: startTheme });
+  await call('workspace.configure', { theme: startTheme, columns: config.columns, autoColumns: config.autoColumns });
   await call('page.show', { pageId: showing }).catch(() => {});
   return { tablePage, listPage, tallPage };
+
+  async function verifyTallBounds() {
+    // In a small window the floating voice card and its log can lie over part of the widget. These
+    // steps are about the widget under the pointer, so the card lets the pointer through meanwhile.
+    await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = 'none'; return true; })()`);
+    const tallPage = await freshPage('Tall widget check');
+    // Capping runs on an animation frame. A hidden BrowserWindow can mount the panel but
+    // pauses that frame, so check the same visible surface the user can see.
+    window.focus();
+    await wait(() => js("document.visibilityState === 'visible'"));
+    const rows = Array.from({ length: 180 }, (_, n) => ['Row ' + (n + 1), String(n * 7)]);
+    await call('widget.create', { title: 'Tall widget', panelId: 'panel.widget.tall', column: 2, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
+    const panel = `document.querySelector('.panel[data-panel-id="panel.widget.tall"]')`;
+    const widgetBounds = () => js(`(() => {
+      const canvas = document.getElementById('canvas');
+      const p = ${panel};
+      const column = p?.closest('.column');
+      const body = p?.querySelector('.panel-body');
+      return { viewport: [innerWidth, innerHeight], visibility: document.visibilityState, page: canvas.dataset.pageId, sheet: canvas.dataset.sheet,
+        capped: p?.dataset.capped, panel: p?.getBoundingClientRect().height,
+        column: column?.getBoundingClientRect().height, columnScrolls: column && column.scrollHeight > column.clientHeight + 3,
+        body: body?.clientHeight, content: body?.scrollHeight };
+    })()`);
+    const tallPlacement = async () => (await doc()).panels.find(p => p.id === 'panel.widget.tall')?.placement;
+    await settled();
+    const sizes = await wait(async () => {
+      const measured = await widgetBounds();
+      return measured.capped === 'true' && measured;
+    }).catch(async error => {
+      throw Error(error.message + ' ' + JSON.stringify({ tallPage, placement: await tallPlacement(), focused: window.isFocused(), ...(await widgetBounds()) }));
+    });
+    console.log('TALL_WIDGET ' + JSON.stringify({ tallPage, placement: await tallPlacement(), ...sizes }));
+    assert(sizes.panel <= sizes.column + 1, 'the panel fits its column: ' + JSON.stringify(sizes));
+    assert.equal(sizes.columnScrolls, false, 'the column does not scroll');
+    assert(sizes.content > sizes.body + 100, 'its body holds the rest and scrolls: ' + JSON.stringify(sizes));
+    return { tallPage, panel, sizes };
+  }
 }
 
 module.exports = { verifyCanvasFeatures };

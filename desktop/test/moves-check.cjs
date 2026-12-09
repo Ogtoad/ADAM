@@ -39,9 +39,16 @@ async function verifyMoves({ window, call }) {
   };
   const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
   const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
+  const focus = async () => {
+    if (await js('document.hasFocus()')) return;
+    window.focus();
+    contents.focus();
+    await wait(() => js('document.hasFocus()'));
+  };
   // Press with Ctrl held, move there in steps, release; `to` may be a function, measured once the
   // drag is under way (a menu that opens on the way, a column that moved).
   async function ctrlDrag(from, to, { letGo = false, steps = 10, also = [] } = {}) {
+    await focus();
     const held = [MOD, ...also];
     // As a person does it: the key is held first, the outlines show and the region under the
     // pointer is marked, and only then is the thing pressed.
@@ -90,7 +97,7 @@ async function verifyMoves({ window, call }) {
     });
   };
 
-  contents.focus();
+  await focus();
   await wait(() => js('!!document.getElementById("chapter") && !document.getElementById("chapter").hidden').catch(() => false));
   const config = await call('workspace.config', {});
   if (config.columns < 3) await call('workspace.configure', { columns: 4 });
@@ -274,12 +281,20 @@ async function verifyMoves({ window, call }) {
   const frame = await wait(frameOf);
   const started = await wait(() => frame.executeJavaScript('document.querySelector("#out")?.textContent', true).then((value) => value?.startsWith('started') && value).catch(() => null));
   await settled();
-  const head = `() => document.querySelector('.panel[data-panel-id="${created.panelId}"] .panel-title')`;
+  const head = () => wait(() => js(`(() => {
+    const header = document.querySelector('.panel[data-panel-id="${created.panelId}"] .panel-head');
+    const title = header?.querySelector('.panel-title');
+    if (!title) return false;
+    const rect = title.getBoundingClientRect();
+    const x = Math.round(rect.left + Math.min(rect.width / 2, 12));
+    const y = Math.round(rect.top + rect.height / 2);
+    return document.elementFromPoint(x, y)?.closest('.panel-head') === header && { x, y };
+  })()`));
   // To the other column of its page: a placement's column counts on the page, 1 and 2.
   const panelAt = Number(await js(`document.querySelector('.panel[data-panel-id="${created.panelId}"]').closest('.column').dataset.column`));
   const other = panelAt % 2 ? panelAt + 1 : panelAt - 1;
   const third = await at(`() => document.querySelector('#canvas > .column[data-column="${other}"]')`);
-  const panelMove = await ctrlDrag(await at(head), { x: third.x, y: third.top + 60 });
+  const panelMove = await ctrlDrag(await head(), { x: third.x, y: third.top + 60 });
   assert.deepEqual(panelMove, { dragging: true, drop: true });
   await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.column === (other % 2 ? 1 : 2));
   // It is a box in the text now: right after the paragraph it was dropped at, in whichever
@@ -293,7 +308,7 @@ async function verifyMoves({ window, call }) {
   });
   assert.equal(frameOf(), frame, 'the widget\'s frame was moved, not reloaded');
   assert.equal(await frame.executeJavaScript('document.querySelector("#out").textContent', true), started, 'its script did not start over');
-  await ctrlDrag(await at(head), () => at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]')`));
+  await ctrlDrag(await head(), () => at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]')`));
   await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.pageId === pageTwo);
   assert.equal((await doc()).pageId, pageOne, 'the view stays on its page');
   console.log('PASS Ctrl-dragging a panel by its header moves it to another column (its frame kept running) and onto a page number');

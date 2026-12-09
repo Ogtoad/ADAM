@@ -45,7 +45,8 @@ async function verifyContextLinks({ js, call, workspace, wait }) {
   await wait(() => call('context.list', {}).then(({ links }) => !links.some((link) => link.path === file)));
   await js(`(() => { const page = document.querySelector('#canvas'); const box = page.getBoundingClientRect();
     page.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.right - 20, clientY: box.bottom - 20 })) })()`);
-  const pageMenu = await wait(() => menuText().then((text) => text.includes('Dispatch work') && text));
+  const pageMenu = await wait(() => menuText().then((text) => text.includes('Insert here') && text));
+  assert.doesNotMatch(pageMenu, /Dispatch work|Terminal|Record a workflow|Import from another book|Processes|Activity/);
   assert.match(pageMenu, /Add file or directory to context/);
   await js('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
   for (const link of (await call('context.list', {})).links) await call('context.remove', { link: link.id });

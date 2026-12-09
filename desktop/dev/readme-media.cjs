@@ -8,7 +8,7 @@
 // Everything on screen is the app's own: pages written with canvas.write, widgets made with
 // widget.create, commands started with shell.run, a feed connected with connections.connect (served
 // here from this process). Two things stand in for what a recording cannot have: the call's audio
-// is the voice card's own probe (renderer/voice.mjs, voiceProbe), as in test/voice-eye-check.cjs,
+// is the voice card's own probe (agents/voice/voice.mjs, voiceProbe), as in test/voice-eye-check.cjs,
 // and the pointer is drawn into the page, since a page capture does not include the system's.
 // ffmpeg turns the frames into GIFs. ADAM_README_ONLY=voice,widgets,maths records some of them.
 const fs = require('node:fs');
@@ -178,8 +178,8 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
   const look = async (columns, fontSize = 17) => { await call('workspace.configure', { columns, fontSize }); await pause(500); };
   await js('__call.listen()');
 
-  // 1. Widgets and live panels: a checklist made from a description and used with the pointer, the
-  // Processes list while commands run, changed files bound to the Git source, and a connected feed.
+  // 1. Widgets and live panels: a checklist made from a description and used with the pointer, a
+  // process source panel while commands run, changed files bound to the Git source, and a connected feed.
   if (only.includes('widgets')) {
     await look(4);
     await fresh([
@@ -189,7 +189,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
       'They take real room among the text, follow the theme, and are saved with the book, so they are there when you open it again.',
     ].join('\n\n'));
     const feed = createServer((request, response) => {
-      const entries = ['Panels span any number of columns', 'A terminal whose shell has ended starts again on request', 'Helpers can read the embedded browser', 'The Processes list shows what was already running', 'Adam 0.1.1']
+      const entries = ['Panels span any number of columns', 'A terminal whose shell has ended starts again on request', 'Helpers can read the embedded browser', 'Activity shows running commands and helpers', 'Adam 0.1.1']
         .map((title, i) => `<entry><id>urn:adam:${i}</id><title>${title}</title><link href="https://example.com/changes/${i}"/><updated>2026-12-0${2 - Math.min(1, i >> 1)}T0${9 - i}:00:00Z</updated></entry>`).join('');
       response.setHeader('content-type', 'application/atom+xml');
       response.end(`<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Adam changes</title><id>urn:adam:changes</id><updated>2026-12-02T09:00:00Z</updated>${entries}</feed>`);
@@ -199,7 +199,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
     await place(WIDTH * .62, HEIGHT * .9);
     await film('widgets', undefined, async () => {
       await pause(1000);
-      await step('checklist', () => call('widget.create', { title: 'Release checklist', panelId: 'panel.widget.readme-release', spec: { elements: [
+      await step('checklist', () => call('widget.create', { title: 'Release checklist', panelId: 'panel.widget.readme-release', column: 3, top: 0.02, pinned: true, spec: { elements: [
         { kind: 'text', key: 'note', text: 'Three steps left.' },
         { kind: 'checklist', key: 'steps', items: [{ id: 'tests', label: 'Tests pass' }, { id: 'notes', label: 'Release notes written' }, { id: 'tag', label: 'Tag pushed' }] },
         { kind: 'progress', key: 'done', value: 0, label: 'Done' },
@@ -215,12 +215,12 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
       }
       // Off the widget, so its controls go again.
       await glide(WIDTH * .34, HEIGHT * .72, 600);
-      await step('processes', async () => opened.push((await call('panel.open', { sourceId: 'workspace.processes', title: 'Processes', fields: ['label', 'runState'] })).panelId ?? 'panel.processes'));
+      await step('processes', async () => opened.push((await call('panel.open', { sourceId: 'workspace.processes', title: 'Commands', column: 4, top: 0.02, pinned: true, fields: ['label', 'runState'] })).panelId ?? 'panel.processes'));
       await pause(700);
-      for (const [title, command] of [['Unit tests', 'sh check.sh tests 4'], ['Linux package', 'sh check.sh package 9']])
+      for (const [title, command] of [['Unit tests', 'sleep 4'], ['Linux package', 'sleep 9']])
         await step(title, () => call('shell.run', { command, title }));
       await pause(1600);
-      await step('git', () => call('widget.create', { title: 'Changed files', panelId: 'panel.widget.readme-git', spec: { elements: [
+      await step('git', () => call('widget.create', { title: 'Changed files', panelId: 'panel.widget.readme-git', column: 4, top: 0.23, pinned: true, spec: { elements: [
         { kind: 'table', columns: ['File', 'Change'], bind: { sourceId: 'workspace.git', entryKinds: ['changedFile'], fields: ['path', 'change'], order: [{ field: 'path' }], limit: 8 } },
       ] } }));
       opened.push('panel.widget.readme-git');
@@ -228,7 +228,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
       const linked = await step('feed', () => call('connections.connect', { kind: 'feed', id: 'changes', url: `http://127.0.0.1:${feed.address().port}/feed.xml` }));
       if (process.env.ADAM_README_DEBUG) console.log('readme-media: feed', JSON.stringify(linked), JSON.stringify(await call('connections.list', {})));
       const sourceId = linked?.sourceId ?? (await call('connections.list', {})).find((item) => item.id === 'changes')?.sourceId;
-      if (sourceId) await step('feed panel', async () => opened.push((await call('panel.open', { sourceId, title: 'Adam changes', fields: ['title'] })).panelId));
+      if (sourceId) await step('feed panel', async () => opened.push((await call('panel.open', { sourceId, title: 'Adam changes', column: 3, top: 0.44, pinned: true, fields: ['title'] })).panelId));
       await pause(1200);
       await glide(WIDTH * .5, HEIGHT * .93, 700);
       await pause(4200);

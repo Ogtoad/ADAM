@@ -169,6 +169,27 @@ ELECTRON_RUN_AS_NODE=1 work/dist/adam-<version>-linux-x64/adam \
 
 On Windows, `check-adam.ps1` in the package root does the same. For a tester, see [WINDOWS-CHECK.md](WINDOWS-CHECK.md). CI runs it on both platforms ([.github/workflows/build.yml](../.github/workflows/build.yml)).
 
+To replay the connected structure migration workflow against a package, use the same runner with a focused check group:
+
+```sh
+ADAM_CHECK_ONLY=structure-migration node desktop/packaging/self-check.cjs --exe=/absolute/path/to/adam
+```
+
+This runs entirely on temporary book state with fake media and a loopback speech and model fixture. It reads all shipped guide topics and checks voice, canvas editing, widget interaction, shell approval, chapter navigation and lock/unlock.
+
+Run `ADAM_CHECK_ONLY=action-routing` through the same runner to check canvas menu targets,
+keyboard bindings and modal ownership. `ADAM_CHECK_ONLY=browser` checks the native browser
+attachment and the temporary recording overlay against a loopback site. The packaged application's
+entry point is named in [desktop/package.json](package.json). Its main and preload live under
+[app/electron](app/electron), and the shipped window loads [app/window/index.html](app/window/index.html)
+directly. The [build script](packaging/build.cjs) copies the source tree and installs its runtime
+dependencies.
+
+The runner uses fake media and an isolated voice profile. A release field check for a target
+machine uses its selected microphone, speaker, OS shortcut permissions and the intended
+authenticated provider. The hardware probe and real call checks are described in the
+[desktop README](README.md) and [live checks](test/LIVE-CHECKS.md).
+
 ## What has been verified
 
 - **Linux package:** the workflow builds it from the pinned official Electron and runs the self-check with the package's own executable on every push. Its process guard and terminal helper, `resources/app/runtime/posix/adam-posix`, is compiled during the build with the system's C compiler (`cc`) and needs no Python (see `runtime/PLATFORMS.md`). Where the build machine has no compiler the package uses Python 3 instead and `build-info.json` says so; `ADAM_REQUIRE_HELPER=1`, which CI sets, makes that an error. At run time it needs Git for the Git source, and the `codex` and `claude` command-line tools for model features.
