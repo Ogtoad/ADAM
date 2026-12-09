@@ -380,12 +380,24 @@ for (const inMemory of [false, true]) {
     bookFile.documents(books.current.db).write('last', 'last unsaved edit');
     // Make both the open seal and final seal fail at their normal destination.
     session.entry.file = path.join(dir, 'absent', 'no-book');
-    await assert.rejects(books.close(), /could not be sealed/);
-    await assert.rejects(books.close(), /could not be sealed/);
-    assert.equal(books.unsealed, session);
-    session.entry.file = file;
     const target = inMemory ? path.join(dir, 'recovered.librorum') : file;
-    await books.close(inMemory ? target : undefined);
+    let prompts = 0, choices = 0;
+    await require('../app/electron/quit-recovery.cjs').saveBeforeQuit(books, {
+      async showMessageBox({ buttons }) {
+        assert.equal(books.unsealed, session);
+        assert.deepEqual(buttons, ['Retry save', 'Save encrypted copy…']);
+        prompts++;
+        assert.ok(prompts <= 3);
+        if (!inMemory && prompts === 2) session.entry.file = file;
+        return { response: inMemory && prompts > 1 ? 1 : 0 };
+      },
+      async showSaveDialog() {
+        choices++;
+        return choices === 1 ? { canceled: true } : { canceled: false, filePath: target };
+      },
+    });
+    assert.equal(prompts, inMemory ? 3 : 2);
+    assert.equal(choices, inMemory ? 2 : 0);
     const { plain, key } = await sealing.unseal(fs.readFileSync(target), 'pw');
     const recovered = bookFile.openImage(plain);
     assert.equal(bookFile.documents(recovered).read('last'), 'last unsaved edit');
