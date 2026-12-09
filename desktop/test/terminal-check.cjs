@@ -21,7 +21,8 @@ async function verifyTerminal({ window, call, wait }) {
   send({ type: 'mouseUp', button: 'left', clickCount: 1, ...box });
   await delay(200);
   const focus = await js(`(()=>{const a=document.activeElement; return {tag:a?.tagName, cls:a?.className, inside: ${surface}.contains(a)}})()`);
-  for (const keyCode of 'echo $((6*7))') send({ type: 'char', keyCode });
+  const calculate = expression => process.platform === 'win32' ? 'set /a ' + expression : 'echo $((' + expression + '))';
+  for (const keyCode of calculate('6*7')) send({ type: 'char', keyCode });
   send({ type: 'keyDown', keyCode: 'Enter' });
   send({ type: 'char', keyCode: '\r' });
   send({ type: 'keyUp', keyCode: 'Enter' });
@@ -37,7 +38,7 @@ async function verifyTerminal({ window, call, wait }) {
   await wait(() => js(`!!${again} && !${again}.hidden && /Session ended/.test(${panelOf}.innerText)`), 8000);
   await js(`${again}.click()`);
   await wait(() => js(`${again}.hidden && document.activeElement?.classList.contains('xterm-helper-textarea')`), 8000);
-  type('echo $((8*8))');
+  type(calculate('8*8'));
   await wait(() => call('terminal.read', { sessionId: terminal.config.sessionId }).then((r) => /\b64\b/.test(r.text)), 8000);
   console.log('PASS a terminal whose shell ended starts again in its panel and takes typing');
 

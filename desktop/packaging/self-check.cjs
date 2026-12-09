@@ -42,6 +42,7 @@ async function check(scenario) {
   const log = path.join(state, 'check.log');
   const out = fs.createWriteStream(log);
   const env = { ...process.env, ADAM_STATE_DIR: state, ADAM_VOICE_PROFILE: path.join(state, 'voice'), ADAM_FAKE_MEDIA: '1' };
+  if (scenario === 'sessions') env.ADAM_REHEARSE = '1';
   if (scenario) env.ADAM_CHECK_ONLY = scenario;
   delete env.ELECTRON_RUN_AS_NODE; // this script may run under it; the app must not
   console.log('Adam self-check\n  executable: ' + exe + '\n  state:      ' + state);

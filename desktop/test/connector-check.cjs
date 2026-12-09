@@ -4,7 +4,9 @@
 const assert = require('node:assert/strict');
 
 async function verifyConnector({ call, wait }) {
-  const command = `ELECTRON_RUN_AS_NODE=1 "$ADAM_NODE" "$ADAM_CALL" source.put '{"source":"check-connector","entries":[{"id":"run-'$$'","at":"now"}]}'`;
+  const command = process.platform === 'win32'
+    ? String.raw`set "ELECTRON_RUN_AS_NODE=1"&& "%ADAM_NODE%" "%ADAM_CALL%" source.put "{\"source\":\"check-connector\",\"entries\":[{\"id\":\"run-%RANDOM%\",\"at\":\"now\"}]}"`
+    : `ELECTRON_RUN_AS_NODE=1 "$ADAM_NODE" "$ADAM_CALL" source.put '{"source":"check-connector","entries":[{"id":"run-'$$'","at":"now"}]}'`;
   const asked = await call('connections.connect', { kind: 'command', id: 'check', command, source: 'check-connector' });
   assert.equal(asked.status, 'unapproved', JSON.stringify(asked));
   const one = async () => (await call('connections.list', {})).find((item) => item.id === 'check');
@@ -28,7 +30,7 @@ async function verifyConnector({ call, wait }) {
   assert.equal((await call('sources.snapshot', { sourceId: 'workspace.check-connector' })).entries.length, count, 'a disconnected connector ran again');
   await call('connections.remove', { id: 'check' });
   // One is left running: the book closes with it, and its end then is not an error.
-  await call('connections.connect', { kind: 'command', id: 'check-stay', command: 'sleep 600' });
+  await call('connections.connect', { kind: 'command', id: 'check-stay', command: require('./shell-text.cjs').tree });
   await call('connections.approve', { id: 'check-stay' });
   await wait(async () => (await call('connections.list', {})).find((item) => item.id === 'check-stay')?.running, 10000);
   console.log('connector check passed');
