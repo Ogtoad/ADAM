@@ -61,7 +61,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 
 | To do this | The user does |
 |---|---|
-| Open the page menu | Right-clicks the page. The page's and the blocks' menus open on a right-click only. On empty space choose *Write here*, *Insert here › Browser…*, or add a file to context. Use the book menu for imports. |
+| Open the page menu | Right-clicks the page. The page's and the blocks' menus open on a right-click only. Click empty space to write there. Its right-click menu can insert a browser or add a file to context. Use the book menu for imports. |
 | Open a block's menu | Right-clicks text, a table cell, a formula or an image. Inside a selection the menu applies to the selected content. Outside it the menu applies to the clicked item. |
 | Use a panel's controls | Moves the pointer over the panel, or focuses it: its tools appear in the header. |
 | Open Activity | Presses Ctrl+Shift+P. |

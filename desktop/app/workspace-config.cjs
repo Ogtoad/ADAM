@@ -8,14 +8,14 @@ const FONTS = ['serif', 'sans', 'mono'];
 const SCROLL_ADJUSTS = ['size', 'padding'];
 // Key bindings (renderer/keys.mjs): the actions that can be bound, how a binding is written
 // (Mod+Shift+P; Mod is Cmd on macOS and Ctrl elsewhere), and the key held to move and resize.
-const KEY_ACTIONS = ['search', 'processes', 'settings', 'undo', 'redo', 'bold', 'italic', 'underline', 'talk'];
+const KEY_ACTIONS = ['search', 'processes', 'settings', 'undo', 'redo', 'bold', 'italic', 'underline', 'table.add-row', 'table.add-column', 'table.delete-row', 'table.delete-column', 'chapter.rename', 'talk'];
 const KEY_BINDING = /^((?:(?:Mod|Ctrl|Meta|Alt|Shift)\+)*)(\S{1,16})$/;
 const KEY_MODIFIERS = ['Mod', 'Ctrl', 'Meta', 'Alt', 'Shift'];
 const MAX_BINDINGS = 3;
 // The keys an action has unless the book says otherwise (renderer/keys.mjs DEFAULT_KEYS; a test
 // holds the two equal). Only what differs from these is stored.
 const DEFAULT_KEYS = Object.freeze({ search: ['Mod+F'], processes: ['Mod+Shift+P'], settings: ['Mod+,'], undo: ['Mod+Z'], redo: ['Mod+Shift+Z', 'Mod+Y'],
-  bold: ['Mod+B'], italic: ['Mod+I'], underline: ['Mod+U'], talk: ['F9'] });
+  bold: ['Mod+B'], italic: ['Mod+I'], underline: ['Mod+U'], 'table.add-row': [], 'table.add-column': [], 'table.delete-row': [], 'table.delete-column': [], 'chapter.rename': [], talk: ['F9'] });
 // A binding in its one spelling (Shift+mod+p -> Mod+Shift+P), as keys.mjs normalize; null for
 // what is none.
 function keyBinding(text) {

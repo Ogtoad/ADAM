@@ -42,7 +42,8 @@ async function verifyKeys({ window, call }) {
   await wait(() => js(`!!${row('settings')}`));
   assert.deepEqual(await bound('settings'), ['Mod+,']);
   assert.deepEqual(await bound('redo'), ['Mod+Shift+Z', 'Mod+Y']);
-  assert.equal(await js('document.querySelectorAll(".key-bindings li").length'), 9);
+  assert.deepEqual(await bound('chapter.rename'), []);
+  assert.deepEqual(await bound('table.add-row'), []);
   if (process.env.ADAM_SHOTS) require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, 'settings-keys.png'), (await contents.capturePage()).toPNG());
 
   // A key pressed after Add… is the action's from then on, and kept with the book.

@@ -18,6 +18,11 @@ export const ACTIONS = [
   ['bold', 'Bold'],
   ['italic', 'Italic'],
   ['underline', 'Underline'],
+  ['table.add-row', 'Add row below'],
+  ['table.add-column', 'Add column after'],
+  ['table.delete-row', 'Delete row'],
+  ['table.delete-column', 'Delete column'],
+  ['chapter.rename', 'Rename chapter'],
   ['talk', 'Talk to the voice assistant (held)'],
 ];
 export const DEFAULT_KEYS = Object.freeze({
@@ -29,6 +34,11 @@ export const DEFAULT_KEYS = Object.freeze({
   bold: ['Mod+B'],
   italic: ['Mod+I'],
   underline: ['Mod+U'],
+  'table.add-row': [],
+  'table.add-column': [],
+  'table.delete-row': [],
+  'table.delete-column': [],
+  'chapter.rename': [],
   talk: ['F9'],
 });
 export const MAX_BINDINGS = 3;   // per action

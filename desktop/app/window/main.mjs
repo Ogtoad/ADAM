@@ -24,7 +24,7 @@ import { wrapAround, wrapNodes } from '../../agents/voice/voice-wrap.mjs';
 import { renderLocked } from '../../books/books.mjs';
 import { exportDocument } from '../../canvas/export/export.mjs';
 import { selectionBlocks } from '../../canvas/export/selection.mjs';
-import { renderFooter } from '../../books/chapters.mjs';
+import { renderFooter, renameCurrentChapter } from '../../books/chapters.mjs';
 import { installMoves } from '../../canvas/views/moves.mjs';
 import { History, apply as applyChange, capture, diff, pageOf } from '../../canvas/editing/history.mjs';
 import { branches, levelOf, paintBranches } from '../../canvas/blocks/lists.mjs';
@@ -609,7 +609,7 @@ function columnAt(event, node) {
 // was clicked (columns.mjs columnClick). Where the column has text, into the nearest of it; where
 // the text has not reached, a new block is made that starts in that column, so what is typed next
 // is there. Reading, a click beside text is only a click: writing starts in a column with none.
-function writeTarget(event, explicit = false) {
+function writeTarget(event) {
   const viewColumn = Number(columnAt(event)?.dataset.column) || 0;
   if (!viewColumn) return null;
   const sheet = sheetAt(viewColumn);
@@ -617,7 +617,7 @@ function writeTarget(event, explicit = false) {
   const laid = laidBlocks(sheet);
   const here = laid.filter(block => block.column === column);
   const emptySpot = !here.some(block => event.clientY >= block.top - 6 && event.clientY <= block.bottom + 6);
-  if (!explicit && !editing && !emptySpot && here.some(block => !block.blank)) return null;
+  if (!editing && !emptySpot && here.some(block => !block.blank)) return null;
   const rect = columnAt(event).getBoundingClientRect();
   const top = Math.max(0, Math.min(.95, (event.clientY - rect.top) / rect.height));
   const later = laid.findIndex(block => block.column > column || (block.column === column && block.top > event.clientY));
@@ -1412,12 +1412,7 @@ function openPageMenu(event, node) {
       { label: 'Export…', run: withTarget(({ node }) => exportDocument({ what: 'page', pageId: findBlock(model, node.dataset.blockId).page.id, setModal })) },
     ]);
   } else {
-    const target = writeTarget(event, true);
-    const owner = model.bookId + '/' + model.chapterId;
     sections.push([
-      ...(target ? [{ id: 'write-here', label: 'Write here', run: () => {
-        if (writable() && owner === model.bookId + '/' + model.chapterId) writeAtTarget(target);
-      } }] : []),
       ...(editing ? [{ label: 'Done editing', run: stopEditing, hint: 'Esc' }] : []),
       { label: 'New page', run: () => { newPage(); writeAtEnd(); } },
       { label: 'Export…', run: () => exportDocument({ what: 'page', pageId: renderedPage(), setModal }) },
@@ -3235,7 +3230,10 @@ async function boot() {
     // The bound keys (keys.mjs; search's is taken in search.mjs, before a panel sees it).
     const action = actionOf(event);
     if (!windowOwnsKey(event, canvas, document)) return;
-    if (action === 'processes') {
+    if (action === 'chapter.rename' && writable()) {
+      event.preventDefault();
+      renameCurrentChapter();
+    } else if (action === 'processes') {
       event.preventDefault();
       if (writable()) openActivity({ subscribe, setModal });
     } else if ((action === 'undo' || action === 'redo') && !event.target.closest?.('.panel')) {

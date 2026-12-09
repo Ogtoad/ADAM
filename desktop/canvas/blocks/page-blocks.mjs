@@ -1,5 +1,6 @@
 // What the page's blocks do beyond running text: list items that nest (Tab, Shift+Tab) and
 // tables. main.mjs renders the page and owns the document; these take what they need from it.
+import { actionOf } from '../../ui/keys.mjs';
 import { levelOf, nextLevel } from './lists.mjs';
 import { pageRect, unscaled } from '../layout/scale.mjs';
 
@@ -159,7 +160,21 @@ export function installTables(ctx) {
   }, true);
   canvas.addEventListener('keydown', event => {
     const cell = cellOf(event.target);
-    if (!cell || !editing || editing.cell !== cell || event.isComposing) return;
+    if (event.isComposing || event.defaultPrevented) return;
+    const action = actionOf(event);
+    if (action?.startsWith('table.')) {
+      const selection = getSelection();
+      const target = cell ?? (event.target === canvas && selection?.isCollapsed ? cellOf(selection.focusNode) : null);
+      const entry = target && tableEntries(target.closest('.block'), target, ctx).find(item => item.id === action);
+      if (entry) {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(true);
+        entry.run();
+        return;
+      }
+    }
+    if (!cell || !editing || editing.cell !== cell) return;
     event.stopPropagation();
     if (event.key === 'Escape') { event.preventDefault(); finish(false); cell.blur(); }
     else if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); finish(true); cell.blur(); }

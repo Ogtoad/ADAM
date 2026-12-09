@@ -63,7 +63,7 @@ async function verifyActionRouting({ js, call, wait }) {
   assert((await stored('second')).runs.every(run => !run.marks.includes('bold')));
   console.log('PASS right-click inside selection preserves text offsets while the menu has focus');
 
-  await call('workspace.configure', { keys: { bold: ['F7'] } });
+  await call('workspace.configure', { keys: { bold: ['F7'], 'table.add-row': ['F8'], 'chapter.rename': ['F6'] } });
   await js(`${get(byId('second'))}.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}))`);
   await select('second', 0, 'second', 9);
   await key('#canvas', { key: 'F7', code: 'F7' });
@@ -76,6 +76,15 @@ async function verifyActionRouting({ js, call, wait }) {
   assert((await rightClick(byId('table') + ' .cell[data-row="1"][data-column="0"]')).includes('Add row below'));
   await pick('Add row below');
   await wait(async () => (await stored('table')).rows.length === 4);
+  const cell = byId('table') + ' .cell[data-row="1"][data-column="0"]';
+  await js(`${get(cell)}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  await key(cell, { key: 'F8', code: 'F8' });
+  await wait(async () => (await stored('table')).rows.length === 5);
+  await key('#canvas', { key: 'F6', code: 'F6' });
+  await wait(() => js("!!document.querySelector('#chapter + input')"));
+  await js("document.querySelector('#chapter + input').value = 'Keyboard chapter'");
+  await key('#chapter + input', { key: 'Enter' });
+  await wait(() => js("document.querySelector('#chapter').textContent === 'Keyboard chapter'"));
   assert((await rightClick(byId('math'))).includes('Edit formula…'));
   assert(!(await menu()).some(item => item.label === 'Bold'));
   assert((await rightClick(byId('image'))).includes('Delete'));
@@ -96,12 +105,14 @@ async function verifyActionRouting({ js, call, wait }) {
   console.log('PASS table cell, formula and image expose their applicable actions, and a rebound key shares the formatting action');
 
   const empty = await rightClick('#canvas > .column:last-of-type', 'r.right - 10, r.bottom - 20');
-  assert(empty.includes('Write here') && empty.includes('Insert here') && !empty.includes('Terminal'));
-  await pick('Write here');
+  assert(!empty.includes('Write here') && empty.includes('Insert here') && !empty.includes('Terminal'));
+  await key('#canvas', { key: 'Escape' });
+  await js(`(() => { const column = document.querySelector('#canvas > .column:last-of-type'), r = column.getBoundingClientRect();
+    column.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.right - 10, clientY: r.bottom - 20 })); })()`);
   await wait(() => js('document.getElementById("canvas").isContentEditable'));
   await js(`document.execCommand('insertText', false, 'Written from clicked position')`);
   await wait(async () => (await call('canvas.read', {})).pages.some(page => page.blocks.some(block => block.runs.some(run => run.text.includes('Written from clicked position')))));
-  console.log('PASS Write here starts an edit at the captured empty-column position');
+  console.log('PASS a primary click starts an edit at the captured empty-column position');
 
   await rightClick(byId('math'));
   await pick('Edit formula…');

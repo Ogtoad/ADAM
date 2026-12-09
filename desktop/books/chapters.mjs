@@ -107,6 +107,11 @@ function newChapter(node) {
   });
 }
 
+export function renameCurrentChapter() {
+  const model = hooks.model();
+  if (!model.locked) renameChapter(get('chapter'), model.chapters.find(chapter => chapter.current));
+}
+
 function renameChapter(node, chapter) {
   if (!chapter) return;
   nameInPlace(node, {
@@ -136,7 +141,7 @@ function openChapterMenu(chapter, event, { inPlace } = {}) {
   const sections = [
     [{ title: chapter.title }, { note: pagesOf(pages) }],
     [
-      { label: 'Rename', run: () => inPlace ? renameChapter(inPlace, chapter) : openChapterList({ naming: chapter.id }) },
+      { id: 'chapter.rename', label: 'Rename', run: () => inPlace ? renameChapter(inPlace, chapter) : openChapterList({ naming: chapter.id }) },
       { label: 'Export this chapter…', run: () => exportDocument({ what: 'chapter', chapterId: chapter.id, pageId: hooks.pageId(), setModal: hooks.setModal }) },
       ...(chapter.current ? [] : [{ label: 'Move this page here', run: () => call('page.move', { pageId: hooks.pageId(), chapterId: chapter.id }).then(result => notice('Moved the page to “' + chapter.title + '”, page ' + result.number)) }]),
       ...moves,
