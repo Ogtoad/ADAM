@@ -220,6 +220,11 @@ jobs:
           $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Adam.lnk'
           if (-not (Test-Path $shortcut)) { throw 'No Start menu shortcut' }
           if (-not (Test-Path 'HKCU:\Software\Classes\.librorum')) { throw 'The .librorum file type is not registered' }
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          try {
+            & (Join-Path $folder 'Adam.exe') desktop/packaging/check-installed-voice.cjs (Join-Path $folder 'resources/app')
+            if ($LASTEXITCODE -ne 0) { throw 'Installed voice route check failed' }
+          } finally { Remove-Item Env:ELECTRON_RUN_AS_NODE }
           $removing = Start-Process (Join-Path $folder 'Uninstall Adam.exe') -ArgumentList '/S', "_?=$folder" -Wait -PassThru
           if ($removing.ExitCode -ne 0) { throw "The uninstaller exited with $($removing.ExitCode)" }
           if (Test-Path (Join-Path $folder 'Adam.exe')) { throw 'Adam.exe is still there after uninstalling' }

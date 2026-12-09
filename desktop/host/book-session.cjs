@@ -100,9 +100,18 @@ class Runtime {
 // Write bytes over a file atomically: a temporary file in the same folder, flushed, renamed.
 function replaceFile(file, bytes) {
   const temporary = file + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
-  const fd = fs.openSync(temporary, 'w', 0o600);
-  try { fs.writeSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  try { platform.replaceRename(temporary, file); } catch (error) { fs.rmSync(temporary, { force: true }); throw error; }
+  try {
+    const fd = fs.openSync(temporary, 'wx', 0o600);
+    try {
+      for (let offset = 0; offset < bytes.length;) {
+        const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+        if (!written) throw Error('Could not finish writing ' + file);
+        offset += written;
+      }
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    platform.replaceRename(temporary, file);
+  } finally { fs.rmSync(temporary, { force: true }); }
   try { const dir = fs.openSync(path.dirname(file), 'r'); try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); } } catch {}
 }
 const sealBytes = (plain, key, header) => { try { return sealing.seal(plain, { key, header }); } finally { plain.fill(0); } };
@@ -217,7 +226,7 @@ class BookSession {
   // After the database is closed (closeDatabase): the last seal, then the runtime folder goes and
   // the key is zeroed. If the last seal fails the decrypted copy is kept (in the runtime folder,
   // or in memory), so nothing is lost while Adam runs, and the error says so.
-  async close() {
+  async close(target = this.entry.file) {
     clearInterval(this.timer);
     this.timer = null;
     await this.pending?.catch(() => {});
@@ -225,7 +234,7 @@ class BookSession {
       try {
         const plain = this.inMemory ? Buffer.from(this.image ?? Buffer.alloc(0)) : fs.readFileSync(this.dbFile);
         if (!plain.length) throw Error('there is no decrypted copy to seal');
-        replaceFile(this.entry.file, sealBytes(plain, this.sealed.key, this.sealed.header));
+        replaceFile(target, sealBytes(plain, this.sealed.key, this.sealed.header));
       } catch (error) {
         throw Error('The protected book could not be sealed when it closed: ' + error.message + '. Its decrypted copy is kept ' +
           (this.inMemory ? 'in memory' : 'in ' + this.runtimeDir) + ' until Adam quits.');

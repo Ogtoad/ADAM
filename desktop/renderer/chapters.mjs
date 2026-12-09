@@ -43,9 +43,10 @@ export function renderFooter(model, app) {
   const nav = get('pages');
   const chapter = model.chapters?.find(item => item.current);
   const bookTitle = model.locked ? model.locked.title : model.book?.title ?? 'Book';
-  const book = control('book', model.locked ? 'Locked book ' + bookTitle + ', open the book menu' : 'Book ' + bookTitle + ', open the book menu');
+  const state = model.locked?.error ? 'Unavailable book' : model.locked ? 'Locked book' : 'Book';
+  const book = control('book', state + ' ' + bookTitle + ', open the book menu');
   book.textContent = bookTitle;
-  book.title = model.locked ? 'Book “' + bookTitle + '” is locked' : bookTitle + ' · the book: rename, password, export, other books (double-click to rename)';
+  book.title = model.locked ? state + ' “' + bookTitle + '”' : bookTitle + ' · the book: rename, password, export, other books (double-click to rename)';
   book.dataset.locked = String(Boolean(model.locked));
   book.onclick = event => { if (event.detail < 2) toggle(book, () => openBookMenu(book, app.model(), { ...menuHooks(), pageId: app.pageId() })); };
   book.ondblclick = () => { if (!app.model().locked) { app.closeMenu(); renameBook(book); } };

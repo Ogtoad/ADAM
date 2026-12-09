@@ -485,8 +485,7 @@ async function launch() {
     attachVoice: (relay) => books.workspace?.attachVoice(relay),
   });
   voice = createVoiceBackend({ bind, adapters: { codex: codexVoice, realtime: realtimeVoice, pipeline: pipelineVoice }, readSession: readVoiceSession });
-  await books.start();
-  if (bookArgument) await openBookArgument(bookArgument);
+  await books.start(bookArgument);
   wc.on('render-process-gone', () => voice.stop());
   wc.on('did-start-navigation', (_event, _url, inPage, main) => {
     if (main && !inPage) { voice.stop(); closeSubscriptions(); }
@@ -543,16 +542,28 @@ async function launch() {
 }
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', (event) => {
-  if (quitting || !books) return;
+  if (!books) return;
   event.preventDefault();
+  if (quitting) return;
   quitting = true;
-  // The voice's process trees end, and the open book closes: its workspace stops, a protected book
-  // is sealed and its runtime folder goes.
-  Promise.all([Promise.resolve(voice?.close()).catch((e) => console.error(e)), books.close()])
-    .then(() => { try { fs.rmdirSync(runtimeDir); } catch {} })
-    .catch((e) => {
-      console.error(e);
-      process.exitCode = 1;
-    })
-    .finally(() => app.exit(process.exitCode || 0));
+  async function finish() {
+    await Promise.resolve(voice?.close()).catch(console.error);
+    let recoveryFile;
+    for (;;) {
+      try { await books.close(recoveryFile); break; }
+      catch (error) {
+        recoveryFile = undefined;
+        const buttons = books.unsealed ? ['Retry save', 'Save encrypted copy…'] : ['Retry save'];
+        const answer = await dialog.showMessageBox({ type: 'error', message: 'Adam could not finish saving the book.',
+          detail: error.message, buttons, defaultId: 0, cancelId: 0 });
+        if (answer.response === 1) {
+          const choice = await dialog.showSaveDialog({ title: 'Save the recovered encrypted book', filters: [{ name: 'Adam book', extensions: ['librorum'] }] });
+          if (!choice.canceled) recoveryFile = choice.filePath;
+        }
+      }
+    }
+    try { fs.rmdirSync(runtimeDir); } catch {}
+    app.exit(process.exitCode || 0);
+  }
+  finish().catch(error => { quitting = false; console.error(error); });
 });

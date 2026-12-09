@@ -71,7 +71,7 @@ function createPageHistory({ db, markdown, now = () => Date.now(), limit = MOST 
   // none lists the latest changes.
   function search({ text: sought = '', limit: most = 10 } = {}) {
     const need = words(sought);
-    const rows = db.prepare('SELECT * FROM page_changes ORDER BY id DESC LIMIT 2000').all();
+    const rows = db.prepare('SELECT * FROM page_changes ORDER BY id DESC').iterate();
     const out = [];
     for (const row of rows) {
       const hay = (row.was + '\n' + row.became).toLowerCase();

@@ -11,7 +11,7 @@ const scope = { workspaceId: 'workspace' };
 const user = { id: 'local-owner', kind: 'user' };
 const shape = { fields: { message: { required: ['subject'], optional: ['sender'] } }, validateEntry: (entry) => typeof entry.subject === 'string' };
 
-function setup(t) {
+function setup(t, note) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-triggers-'));
   const sources = new LiveSources(path.join(dir, 'live.sqlite'), { authorize: () => true });
   t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
@@ -23,7 +23,7 @@ function setup(t) {
   const startTurn = (prompt, id) => new Promise((resolve, reject) => { turns.push({ prompt, id }); finish.push({ resolve, reject }); });
   const file = path.join(dir, 'triggers.json');
   const make = () => createTriggers({ file, sources, user, scope, approved: () => ['workspace.inbox'], startTurn, delayMs: 5,
-    voice: { active: () => voiceActive, note: (text) => notes.push(text) } });
+    voice: { active: () => voiceActive, note: note ?? ((text) => notes.push(text)) } });
   const triggers = make();
   t.after(() => triggers.close());
   const mail = (id, subject, sender = 'ada@example.com') => ({ id, kind: 'message', subject, sender });
@@ -123,4 +123,24 @@ test('a repeated event has the same id and never starts a second turn, even afte
   arrive(mail('m9', 'urgent but switched off'));
   await sleep(30);
   assert.equal(turns.length, 2, 'disabled again: nothing fires');
+});
+
+test('unread triggers keep their own instructions, and refused voice delivery wakes once', async t => {
+  const { triggers, turns, done, setVoice } = setup(t, async () => false);
+  const send = id => triggers.signal({ id, name: id, from: id, instruction: 'act on ' + id, events: [{ eventId: id }] });
+  setVoice(true);
+  send('first');
+  await sleep(10);
+  assert.equal(turns.length, 1);
+  assert.deepEqual(triggers.list().history.map(entry => entry.outcome), ['started']);
+  assert.equal(send('first').delivered, false);
+  setVoice(false);
+  send('mail');
+  send('build');
+  done();
+  await sleep(10);
+  assert.equal(turns.length, 2);
+  assert.match(turns[1].prompt, /Source: mail[\s\S]*What to do: act on mail[\s\S]*Source: build[\s\S]*What to do: act on build/);
+  done();
+  await sleep(10);
 });

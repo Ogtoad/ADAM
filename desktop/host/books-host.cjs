@@ -80,16 +80,26 @@ class BooksHost {
   idle() { return this.queue; }
 
   // ---------- opening and closing ----------
-  async start() {
+  async start(file) {
     return this.enqueue(async () => {
       const { library } = this;
+      if (file) {
+        try { await this.switchTo(library.addFile(file)); return; }
+        catch (error) { this.tell('Could not open ' + file + ': ' + error.message); }
+      }
       const listed = library.list();
       let entry = listed.find((item) => item.id === library.current && !item.missing) ?? listed.find((item) => !item.missing);
       if (!entry) entry = library.create({ title: this.defaultTitle ?? 'Book 1' });
       entry = library.entry(entry.id);
       library.setCurrent(entry.id);
       if (entry.protected) this.current = { entry, locked: true };
-      else await this.startSession(library.openPlain(entry));
+      else {
+        try { await this.startSession(library.openPlain(entry)); }
+        catch (error) {
+          this.current = { entry, failed: error.message };
+          this.tell('Could not restore ' + entry.title + ': ' + error.message + '. Open another book from the library.');
+        }
+      }
     });
   }
   async startSession(session) {
@@ -122,7 +132,12 @@ class BooksHost {
     // at close only has the last moment to add.
     if (open.session.sealed) await open.session.sealNow().catch(() => {});
     open.session.detach();
-    open.session.closeDatabase(open.db);
+    try { open.session.closeDatabase(open.db); }
+    catch (error) {
+      // Serializing an in-memory book may fail before its image exists. Retain the DB for retry.
+      this.current = open;
+      throw error;
+    }
     if (!keepSession) {
       try { await open.session.close(); }
       catch (error) {
@@ -137,7 +152,16 @@ class BooksHost {
     return open.session;
   }
   // Quit: the open book is closed and sealed.
-  async close() { return this.enqueue(async () => { this.importing?.end(); return this.stopCurrent(); }); }
+  async close(recoveryFile) {
+    return this.enqueue(async () => {
+      this.importing?.end();
+      if (this.unsealed) {
+        await this.unsealed.close(recoveryFile);
+        this.unsealed = null;
+      }
+      return this.stopCurrent();
+    });
+  }
   async switchTo(entry) {
     const from = this.entry;
     this.importing?.end();
@@ -176,7 +200,7 @@ class BooksHost {
     if (name === 'canvas.read') return {
       id: 'workspace', revision: 0, pageId: 'locked', bookId: entry.id, chapterId: null,
       pages: [{ id: 'locked', blocks: [{ id: 'locked.text', kind: 'paragraph', align: 'left', runs: [] }] }], panels: [],
-      book: { id: entry.id, title: entry.title, protected: true }, chapters: [], locked: { bookId: entry.id, title: entry.title },
+      book: { id: entry.id, title: entry.title, protected: Boolean(entry.protected) }, chapters: [], locked: { bookId: entry.id, title: entry.title, ...(!entry.protected && this.current.failed ? { error: this.current.failed } : {}) },
     };
     if (this.current.failed) throw named('The book "' + entry.title + '" could not be opened: ' + this.current.failed, 'OPEN_FAILED');
     throw named(name + ': the book "' + entry.title + '" is locked; the user unlocks it with its password from the chapter button in the footer.', 'LOCKED');
@@ -208,14 +232,14 @@ class BooksHost {
       case 'book.open': {
         const entry = library.entry(args.bookId);
         library.usable(entry);
-        if (entry.id === this.entry?.id) return { bookId: entry.id, title: entry.title, ...(this.current.session ? {} : { locked: true }) };
+        if (entry.id === this.entry?.id && !this.current.failed) return { bookId: entry.id, title: entry.title, ...(this.current.session ? {} : { locked: true }) };
         await this.switchTo(entry);
         return { bookId: entry.id, title: entry.title, ...(entry.protected ? { locked: true, note: 'The book is protected by a password; it shows locked until it is unlocked from the chapter button in the footer.' } : {}) };
       }
       case 'book.openFile': {
         if (typeof args.file !== 'string') throw Error('book.openFile: give the book file');
         const entry = library.addFile(args.file);
-        if (entry.id !== this.entry?.id) await this.switchTo(entry);
+        if (entry.id !== this.entry?.id || this.current.failed) await this.switchTo(entry);
         return { bookId: entry.id, title: entry.title, file: entry.file };
       }
       case 'book.saveCopy': return this.saveCopy(args.file);

@@ -102,7 +102,7 @@ class Library {
     if (listed) return listed;
     const seen = bookFile.inspect(target);
     if (seen.missing) throw named('There is no file at ' + target, 'MISSING');
-    if (seen.unreadable) throw named(seen.unreadable, seen.code ?? 'NOT_A_LIBRORUM');
+    if (seen.unreadable && seen.code !== 'OLDER_FORMAT') throw named(seen.unreadable, seen.code ?? 'NOT_A_LIBRORUM');
     const now = new Date().toISOString();
     return this.add({ id: randomUUID(), file: target, title: seen.title ?? path.basename(target, bookFile.EXTENSION), protected: Boolean(seen.protected),
       created: seen.created ?? now, modified: now, lastOpened: null });
@@ -170,11 +170,10 @@ class Library {
       else { fs.copyFileSync(entry.file, session.dbFile); fs.chmodSync(session.dbFile, 0o600); }
       const plain = session.inMemory ? Buffer.from(session.image) : fs.readFileSync(session.dbFile);
       const sealed = sealing.seal(plain, next);
-      const back = sealing.unsealWithKey(sealed, next.key);
+      replaceFile(pending, sealed);
+      const back = sealing.unsealWithKey(fs.readFileSync(pending), next.key);
       if (!back.equals(plain)) throw Error('the sealed copy does not read back the same');
       back.fill(0); plain.fill(0);
-      const fd = fs.openSync(pending, 'w', 0o600);
-      try { fs.writeSync(fd, sealed); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       entry.protected = true;
       this.save();
       zeroInPlace(entry.file);
