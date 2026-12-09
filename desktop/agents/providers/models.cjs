@@ -450,10 +450,17 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       '--setting-sources', '',
       ...(workspace ? ['--permission-mode', 'acceptEdits', '--disallowedTools', 'Agent'] : ['--restricted', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent']),
       ...(system ? ['--system-prompt', system] : []), ...(model ? ['--model', model] : [])];
+    // The call's setup session, when it is ready: a turn does not wait for it to be made (about
+    // 2 s, measured on the first turn of a call). That turn goes as a session of its own, told the
+    // whole record; the turns after it fork the setup session.
     let parent = null;
     if (!session.id && base && record?.length) {
-      try { parent = await claudeAnchor(base, print, record, { system, model, workspace, signal }); }
-      catch { signal.throwIfAborted(); }
+      const ready = claudeAnchor(base, print, record, { system, model, workspace, signal: AbortSignal.timeout(120000) });
+      ready.catch(() => {});
+      const pending = Symbol('pending');
+      const settled = await Promise.race([ready.catch(() => null), new Promise((resolve) => setImmediate(() => resolve(pending)))]);
+      if (settled && settled !== pending) parent = settled;
+      signal?.throwIfAborted();
     }
     if (record?.length) prompt = parent ? withRecord(record.slice(parent.covered), asked) : withRecord(record, asked);
     const attempt = async (resumeId) => {
@@ -1037,10 +1044,19 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       version: version?.[2].replaceAll('-', '.') || '', date: snapshot?.[1].replaceAll('-', '') || 'latest' };
   }
 
+  // The list is fetched once and then kept fresh behind the turns: an expired list is still
+  // given while the next is fetched, so no turn of a call waits for the providers to be asked
+  // (a Claude CLI started for its catalog, a Codex app-server) once the list has been had.
   let cachedChoices = null;
   function helperChoices() {
-    if (!cachedChoices || Date.now() >= cachedChoices.until) {
-      cachedChoices = { until: Date.now() + 60000, promise: discoverChoices() };
+    if (!cachedChoices) cachedChoices = { until: Date.now() + 60000, promise: discoverChoices() };
+    else if (Date.now() >= cachedChoices.until && !cachedChoices.refreshing) {
+      const last = cachedChoices;
+      last.refreshing = true;
+      const next = discoverChoices();
+      next.then((list) => { if (cachedChoices === last) cachedChoices = { until: Date.now() + 60000, promise: Promise.resolve(list) }; },
+        () => { last.refreshing = false; last.until = Date.now() + 60000; });
+      return last.promise.catch(() => next);
     }
     return cachedChoices.promise;
   }

@@ -758,3 +758,26 @@ test('helper model discovery translates Claude and endpoint choices into dispatc
   await assert.rejects(models.selectHelper({ ...api, effort: 'high' }), /Unsupported effort/);
   assert.equal((await models.selectHelper({ ...api, model: 'undisclosed', effort: 'high' })).effort, 'high');
 });
+
+test('the first Claude turn of a call does not wait for the call\'s setup session; the turns after it fork it', async () => {
+  const commands = [];
+  let release;
+  const slow = new Promise((resolve) => { release = resolve; });
+  const models = createModels({ stateDir: dir(), claudeRunner: async ({ args, input }) => {
+    const id = args.includes('--session-id') ? args[args.indexOf('--session-id') + 1] : 'leaf';
+    if (/Reply only READY/.test(input)) await slow;
+    commands.push({ args, input });
+    return { stdout: JSON.stringify({ result: 'Done.', session_id: id }), code: 0 };
+  } });
+  const task = { provider: 'claude', model: 'sonnet', base: 'call-2', record: ['shared'] };
+  await models.complete({ ...task, prompt: 'first' });
+  assert.equal(commands.length, 1, 'the turn ran while the setup was still being made');
+  assert.match(commands[0].input, /shared[\s\S]*first/, 'told the whole record');
+  assert.ok(!commands[0].args.includes('--resume'));
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await models.complete({ ...task, prompt: 'second' });
+  const prime = commands.find((c) => /Reply only READY/.test(c.input));
+  const id = prime.args[prime.args.indexOf('--session-id') + 1];
+  assert.equal(commands.at(-1).args[commands.at(-1).args.indexOf('--resume') + 1], id, 'the next turn forks the setup session');
+});
