@@ -334,3 +334,76 @@ test('a plain copy left by an interrupted password removal is deleted at the nex
   assert.equal(fs.existsSync(entry.file + '.plain'), false);
   assert.equal(bookFile.kindOf(entry.file), 'sealed');
 });
+
+test('staged replacements tolerate short writes and preserve the destination on failure', (t) => {
+  const { replaceFile } = require('./book-session.cjs');
+  const dir = temp(), file = path.join(dir, 'book');
+  const write = fs.writeSync;
+  const mock = t.mock.method(fs, 'writeSync', (fd, bytes, offset, length) =>
+    write(fd, bytes, offset, Math.min(2, length)));
+  replaceFile(file, Buffer.from('complete'));
+  for (const fail of [() => 0, () => { throw Error('disk full'); }]) {
+    mock.mock.mockImplementation(fail);
+    assert.throws(() => replaceFile(file, Buffer.from('replacement')), /finish writing|disk full/);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'complete');
+    assert.deepEqual(fs.readdirSync(dir), ['book']);
+  }
+});
+
+test('startup can open another book when the last book is damaged', async () => {
+  const { library } = setup();
+  const bad = library.create({ title: 'Damaged' }), good = library.create({ title: 'Healthy' });
+  fs.writeFileSync(bad.file, 'synthetic broken book');
+  library.setCurrent(bad.id);
+  const first = host(library).books;
+  await first.start();
+  assert.ok((await first.call('canvas.read')).locked.error);
+  await first.call('book.open', { bookId: good.id });
+  assert.equal(first.entry.id, good.id);
+  await first.close();
+  library.setCurrent(bad.id);
+  const second = host(library).books;
+  await second.start(good.file);
+  assert.equal(second.entry.id, good.id);
+  assert.ok(second.workspace);
+  await second.close();
+});
+
+for (const inMemory of [false, true]) {
+  test('retry or recover the latest seal after repeated close failures, inMemory=' + inMemory, async () => {
+    const { library, dir } = setup({ delayMs: 60_000 });
+    Object.defineProperty(library, 'inMemory', { value: inMemory });
+    const books = host(library).books;
+    await books.start();
+    await books.call('book.setPassword', { password: 'pw' });
+    const file = books.entry.file, session = books.current.session;
+    bookFile.documents(books.current.db).write('last', 'last unsaved edit');
+    // Make both the open seal and final seal fail at their normal destination.
+    session.entry.file = path.join(dir, 'absent', 'no-book');
+    await assert.rejects(books.close(), /could not be sealed/);
+    await assert.rejects(books.close(), /could not be sealed/);
+    assert.equal(books.unsealed, session);
+    session.entry.file = file;
+    const target = inMemory ? path.join(dir, 'recovered.librorum') : file;
+    await books.close(inMemory ? target : undefined);
+    const { plain, key } = await sealing.unseal(fs.readFileSync(target), 'pw');
+    const recovered = bookFile.openImage(plain);
+    assert.equal(bookFile.documents(recovered).read('last'), 'last unsaved edit');
+    recovered.close(); plain.fill(0); key.fill(0);
+  });
+}
+
+test('password setup detects damaged staged bytes before touching the original', async t => {
+  const { library } = setup();
+  const entry = library.create({ title: 'Stage verification' });
+  const original = fs.readFileSync(entry.file);
+  const write = fs.writeSync;
+  t.mock.method(fs, 'writeSync', (fd, bytes, offset, length) => {
+    const damaged = Buffer.from(bytes);
+    damaged[damaged.length - 1] ^= 1;
+    return write(fd, damaged, offset, length);
+  });
+  await assert.rejects(library.protect(entry, 'pw'), /password was not set/);
+  assert.deepEqual(fs.readFileSync(entry.file), original);
+  assert.equal(entry.protected, false);
+});

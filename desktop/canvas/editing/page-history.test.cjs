@@ -72,3 +72,12 @@ test('the oldest changes go when there are more than are kept', () => {
   assert.equal(h.search({ text: 'number99end' }).length, 1);
   assert.equal(h.search({ text: 'number3end' }).length, 0);
 });
+
+test('word search finds the oldest retained change after two thousand later edits', () => {
+  const { history: h } = history();
+  const id = h.record({ before: doc(block('old', 'Erased opening sentence.')), after: doc() });
+  for (let i = 0; i < 2000; i++) h.record({ before: doc(block('later', 'Later revision ' + i)), after: doc() });
+  const [match] = h.search({ text: 'opening sentence', limit: 1 });
+  assert.equal(match.id, 'change-' + id);
+  assert.equal(h.get(match.id).was, 'Erased opening sentence.');
+});

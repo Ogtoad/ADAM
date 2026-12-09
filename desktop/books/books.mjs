@@ -30,7 +30,7 @@ export async function openBookMenu(anchor, model, { showMenu, closeMenu, setModa
   const { books } = await call('book.list');
   // The host's list is fresher than the view: a password set a moment ago is already in it.
   const listed = books.find(item => item.current);
-  const book = model.locked ? { ...listed, title: model.locked.title, protected: true }
+  const book = model.locked ? { ...listed, title: model.locked.title, protected: model.book.protected }
     : { ...listed, title: listed?.title ?? model.book?.title ?? 'Book', protected: listed?.protected ?? model.book?.protected };
   const others = books.filter(item => !item.current);
   const remove = others.some(item => !item.missing) ? [{ label: 'Delete this book…', run: () => deleteBook(book, books, setModal) }] : [];
@@ -39,7 +39,9 @@ export async function openBookMenu(anchor, model, { showMenu, closeMenu, setModa
     { note: book.protected ? (model.locked ? 'Protected by a password · locked' : 'Protected by a password') : 'No password' },
     ...(book.file ? [{ note: book.file, mono: true, tip: book.file + (book.inLibrary ? ' (in the library folder)' : ' (opened from there)') }] : []),
   ]];
-  if (model.locked) {
+  if (model.locked?.error) {
+    sections.push([{ note: model.locked.error }]);
+  } else if (model.locked) {
     sections.push([{ title: 'This book' }, { label: 'Unlock…', run: () => unlockBook(model, setModal) }, copyEntry(), ...remove]);
   } else {
     // The password is the user's alone: no agent has these commands.
@@ -109,6 +111,10 @@ export function renderLocked(canvas, model, setModal) {
   if (!node) {
     node = element('section', 'book-locked');
     canvas.replaceChildren(node);
+  }
+  if (model.locked.error) {
+    node.replaceChildren(element('p', '', model.locked.error + ' Open another book from the book menu.'));
+    return;
   }
   node.replaceChildren(
     element('p', '', '“' + model.locked.title + '” is protected by a password.'),

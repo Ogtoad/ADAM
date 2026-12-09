@@ -213,3 +213,30 @@ test('format 5 rolls back inconsistent shared widget definitions without losing 
   assert.equal(inspect.prepare('SELECT definition FROM widget WHERE id=?').get('conflicting-placement').definition, '{"elements":[]}');
   inspect.close();
 });
+
+for (const version of [1, 2]) {
+  test('book.openFile migrates an unlisted format-' + version + ' book and preserves its content', async () => {
+    const { Library } = require('./library.cjs');
+    const { Runtime } = require('./book-session.cjs');
+    const { BooksHost } = require('./books-host.cjs');
+    const dir = temp(), file = path.join(dir, 'external.librorum');
+    formatOne(file, [['p1', 'c1', 0, '[]'], ['p2', 'c1', 1, JSON.stringify([line('anchor', 'Read here')])], ['p3', 'c2', 0, '[]']]);
+    if (version === 2) {
+      const db = new DatabaseSync(file);
+      BookStore.toText(db);
+      db.exec('PRAGMA user_version=2');
+      db.close();
+    }
+    const library = new Library({ dir: path.join(dir, 'library'), runtime: new Runtime(path.join(dir, 'runtime')) });
+    const books = new BooksHost({ library, openWorkspace: async () => ({ close() {} }) });
+    await books.call('book.openFile', { file });
+    await books.close();
+    const db = bookFile.openBook(file, { readOnly: true });
+    try {
+      const store = new BookStore(db, { readOnly: true });
+      assert.equal(store.pages('c1')[0].blocks[0].runs[0].text, 'Read here');
+      assert.equal(store.chapters()[0].blockId, 'anchor');
+      assert.equal(store.view().panels[0].placement.blockId, 'anchor');
+    } finally { db.close(); }
+  });
+}
