@@ -864,7 +864,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, coordin
       const { thread } = await server.request('thread/start', { ...prefix, ephemeral: true })
       session.thread = thread.id
       session.helperModel = thread.model ?? prefix.model ?? 'default'
-      notify({ kind: 'mark', label: threadless ? 'Adam makes the call itself' : 'Helper started on an ephemeral thread', callKey: key })
+      notify({ kind: 'mark', label: threadless ? 'No helper thread · Adam makes the call itself' : 'Helper started on an ephemeral thread', callKey: key })
       if (!threadless) notify({ kind: 'mark', label: 'The Codex program carries the voice connection · ' + (wantsProgram() ? 'asked for by ADAM_CODEX_EMBEDDED=0' : 'Adam’s own call module is not in this build'), callKey: key })
       // Adam's own call is Adam's voice, not Codex's assistant: its instructions are Adam's unless the user wrote their own.
       if ((threadless || session.outside) && typeof options.prompt !== 'string') options.prompt = VOICE

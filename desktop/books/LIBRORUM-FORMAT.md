@@ -178,8 +178,7 @@ A book without a password keeps its conversations with the providers so they can
 helper run's Codex thread (a plaintext rollout in the Codex profile, `CODEX_HOME/sessions/…/
 rollout-<time>-<threadId>.jsonl`) or Claude Code session (`~/.claude/projects/<folder>/<id>.jsonl`,
 a folder of the same name beside it, and `file-history/<id>`, `tasks/<id>`, `session-env/<id>`,
-`todos/<id>-*.json`), recorded on the run as `providerSession`, and the voice helper's Codex thread,
-recorded in the `voice-helper-thread` document so the next call can resume it (agents/voice/startup.cjs).
+`todos/<id>-*.json`), recorded on the run as `providerSession`. The voice call starts an ephemeral Codex thread on each connection. Its recap comes from the book. Older books can contain a legacy `voice-helper-thread` ID used for cleanup.
 None of that is inside the book. When a password is set (or changed), and when a protected book is
 deleted, every session the book stored an id for is deleted where the provider keeps it
 (`provider-sessions.cjs`): Codex threads through the app-server's own `thread/delete`, which finds a
