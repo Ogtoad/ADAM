@@ -26,7 +26,7 @@ export function joinRuns(left, right) {
   const result = left.slice();
   for (const run of right) {
     const last = result.at(-1);
-    if (last && last.color === run.color && last.link === run.link &&
+    if (last && last.color === run.color && last.size === run.size && last.font === run.font && last.link === run.link &&
         JSON.stringify(last.marks) === JSON.stringify(run.marks))
       result[result.length - 1] = { ...last, text: last.text + run.text };
     else result.push(run);

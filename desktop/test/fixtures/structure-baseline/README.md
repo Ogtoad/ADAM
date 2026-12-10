@@ -17,3 +17,5 @@ The synthetic format-4 books were made through the workspace save and widget ope
 - `protected.librorum` has a page-anchored widget and a kept file in a sealed book. The fixture password is `synthetic baseline fixture`. Both files retain the legacy `columnStart` placement field alongside the current fields.
 
 This checker measures host readback. The renderer viewport and timing checks are tracked in the project structure plan. The book copy, import and cross-platform protection checks are part of the root test suite.
+
+Since format 6 a book keeps no pages. The checker reads each chapter's blocks and compares them with the baseline page by page: the same blocks in the same order as the baseline's pages one after another, each old page's blocks with the same content fingerprint, and each panel with its placement as before less its page (`pageId`, `originPageId`, `passage`); a panel on the text must now be anchored to a block of its own chapter. The tool descriptors that changed with it (no `pageId`, page numbers as the window shows them, `canvas.turnPage` removed) are listed in `migration.json`.

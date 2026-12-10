@@ -198,8 +198,8 @@ class BooksHost {
     const { entry } = this.current ?? {};
     if (!entry) throw named('No book is open', 'NO_BOOK');
     if (name === 'canvas.read') return {
-      id: 'workspace', revision: 0, pageId: 'locked', bookId: entry.id, chapterId: null,
-      pages: [{ id: 'locked', blocks: [{ id: 'locked.text', kind: 'paragraph', align: 'left', runs: [] }] }], panels: [],
+      id: 'workspace', revision: 0, blockId: null, bookId: entry.id, chapterId: null,
+      blocks: [{ id: 'locked.text', kind: 'paragraph', align: 'left', runs: [] }], panels: [],
       book: { id: entry.id, title: entry.title, protected: Boolean(entry.protected) }, chapters: [], locked: { bookId: entry.id, title: entry.title, ...(!entry.protected && this.current.failed ? { error: this.current.failed } : {}) },
     };
     if (this.current.failed) throw named('The book "' + entry.title + '" could not be opened: ' + this.current.failed, 'OPEN_FAILED');

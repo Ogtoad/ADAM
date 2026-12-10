@@ -64,7 +64,8 @@ function run(command, args, env = process.env) {
 // Inside the display: the exit code is left where `run` reads it.
 function reportExit(env = process.env) {
   if (!env[EXIT_FILE]) return;
-  process.on('exit', (code) => { try { fs.writeFileSync(env[EXIT_FILE], String(code)); } catch {} });
+  // A failed check sets process.exitCode and quits the app, which Electron ends with 0 regardless.
+  process.on('exit', (code) => { try { fs.writeFileSync(env[EXIT_FILE], String(code || process.exitCode || 0)); } catch {} });
 }
 
 module.exports = { available, run, reportExit };

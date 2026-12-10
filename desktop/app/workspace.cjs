@@ -26,6 +26,8 @@ const { createWallet, registerWallet } = require('../wallet/wallet.cjs');
 const { createApis, registerApis } = require('../api-programs/api.cjs');
 const { registerRecordings } = require('../browser/browser-recordings.cjs');
 const { documents, files: keptFiles, within } = require('../books/librorum-file.cjs');
+// A new panel on the text: anchored to the reader's block, or after the last text on the empty page (window-pages.cjs anchorOf).
+const anchoredAt = (doc) => { const id = require('../canvas/layout/window-pages.cjs').anchorOf(doc); return id ? { blockId: id } : {}; };
 const scope = { workspaceId: 'workspace' };
 const host = { id: 'node-host', kind: 'host' },
   user = { id: 'local-owner', kind: 'user' };
@@ -37,7 +39,6 @@ const publicTools = [
   'canvas.edit',
   'canvas.placePanel',
   'canvas.pin',
-  'canvas.turnPage',
   'sources.list',
   'sources.snapshot',
   'changes.search',
@@ -70,6 +71,8 @@ const publicTools = [
   'panel.arrange',
   'page.new',
   'page.show',
+  'canvas.layout',
+  'canvas.place',
   'workspace.config',
   'workspace.configure',
   'theme.list',
@@ -179,6 +182,8 @@ const workerTools = [
   // the start of each block only.
   'page.read',
   'canvas.move',
+  // Where a thing stands on a canvas with separate columns or a grid (canvas-places.cjs).
+  'canvas.place',
   'chapter.list',
   'chapter.move',
   'page.move',
@@ -215,7 +220,7 @@ const workerTools = [
 // of the work in front of it.
 const CALL_SESSION_TOOLS = ['helper.sessions', 'helper.subscribe', 'helper.inbox', 'helper.read', 'helper.history', 'helper.start', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'];
 // What a session of a call is told outright on Codex, so that it need not look its tools up.
-const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'canvas.overview', 'canvas.selection', 'page.read', 'canvas.write', 'canvas.revise', 'canvas.erase', 'canvas.search', 'ui.effect'];
+const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'canvas.overview', 'canvas.selection', 'page.read', 'canvas.write', 'canvas.place', 'canvas.revise', 'canvas.erase', 'canvas.search', 'ui.effect'];
 // A session a call's turn started (the route "Thinking in a call"), or one that was handed work on a call.
 const ofCall = (run) => run?.route === 'assistant' || String(run?.origin ?? '').startsWith('voice-tool-');
 // The workspace of one book. book: the open book file ({ db, entry() } from the app: the database
@@ -266,7 +271,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const doc = canvas.read(),
         { id, kind } = target.element;
       return kind === 'block'
-        ? doc.pages.some((p) => p.blocks.some((b) => b.id === id))
+        ? doc.blocks.some((b) => b.id === id)
         : id === 'panel.voice' || doc.panels.some((p) => p.id === id);
     },
   });
@@ -446,7 +451,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         baseRevision: doc.revision,
         panel: {
           id, kind: 'browser', config: { url, sessionId },
-          placement: { kind: 'page', pageId: doc.pageId, column: 1, top: 0 },
+          placement: { kind: 'page', ...anchoredAt(doc), column: 1, top: 0 },
         },
       });
       return id;
@@ -636,7 +641,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     return stopped;
   };
   const bookCommands = require('../books/books-commands.cjs').registerBookCommands({ add, canvas, books, endProcesses, geometry: () => geometry });
-  require('../canvas/export/export.cjs').registerExport({ add, canvas, choose: exporter.choose, printToPDF: exporter.printToPDF });
+  require('../canvas/export/export.cjs').registerExport({ add, canvas, choose: exporter.choose, printToPDF: exporter.printToPDF, geometry: () => geometry });
   const watching = require('../agents/voice/source-watch.cjs').registerSourceWatch({ add, sources, user, scope, voice });
   // Triggers wake the assistant from approved connectors: connections and enabled programs.
   const { createTriggers, registerTriggers } = require('../agents/triggers/triggers.cjs');
@@ -672,7 +677,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     const doc = canvas.read();
     const title = (page) => (page.blocks.find((block) => block.runs?.some((run) => run.text))?.runs.map((run) => run.text).join('') ?? '').slice(0, 80);
     // Pages as the user's window shows and numbers them now.
-    const pages = require('../canvas/layout/window-pages.cjs').windowPages(doc, geometry?.sheets);
+    const pages = require('../canvas/layout/window-pages.cjs').windowPages(doc, geometry?.pages);
     const current = Math.max(0, pages.findIndex((page) => page.current));
     const linked = connections.list().map((item) => item.id + ' (' + (item.sourceId ?? item.status) + ')');
     return [
@@ -832,6 +837,12 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     canvas,
     save: (args) => call('canvas.save', args),
     geometry: () => geometry,
+    // The window measures a chapter a moment after it opens; until then its pages are unknown.
+    measured: async () => {
+      const chapterId = canvas.read().chapterId;
+      // (No window has measured at all: there is nothing to wait for.)
+      for (let tries = 0; tries < 30 && geometry && geometry.chapterId !== chapterId; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+    },
     catalog: () => sources.list(user, scope),
     // Bring what was just written or opened into view; the effect is best-effort.
     effect: (element, action) => {
@@ -875,7 +886,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const doc = canvas.read();
       if (doc.panels.some((panel) => panel.id === panelId)) return panelId;
       const where = suggestedPlacement(geometry?.revision === doc.revision ? geometry : null) ?? { column: 2, top: 0 };
-      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), ...where, ...require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry?.sheets) } });
+      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', ...anchoredAt(doc), ...where, ...require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry?.pages) } });
       try { await call('canvas.save', { baseRevision: doc.revision, canvas: doc }); return panelId; }
       catch (error) { if (attempt >= 3 || !/conflict|revision/i.test(error.message)) throw error; }
     }

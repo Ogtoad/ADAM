@@ -9,7 +9,7 @@ import { languageName } from '../../ui/spelling.mjs';
 import { modelsPane } from '../../agents/providers/models.mjs';
 import { librariesPane } from '../../widgets/libraries-pane.mjs';
 import { mcpPane, sharingPane } from '../../integrations/mcp-settings.mjs';
-import { ACTIONS, DEFAULT_KEYS, MAX_BINDINGS, actionFor, bindingOf, isMac, layoutKeyName, refusal, resolveKeys, shown } from '../../ui/keys.mjs';
+import { ACTIONS, DEFAULT_KEYS, MAX_BINDINGS, actionFor, bindingOf, isMac, layoutKeyName, refusal, resolveKeys, shown, sizeKeyName } from '../../ui/keys.mjs';
 
 // The words for the values the host's fixed lists take (workspace.config choices): the lists
 // themselves are the host's, so a value added there shows here, by its own name until it has one.
@@ -76,7 +76,7 @@ async function workspacePane({ current, preview }) {
     pending = { ...pending, ...patch };
     // Only the look: the keys and how the window behaves are the Keys pane's, which may have
     // changed them since this pane read them (a stale voiceInput here would open the microphone).
-    const { keys, layoutKey, wheelTurnsPages, voiceInput, globalTalk, ...look } = config;
+    const { keys, layoutKey, sizeKey, wheelTurnsPages, voiceInput, globalTalk, ...look } = config;
     preview(look);
     clearTimeout(timer);
     timer = setTimeout(flush, 180);
@@ -172,17 +172,21 @@ async function workspacePane({ current, preview }) {
   }
   const layout = element('section', 'settings-group');
   const times = value => Math.round(value * 100) + '%';
-  // What the wheel does with the layout key held is not a setting: it is said here.
-  const adjustInput = element('p', 'settings-note', 'changes the region it is over, which is marked. Over content it scales it: the page from the room beside it, the text over a column, a panel\'s content. Over the room around content it changes that room: the page\'s margin, a column\'s padding, the gap between two columns, a panel\'s padding.');
+  // What the wheel does with the size key held is not a setting: it is said here.
+  const adjustInput = element('p', 'settings-note', 'changes the layout of the page it is over, for that page alone, which is marked: over a column of the text block, how many columns it has; at a column\'s inner edge, its padding; between two columns, the gap; in the page\'s margin, the margin; beside the page, the scale it is drawn at. What a block or a widget holds is scaled with the move key instead.');
   adjustInput.dataset.setting = 'layoutWheel';
-  layout.append(element('h3', '', 'Layout'), toggle('Show as many pages side by side as fit the window best', 'autoColumns'),
-    slider('Columns', 'columns', 1, 6, 1, value => String(value)),
+  layout.append(element('h3', '', 'Layout'),
+    element('p', 'quiet settings-note', 'These are the book\'s: every page uses them. A page holds nodes. Its text is one of them: a text block, which fills the page until it is moved or sized, sets its text in columns, and goes on in the same block on the next page. Pictures, widgets and blocks of text lifted out of it are nodes of their own, standing where they are put.'),
+    toggle('Show as many pages side by side as fit the window best', 'autoColumns'),
+    slider('Columns of the text block', 'columns', 1, 6, 1, value => String(value)),
     toggle('Stretch the line spacing so a page fills the window\'s height', 'stretchLines'),
     slider('Page width', 'pageWidth', 40, 100, 1, value => Math.round(value) + '% of the window'),
     slider('Page margin', 'pageMargin', 0, 4, 0.05, times),
     slider('Column gap', 'columnGap', 0, 4, 0.05, times),
     slider('Column padding', 'columnPadding', 0, 80, 1, value => Math.round(value) + ' px'),
-    labelled('The wheel over a container, with ' + layoutKeyName(config.layoutKey ?? 'auto') + ' held, changes', adjustInput,
+    toggle('Line nodes up as they are moved and sized', 'alignGuides'),
+    element('p', 'quiet settings-note', 'A node that comes near a line is drawn to it, and the line is shown: the page\'s edges and its middle, a soft grid of twelve columns, and the edges and middles of the other nodes, the text block among them. Off, it goes exactly where it is let go. One page\'s text block can have columns of its own (right-click the page), and so can a block of text that stands by itself.'),
+    labelled('The wheel, with ' + sizeKeyName(config.sizeKey ?? 'auto', isMac(), config.layoutKey ?? 'auto') + ' held, over what it marks', adjustInput,
       'The same amounts as the sliders above, set where they show. The key held is chosen under Keys.'));
   const type = element('section', 'settings-group');
   const fonts = element('div', 'settings-pair');
@@ -257,9 +261,9 @@ async function keysPane({ current, preview }) {
   const save = async patch => {
     try {
       status.textContent = '';
-      const { keys = {}, layoutKey = 'auto', wheelTurnsPages = true } = await call('workspace.configure', patch);
-      config = { ...config, keys, layoutKey, wheelTurnsPages };
-      preview({ keys, layoutKey, wheelTurnsPages });
+      const { keys = {}, layoutKey = 'auto', sizeKey = 'auto', wheelTurnsPages = true } = await call('workspace.configure', patch);
+      config = { ...config, keys, layoutKey, sizeKey, wheelTurnsPages };
+      preview({ keys, layoutKey, sizeKey, wheelTurnsPages });
     } catch (err) { status.textContent = err.message; }
     paint();
   };
@@ -271,9 +275,14 @@ async function keysPane({ current, preview }) {
     ['auto', 'Automatic (' + layoutKeyName('auto') + ')'], ['ctrl', 'Ctrl'], ['alt', layoutKeyName('alt')], ['meta', layoutKeyName('meta')],
   ], config.layoutKey ?? 'auto');
   layoutInput.onchange = () => save({ layoutKey: layoutInput.value });
+  const sizeInput = selectInput([
+    ['auto', 'Automatic'], ['ctrl', 'Ctrl'], ['alt', layoutKeyName('alt')], ['meta', layoutKeyName('meta')],
+  ], config.sizeKey ?? 'auto');
+  sizeInput.onchange = () => save({ sizeKey: sizeInput.value });
   const moving = element('section', 'settings-group');
   moving.append(element('h3', '', 'Moving and resizing'),
-    labelled('Key held to move and resize', layoutInput, 'Held while dragging a block, a panel, a page number or the voice card, and while turning the wheel over a container. Automatic is Cmd on a Mac and Ctrl elsewhere.'));
+    labelled('Key held to move and resize', layoutInput, 'Held, it outlines the blocks and widgets: drag one to move it, drag its side to make it wider or narrower, or turn the wheel over it to scale what it holds. The text block has a tab to move it by and a grip on each side. A node that stands by itself goes anywhere on the page, a picture is sized by the wheel, and with Shift the wheel turns it. What is selected with it (Shift and a click, or a rectangle drawn from bare page) moves, is sized and turns with it. The page shows where it lands before you let go. Also for page numbers, chapters and the voice card. Automatic is Cmd on a Mac and Ctrl elsewhere.'),
+    labelled('Key held to change the layout', sizeInput, 'Held, it marks the region under the pointer; the wheel then changes that page\'s layout there: how many columns its text block has, a margin, a gap or a padding, or the page scale beside the page. Automatic is ' + layoutKeyName('alt') + ' (or the other key, when the move key is ' + layoutKeyName('alt') + '). The two keys must differ.'));
   // How the window behaves, beside its keys.
   const wheelInput = Object.assign(document.createElement('input'), { type: 'checkbox', checked: config.wheelTurnsPages !== false });
   wheelInput.onchange = () => save({ wheelTurnsPages: wheelInput.checked });
@@ -310,6 +319,8 @@ async function keysPane({ current, preview }) {
   function paint() {
     const keys = resolveKeys(config.keys);
     layoutInput.value = config.layoutKey ?? 'auto';
+    sizeInput.value = config.sizeKey ?? 'auto';
+    sizeInput.options[0].textContent = 'Automatic (' + sizeKeyName('auto', isMac(), config.layoutKey ?? 'auto') + ')';
     wheelInput.checked = config.wheelTurnsPages !== false;
     list.replaceChildren(...ACTIONS.map(([action, name]) => {
       const row = element('li', 'h-row h-between');
@@ -333,14 +344,14 @@ async function keysPane({ current, preview }) {
   }
   paint();
   shortcuts.append(element('h3', '', 'Shortcuts'), list, commandList('settings-actions',
-    button('Reset keys', () => { capture?.stop(); return save({ keys: Object.fromEntries(ACTIONS.map(([action]) => [action, [...DEFAULT_KEYS[action]]])), layoutKey: 'auto' }); })));
+    button('Reset keys', () => { capture?.stop(); return save({ keys: Object.fromEntries(ACTIONS.map(([action]) => [action, [...DEFAULT_KEYS[action]]])), layoutKey: 'auto', sizeKey: 'auto' }); })));
   node.append(moving, behaving, shortcuts, status,
     element('p', 'quiet settings-note', 'Changes here apply at once and are kept with the book. An action can have up to ' + MAX_BINDINGS + ' keys. ' +
       (isMac() ? 'Copy, paste, cut and select all keep their own keys.' : 'Copy, paste, cut and select all keep their own keys, and in a terminal the search key needs Shift added.')));
   const changed = (type, payload) => {
     if (type !== 'workspace.config.changed' || capture) return;
-    const { keys = {}, layoutKey = 'auto', wheelTurnsPages = true } = payload.config;
-    config = { ...config, keys, layoutKey, wheelTurnsPages };
+    const { keys = {}, layoutKey = 'auto', sizeKey = 'auto', wheelTurnsPages = true } = payload.config;
+    config = { ...config, keys, layoutKey, sizeKey, wheelTurnsPages };
     paint();
   };
   return { node, live: true, close: () => capture?.stop(), changed };

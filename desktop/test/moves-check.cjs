@@ -47,6 +47,7 @@ async function verifyMoves({ window, call }) {
   };
   // Press with Ctrl held, move there in steps, release; `to` may be a function, measured once the
   // drag is under way (a menu that opens on the way, a column that moved).
+  let lastPreview = null;
   async function ctrlDrag(from, to, { letGo = false, steps = 10, also = [] } = {}) {
     await focus();
     const held = [MOD, ...also];
@@ -79,7 +80,11 @@ async function verifyMoves({ window, call }) {
       send({ type: 'mouseMove', x: target.x, y: target.y, button: 'left', modifiers: [...held, 'leftButtonDown'] });
       await pause(60);
     }
-    const shown = await js(`({ dragging: document.body.classList.contains('dragging'), drop: !!document.querySelector('[data-drop], [data-drop-target]') })`);
+    // Where it will land shows before it is let go: a line (page numbers, chapters), a target, or
+    // the page laid out as it would be with the block or panel there (main.mjs previewLayout).
+    lastPreview = await js(`(() => { const on = document.getElementById('canvas').dataset.preview === 'true'; const node = document.querySelector('#canvas [data-previewed="true"]');
+      return on && node ? { id: node.dataset.blockId ?? node.dataset.panelId, column: Number(node.closest('.column')?.dataset.column ?? 0) } : null })()`);
+    const shown = await js(`({ dragging: document.body.classList.contains('dragging'), drop: !!document.querySelector('[data-drop], [data-drop-target], #canvas[data-preview="true"]') })`);
     send({ type: 'mouseUp', x: target.x, y: target.y, button: 'left', clickCount: 1, modifiers: held });
     if (held.length) send({ type: 'keyUp', keyCode: MOD_KEY });
     await pause(80);
@@ -112,7 +117,7 @@ async function verifyMoves({ window, call }) {
   key('Enter');
   await wait(async () => (await js('document.getElementById("chapter").textContent')) === 'Drag check');
   assert.deepEqual(await titles(), [...before, 'Drag check']);
-  assert.equal((await doc()).pages.length, 1, 'it opens on its page 1');
+  assert.equal((await call('page.list', {})).length, 1, 'it opens on its page 1');
   // Escape puts a name back; an empty name does nothing.
   click(await at(`() => document.getElementById('chapter')`), { count: 2 });
   await wait(() => js(`document.activeElement?.matches('#pages input.naming') && document.activeElement.value === 'Drag check'`));
@@ -142,21 +147,31 @@ async function verifyMoves({ window, call }) {
   console.log('PASS Ctrl-dragging a chapter in the chapter list reorders the book\'s chapters');
 
   // ---------- text over two columns, and a second page ----------
+  // A page is what the canvas shows at once: the text goes on until it takes a second one.
   const words = 'The quick brown fox jumps over the lazy dog while the page fills its first column. ';
-  for (let n = 1; n <= 40; n++) {
-    await call('canvas.write', { markdown: 'Drag para ' + n + '. ' + words.repeat(2) });
+  let paragraphs = 0;
+  for (; paragraphs < 40;) {
+    await call('canvas.write', { markdown: 'Drag para ' + (++paragraphs) + '. ' + words.repeat(2) });
     await settled();
     const filled = await js(`document.querySelectorAll('#canvas > .column[data-column="2"] > .block').length`);
     if (filled >= 3) break;
   }
+  while ((await call('page.list', {})).length < 2) {
+    assert.ok(paragraphs < 200, 'the text never took a second page');
+    await call('canvas.write', { markdown: 'Drag para ' + (++paragraphs) + '. ' + words.repeat(2) });
+    // (The host takes the window's pages from a report of the revision it has.)
+    await wait(async () => (await call('canvas.geometry', {})).measured === true);
+  }
+  // Each write shows where it wrote (an effect, which turns the window): they are all done
+  // before the view is turned back to page 1.
+  await pause(1500);
   await settled();
-  const pageOne = (await doc()).pageId;
-  await call('page.new', {});
-  await call('canvas.write', { markdown: 'On the second page' });
   await call('page.show', { number: 1 });
-  await wait(() => js(`document.querySelectorAll('#pages ol button[data-page-id]').length === 2 && document.querySelector('#pages [aria-current=page]')?.dataset.pageId === ${JSON.stringify(pageOne)}`));
+  const pageButton = (number) => `document.querySelector('#pages ol button[data-page="${number}"]')`;
+  await wait(() => js(`document.querySelectorAll('#pages ol button[data-page]').length >= 2 && document.querySelector('#pages [aria-current=page]')?.dataset.page === '1'`));
   await settled();
-  const order = async () => (await doc()).pages.find((page) => page.id === pageOne).blocks.map(text).filter(Boolean);
+  // The text of the chapter, in order.
+  const order = async () => (await doc()).blocks.map(text).filter(Boolean);
 
   // A plain Ctrl press (no move) and a drag whose Ctrl is let go on the way move nothing.
   const firstBlock = `() => [...document.querySelectorAll('#canvas > .column[data-column="1"] > .block')].find(node => node.textContent.startsWith('Drag para 1.'))`;
@@ -181,27 +196,33 @@ async function verifyMoves({ window, call }) {
   const target = await at(secondColumn);
   const goesBefore = await js(`(${secondColumn})().textContent.slice(0, 14)`);
   await js(`window.__log = []; for (const t of ['pointerdown','pointerup','pointercancel','keydown','keyup','blur','lostpointercapture','gotpointercapture','visibilitychange']) window.addEventListener(t, e => window.__log.push(t + ':' + (e.key ?? '') + ':' + (e.ctrlKey ?? '') + ':' + (e.button ?? '') + ':' + (e.isPrimary ?? '') + ':' + String(e.target?.className ?? e.target?.id ?? '').slice(0, 30)), true); true`);
+  const movingId = await js(`(${firstBlock})().dataset.blockId`);
   const moved = await ctrlDrag(await at(firstBlock), { x: target.x, y: target.top + 3 });
   assert.deepEqual(moved, { dragging: true, drop: true }, JSON.stringify(await js(`({ log: window.__log, cls: document.body.className, focus: document.hasFocus() })`)));
+  // (Where it lands is in the order: the column it shows in is the layout's.)
+  assert.equal(lastPreview?.id, movingId, 'before it was let go, the page showed the block where it lands');
   await wait(async () => { const list = await order(); return list.findIndex((line) => line.startsWith('Drag para 1.')) === list.findIndex((line) => line.startsWith(goesBefore)) - 1; });
   await settled();
-  console.log('PASS Ctrl-dragging a block puts it between the blocks of another column, saved');
+  assert.equal(await js(`document.getElementById('canvas').dataset.preview`), 'false', 'let go, the page is the page as it is');
+  console.log('PASS Ctrl-dragging a block lays the page out as it would be while it is dragged, and puts it between the blocks of another column, saved');
 
   // ---------- a block onto a page number ----------
-  const pageTwo = (await doc()).pages[1].id;
+  // To the end of what that page shows: page 2 is the last, so the end of the chapter.
   const anyBlock = `() => [...document.querySelectorAll('#canvas .block')].find(node => node.textContent.startsWith('Drag para 2.'))`;
-  await ctrlDrag(await at(anyBlock), () => at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]')`));
-  await wait(async () => (await doc()).pages.find((page) => page.id === pageTwo).blocks.map(text).some((line) => line.startsWith('Drag para 2.')));
-  assert.ok(!(await order()).some((line) => line.startsWith('Drag para 2.')), 'it left the first page');
-  assert.equal((await doc()).pageId, pageOne, 'the view stays on its page');
+  await ctrlDrag(await at(anyBlock), () => at(`() => ${pageButton(2)}`));
+  await wait(async () => (await order()).at(-1).startsWith('Drag para 2.'));
+  assert.equal(await js(`document.querySelector('#pages [aria-current=page]')?.dataset.page`), '1', 'the view stays on its page');
   console.log('PASS Ctrl-dragging a block onto a page number moves it to that page');
 
   // ---------- what comes with a block: a heading's part, nested list items, a selection; Alt: alone ----------
-  await call('page.new', {});
+  // In a chapter of their own, so they are all on one page with nothing else on it.
+  const dragChapter = (await doc()).chapterId;
+  await call('chapter.create', { title: 'Drag sections' });
+  await wait(() => js(`document.getElementById('chapter').textContent === 'Drag sections'`));
+  const sectionsChapter = (await doc()).chapterId;
   await call('canvas.write', { markdown: '## Alpha\n\nalpha one\n\nalpha two\n\n## Beta\n\nbeta one\n\n- item a\n  - item a1\n- item b' });
   await settled();
-  const pageThree = (await doc()).pageId;
-  const lines = async () => (await doc()).pages.find((page) => page.id === pageThree).blocks.map(text).filter(Boolean);
+  const lines = async () => (await doc()).blocks.map(text).filter(Boolean);
   const blockOf = (start) => `() => [...document.querySelectorAll('#canvas .block')].find(node => node.textContent.trim() === ${JSON.stringify(start)})`;
   const below = async (start) => { const spot = await at(blockOf(start)); return { x: spot.x, y: spot.bottom - 2 }; };
   const above = async (start) => { const spot = await at(blockOf(start)); return { x: spot.x, y: spot.top + 2 }; };
@@ -238,40 +259,40 @@ async function verifyMoves({ window, call }) {
   await settled();
   console.log('PASS Ctrl-dragging a heading moves its part of the text, a list item its nested items, a selected block the selection; Alt moves the block alone; pointing shows what would come');
 
-  // ---------- columns: one the text has not reached, and one that a block starts ----------
-  // The page's text is all in its first column; its second is empty. What each block starts (its
-  // column mark, counted on its page), and the column of the view it is shown in.
-  const starts = async () => (await doc()).pages.find((page) => page.id === pageThree).blocks.filter(text).map((block) => text(block) + (block.column ? ':' + block.column : '')).join();
-  const shownIn = (start) => js(`Number((${blockOf(start)})()?.closest('.column')?.dataset.column)`);
-  const left = await shownIn('Beta');
-  assert.equal(left % 2, 1, 'the text is in the first column of its page');
-  const emptyColumn = await at(`() => document.querySelector('#canvas > .column[data-column="${left + 1}"]')`);
-  assert.equal(await js(`document.querySelectorAll('#canvas > .column[data-column="${left + 1}"] > .block').length`), 0, 'the page\'s second column is empty');
-  // Into the empty column: the block starts it.
-  await ctrlDrag(await at(blockOf('Beta')), { x: emptyColumn.x, y: emptyColumn.top + 60 });
-  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item b,item a,item a1,Alpha,Beta:2');
-  await settled();
-  assert.equal(await shownIn('Beta'), left + 1);
-  // At the top of the column that block starts: the dropped block starts it, the other follows.
-  await ctrlDrag(await at(blockOf('item b')), await above('Beta'));
-  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item a,item a1,Alpha,item b:2,Beta');
-  await settled();
-  assert.deepEqual([await shownIn('item b'), await shownIn('Beta')], [left + 1, left + 1]);
-  // Dragged back to the end of the first column, it no longer starts a column; the block that
-  // followed it keeps the column.
-  await ctrlDrag(await at(blockOf('item b')), await below('Alpha'));
-  await wait(async () => (await starts()) === 'alpha one,alpha two,beta one,item a,item a1,Alpha,item b,Beta:2');
-  await settled();
-  assert.deepEqual([await shownIn('item b'), await shownIn('Beta')], [left, left + 1]);
-  // Dropped onto itself, a block that starts a column changes nothing.
-  const kept = (await doc()).revision;
-  const beta = await at(blockOf('Beta'));
-  await ctrlDrag(beta, { x: beta.x + 30, y: beta.bottom - 2 });
-  await pause(500);
-  assert.equal((await doc()).revision, kept, 'nothing was saved');
-  console.log('PASS a block Ctrl-dragged into an empty column starts it; one dropped above it takes the column over; dragged away it leaves the column to the block after it');
+  // ---------- a block that spans the page is moved like any other, and others are dropped around it ----------
+  // Nothing about where a block stands is kept: dragged, only the order changes, and the layout
+  // puts it at the first place it fits. Alpha is made as wide as the page.
+  {
+    const marked = await doc();
+    const { book: _b, chapters: _c, bookId: _id, chapterId: shownChapter, locked: _l, ...rest } = marked;
+    await call('canvas.save', { baseRevision: marked.revision, canvas: { ...rest, chapterId: shownChapter,
+      blocks: marked.blocks.map((block) => text(block) === 'Alpha' ? { ...block, span: 2 } : block) } });
+    await wait(() => js(`(${blockOf('Alpha')})()?.dataset.wide === 'true'`));
+    await settled();
+    // To the top: dropped above the first paragraph of the first column.
+    const top = await at(blockOf('alpha one'));
+    await ctrlDrag(await at(blockOf('Alpha')), { x: top.left + 20, y: top.top + 2 });
+    await wait(async () => (await lines()).join() === 'Alpha,alpha one,alpha two,beta one,item b,item a,item a1,Beta');
+    await wait(() => js(`(${blockOf('Alpha')})()?.dataset.wide === 'true'`));
+    await settled();
+    assert.equal((await doc()).blocks.find((block) => text(block) === 'Alpha').span, 2, 'it still spans the page');
+    // Above it: a drop at the top of its place in a column goes before it.
+    const wide = await at(blockOf('Alpha'));
+    await ctrlDrag(await at(blockOf('Beta')), { x: wide.left + 20, y: wide.top + 2 });
+    await wait(async () => (await lines()).join() === 'Beta,Alpha,alpha one,alpha two,beta one,item b,item a,item a1');
+    await settled();
+    // Below it, in the second column: after it, before the text that column holds.
+    const under = await at(blockOf('Alpha'));
+    await ctrlDrag(await at(blockOf('Beta')), { x: under.right - 20, y: under.bottom + 4 });
+    await wait(async () => { const list = (await lines()).join(); return list.startsWith('Alpha,') && list.indexOf('Beta') > 0; });
+    const stored = (await doc()).blocks;
+    assert.ok(stored.every((block) => block.column === undefined && block.top === undefined), 'no place is stored: ' + JSON.stringify(stored.map((block) => [text(block), block.column, block.top])));
+    console.log('PASS a block that spans the page is Ctrl-dragged to another place like any block, and blocks are dropped before and after it; only the order is kept');
+  }
+  await call('chapter.open', { chapterId: dragChapter });
+  await wait(() => js(`document.getElementById('chapter').textContent === 'Drag checks'`));
   await call('page.show', { number: 1 });
-  await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.dataset.pageId === ${JSON.stringify(pageOne)}`));
+  await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.dataset.page === '1'`));
   await settled();
 
   // ---------- a panel by its header, to another column and onto a page number ----------
@@ -296,86 +317,141 @@ async function verifyMoves({ window, call }) {
   const third = await at(`() => document.querySelector('#canvas > .column[data-column="${other}"]')`);
   const panelMove = await ctrlDrag(await head(), { x: third.x, y: third.top + 60 });
   assert.deepEqual(panelMove, { dragging: true, drop: true });
-  await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.column === (other % 2 ? 1 : 2));
+  assert.equal(lastPreview?.id, created.panelId, 'before it was let go, the page showed the panel where it lands');
   // It is a box in the text now: right after the paragraph it was dropped at, in whichever
-  // column that paragraph is once the text has closed up where the panel was (or first in the
-  // column it was dropped in, when the text had not reached it).
+  // column that paragraph is once the text has closed up where the panel was. No column or
+  // height is kept.
   await wait(async () => {
     const placement = (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement;
     if (placement?.flow !== 'after') return false;
     return js(`(() => { const node = document.querySelector('.panel[data-panel-id="${created.panelId}"]'); let before = node?.previousElementSibling; while (before && !before.dataset.blockId && !before.dataset.panelId) before = before.previousElementSibling;
-      return before ? before.dataset.blockId === ${JSON.stringify(placement.blockId)} : node?.closest('.column')?.dataset.column === '${other}'; })()`);
+      return before ? before.dataset.blockId === ${JSON.stringify(placement.blockId)} : true; })()`);
   });
+  const dropped = (await doc()).panels.find((panel) => panel.id === created.panelId).placement;
+  assert.ok(['column', 'top', 'starts'].every((key) => !(key in dropped)), 'no place in a column is kept: ' + JSON.stringify(dropped));
   assert.equal(frameOf(), frame, 'the widget\'s frame was moved, not reloaded');
   assert.equal(await frame.executeJavaScript('document.querySelector("#out").textContent', true), started, 'its script did not start over');
-  await ctrlDrag(await head(), () => at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]')`));
-  await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.pageId === pageTwo);
-  assert.equal((await doc()).pageId, pageOne, 'the view stays on its page');
-  console.log('PASS Ctrl-dragging a panel by its header moves it to another column (its frame kept running) and onto a page number');
+  // Onto page 2: anchored to the block that page begins with.
+  const pageTwoStart = await js(`${pageButton(2)}.dataset.start`);
+  await ctrlDrag(await head(), () => at(`() => ${pageButton(2)}`));
+  await wait(async () => (await doc()).panels.find((panel) => panel.id === created.panelId)?.placement.blockId === pageTwoStart);
+  assert.equal(await js(`document.querySelector('#pages [aria-current=page]')?.dataset.page`), '1', 'the view stays on its page');
+  console.log('PASS Ctrl-dragging a panel by its header moves it to another place in the text (its frame kept running) and onto a page number');
 
   // ---------- pages reordered in the strip ----------
-  await ctrlDrag(await at(`() => document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageOne)}]')`),
-    () => at(`() => { const b = document.querySelector('#pages ol button[data-page-id=${JSON.stringify(pageTwo)}]'); return { getBoundingClientRect: () => { const r = b.getBoundingClientRect(); return { x: r.right - 2, y: r.y, width: 2, height: r.height, top: r.top, bottom: r.bottom, left: r.right - 2, right: r.right }; } }; }`));
-  await wait(async () => JSON.stringify((await doc()).pages.map((page) => page.id)) === JSON.stringify([pageTwo, pageOne, pageThree]));
-  await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.textContent === '2'`));
-  console.log('PASS Ctrl-dragging a page number reorders the chapter\'s pages; the page showing keeps showing');
+  // Page 1 dragged after page 2: the text page 1 showed goes after the text of page 2.
+  const firstPage = await js(`(() => { const b = ${pageButton(1)}; return { start: b.dataset.start, next: b.dataset.next }; })()`);
+  const all = async () => (await doc()).blocks.map((block) => block.id);
+  const pageOneIds = (await all()).slice((await all()).indexOf(firstPage.start), (await all()).indexOf(firstPage.next));
+  await ctrlDrag(await at(`() => ${pageButton(1)}`),
+    () => at(`() => { const b = ${pageButton(2)}; return { getBoundingClientRect: () => { const r = b.getBoundingClientRect(); return { x: r.right - 2, y: r.y, width: 2, height: r.height, top: r.top, bottom: r.bottom, left: r.right - 2, right: r.right }; } }; }`));
+  await wait(async () => { const ids = await all(); return ids[0] === firstPage.next && ids.indexOf(pageOneIds[0]) > ids.indexOf(firstPage.next); });
+  const reordered = await order();
+  console.log('PASS Ctrl-dragging a page number moves the text that page shows after the page it is dropped beside');
 
   // ---------- everything moved is there after a reload ----------
   window.reload();
-  await wait(() => js(`!!document.querySelector('#pages ol button[data-page-id]') && document.getElementById('chapter').textContent === 'Drag checks'`).catch(() => false));
+  await wait(() => js(`!!document.querySelector('#pages ol button[data-page]') && document.getElementById('chapter').textContent === 'Drag checks'`).catch(() => false));
   const reread = await doc();
-  assert.deepEqual(reread.pages.map((page) => page.id), [pageTwo, pageOne, pageThree]);
-  assert.ok(reread.pages[0].blocks.map(text).some((line) => line.startsWith('Drag para 2.')));
-  assert.equal(reread.panels.find((panel) => panel.id === created.panelId).placement.pageId, pageTwo);
-  assert.deepEqual((await titles())[0], 'Drag checks');
+  assert.deepEqual(reread.blocks.map(text).filter(Boolean), reordered);
+  assert.equal(reread.panels.find((panel) => panel.id === created.panelId).placement.blockId, pageTwoStart);
+  assert.deepEqual((await titles()).slice(0, 1), ['Drag checks']);
   console.log('PASS what was dragged is where it was dropped after a reload');
 
-  // ---------- a block dropped in a column past the chapter's last page begins a new page ----------
+  // ---------- a block dropped in a column the page's text has not reached goes after its text ----------
   {
-    // Two pages side by side: with an odd number of pages the last stands alone in its view.
+    // Four columns to a page: a short last page leaves the right half of its canvas empty.
     const set = await call('workspace.config', {});
     await call('workspace.configure', { columns: 4 });
-    const last = (await doc()).pages.at(-1);
-    await call('page.show', { pageId: last.id });
-    await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.dataset.pageId === ${JSON.stringify(last.id)}`));
+    // The short chapter: its text is all on the left of the canvas.
+    await call('chapter.open', { chapterId: sectionsChapter });
+    await wait(() => js(`document.getElementById('chapter').textContent === 'Drag sections'`));
+    const pages = await call('page.list', {});
+    await call('page.show', { number: pages.length });
+    await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.dataset.page === '${pages.length}'`));
     await settled();
-    // The view's columns that hold nothing, right of the last column that holds a block or a panel.
-    const beyond = await js(`(() => { const all = [...document.querySelectorAll('#canvas > .column')]; const used = all.findLastIndex(c => c.querySelector(':scope > .block, :scope > .panel')); const pages = document.querySelectorAll('#pages ol button[data-page-id]').length;
-      return Number(document.getElementById('canvas').dataset.sheet) === pages && all.length >= 4 && used < 2 ? 3 : 0 })()`);
-    const moving = last.blocks.filter((block) => text(block)).at(-1);
-    if (!beyond || !moving || last.blocks.filter((block) => text(block)).length < 2) console.log('SKIPPED (the view has no column past the last page): a block dropped past the last page begins a new page');
+    // The canvas's columns that hold nothing, right of the last column that holds a block or a panel.
+    const beyond = await js(`(() => { const all = [...document.querySelectorAll('#canvas > .column')]; const used = all.findLastIndex(c => c.querySelector(':scope > .block, :scope > .panel'));
+      return all.length >= 4 && used < 2 ? 3 : 0 })()`);
+    const onPage = await js(`[...document.querySelectorAll('#canvas > .column > .block')].filter(n => n.textContent.trim()).map(n => n.dataset.blockId)`);
+    // A paragraph, which moves alone (a heading would take its part of the text along).
+    const kinds = new Map((await doc()).blocks.map((block) => [block.id, block.kind]));
+    const moving = onPage.find((id) => kinds.get(id) === 'paragraph');
+    if (!beyond || onPage.length < 2) console.log('SKIPPED (the page fills its canvas): a block dropped in an empty column goes after the page\'s text');
     else {
-      const count = (await doc()).pages.length;
+      const count = (await call('page.list', {})).length;
       const target = await at(`() => document.querySelector('#canvas > .column[data-column="${beyond}"]')`);
-      const shown = await ctrlDrag(await at(`() => document.querySelector('#canvas .block[data-block-id="${moving.id}"]')`), { x: target.x, y: target.top + 80 });
+      const shown = await ctrlDrag(await at(`() => document.querySelector('#canvas .block[data-block-id="${moving}"]')`), { x: target.x, y: target.top + 80 });
       assert.deepEqual(shown, { dragging: true, drop: true }, 'the column takes the drop');
-      await wait(async () => (await doc()).pages.length === count + 1);
-      const made = (await doc()).pages.at(-1);
-      assert.deepEqual(made.blocks.map((block) => block.id), [moving.id], 'the new page holds the block');
-      assert(!(await doc()).pages.find((page) => page.id === last.id).blocks.some((block) => block.id === moving.id));
-      await wait(() => js(`document.querySelector('#canvas .block[data-block-id="${moving.id}"]')?.closest('.column')?.dataset.column === '${beyond}'`));
-      console.log('PASS a block Ctrl-dragged into a column past the chapter\'s last page begins a new page there');
+      await wait(async () => (await doc()).blocks.filter((block) => text(block)).at(-1)?.id === moving);
+      assert.equal((await call('page.list', {})).length, count, 'no page is made');
+      console.log('PASS a block Ctrl-dragged into an empty column of the canvas goes after the page\'s text');
+    }
+    // New page: a new canvas after the one showing (canvases.mjs). It begins on a fresh screen of
+    // its own, numbered as a canvas in the footer; nothing is written until something is typed,
+    // and what is typed stays on it, never flowing back onto the pages before.
+    {
+      const strip = () => js(`({ count: document.querySelectorAll('#pages ol button[data-page]').length, current: Number(document.querySelector('#pages [aria-current=page]')?.dataset.page),
+        starts: document.querySelector('#pages [aria-current=page]')?.dataset.canvasStart === 'true', label: document.querySelector('#pages [aria-current=page]')?.textContent ?? null,
+        canvases: document.querySelectorAll('#pages ol button[data-canvas-start]').length, editing: document.getElementById('canvas').dataset.editing === 'true' })`);
+      const before = await strip();
+      const blocks = (await doc()).blocks.length;
+      // Left without writing, the new canvas is not kept.
+      await js(`document.querySelector("#pages [aria-label='New page']").click()`);
+      await wait(async () => (await strip()).editing);
+      await wait(async () => (await strip()).count === before.count + 1);
+      key('Escape');
+      await wait(async () => !(await strip()).editing);
+      await js(`document.querySelector('#pages ol button[data-page="1"]').click()`);
+      await wait(async () => (await strip()).count === before.count);
+      assert.equal((await doc()).blocks.length, blocks, 'an untouched new canvas writes nothing');
+      // Written in, it is kept, on a page of its own.
+      await js(`document.querySelector('#pages ol button[data-page="${before.count}"]').click()`);
+      await wait(async () => (await strip()).current === before.count);
+      await js(`document.querySelector("#pages [aria-label='New page']").click()`);
+      await wait(async () => (await strip()).editing);
+      await settled();
+      const after = await strip();
+      assert.equal(after.count, before.count + 1, 'a page is added even though the last one has room: ' + JSON.stringify({ before, after }));
+      assert.deepEqual([after.current, after.starts, after.canvases, after.label], [before.count + 1, true, before.canvases + 1, String(before.canvases + 1)], 'the view is on the new canvas, numbered as one: ' + JSON.stringify(after));
+      assert.equal((await doc()).blocks.length, blocks, 'nothing is written until something is typed');
+      type('Typed on a new canvas');
+      await wait(async () => (await doc()).blocks.some((block) => text(block) === 'Typed on a new canvas'));
+      await settled();
+      const typed = (await doc()).blocks.find((block) => text(block) === 'Typed on a new canvas');
+      assert.ok(typeof typed.canvas === 'string' && typed.canvas.length, 'it is in a canvas of its own: ' + JSON.stringify(typed));
+      assert.equal(await js(`[...document.querySelectorAll('#canvas .block')].some(n => n.textContent === 'Typed on a new canvas')`), true, 'it is on the page showing');
+      const now = await strip();
+      assert.deepEqual([now.count, now.current], [before.count + 1, before.count + 1], 'it stays on its own page, which is still the one showing');
+      key('Escape');
+      await wait(() => js(`document.querySelector('#canvas').dataset.editing !== 'true'`));
+      // The host counts it as a page of its own too.
+      await wait(async () => (await call('page.list', {})).length === before.count + 1);
+      console.log('PASS New page makes a new canvas on a page of its own (not kept if nothing is written); what is typed stays there');
     }
     await call('workspace.configure', { columns: set.columns, autoColumns: set.autoColumns !== false });
+    await call('chapter.open', { chapterId: dragChapter });
+    await wait(() => js(`document.getElementById('chapter').textContent === 'Drag checks'`));
   }
 
   // ---------- the chapter deleted, with the terminal on it stopped ----------
   const { sessionId } = await call('terminal.open', {});
   const withTerminal = await doc();
-  withTerminal.panels.push({ id: 'panel.terminal.' + sessionId, kind: 'terminal', config: { sessionId, interactive: true }, placement: { kind: 'page', pageId: pageOne, column: 4, top: 0 } });
+  withTerminal.panels.push({ id: 'panel.terminal.' + sessionId, kind: 'terminal', config: { sessionId, interactive: true }, placement: { kind: 'page', column: 2, top: 0 } });
   const { book, chapters, bookId, chapterId, locked, ...canvas } = withTerminal;
   await call('canvas.save', { baseRevision: withTerminal.revision, canvas: { ...canvas, chapterId } });
   assert.equal((await call('terminal.read', { sessionId })).exited, false);
   click(await at(`() => document.getElementById('chapter')`), { button: 'right' });
   click(await wait(() => at(entry('Delete chapter…'))));
-  await wait(() => js(`document.getElementById('dialog').open && document.querySelector('#dialog h2').textContent.includes('Drag checks') && /\\d+ pages? and the/.test(document.querySelector('#dialog .settings-note').textContent)`));
+  await wait(() => js(`document.getElementById('dialog').open && document.querySelector('#dialog h2').textContent.includes('Drag checks') && /\\d+ pages?\\) and the/.test(document.querySelector('#dialog .settings-note').textContent)`));
   click(await at(`() => document.querySelector('#dialog button[type=submit]')`));
   await wait(async () => !(await titles()).includes('Drag checks'));
-  assert.deepEqual(await titles(), before);
+  assert.deepEqual(await titles(), [...before, 'Drag sections']);
   await wait(async () => (await call('terminal.read', { sessionId })).exited, 10000);
   assert.ok(!(await call('widget.list', {})).some((widget) => widget.title === 'Drag frame'), 'its widget went with it');
   await wait(() => js(`document.getElementById('chapter').textContent !== 'Drag checks'`));
   console.log('PASS a chapter deleted from its right-click menu, after a confirmation naming it and its pages; its terminal was stopped');
+  await call('chapter.delete', { chapterId: sectionsChapter });
   await call('workspace.configure', { columns: config.columns });
 }
 

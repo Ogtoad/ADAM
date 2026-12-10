@@ -471,14 +471,14 @@ test('a turn of the helper carries the page in view as it is then', async (t) =>
   const asked = [];
   const { server } = await call(t, {
     assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 5,
-    callWorkspaceTool: async () => ({ revision: 7, pageId: 'p1', pages: [{ id: 'p1', current: true, blocks: [] }, { id: 'p2', current: false, blocks: [] }] }),
+    callWorkspaceTool: async () => ({ revision: 7, pages: [{ number: 1, blockId: 'b1', current: true, blocks: [], panels: [] }, { number: 2, blockId: 'b9', current: false, blocks: [], panels: [] }] }),
     think: async (turn) => { asked.push(turn); return { text: 'NOTHING', runId: 'r1' }; },
   });
   server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Write about owls' });
   server.notice('turn/started', { turn: { id: 't1' } });
   await settle();
   assert.equal(asked.length, 1);
-  assert.match(asked[0].request, /The page in view as it is now[^\n]*:\n\{"revision":7,"pageId":"p1","pagesInChapter":2,"pages":\[\{"id":"p1","current":true,"blocks":\[\]\}\]\}$/);
+  assert.match(asked[0].request, /The page in view as it is now[^\n]*:\n\{"revision":7,"pagesInChapter":2,"pages":\[\{"number":1,"blockId":"b1","current":true,"blocks":\[\],"panels":\[\]\}\]\}$/);
 });
 
 test('the helper confirms it read a turn that has nothing for it with a call of its own (helper.pass), not with a word in its answer', async (t) => {

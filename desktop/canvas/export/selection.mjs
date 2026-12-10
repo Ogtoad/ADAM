@@ -1,4 +1,3 @@
-import { sections } from '../layout/chapter-flow.mjs';
 import { length, splitRuns } from '../blocks/runs.mjs';
 
 function checkOffset(block, offset) {
@@ -21,9 +20,9 @@ function checkOffset(block, offset) {
   }
 }
 
-export function selectionBlocks(pages, { start, end } = {}) {
+// blocks: the chapter's blocks in order.
+export function selectionBlocks(blocks, { start, end } = {}) {
   if (!start || !end) throw Error('Exporting a selection requires a start and end.');
-  const blocks = sections(pages).flatMap(page => page.blocks);
   const first = blocks.findIndex(block => block.id === start.blockId);
   const last = blocks.findIndex(block => block.id === end.blockId);
   if (first < 0 || last < 0) throw Error('The selection is outside the chosen chapter.');

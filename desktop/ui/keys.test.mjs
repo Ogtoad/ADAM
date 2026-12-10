@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { ACTIONS, GLOBAL_TALKS, DEFAULT_BEHAVIOUR, DEFAULT_KEYS, LAYOUT_KEYS, MAX_BINDINGS, VOICE_INPUTS, actionFor, behaviourNow, configureKeys, holdAction, onKeysChanged, bindingOf, layoutKeyName, layoutKeyOf, normalize, refusal, resolveKeys, shown } from './keys.mjs';
+import { ACTIONS, GLOBAL_TALKS, DEFAULT_BEHAVIOUR, DEFAULT_KEYS, LAYOUT_KEYS, MAX_BINDINGS, VOICE_INPUTS, actionFor, behaviourNow, configureKeys, holdAction, onKeysChanged, bindingOf, layoutKeyName, layoutKeyOf, normalize, refusal, resolveKeys, shown, sameKey, sizeKeyName, sizeKeyOf } from './keys.mjs';
 
 const host = createRequire(import.meta.url)('../app/workspace-config.cjs');
 const globalTalk = createRequire(import.meta.url)('../app/electron/global-talk.cjs');
@@ -80,6 +80,21 @@ test('the layout key: Cmd on a Mac and Ctrl elsewhere unless one is chosen', () 
   assert.equal(layoutKeyName('auto', false), 'Ctrl');
   assert.equal(layoutKeyName('alt', true), 'Option');
   assert.equal(layoutKeyName('meta', false), 'Super');
+});
+
+test('the size key: Alt (Option on a Mac), or the other key when the layout key is Alt; never the layout key', () => {
+  assert.deepEqual(sizeKeyOf('auto', false, 'auto'), { flag: 'altKey', key: 'Alt' });
+  assert.deepEqual(sizeKeyOf('auto', true, 'auto'), { flag: 'altKey', key: 'Alt' });
+  assert.deepEqual(sizeKeyOf('auto', false, 'alt'), { flag: 'ctrlKey', key: 'Control' });
+  assert.deepEqual(sizeKeyOf('auto', true, 'alt'), { flag: 'metaKey', key: 'Meta' });
+  assert.deepEqual(sizeKeyOf('meta', false, 'auto'), { flag: 'metaKey', key: 'Meta' });
+  assert.equal(sizeKeyName('auto', true, 'auto'), 'Option');
+  assert.equal(sizeKeyName('auto', false, 'auto'), 'Alt');
+  assert.equal(sameKey('auto', 'auto', false), false);
+  assert.equal(sameKey('alt', 'auto', false), false);
+  assert.equal(sameKey('ctrl', 'ctrl', false), true);
+  assert.equal(sameKey('auto', 'ctrl', false), true, 'auto is Ctrl here');
+  assert.equal(sameKey('auto', 'ctrl', true), false, 'auto is Cmd on a Mac');
 });
 
 test('how the window behaves follows the workspace, and what the host stores is what the window knows', () => {

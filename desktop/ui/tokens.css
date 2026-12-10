@@ -68,6 +68,10 @@
   --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* More faces a run of text can take (canvas/blocks/text-styles.mjs): by role, from what the system has. */
+  --rounded: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", Quicksand, Comfortaa, "Arial Rounded MT Bold", Calibri, sans-serif;
+  --slab: Rockwell, "Rockwell Nova", "Roboto Slab", "DejaVu Serif", "Sitka Small", serif;
+  --hand: "Segoe Print", "Bradley Hand", Chilanka, "Comic Neue", "Comic Sans MS", cursive;
   --ui-font: var(--sans);   /* interface chrome */
   --root-size: 15px;        /* 1rem; the interface scale below is in rem */
   --size-micro: .6rem;      /* small capitals inside the voice card and on code blocks */

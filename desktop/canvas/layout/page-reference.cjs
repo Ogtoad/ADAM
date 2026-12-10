@@ -1,6 +1,6 @@
 // A page number is meaningful inside one view of one chapter. Keep a request's
 // document and measured geometry together, even if the user later turns the page.
-const { windowPages } = require('./window-pages.cjs');
+const { windowPages, panelOnPage } = require('./window-pages.cjs');
 const { tablePlain } = require('../blocks/tables.cjs');
 
 function blockContent(block) {
@@ -33,7 +33,6 @@ function panelContent(panel, live) {
 function pageReference(doc, geometry, widgets = []) {
   if (doc.locked) throw Error('Unlock the book before reading a page.');
   const measured = geometry?.revision === doc.revision && Array.isArray(geometry.columns) ? geometry : null;
-  const showing = measured?.pageId ?? doc.pageId;
   const chapter = doc.chapters.find(ch => ch.id === doc.chapterId);
   const identity = { bookId: doc.bookId, chapterId: doc.chapterId, chapter: chapter.number,
     chapterTitle: chapter.title, revision: doc.revision };
@@ -41,48 +40,29 @@ function pageReference(doc, geometry, widgets = []) {
   const states = new Map(widgets.map(widget => [widget.id, widget]));
   const describePanel = panel => panelContent(panel, states.get(panel.id));
   const pinned = doc.panels.filter(panel => panel.placement.kind === 'workspace').map(describePanel);
-  // Automatic overflow already gives every continuation its own fragment id
-  // and keeps the original logicalId. Offsets count UTF-16 units, as in the editor.
-  const fragments = new Map();
-  const whole = new Map();
-  for (const page of doc.pages) for (const block of page.blocks) {
-    const content = blockContent(block);
-    const id = typeof block.logicalId === 'string' && 'text' in content && 'start' in content
-      ? block.logicalId : block.id;
-    const previous = whole.get(id);
-    const base = previous?.end ?? 0;
-    fragments.set(block.id, { id, base });
-    if (previous) {
-      previous.text += content.text;
-      previous.end += content.text.length;
-    } else {
-      whole.set(id, { ...content, blockId: id });
-    }
-  }
+  // Offsets count UTF-16 units, as in the editor.
   function excerpt(block, item = {}) {
     const content = blockContent(block);
-    const { id, base } = fragments.get(block.id);
     if (content.start === undefined) return content;
     const start = Math.max(0, Math.min(item.start ?? 0, content.text.length));
     const end = Math.max(start, Math.min(item.end ?? content.text.length, content.text.length));
-    return { blockId: id, fragmentId: block.id, kind: block.kind,
-      start: base + start, end: base + end, text: content.text.slice(start, end) };
+    return { blockId: block.id, kind: block.kind, start, end, text: content.text.slice(start, end) };
   }
   function readBlock(id) {
-    const block = whole.get(id) ?? whole.get(fragments.get(id)?.id);
+    const block = doc.blocks.find(item => item.id === id);
     if (!block) throw Error('Unknown block in the captured chapter: ' + id);
-    return { ...identity, ...block };
+    return { ...identity, ...blockContent(block) };
   }
-  const sheets = windowPages(doc, measured?.sheets);
-  const showingSheet = sheets.find(sheet => sheet.current && sheet.pageId === showing) ?? sheets.find(sheet => sheet.pageId === showing);
+  // The pages as every page tool numbers them: from the window's last report, whatever revision it
+  // was of (windowPages keeps what still holds); the columns only when measured for this one.
+  const sheets = windowPages(doc, geometry?.pages);
+  const showingSheet = sheets.find(sheet => sheet.current) ?? sheets[0];
   function readPage(number = showingSheet?.number) {
     const sheet = sheets[number - 1];
     if (!sheet) throw Error('Unknown page ' + number + ' in captured chapter ' + chapter.title + ' (' + sheets.length + ' pages).');
-    const page = sheet.page;
     const onScreen = Boolean(measured && sheet === showingSheet);
     const blocks = new Map(sheet.blocks.map(block => [block.id, block]));
-    const ownsPanel = panel => panel?.placement.pageId === page.id &&
-      (panel.placement.blockId ? blocks.has(panel.placement.blockId) : sheet.start === 0);
+    const ownsPanel = panel => panel && panelOnPage(doc, panel, sheet);
     const items = [];
     if (onScreen) {
       const seen = new Set();
@@ -105,10 +85,10 @@ function pageReference(doc, geometry, widgets = []) {
         }
       }
     } else {
-      for (const block of sheet.blocks) items.push({ ...excerpt(block), ...(block.flowColumn && { column: block.flowColumn }) });
+      for (const block of sheet.blocks) items.push(excerpt(block));
       for (const panel of doc.panels) if (ownsPanel(panel)) items.push(describePanel(panel));
     }
-    return { ...identity, number, pageId: page.id, layout: onScreen ? 'measured' : 'chapter-page', items, pinned };
+    return { ...identity, number, ...(sheet.blockId ? { blockId: sheet.blockId } : {}), layout: onScreen ? 'measured' : 'chapter-page', items, pinned };
   }
   return { readPage, readBlock };
 }

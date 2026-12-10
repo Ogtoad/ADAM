@@ -51,10 +51,10 @@ async function setup(t) {
   const commands = new Commands({ timeoutMs: 5000 });
   const add = (...a) => commands.add(...a);
   const str = { type: 'string' };
-  const pages = [{ pageId: 'p1', number: 1, title: 'Plans' }];
+  const pages = [{ number: 1, blockId: 'b1', current: true, title: 'Plans' }];
   const sourceIds = ['git', 'mail'];
   add('page.list', {}, [], () => pages);
-  add('page.read', { pageId: str }, [], (a) => ({ pageId: a.pageId, blocks: ['Plans for the week'] }));
+  add('page.read', { number: { type: 'integer' } }, [], (a) => ({ number: a.number, blocks: ['Plans for the week'] }));
   add('canvas.read', {}, [], () => ({ pages }));
   add('canvas.write', { markdown: str }, ['markdown'], (a, principal) => ({ written: a.markdown, by: principal.id }));
   add('sources.list', {}, [], () => sourceIds.map((id) => ({ id })));
@@ -96,7 +96,7 @@ test('a new workspace shares nothing; a client gets only its scope inside the wo
   // The workspace shares nothing yet, so the client gets nothing.
   const mcp = await attach(token);
   assert.deepEqual((await mcp.call('tools/list')).result.tools, []);
-  const refused = await tool(mcp, 'page.read', { pageId: 'p1' });
+  const refused = await tool(mcp, 'page.read', { number: 1 });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /^Scope denied: client Claude Desktop may not use the tool page\.read/);
   assert.deepEqual((await mcp.call('resources/list')).result.resources, []);
@@ -105,14 +105,15 @@ test('a new workspace shares nothing; a client gets only its scope inside the wo
   sharing.setScope({ canvas: true, sources: ['git'], tools: ['canvas.write'] });
   const names = (await mcp.call('tools/list')).result.tools.map((item) => item.name).sort();
   assert.deepEqual(names, ['canvas.read', 'canvas.write', 'page.list', 'page.read', 'sources.list', 'sources.snapshot']);
-  assert.deepEqual(JSON.parse((await tool(mcp, 'page.read', { pageId: 'p1' })).content[0].text), { pageId: 'p1', blocks: ['Plans for the week'] });
+  assert.deepEqual(JSON.parse((await tool(mcp, 'page.read', { number: 1 })).content[0].text), { number: 1, blocks: ['Plans for the week'] });
   assert.deepEqual(JSON.parse((await tool(mcp, 'canvas.write', { markdown: 'hi' })).content[0].text), { written: 'hi', by: 'client:' + client.id });
   assert.deepEqual(JSON.parse((await tool(mcp, 'sources.list')).content[0].text), [{ id: 'git' }], 'a source outside the scope is not listed');
   assert.match((await tool(mcp, 'sources.snapshot', { sourceId: 'mail' })).content[0].text, /Scope denied: client Claude Desktop may not read the source mail/);
   assert.match((await tool(mcp, 'shell.run', { command: 'ls' })).content[0].text, /Scope denied: .* may not use the tool shell\.run/, 'not shared by the workspace');
   assert.match((await tool(mcp, 'agent.sessions')).content[0].text, /Scope denied/);
   const resources = (await mcp.call('resources/list')).result.resources.map((item) => item.uri);
-  assert.deepEqual(resources, ['adam://canvas/pages/p1', 'adam://sources/git']);
+  assert.deepEqual(resources, ['adam://canvas/pages/1', 'adam://sources/git']);
+  assert.deepEqual(JSON.parse((await mcp.call('resources/read', { uri: 'adam://canvas/pages/1' })).result.contents[0].text), { number: 1, blocks: ['Plans for the week'] }, 'a page resource is the page of that number');
   assert.equal((await mcp.call('resources/read', { uri: 'adam://sources/mail' })).error.code, -32003);
   assert.equal((await mcp.call('resources/subscribe', { uri: 'adam://sources/git' })).error.code, -32003, 'signals are not shared');
   // Sessions are not shared: AHP is refused with a named error.
@@ -190,7 +191,7 @@ test('the loopback HTTP endpoint: bearer tokens, no web pages, subscriptions, an
     'mcp.home.canvas.read', 'mcp.home.changes.search', 'mcp.home.page.list', 'mcp.home.page.read', 'mcp.home.signals.poll', 'mcp.home.sources.list', 'mcp.home.sources.snapshot']
     .filter((name) => !['mcp.home.agent.status', 'mcp.home.agent.logs', 'mcp.home.agent.diagnose', 'mcp.home.signals.poll'].includes(name)), 'only tools the registry has');
   const me = { id: 'local-owner', grants: new Set(commands.handlers.keys()) };
-  assert.equal(await commands.call('mcp.home.page.read', { pageId: 'p1' }, me), JSON.stringify({ pageId: 'p1', blocks: ['Plans for the week'] }));
+  assert.equal(await commands.call('mcp.home.page.read', { number: 1 }, me), JSON.stringify({ number: 1, blocks: ['Plans for the week'] }));
   // Running sessions within the scope, live.
   const run = await agents.dispatch({ prompt: 'Summarise the week', origin: 'voice-tool-1' });
   const sessions = JSON.parse(await commands.call('mcp.home.agent.sessions', {}, me));

@@ -346,11 +346,9 @@ Also built 2026-12-08:
   same turn as the first, before anything is drawn (`measurePage` is what the frame after a
   render runs, as a function). Only after a setting changes; a render for typing still measures
   on the next frame.
-- **A block of text taller than a column** is set in two columns across its page, half in each
-  (`halved` in `main.mjs`, `data-halved` in `layout.css`: the block is laid as one that spans the
-  page, with two CSS columns of the page's own measure). It is one column wide again when it
-  would fit one with a line to spare. One taller than both columns of a page still runs past the
-  foot. A spanning block starts below the voice widget only when it fits the page from there;
+- **A block of text taller than a column** was set in two columns across its page, half in
+  each. Since 2026-12-09 a paragraph that does not fit is cut between lines instead and goes on
+  in the next column or on the next page (docs/canvas-mechanics-review.md, stage 2). A spanning block starts below the voice widget only when it fits the page from there;
   otherwise it stays where the text ends and the widget stands over it.
 - **Every new panel on a page is a box in the text.** One the host makes with no column named
   (`widget.create`, `panel.open`, a shell's widget) comes after the last block with something in
@@ -368,6 +366,25 @@ is the workspace's, as before). A narrow window (680 px or less) still shows the
 column, sized by the window. The voice widget's wrap belongs to the view, so the text beside it
 is laid out for the view it is in: that is the one thing on a page that still depends on how
 many pages the window shows.
+
+## Pages removed (format 6, 2026-12-09)
+
+What step 7 left open is done, and further than planned: the document has no pages at all. A
+chapter is its blocks (`block` rows, format 6); the stored pages, their ids and page breaks are
+gone, with the compatibility projection that rebuilt pages from marks in the text
+(`openProjection`, `restoreAnchors`, `content_alias`, the `flow:` addresses and fragments). Every
+save had written the window's pages back as such marks, so a page break was anything that had
+ever been a page. Now:
+
+- A page is what the canvas shows at once: all the columns in view, two to a sheet, sheets side
+  by side. Page numbers count canvases; the window reports where each begins, and every command
+  that takes or gives a page number counts in that report (`window-pages.cjs`).
+- New page is a place in the view: an empty canvas after the last, kept in memory
+  (`doc.blank`). What is written there goes on at the end of the chapter.
+- A widget is in a chapter (`widget.chapter_id`) and anchored to a block; the reader's place is a
+  block. `page.move` moves the text a page shows to another chapter; reordering within a chapter
+  is moving blocks.
+- A block marked to span is as wide as its sheet (two columns), not the whole canvas.
 
 ## Not in this plan
 

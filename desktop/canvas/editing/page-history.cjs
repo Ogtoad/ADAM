@@ -1,5 +1,5 @@
 // What each change to the document took away and put in its place, kept in the book. A save
-// replaces the chapter's pages whole, so without this nothing holds what a page said before: a
+// replaces the chapter's text whole, so without this nothing holds what it said before: a
 // session that erased a chapter to rewrite it left no way back to the old text (a call of
 // 2026-12-08, where it was pieced together from the run log by luck).
 //
@@ -23,7 +23,7 @@ function createPageHistory({ db, markdown, now = () => Date.now(), limit = MOST 
     by TEXT NOT NULL, run TEXT, chapter_id TEXT, chapter TEXT NOT NULL, summary TEXT NOT NULL, was TEXT NOT NULL, became TEXT NOT NULL)`);
   const insert = db.prepare('INSERT INTO page_changes (at, revision, by, run, chapter_id, chapter, summary, was, became) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const extend = db.prepare('UPDATE page_changes SET at = ?, revision = ?, became = ? WHERE id = ?');
-  const blocksOf = (doc) => (doc?.pages ?? []).flatMap((page) => page.blocks ?? []);
+  const blocksOf = (doc) => doc?.blocks ?? [];
   const text = (block) => { try { return String(markdown(block) ?? ''); } catch { return ''; } };
   const join = (parts) => parts.filter((part) => part.trim()).join('\n\n').slice(0, TEXT);
   // The last row, while it is one block being typed in by the same hand.

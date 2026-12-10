@@ -9,7 +9,7 @@ async function verifyTerminal({ window, call, wait }) {
   const { sessionId } = await call('terminal.open', {});
   const { book, chapters, bookId, locked, ...canvas } = await call('canvas.read', {});
   const terminal = { id: 'terminal.activity-check', kind: 'terminal', config: { sessionId, interactive: true },
-    placement: { kind: 'page', pageId: canvas.pageId, column: 1, top: 0 } };
+    placement: { kind: 'page', column: 1, top: 0 } };
   canvas.panels.push(terminal);
   await call('canvas.save', { baseRevision: canvas.revision, canvas });
   const surface = `document.querySelector('[data-panel-id="${terminal.id}"] .terminal-surface')`;
@@ -49,7 +49,7 @@ async function verifyTerminal({ window, call, wait }) {
   send({ type: 'keyUp', keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control', 'shift'] });
   await wait(() => js("document.querySelector('dialog[open] h2')?.textContent === 'Activity' && /User shell/.test(document.querySelector('dialog[open]').innerText)"));
   const after = await call('canvas.read', {});
-  assert.deepEqual(after.pages, before.pages);
+  assert.deepEqual(after.blocks, before.blocks);
   assert.deepEqual(after.panels, before.panels);
   assert.equal(after.revision, before.revision);
   await js("document.querySelector('dialog[open]').close()");

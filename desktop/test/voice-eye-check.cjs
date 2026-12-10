@@ -101,7 +101,7 @@ async function verifyVoiceEye({ window, js, call }) {
   const side = Math.sign(target.x - voice.x);
   const doc = await call('canvas.read', {});
   const { book, chapters, bookId, chapterId, locked, ...canvas } = doc;
-  const block = canvas.pages.flatMap((page) => page.blocks).find((item) => item.id === target.id);
+  const block = canvas.blocks.find((item) => item.id === target.id);
   block.runs = [...block.runs, { text: ' Adam added this.', marks: [] }];
   await call('canvas.save', { baseRevision: doc.revision, canvas: { ...canvas, ...(chapterId ? { chapterId } : {}) } });
   seen.work = await until((s) => s.look === 'work' && Math.sign(s.x) === side && Math.abs(s.x) > .3, 4000);
@@ -160,39 +160,55 @@ async function verifyArrivals({ js, call, until, shoot, after }) {
   // Tried again when the window saved in between (it may still be settling what just arrived,
   // as on a slow Mac): the save is then refused for its revision, and the document is read anew.
   await js(`(async()=>{for(let attempt=0;;attempt++){const doc=await window.adam.call('canvas.read',{});const {book,chapters,bookId,chapterId,locked,...canvas}=doc;
-    const list=canvas.pages.find(p=>p.blocks.some(b=>b.id===${JSON.stringify(written.blockIds[0])})).blocks;
+    const list=canvas.blocks;
     list.splice(list.findIndex(b=>b.id===${JSON.stringify(written.blockIds[0])})+1,0,${JSON.stringify(paragraph(own, 'Typed by the user.'))});
     try{await window.adam.call('canvas.save',{baseRevision:doc.revision,canvas:{...canvas,...(chapterId?{chapterId}:{})}});return}
     catch(error){if(attempt>=4||!/conflict|revision/i.test(error.message))throw error;await new Promise(r=>setTimeout(r,150))}}})()`);
   await wait(() => shown(own), 4000).catch(async (error) => {
     // Say where it is instead: in the document or not, on which page, and which page shows.
     const doc = await call('canvas.read', {});
-    const at = doc.pages.findIndex((page) => page.blocks.some((block) => block.id === own));
+    const at = doc.blocks.findIndex((block) => block.id === own);
+    const page = (await call('page.list', {})).findLast((item) => at >= 0 && doc.blocks.findIndex((block) => block.id === item.blockId) <= at);
     const showing = await js(`({ blocks: document.querySelectorAll('#canvas [data-block-id]').length, page: document.querySelector('#pages [aria-current]')?.textContent ?? null, width: innerWidth, height: innerHeight })`);
-    throw Error(error.message + ': the paragraph is ' + (at < 0 ? 'not in the document' : 'on page ' + (at + 1) + ' of ' + doc.pages.length) + ' (the workspace is on page ' + (doc.pages.findIndex((page) => page.id === doc.pageId) + 1) + ', revision ' + doc.revision + '); the window shows ' + JSON.stringify(showing));
+    throw Error(error.message + ': the paragraph is ' + (at < 0 ? 'not in the document' : 'block ' + (at + 1) + ' of ' + doc.blocks.length + ', on page ' + page?.number) + ' (the workspace is at block ' + doc.blockId + ', revision ' + doc.revision + '); the window shows ' + JSON.stringify(showing));
   });
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal(await marked(own), false, 'the user\'s own new paragraph is not marked as arrived');
-  // Something is put on another page: that page is marked in the strip until it is turned to.
-  const pageId = 'check-page-' + Date.now(), far = 'check-far-' + Date.now();
+  // Something is put at the end of the chapter, on another page than the one showing: that page
+  // is marked in the strip until it is turned to. (The text before it is made long enough that
+  // the end is on a later page in any window.)
+  const far = 'check-far-' + Date.now();
+  const filler = (n) => paragraph('check-fill-' + Date.now() + '-' + n, 'Filler that runs the chapter on to a later page, so what comes at its end is elsewhere. '.repeat(8));
+  const buttons = () => js(`[...document.querySelectorAll('#pages ol button[data-page]')].map((b) => ({ page: Number(b.dataset.page), start: b.dataset.start ?? null, current: b.getAttribute('aria-current') === 'page', arrived: b.dataset.arrived === 'true', blank: b.dataset.blank === 'true' }))`);
+  const home = (await buttons()).find((item) => item.current);
+  assert(home, 'a page is showing: ' + JSON.stringify(await buttons()));
   let doc = await call('canvas.read', {});
-  const home = doc.pageId;
-  await call('canvas.save', { baseRevision: doc.revision, canvas: strip({ ...doc, pages: [...doc.pages, { id: pageId, blocks: [paragraph(far, 'Put on another page.')] }] }) });
-  const dot = () => js(`document.querySelector('#pages [data-page-id="${pageId}"]')?.dataset.arrived==='true'`);
-  await wait(dot, 4000);
+  await call('canvas.save', { baseRevision: doc.revision, canvas: strip({ ...doc, blocks: [...doc.blocks, ...Array.from({ length: 40 }, (_, n) => filler(n)), paragraph(far, 'Put on another page.')] }) });
+  added.push(far);
+  // The page that holds it, as the footer numbers the window's pages (data-start: the block each begins with).
+  const pageOf = async (id) => {
+    const order = (await call('canvas.read', {})).blocks.map((block) => block.id);
+    const at = order.indexOf(id);
+    return (await buttons()).filter((item) => !item.blank && (item.start === null || order.indexOf(item.start) <= at)).at(-1);
+  };
+  const dot = async () => (await pageOf(far))?.arrived === true;
+  await wait(async () => (await call('canvas.geometry', {})).measured && (await dot()), 6000).catch(async (error) => {
+    throw Error(error.message + ': ' + JSON.stringify({ far: await pageOf(far), home, pages: await buttons() }));
+  });
+  const elsewhere = await pageOf(far);
+  assert.notEqual(elsewhere.page, home.page, 'the end of the chapter is on another page than the one showing');
   await shoot('eye-7-arrived-elsewhere', true);
-  await js(`document.querySelector('#pages [data-page-id="${pageId}"]').click()`);
+  await js(`document.querySelector('#pages ol button[data-page="${elsewhere.page}"]').click()`);
   await wait(async () => !(await dot()) && (await shown(far)), 4000);
-  // The user turns back, and the window has said so, before the page is taken away again.
-  await js(`document.querySelector('#pages [data-page-id="${home}"]').click()`);
-  await wait(() => call('canvas.read', {}).then((now) => now.pageId === home), 4000);
+  // The user turns back, and the window has said so (the host's page showing is that one again).
+  await js(`document.querySelector('#pages ol button[data-page="${home.page}"]').click()`);
+  await wait(async () => (await call('canvas.geometry', {})).measured && (await call('page.list', {})).find((item) => item.current)?.number === home.page, 4000);
   await delay(300);
-  // Back as it was: the page showing, without the added page and paragraphs.
+  // Back as it was: the page showing, without the added paragraphs.
   for (let attempt = 0; ; attempt++) {
     doc = await call('canvas.read', {});
     const canvas = strip(doc);
-    canvas.pages = canvas.pages.filter((page) => page.id !== pageId).map((page) => ({ ...page, blocks: page.blocks.filter((block) => !added.includes(block.id)) }));
-    canvas.pageId = home;
+    canvas.blocks = canvas.blocks.filter((block) => !added.includes(block.id) && !String(block.id).startsWith('check-fill-'));
     try { await call('canvas.save', { baseRevision: doc.revision, canvas }); break; }
     catch (error) { if (attempt >= 4 || !/conflict|revision/i.test(error.message)) throw error; await delay(150); }
   }
@@ -272,7 +288,33 @@ async function verifyPointing({ js, call, shoot, blockId }) {
 }
 
 // The page text around the widget, at several places and Show levels.
-async function verifyVoiceWrap({ window, js }) {
+async function verifyVoiceWrap({ window, js, call, keepChapter = false }) {
+  // A chapter of its own: the check's text is the whole of it (voice-wrap-assert.mjs showWrapPage).
+  const chapter = await ownChapter(call, js);
+  try {
+    await wrapAround({ window, js });
+  } finally {
+    if (!keepChapter) await chapter.end();
+  }
+  return chapter;
+}
+
+// Opens a new chapter for a check and gives back how to end it: the chapter that was showing
+// opened again and the check's chapter deleted.
+async function ownChapter(call, js) {
+  const before = (await call('canvas.read', {})).chapterId;
+  const own = (await call('chapter.create', { title: 'Voice widget check' })).chapterId;
+  await wait(() => js(`document.getElementById('chapter')?.textContent === 'Voice widget check'`));
+  return {
+    id: own,
+    async end() {
+      await call('chapter.open', { chapterId: before });
+      await call('chapter.delete', { chapterId: own });
+    },
+  };
+}
+
+async function wrapAround({ window, js }) {
   const shots = process.env.ADAM_SHOTS;
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const wrap = await import(pathToFileURL(path.join(__dirname, 'voice-wrap-assert.mjs')).href);
@@ -310,23 +352,22 @@ async function verifyVoiceWrap({ window, js }) {
   console.log('PASS voice wrap: no line meets the keyhole, none shortened that does not, none held away', JSON.stringify(results));
 }
 
-// A block of the wrap check's page: its own, or the rest of one that continued on a later page (a
-// new id, the same logicalId).
-const isWrapBlock = (block) => String(block.id).startsWith('wrapcheck.') || String(block.logicalId ?? '').startsWith('wrapcheck.');
-
-// Both checks, leaving the book and the window as they found them: the check's page gathered
-// up, the page that was showing shown again, the widget back in its place, the window maximized.
+// Both checks, in a chapter of their own, leaving the book and the window as they found them: the
+// chapter that was showing shown again, the check's chapter gone, the widget back in its place,
+// the window maximized.
 async function verifyVoiceWidget({ window, js, call }) {
   const before = await call('canvas.read', {});
   const voice = before.panels.find((panel) => panel.kind === 'voice');
-  await verifyVoiceWrap({ window, js });
-  await verifyVoiceEye({ window, js, call });
+  // The eye check works on the wrap check's text, in its chapter.
+  const chapter = await verifyVoiceWrap({ window, js, call, keepChapter: true });
+  try {
+    await verifyVoiceEye({ window, js, call });
+  } finally {
+    await chapter.end();
+  }
   for (let attempt = 0; ; attempt++) {
     const doc = await call('canvas.read', {});
     const { book, chapters, bookId, chapterId, locked, ...canvas } = doc;
-    canvas.pages = canvas.pages.map((page) => ({ ...page, blocks: page.blocks.filter((block) => !isWrapBlock(block)) }))
-      .filter((page) => page.blocks.length);
-    canvas.pageId = canvas.pages.some((page) => page.id === before.pageId) ? before.pageId : canvas.pages[0].id;
     canvas.panels = canvas.panels.map((panel) => (panel.kind === 'voice' && voice ? { ...panel, placement: voice.placement, config: voice.config } : panel));
     try { await call('canvas.save', { baseRevision: doc.revision, canvas: { ...canvas, ...(chapterId ? { chapterId } : {}) } }); break; }
     catch (error) { if (attempt >= 5 || !/conflict/i.test(error.message)) throw error; await delay(200); }

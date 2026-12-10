@@ -4,13 +4,13 @@
 // reading the document twice and comparing.
 //
 // Ids only, never content, and at most LIMIT per list: the signal is kept in the journal. A list
-// cut short sets `truncated`. A block or panel that only moved (another page, another column) is
+// cut short sets `truncated`. A block or panel that only moved (another place, another column) is
 // neither new nor changed.
 const LIMIT = 50;
 
 const index = (doc) => {
   const blocks = new Map(), panels = new Map();
-  for (const page of require('../layout/chapter-flow.mjs').sections(doc?.pages ?? [])) for (const block of page.blocks ?? []) blocks.set(block.id, JSON.stringify(block));
+  for (const block of doc?.blocks ?? []) blocks.set(block.id, JSON.stringify(block));
   for (const panel of doc?.panels ?? []) panels.set(panel.id, JSON.stringify([panel.kind, panel.config ?? null]));
   return { blocks, panels };
 };

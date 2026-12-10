@@ -51,7 +51,7 @@ Creating is safe to retry: give your own `panelId` and a second call with the sa
 
 ## Place another view
 
-Choose **Add view** in a widget’s panel controls or call `widget.mount { panelId, newPanelId?, column?, top?, pinned? }`. The command places another view on the current page or pins it to the workspace. Each view has a different `panelId` and the same `widgetId`. Use the panel ID to move, highlight, or close that particular view. Changing a value or replacing the widget definition affects all its views.
+Choose **Add view** in a widget’s panel controls, *Widget ▸* in the page menu (at the place right-clicked), or call `widget.mount { panelId, newPanelId?, column?, top?, pinned?, placement? }`. The command places another view on the current page or pins it to the workspace; `placement { blockId, flow: after or before, rank? }` puts it in the text after or before a block. `widget.list { book: true }` lists every widget of the book, once each, from any chapter. Each view has a different `panelId` and the same `widgetId`. Use the panel ID to move, highlight, or close that particular view. Changing a value or replacing the widget definition affects all its views.
 
 Closing one view keeps the widget and its live values while another view exists. Closing the last view removes the widget and its live values. A book copy retains the original links between views in the copied book. Related views imported together share a resource in the destination book.
 

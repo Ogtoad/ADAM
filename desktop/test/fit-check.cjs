@@ -19,8 +19,10 @@ async function verifyFit({ window, call }) {
   const js = (source) => contents.executeJavaScript(source, true);
   const was = await call('workspace.config', {});
   const size = window.getContentSize();
-  const before = (await call('canvas.read', {})).pageId;
-  const { pageId } = await call('page.new', {});
+  // A chapter of its own, so nothing else in the book is laid out with it; the one before is
+  // shown again at the end.
+  const before = (await call('canvas.read', {})).chapterId;
+  const own = (await call('chapter.create', { title: 'Fit check' })).chapterId;
   const line = 'The page sets this sentence in its column, and then one more like it. ';
   const parts = ['# Fitted'];
   for (let n = 1; n <= 46; n++) {
@@ -29,8 +31,8 @@ async function verifyFit({ window, call }) {
     if (n === 20) parts.push('```\nconst lines = 44;\nconst stretch = 1.05;\n```');
     if (n === 30) parts.push('| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |');
   }
-  await call('canvas.write', { pageId, markdown: parts.join('\n\n') });
-  await wait(async () => (await js(`document.getElementById('canvas').dataset.pageId`)) === pageId);
+  await call('canvas.write', { markdown: parts.join('\n\n') });
+  await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Fit check' && (await js(`document.querySelectorAll('#canvas .block').length`)) > 3);
   // How the page is drawn, once two looks at it are the same.
   const look = () => js(`(() => { const c = document.getElementById('canvas'); const r = c.getBoundingClientRect(); const strip = document.getElementById('strip')?.getBoundingClientRect();
     return { columns: Number(c.dataset.columns), stretch: Number(c.style.getPropertyValue('--stretch')), scale: Number(c.style.getPropertyValue('--page-scale')),
@@ -39,8 +41,8 @@ async function verifyFit({ window, call }) {
       leading: Number.parseFloat(getComputedStyle(c.querySelector('.block[data-kind="paragraph"]')).lineHeight),
       overflow: [...c.querySelectorAll(':scope > .column')].filter(n => n.scrollHeight - n.clientHeight > 3).length } })()`);
   // Where each of the text's pages begins: the place of its first block in the text.
-  const order = (await call('canvas.read', {})).pages.find((page) => page.id === pageId).blocks.map((block) => block.id);
-  const pagesNow = async () => (await call('page.list', {})).map((page) => order.indexOf(page.blockId ?? page.first)).filter((index) => index >= 0).join();
+  const order = (await call('canvas.read', {})).blocks.map((block) => block.id);
+  const pagesNow = async () => (await call('page.list', {})).map((page) => order.indexOf(page.blockId)).filter((index) => index >= 0).join();
   const settled = async () => { let last = ''; await wait(async () => { const now = JSON.stringify([await look(), await pagesNow()]); const same = now === last; last = now; if (!same) await pause(350); return same; }, 20000); return JSON.parse(last); };
   // A window of a size, as far as the screen gives it (a small screen, as on a build machine,
   // may not): `got` says whether it did, and what needs that size is left out when it did not.
@@ -134,16 +136,8 @@ async function verifyFit({ window, call }) {
   window.setContentSize(size[0], size[1]);
   await call('workspace.configure', { columns: was.columns, autoColumns: was.autoColumns !== false, stretchLines: was.stretchLines !== false,
     pageWidth: was.pageWidth ?? 100 });
-  // The checks after this one count on which pages stand side by side in the view: this one
-  // leaves an even number behind, its own with only its title (how many pages its text took
-  // depends on the view the voice widget is in) and a blank one.
-  const doc = await call('canvas.read', {});
-  const { book, chapters, bookId, chapterId, locked, ...canvas } = doc;
-  const own = canvas.pages.find((page) => page.id === pageId);
-  own.blocks = own.blocks.slice(0, 1);
-  await call('canvas.save', { baseRevision: doc.revision, canvas: { ...canvas, ...(chapterId ? { chapterId } : {}) } });
-  await call('page.new', {});
-  await call('page.show', { pageId: before }).catch(() => {});
+  await call('chapter.open', { chapterId: before });
+  await call('chapter.delete', { chapterId: own });
   await settled();
 }
 

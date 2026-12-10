@@ -1,5 +1,6 @@
 import { element } from '../../ui/ui.mjs';
 import { appendRun, length, splitRuns } from './runs.mjs';
+import { knownFont, knownSize } from './text-styles.mjs';
 export { appendRun, length, sameMarks, splitRuns } from './runs.mjs';
 
 export const newBlock = () => ({
@@ -70,6 +71,12 @@ function paint(node, color) {
   node.dataset.color = color;
   node.style.setProperty('--run-color', `var(--hue-${color})`);
 }
+// What a run carries beside its marks, on the node that holds it: its colour, size and font.
+function dress(node, run) {
+  if (knownColour(run.color)) paint(node, run.color);
+  if (knownSize(run.size)) node.dataset.size = run.size;
+  if (knownFont(run.font)) node.dataset.font = run.font;
+}
 const isMath = node => node.nodeType === Node.ELEMENT_NODE && node.classList.contains('math');
 
 // Text colour is a field of a run, like its link: one value or none, never a set. Its value is
@@ -94,47 +101,53 @@ const knownColour = name => typeof name === 'string' && PALETTE_NAME.test(name) 
 
 // Colour the text between two offsets (null or '' removes the colour): the runs are split at the
 // edges and equal neighbours merged again, the way marks and links are applied.
-export function colourRuns(runs, start, end, color) {
+export const colourRuns = (runs, start, end, color) => styleRuns(runs, start, end, 'color', color);
+// The same for any field that styles a run: its colour, its size, its font (text-styles.mjs).
+export function styleRuns(runs, start, end, key, value) {
   const [head, rest] = splitRuns(runs, start);
   const [middle, tail] = splitRuns(rest, Math.max(0, end - start));
   const out = [];
   for (const run of head) appendRun(out, run);
-  for (const { color: _old, ...run } of middle) appendRun(out, color ? { ...run, color } : run);
+  for (const { [key]: _old, ...run } of middle) appendRun(out, value ? { ...run, [key]: value } : run);
   for (const run of tail) appendRun(out, run);
   return out;
 }
 
 // The one colour of the text between two offsets: a name, '' for the default, or null when mixed.
-export function colourOf(runs, start, end) {
+export const colourOf = (runs, start, end) => styleOf(runs, start, end, 'color');
+export function styleOf(runs, start, end, key) {
   const found = new Set();
   let at = 0;
   for (const run of runs) {
     const from = at;
     at += run.text.length;
-    if (at > start && from < end && run.text) found.add(run.color ?? '');
+    if (at > start && from < end && run.text) found.add(run[key] ?? '');
   }
   return found.size === 1 ? [...found][0] : found.size ? null : '';
 }
 
 export function readRuns(root) {
   const runs = [];
-  function read(node, marks, link, color) {
+  // style: the colour, size and font the text has from the spans it is in.
+  function read(node, marks, link, style) {
     if (node.nodeType === Node.TEXT_NODE) {
-      appendRun(runs, { text: node.nodeValue, marks, ...(link && { link }), ...(color && { color }) });
+      appendRun(runs, { text: node.nodeValue, marks, ...(link && { link }), ...style });
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
-    if (knownColour(node.dataset?.color)) color = node.dataset.color;
+    if (knownColour(node.dataset?.color)) style = { ...style, color: node.dataset.color };
+    if (knownSize(node.dataset?.size)) style = { ...style, size: node.dataset.size };
+    if (knownFont(node.dataset?.font)) style = { ...style, font: node.dataset.font };
     // Rendered maths reads back as the TeX it was made from, not as what KaTeX drew.
-    if (isMath(node)) { if (node.dataset.tex) runs.push({ text: node.dataset.tex, marks: ['math'], ...(color && { color }) }); return; }
+    if (isMath(node)) { if (node.dataset.tex) runs.push({ text: node.dataset.tex, marks: ['math'], ...style }); return; }
     const mark = marksByTag[node.tagName];
     if (mark && !marks.includes(mark)) marks = [...marks, mark].sort();
     if (node.tagName === 'A') link = linkUrl(node.getAttribute('href'));
-    if (node.tagName === 'BR' && node.nextSibling) appendRun(runs, { text: '\n', marks, ...(color && { color }) });
-    if (node.tagName === 'DIV' && runs.length) appendRun(runs, { text: '\n', marks, ...(color && { color }) });
-    for (const child of node.childNodes) read(child, marks, link, color);
+    if (node.tagName === 'BR' && node.nextSibling) appendRun(runs, { text: '\n', marks, ...style });
+    if (node.tagName === 'DIV' && runs.length) appendRun(runs, { text: '\n', marks, ...style });
+    for (const child of node.childNodes) read(child, marks, link, style);
   }
-  for (const node of root.childNodes) read(node, [], undefined, undefined);
+  for (const node of root.childNodes) read(node, [], undefined, {});
   return runs;
 }
 
@@ -146,7 +159,7 @@ export function writeRuns(root, runs) {
       const atom = element('span', 'math');
       atom.contentEditable = 'false';
       renderMath(atom, run.text);
-      if (knownColour(run.color)) paint(atom, run.color);
+      dress(atom, run);
       root.append(atom);
       continue;
     }
@@ -157,9 +170,9 @@ export function writeRuns(root, runs) {
       wrapper.append(child);
       child = wrapper;
     }
-    if (knownColour(run.color)) {
+    if (knownColour(run.color) || knownSize(run.size) || knownFont(run.font)) {
       const tint = element('span', 'tint');
-      paint(tint, run.color);
+      dress(tint, run);
       tint.append(child);
       child = tint;
     }

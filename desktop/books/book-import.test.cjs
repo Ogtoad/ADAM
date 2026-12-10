@@ -26,9 +26,9 @@ function source(file) {
   const db = bookFile.openBook(file, { create: true, title: 'Source' });
   const canvas = new Canvas(db);
   const doc = canvas.read();
-  doc.pages = [{ id: 'shared-id', blocks: [block('b1', 'Methods page')] }, { id: 'p2', blocks: [block('b2', 'Second page')] }];
-  doc.pageId = 'shared-id';
-  doc.panels = [{ id: 'panel.widget.plan', kind: 'widget', config: { title: 'Plan', spec: { type: 'checklist-type', elements: [], libraries: ['chart@1.0.0'] } }, placement: { kind: 'page', pageId: 'shared-id', column: 2 } },
+  doc.blocks = [block('b1', 'Methods page'), block('b2', 'Second page')];
+  doc.blockId = 'b2';
+  doc.panels = [{ id: 'panel.widget.plan', kind: 'widget', config: { title: 'Plan', spec: { type: 'checklist-type', elements: [], libraries: ['chart@1.0.0'] } }, placement: { kind: 'page', blockId: 'b1', column: 2 } },
     { id: 'panel.widget.pinned', kind: 'widget', config: { title: 'Pinned', spec: { elements: [] } }, placement: { kind: 'workspace', column: 3 } }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   canvas.createChapter({ title: 'Appendix' });
@@ -54,12 +54,17 @@ function source(file) {
   bookFile.files(db).write('results/res-1.txt', 'a result');
   return db;
 }
+// The source's chapters: the first holds the text and the widget on it; the second, Appendix, shows.
+const chapters = (db) => new BookStore(db, { readOnly: true }).chapters();
+// The text of every chapter of a book, block by block.
+const texts = (db) => { const store = new BookStore(db, { readOnly: true }); return store.chapters().flatMap((chapter) => store.blocks(chapter.id).map((item) => ({ chapterId: chapter.id, id: item.id, text: item.runs.map((run) => run.text).join('') }))); };
 function destination(file) {
   const db = bookFile.openBook(file, { create: true, title: 'Destination' });
   const canvas = new Canvas(db);
   const doc = canvas.read();
-  doc.pages[0] = { id: 'shared-id', blocks: [block('mine', 'This book\'s own page with the same id')] };
-  doc.pageId = 'shared-id';
+  // A block and a widget whose ids the source uses too.
+  doc.blocks = [block('b1', 'This book\'s own text with the same block id')];
+  doc.panels = [{ id: 'panel.widget.plan', kind: 'widget', config: { title: 'Own plan', spec: { elements: [] } }, placement: { kind: 'workspace', column: 1 } }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   return db;
 }
@@ -73,7 +78,14 @@ test('the registry lists every kind a book owns, and nothing of its history', ()
   const all = JSON.stringify(kinds);
   assert.ok(!all.includes('hunter2-value') && !all.includes('mcp-token-value'), 'secret values never appear');
   assert.ok(!all.includes('history') && !all.includes('a result'), 'history is not importable');
-  assert.equal(kinds.find((group) => group.kind === 'page').items.find((item) => item.id === 'shared-id').conflict.with, 'shared-id', 'an id this book has is a conflict to decide');
+  assert.ok(!KINDS.some((kind) => kind.kind === 'page'), 'pages are not stored, so not a kind');
+  const [one, two] = chapters(src);
+  assert.deepEqual(kinds.find((group) => group.kind === 'chapter').items.map((item) => [item.id, item.label, item.detail, item.conflict]),
+    [[one.id, 'Chapter 1: Methods page', '2 blocks, 1 widget', undefined], [two.id, 'Appendix', '1 block, 0 widgets', undefined]]);
+  assert.deepEqual(kinds.find((group) => group.kind === 'chapter').items[0].needs.map((need) => need.kind + ':' + need.id), ['widget-type:checklist-type', 'widget-library:chart@1.0.0']);
+  const widgets = kinds.find((group) => group.kind === 'widget').items;
+  assert.deepEqual(widgets.map((item) => [item.id, item.detail]), [['panel.widget.plan', 'in the text'], ['panel.widget.pinned', 'pinned']]);
+  assert.equal(widgets[0].conflict.with, 'panel.widget.plan', 'an id this book has is a conflict to decide');
   src.close(); dst.close();
 });
 
@@ -92,18 +104,18 @@ test('importing two placements together remaps them to one independent widget wi
   first.config.spec.elements = [{ kind: 'checklist', key: 'jobs', bind: binding }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   doc.revision = canvas.read().revision;
-  doc.panels.push({ ...first, id: 'panel.widget.second', widgetId: first.id, placement: { kind: 'page', pageId: 'p2' } });
+  doc.panels.push({ ...first, id: 'panel.widget.second', widgetId: first.id, placement: { kind: 'page', blockId: 'b2' } });
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   src.exec('CREATE TABLE live_entries (source_id TEXT, entry_id TEXT, entry TEXT)');
   src.prepare('INSERT INTO live_entries VALUES (?, ?, ?)').run('workspace.widgets', first.id, JSON.stringify({ values: { done: false } }));
-  const result = apply(handle(src, vaultA), handle(dst, vaultB), 'src', [
-    { kind: 'page', id: 'shared-id', onConflict: 'copy' },
-    { kind: 'page', id: 'p2', onConflict: 'copy' },
-  ]);
+  const result = apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'chapter', id: doc.chapterId }]);
   const store = new BookStore(dst);
-  const pages = new Set(result.imported.map(item => item.as));
-  const placed = store.allPanels().filter(panel => pages.has(panel.placement.pageId));
+  const chapterId = result.imported[0].as;
+  const placed = store.whole().find((chapter) => chapter.id === chapterId).panels;
   assert.equal(placed.length, 2);
+  assert.deepEqual(placed.map((panel) => panel.placement.blockId).sort(), ['b1', 'b2'].map((id) => texts(dst).find((item) => item.chapterId === chapterId && item.text === (id === 'b1' ? 'Methods page' : 'Second page')).id).sort(), 'each on its block, under its id here');
+  assert.ok(!placed.some((panel) => panel.id === 'panel.widget.plan'), 'a placement id this book has is new');
+  assert.ok(placed.some((panel) => panel.id === 'panel.widget.second'), 'one it does not have is kept');
   assert.notEqual(placed[0].widgetId, first.id);
   assert.equal(placed[0].widgetId, placed[1].widgetId);
   for (const panel of placed) {
@@ -121,27 +133,34 @@ test('each kind round-trips into another book; ids that collide are new, referen
   const dir = temp();
   const src = source(path.join(dir, 'src.librorum'));
   const dst = destination(path.join(dir, 'dst.librorum'));
-  const items = [{ kind: 'page', id: 'shared-id', onConflict: 'copy' }, { kind: 'chapter', id: new BookStore(src).chapters()[1].id }, { kind: 'widget', id: 'panel.widget.pinned' },
+  const [one, appendix] = chapters(src);
+  const items = [{ kind: 'chapter', id: one.id }, { kind: 'chapter', id: appendix.id }, { kind: 'widget', id: 'panel.widget.pinned' },
     { kind: 'schedule', id: 'daily' }, { kind: 'connection', id: 'feed' }, { kind: 'mcp-server', id: 'docs' }, { kind: 'trigger', id: 'on-feed' },
     { kind: 'settings', id: 'workspace-config' }, { kind: 'settings', id: 'models' }, { kind: 'api-contract', id: 'orphan' }];
   const result = apply(handle(src, vaultA), handle(dst, vaultB), 'src', items);
-  // Brought along: the schedule's utility, its contract and that contract's login; the page's
+  // Brought along: the schedule's utility, its contract and that contract's login; the chapter's
   // widget type and library; the MCP server's token.
   assert.deepEqual(result.broughtAlong.map((item) => item.kind + ':' + item.id).sort(),
     ['api-contract:tracker', 'secret:MCP Docs', 'secret:Tracker login', 'utility:open-issues', 'widget-library:chart@1.0.0', 'widget-type:checklist-type'].sort());
   assert.deepEqual(result.missing, [{ kind: 'secret', id: 'Not saved' }], 'a dependency the other book lacks too is named');
   const docs = bookFile.documents(dst);
-  // The page with the colliding id came in with a new id; its widget went with it, state and all.
-  const pages = new BookStore(dst).chapters().flatMap((chapter) => new BookStore(dst).pages(chapter.id)).map((page) => ({ id: page.id, blocks: JSON.stringify(page.blocks) }));
-  const imported = pages.find((page) => page.blocks.includes('Methods page'));
-  assert.notEqual(imported.id, 'shared-id');
-  assert.ok(pages.some((page) => page.id === 'shared-id' && page.blocks.includes('own page')), 'this book\'s own page is untouched');
-  const widget = dst.prepare("SELECT * FROM placed_widget WHERE page_id = ?").get(imported.id);
-  assert.equal(JSON.parse(widget.placement).pageId, imported.id);
+  // The chapter came in with its text in order; the block whose id this book had got a new id,
+  // and the widget on it (whose id this book had too) followed it, state and all.
+  const imported = result.imported.find((item) => item.kind === 'chapter' && item.id === one.id).as;
+  const text = texts(dst).filter((item) => item.chapterId === imported);
+  assert.deepEqual(text.map((item) => item.text), ['Methods page', 'Second page']);
+  assert.notEqual(text[0].id, 'b1');
+  assert.equal(text[1].id, 'b2', 'an id this book does not have is kept');
+  assert.ok(texts(dst).some((item) => item.id === 'b1' && item.text.includes('own text')), 'this book\'s own block is untouched');
+  assert.equal(new BookStore(dst).chapters().find((chapter) => chapter.id === imported).blockId, 'b2', 'the reader\'s place came along');
+  const widget = dst.prepare('SELECT * FROM placed_widget WHERE chapter_id = ?').get(imported);
+  assert.notEqual(widget.id, 'panel.widget.plan');
+  assert.deepEqual(JSON.parse(widget.placement), { kind: 'page', blockId: text[0].id, column: 2 });
   assert.deepEqual(JSON.parse(widget.state), { values: { done: true } });
   assert.equal(JSON.parse(widget.definition).type, 'checklist-type');
+  assert.equal(JSON.parse(dst.prepare("SELECT settings FROM placed_widget WHERE id = 'panel.widget.plan'").get().settings).title, 'Own plan', 'this book\'s own widget is untouched');
   assert.ok(new BookStore(dst).chapters().some((chapter) => chapter.title === 'Appendix'));
-  assert.ok(dst.prepare("SELECT 1 FROM widget WHERE id = 'panel.widget.pinned' AND page_id IS NULL").get(), 'a pinned widget stays pinned');
+  assert.ok(dst.prepare("SELECT 1 FROM widget WHERE id = 'panel.widget.pinned' AND chapter_id IS NULL").get(), 'a pinned widget stays pinned');
   // Secrets: sealed again for this wallet; usable here, the same value.
   const wallet = createWallet({ doc: docs.of('wallet'), vault: vaultB });
   assert.equal(wallet.use('Tracker login', 'program:open-issues').secret, 'hunter2-value');
@@ -160,7 +179,7 @@ test('each kind round-trips into another book; ids that collide are new, referen
   assert.equal(docs.read('models').routes.worker.provider, 'openai');
   assert.equal(dst.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'voice_turns'").get().n, 0, 'no history came along');
   // The source is unchanged.
-  assert.equal(docs.read('imports')['src|page|shared-id'].id, imported.id, 'the import is remembered');
+  assert.equal(docs.read('imports')['src|chapter|' + one.id].id, imported, 'the import is remembered');
   src.close(); dst.close();
 });
 
@@ -168,15 +187,18 @@ test('importing the same asset twice asks: replace, keep both (renamed, referenc
   const dir = temp();
   const src = source(path.join(dir, 'src.librorum'));
   const dst = destination(path.join(dir, 'dst.librorum'));
-  apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2' }, { kind: 'api-contract', id: 'tracker' }]);
-  assert.throws(() => apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2' }]),
+  const { id } = chapters(src)[0];
+  apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'chapter', id }, { kind: 'api-contract', id: 'tracker' }]);
+  assert.throws(() => apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'chapter', id }]),
     (error) => error.code === 'CONFLICT' && error.conflicts[0].options.includes('copy'));
-  const second = () => new BookStore(dst).chapters().flatMap((chapter) => new BookStore(dst).pages(chapter.id)).filter((page) => JSON.stringify(page.blocks).includes('Second page')).length;
-  apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2', onConflict: 'replace' }]);
+  const second = () => texts(dst).filter((item) => item.text === 'Second page').length;
+  apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'chapter', id, onConflict: 'replace' }]);
   assert.equal(second(), 1, 'replaced, not duplicated');
-  apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2', onConflict: 'copy' }]);
+  assert.equal(chapters(dst).length, 2);
+  apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'chapter', id, onConflict: 'copy' }]);
   assert.equal(second(), 2, 'kept both');
-  const skipped = apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'page', id: 'p2', onConflict: 'skip' }]);
+  assert.equal(chapters(dst).length, 3);
+  const skipped = apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'chapter', id, onConflict: 'skip' }]);
   assert.equal(skipped.imported.length, 0);
   // Keeping both of a login: the copy is renamed, and a contract imported with it uses the copy.
   apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'secret', id: 'Tracker login', onConflict: 'copy' }, { kind: 'api-contract', id: 'tracker', onConflict: 'copy' }]);
@@ -205,18 +227,18 @@ async function app() {
   const db = books.current.db;
   const canvas = new Canvas(db);
   const doc = canvas.read();
-  doc.pages[0].blocks = [block('lab', 'Lab page')];
-  doc.panels = [{ id: 'panel.widget.lab', kind: 'widget', config: { title: 'Readings', spec: { elements: [] } }, placement: { kind: 'page', pageId: doc.pages[0].id, column: 2 } }];
+  doc.blocks = [block('lab', 'Lab page')];
+  doc.panels = [{ id: 'panel.widget.lab', kind: 'widget', config: { title: 'Readings', spec: { elements: [] } }, placement: { kind: 'page', blockId: 'lab', column: 2 } }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   createWallet({ doc: bookFile.documents(db).of('wallet'), vault: PLAIN }).save({ name: 'Lab login', kind: 'login', username: 'lab', secret: 'lab-password-value', allow: ['browser:https://lab.example'], site: 'https://lab.example' });
   await books.call('book.setPassword', { password: 'lab-pw' });
   await books.call('book.open', { bookId: home.id });
   const imports = () => fs.readdirSync(runtime.dir).filter((name) => name.startsWith('import-'));
-  return { books, library, home, other, imports, pageId: doc.pages[0].id };
+  return { books, library, home, other, imports, chapterId: doc.chapterId };
 }
 
 test('a protected source: a wrong password reveals nothing; no agent can import; the import folder goes on success, cancel and error', async () => {
-  const { books, library, other, imports, pageId } = await app();
+  const { books, library, other, imports, chapterId } = await app();
   await assert.rejects(books.call('book.assets', { bookId: other.bookId, password: 'wrong' }), (error) => error.message === 'Wrong password');
   assert.deepEqual(imports(), [], 'a wrong password leaves nothing behind');
   for (const name of ['book.sources', 'book.assets', 'book.import']) assert.throws(() => books.agentCall(name, { bookId: other.bookId }), (error) => error.code === 'UNKNOWN_OPERATION');
@@ -229,18 +251,19 @@ test('a protected source: a wrong password reveals nothing; no agent can import;
   assert.deepEqual(imports(), []);
   // Failed (an item the book does not have): the copy goes too.
   const second = await books.call('book.assets', { bookId: other.bookId, password: 'lab-pw' });
-  await assert.rejects(books.call('book.import', { importId: second.importId, items: [{ kind: 'page', id: 'no-such-page' }] }), (error) => error.code === 'MISSING_ASSET');
+  await assert.rejects(books.call('book.import', { importId: second.importId, items: [{ kind: 'chapter', id: 'no-such-chapter' }] }), (error) => error.code === 'MISSING_ASSET');
   assert.deepEqual(imports(), []);
-  // Done: a page with its widget and a saved login, into the open book; the folder goes.
+  // Done: a chapter with its widget and a saved login, into the open book; the folder goes.
   const third = await books.call('book.assets', { bookId: other.bookId, password: 'lab-pw' });
-  const result = await books.call('book.import', { importId: third.importId, items: [{ kind: 'page', id: pageId }, { kind: 'secret', id: 'Lab login' }] });
-  assert.deepEqual(result.imported.map((item) => item.kind).sort(), ['page', 'secret']);
+  const result = await books.call('book.import', { importId: third.importId, items: [{ kind: 'chapter', id: chapterId }, { kind: 'secret', id: 'Lab login' }] });
+  assert.deepEqual(result.imported.map((item) => item.kind).sort(), ['chapter', 'secret']);
   assert.deepEqual(imports(), []);
   const db = books.current.db;
   assert.ok(db.prepare('SELECT 1 FROM block WHERE body LIKE ?').get('%Lab page%'));
-  assert.ok(db.prepare("SELECT 1 FROM widget WHERE id = 'panel.widget.lab'").get());
+  assert.deepEqual({ ...db.prepare("SELECT chapter_id, json_extract(placement, '$.blockId') AS blockId FROM widget WHERE id = 'panel.widget.lab'").get() },
+    { chapter_id: result.imported.find((item) => item.kind === 'chapter').as, blockId: 'lab' });
   assert.equal(createWallet({ doc: bookFile.documents(db).of('wallet'), vault: PLAIN }).use('Lab login', 'browser:https://lab.example', { origin: 'https://lab.example' }).secret, 'lab-password-value');
-  await assert.rejects(books.call('book.import', { importId: third.importId, items: [{ kind: 'page', id: pageId }] }), (error) => error.code === 'IMPORT_ENDED');
+  await assert.rejects(books.call('book.import', { importId: third.importId, items: [{ kind: 'chapter', id: chapterId }] }), (error) => error.code === 'IMPORT_ENDED');
   // Into a protected book: the import is sealed at once, not at its next change.
   await books.call('book.setPassword', { password: 'home-pw' });
   const fourth = await books.call('book.assets', { bookId: other.bookId, password: 'lab-pw' });

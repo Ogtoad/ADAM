@@ -1,12 +1,13 @@
 export function sameMarks(a, b) {
   // A formula is one unit: two side by side never merge into one.
   if (a.marks?.includes('math') || b.marks?.includes('math')) return false;
-  return a.link === b.link && a.color === b.color && JSON.stringify(a.marks || []) === JSON.stringify(b.marks || []);
+  return a.link === b.link && a.color === b.color && a.size === b.size && a.font === b.font && JSON.stringify(a.marks || []) === JSON.stringify(b.marks || []);
 }
 
 export function appendRun(runs, run) {
   if (!run.text) return;
-  if (!run.color) { const { color: _none, ...rest } = run; run = rest; }
+  // (A colour, a size or a font that is none is not kept as a field.)
+  for (const key of ['color', 'size', 'font']) if (key in run && !run[key]) { const { [key]: _none, ...rest } = run; run = rest; }
   if (runs.length && sameMarks(runs.at(-1), run)) runs.at(-1).text += run.text;
   else runs.push(run);
 }

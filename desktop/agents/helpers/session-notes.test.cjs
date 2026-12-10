@@ -5,7 +5,7 @@ const { createSessionNotes } = require('./session-notes.cjs');
 
 function setup({ active = true, dispatches = {} } = {}) {
   const notes = [];
-  const doc = { pages: [{ id: 'p1', blocks: [{ id: 'b1', kind: 'paragraph', text: 'The retry limit is three, set in policy.cpp and read once at start.' }, { id: 'b2', kind: 'paragraph', text: '' }, { id: 'b3', kind: 'table', rows: [] }] }],
+  const doc = { blocks: [{ id: 'b1', kind: 'paragraph', runs: [{ text: 'The retry limit is three, ', marks: [] }, { text: 'set in policy.cpp and read once at start.', marks: ['bold'] }] }, { id: 'b2', kind: 'paragraph', runs: [{ text: '', marks: [] }] }, { id: 'b3', kind: 'table', rows: [] }],
     panels: [{ id: 'panel.w', kind: 'widget', config: { title: 'Retries' } }] };
   const voice = { active: () => active, note: async (text) => { notes.push(text); return true; } };
   const made = createSessionNotes({ voice, readCanvas: () => doc, dispatchOf: (runId) => dispatches[runId] ?? null,
@@ -27,6 +27,7 @@ test('what a helper puts on the page is told to the call once, with ids to point
   assert.equal(kind, 'ADAM_PAGE');
   assert.deepEqual(note.added.blocks.map((block) => block.id), ['b1', 'b3'], 'an empty paragraph and a block that is gone are not worth pointing at');
   assert.match(note.added.blocks[0].text, /^The retry limit/);
+  assert.deepEqual(Object.keys(note.added.blocks[0]), ['id', 'kind', 'text'], 'a block is pointed at by its id alone, with no page');
   assert.deepEqual(note.added.panels, [{ id: 'panel.w', kind: 'widget', title: 'Retries' }]);
   assert.match(note.note, /show_target with action point/);
   assert.equal(made.pending(), 0);

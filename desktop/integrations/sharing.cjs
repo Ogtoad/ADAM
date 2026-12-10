@@ -6,7 +6,8 @@
 //
 // Data comes in four kinds, each bringing the read tools and resources that show it:
 //   canvas    the pages: page.list, page.read, canvas.read, canvas.overview, canvas.search,
-//             content.read of pages and blocks; resources adam://canvas/pages/<pageId>
+//             content.read of pages and blocks; resources adam://canvas/pages/<number> (the
+//             pages of the chapter showing, as the user's window numbers them now)
 //   sources   the chosen registered sources: sources.list, sources.snapshot;
 //             resources adam://sources/<sourceId>
 //   signals   what changes in those sources, as it happens: signals.poll (a cursor and a wait,
@@ -227,10 +228,11 @@ function createExposure({ sharing, commands, pages, sourcesList, sessions, owner
     return result;
   }
 
-  function resources(client) {
+  // The pages are the window's, which page.list may wait a moment for (just after a chapter opens).
+  async function resources(client) {
     const scope = scopeOf(client);
     const list = [];
-    if (scope.canvas) for (const page of pages().filter((item, index, all) => all.findIndex((other) => other.pageId === item.pageId) === index)) list.push({ uri: 'adam://canvas/pages/' + page.pageId, name: 'Page ' + page.number + (page.title ? ': ' + page.title : ''), mimeType: 'application/json' });
+    if (scope.canvas) for (const page of await pages()) list.push({ uri: 'adam://canvas/pages/' + page.number, name: 'Page ' + page.number + (page.title ? ': ' + page.title : ''), mimeType: 'application/json' });
     for (const source of sourcesList()) if (sourceAllowed(scope, source.id))
       list.push({ uri: 'adam://sources/' + source.id, name: 'Source ' + source.id, mimeType: 'application/json', ...(scope.signals ? { description: 'Subscribe for updates when it changes.' } : {}) });
     if (scope.sessions) {
@@ -245,9 +247,9 @@ function createExposure({ sharing, commands, pages, sourcesList, sessions, owner
     const json = (value) => ({ contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(value ?? null) }] });
     const owner = { id: 'client:' + client, kind: 'client', clientId: client, grants: new Set(IMPLIED) };
     let match;
-    if ((match = /^adam:\/\/canvas\/pages\/([^/]+)$/.exec(uri))) {
+    if ((match = /^adam:\/\/canvas\/pages\/(\d+)$/.exec(uri))) {
       if (!scope.canvas) throw denied(client, 'read the canvas');
-      return json(await invoke('page.read', { pageId: decodeURIComponent(match[1]) }, owner));
+      return json(await invoke('page.read', { number: Number(match[1]) }, owner));
     }
     if ((match = /^adam:\/\/sources\/([^/]+)$/.exec(uri))) {
       const id = decodeURIComponent(match[1]);

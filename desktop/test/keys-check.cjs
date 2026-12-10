@@ -86,6 +86,8 @@ async function verifyKeys({ window, call }) {
   send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   await pause(400);
   assert.equal(await js(`document.body.classList.contains('layout-outlines')`), false, 'the former key shows no outlines');
+  // The size key was Alt: with the layout key on Alt, it is the other key now.
+  await wait(() => js(`document.body.classList.contains('layout-sizing')`));
   send({ type: 'keyUp', keyCode: MOD_KEY });
 
   // Reset keys: the defaults again, here and in the book.

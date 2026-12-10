@@ -12,7 +12,6 @@
 // Pure, for tests; moves.mjs wires it to the page.
 import { isBlank } from '../blocks/document.mjs';
 import { levelOf } from '../blocks/lists.mjs';
-import { startColumn } from '../layout/columns.mjs';
 
 const RANK = { heading1: 1, heading2: 2 };
 
@@ -36,30 +35,19 @@ export function moveSet(blocks, id, { selected = [], alone = false } = {}) {
 }
 
 // Whether dropping the set before block `before` (null: the end) would leave the page as it is:
-// onto one of its own blocks, or, for blocks that stand together, right after them. With
-// `column` given (the column the set would start, 0 for none: see relocate), the set must also
-// start the column it already starts.
-export function staysPut(blocks, ids, before, column) {
+// onto one of its own blocks, or, for blocks that stand together, right after them.
+export function staysPut(blocks, ids, before) {
   const places = ids.map(id => blocks.findIndex(block => block.id === id));
   const together = places.every((place, index) => place !== -1 && (index === 0 || place === places[index - 1] + 1));
-  const same = ids.includes(before) || (together && before === (blocks[places.at(-1) + 1]?.id ?? null));
-  if (!same || column === undefined) return same;
-  return startColumn(blocks.find(block => block.id === ids[0])) === column;
+  return ids.includes(before) || (together && before === (blocks[places.at(-1) + 1]?.id ?? null));
 }
 
 // Takes the set out of `from` and puts it into `into` (the same array, or another page's) before
 // block `before`; null: at the end; 'end': after the writing, before the empty lines that end it.
-// A block of the set as `before` means where the set already is (only what it starts changes).
-//
-// A block may start a column (`column`, columns.mjs). That mark says where the text breaks, so
-// it stays with the place and not with the block that happened to carry it:
-//   - the set takes none of its marks along; the block left behind after it takes over the last
-//     of them (unless it has its own), so what stood under the set stays in its column
-//   - `column`: the set starts that column where it lands (a drop at the top of a column that a
-//     block starts, or into a column the text has not reached). The block it lands before, when
-//     it started that same column, now follows the set.
-// Returns whether anything changed; nothing is changed when it did not.
-export function relocate(from, into, ids, before, { column = 0 } = {}) {
+// A block of the set as `before` means where the set already is. Only the order changes: where
+// the blocks then stand is the layout's to say. Returns whether anything changed; nothing is
+// changed when it did not.
+export function relocate(from, into, ids, before) {
   if (!ids.length) return false;
   const moving = from.filter(block => ids.includes(block.id));
   if (moving.length !== ids.length) return false;
@@ -69,19 +57,10 @@ export function relocate(from, into, ids, before, { column = 0 } = {}) {
   }
   if (before !== null && before !== 'end' && !into.some(block => block.id === before)) return false;
   const was = JSON.stringify([from, into]);
-  let left = 0;
-  for (const block of from) {
-    if (ids.includes(block.id)) { left = startColumn(block) || left; delete block.column; }
-    else { if (left && !startColumn(block)) block.column = left; left = 0; }
-  }
   for (const block of moving) from.splice(from.indexOf(block), 1);
   let at = into.length;
   if (before === 'end') while (at > 0 && isBlank(into[at - 1])) at--;
   else if (before !== null) at = into.findIndex(block => block.id === before);
-  if (column) {
-    moving[0].column = column;
-    if (startColumn(into[at]) === column) delete into[at].column;
-  }
   into.splice(at, 0, ...moving);
   return JSON.stringify([from, into]) !== was;
 }

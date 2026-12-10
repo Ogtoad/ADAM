@@ -9,7 +9,7 @@ const schema = `
   );
   CREATE INDEX IF NOT EXISTS widget_by_resource ON widget (${resourceId}) WHERE kind='widget';
   CREATE VIEW IF NOT EXISTS placed_widget AS
-    SELECT p.id, p.kind, p.page_id, p.position, p.placement,
+    SELECT p.id, p.kind, p.chapter_id, p.position, p.placement,
       CASE WHEN r.id IS NULL THEN p.definition ELSE r.definition END AS definition,
       CASE WHEN r.id IS NULL THEN p.settings ELSE r.settings END AS settings,
       p.state, p.extra
@@ -31,7 +31,9 @@ function migrateResources(db) {
   if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='placed_widget' AND type='view'").get()) return;
   db.exec('SAVEPOINT migrate_widget_resources');
   try {
-    db.exec(schema);
+    // A book from before format 6 still has page_id where chapter_id is now.
+    const chapters = db.prepare("SELECT 1 FROM pragma_table_info('widget') WHERE name='chapter_id'").get();
+    db.exec(chapters ? schema : schema.replace('p.chapter_id', 'p.page_id'));
     const conflict = db.prepare(`SELECT ${resourceId} AS widget_id FROM widget WHERE kind='widget'
       GROUP BY widget_id HAVING count(DISTINCT json_array(definition,settings)) > 1 LIMIT 1`).get();
     if (conflict) throw Error('Conflicting definitions for widget ' + conflict.widget_id);

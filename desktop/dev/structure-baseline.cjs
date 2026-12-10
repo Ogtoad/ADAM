@@ -75,11 +75,9 @@ async function snapshotBook(workspace, db) {
   const chapters = [];
   for (const chapter of firstChapter.chapters) {
     await workspace.call('chapter.open', { chapterId: chapter.id });
-    const { pages, panels } = await workspace.call('canvas.read', {});
-    chapters.push({
-      id: chapter.id, title: chapter.title, panels,
-      pages: pages.map(({ id, blocks }) => ({ id, blockIds: blocks.map(block => block.id), content: digest(blocks) })),
-    });
+    // Format 6 keeps a chapter as its blocks in order: no pages (see asBaseline).
+    const { blocks, panels } = await workspace.call('canvas.read', {});
+    chapters.push({ id: chapter.id, title: chapter.title, panels, blocks });
   }
   const widgetStates = db.prepare("SELECT entry_id AS id, entry AS state FROM live_entries WHERE source_id='workspace.widgets' ORDER BY entry_id").all();
   return {
@@ -90,6 +88,35 @@ async function snapshotBook(workspace, db) {
     widgetStates: Object.fromEntries(widgetStates.map(({ id, state }) => [id, JSON.parse(state)])),
     keptFiles: books.files(db).list().map(({ path, hash }) => ({ path, hash })),
   };
+}
+
+// The baseline was taken when a book stored pages. A chapter read now is compared with it page by
+// page: its blocks in the same order as the baseline's pages one after another, and each old
+// page's blocks with the same content. A panel on the text lost its page (pageId, originPageId,
+// passage) and is anchored to a block of its chapter instead, which must be one of its blocks.
+function asBaseline(current, expected) {
+  const strip = ({ pageId, originPageId, passage, blockId, ...placement }) => placement;
+  return {
+    ...current,
+    chapters: current.chapters.map((chapter, index) => {
+      const old = expected.chapters[index];
+      const byId = new Map(chapter.blocks.map(block => [block.id, block]));
+      const order = (old?.pages ?? []).flatMap(page => page.blockIds);
+      assert.deepEqual(chapter.blocks.map(block => block.id), order, 'The blocks of chapter ' + chapter.title + ' changed order or identity');
+      for (const panel of chapter.panels) {
+        if (panel.placement.kind === 'page' && panel.placement.blockId) assert.ok(byId.has(panel.placement.blockId), 'Panel ' + panel.id + ' is anchored outside its chapter');
+      }
+      return {
+        id: chapter.id, title: chapter.title,
+        panels: chapter.panels.map(panel => ({ ...panel, placement: strip(panel.placement) })),
+        pages: (old?.pages ?? []).map(page => ({ id: page.id, blockIds: page.blockIds, content: digest(page.blockIds.map(id => byId.get(id))) })),
+      };
+    }),
+  };
+}
+function oldPanels(book) {
+  const strip = ({ pageId, originPageId, passage, blockId, ...placement }) => placement;
+  return { ...book, chapters: book.chapters.map(chapter => ({ ...chapter, panels: chapter.panels.map(panel => ({ ...panel, placement: strip(panel.placement) })) })) };
 }
 
 async function capture(dir, name, protectedBook) {
@@ -145,13 +172,20 @@ async function main() {
           expected.tools[audience][index] = after;
         }
       }
+      for (const [audience, names] of Object.entries(migration.removedTools ?? {})) {
+        expected.tools[audience] = expected.tools[audience].filter(line => !names.includes(line.split(' ')[0]));
+      }
       for (const [audience, additions] of Object.entries(migration.addedTools)) {
         expected.tools[audience] = [...expected.tools[audience], ...additions].sort();
         current.tools[audience].sort();
       }
       Object.assign(expected.tools.voiceAliases, migration.addedVoiceAliases);
       assert.deepEqual(current.tools, expected.tools, 'Tool discovery or descriptors changed');
-      assert.deepEqual(current.books, expected.books, 'Saved-book readback changed');
+      for (const name of Object.keys(expected.books)) {
+        const { revision: _now, ...now } = asBaseline(current.books[name], expected.books[name]);
+        const { revision: _then, ...then } = oldPanels(expected.books[name]);
+        assert.deepEqual(now, then, 'Saved-book readback changed: ' + name);
+      }
       console.log('Structure baseline passed for %d test files, four tool audiences and two saved books.', current.testFiles.length);
     }
   } finally {

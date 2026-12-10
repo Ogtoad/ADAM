@@ -3,7 +3,9 @@ A browser panel shows a web page inside Adam; agents can read the page and its t
 
 ## Open
 
-`panel.open { url }` opens a browser panel and returns its `panelId`. The user opens one with right-click, *Browser…*. The user may type an address without `http://` there and in the panel's address bar (`example.com` opens over https, `localhost:3000` over http); a tool's `url` is a full http or https address. Each browser has a session; `browser.sessions {}` lists the open ones with their address and title, whether traffic is being recorded, how many requests and console messages were captured, and where the session's HTTP Archive is.
+`panel.open { url }` opens a browser panel and returns its `panelId`. The user opens one with right-click, *Insert here › Browser panel…*. The user may type an address without `http://` there and in the panel's address bar (`example.com` opens over https, `localhost:3000` over http); a tool's `url` is a full http or https address. Each browser has a session; `browser.sessions {}` lists the open ones with their address and title, whether traffic is being recorded, how many requests and console messages were captured, and where the session's HTTP Archive is.
+
+Right-click, *Browser…* opens the browser over the window instead, recording from the start under a name of the moment ("Browsing 2026-12-09 14:32:05"). It has tabs: **+** and an address open another, a page that opens a window opens it as a tab, and **×** closes one. Each tab is a session of its own, and every tab's traffic goes into the one recording, a closed tab's too. **Stop** keeps the recording, **Discard** throws it away, and **Keep browser on the page** places the tabs on the page as browser panels.
 
 Browser sessions are isolated from the app and from each other, and are kept in memory: closing one clears its cookies and storage.
 
@@ -42,7 +44,7 @@ Then inspect it:
 
 From there, `api.workflows { recording }` turns it into an API contract and utilities (`apis`).
 
-Choose **Record a workflow…** from the book menu to start at an address, or **Record** in an open browser to use its current session.
+Choose **Record a workflow…** from the book menu to start at an address, **Browser…** from the page menu for a recording named for the moment, or **Record** in an open browser to use its current session. The overlay a recording shows in has tabs; `browser.sessions {}` lists each tab with the recording it belongs to.
 
 ## What an agent does not do
 

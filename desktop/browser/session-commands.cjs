@@ -22,6 +22,10 @@ function registerBrowserSessions({ add, browser }) {
   add('browser.recordingBounds', { sessionId: str, bounds: obj }, ['sessionId', 'bounds'], a => browser.recordingBounds(a));
   add('browser.recordingNavigate', { sessionId: str, url: str }, ['sessionId', 'url'],
     (a, _p, context) => browser.recordingNavigate(a, context?.signal));
+  // The overlay's tabs: each a session of its own, all recorded into the overlay's recording. The user's.
+  add('browser.tabOpen', { url: str }, ['url'], (a, _p, context) => browser.openTab(a, context?.signal));
+  add('browser.tabShow', { sessionId: str }, ['sessionId'], (a) => browser.showTab(a));
+  add('browser.tabClose', { sessionId: str }, ['sessionId'], (a) => browser.closeTab(a));
   // Developer tools of a browser session, open to the workspace's agents; all output is redacted.
   add('browser.sessions', {}, [], () => browser.sessions(),
     'List the open browser sessions with their address and title, whether traffic is being recorded, how many requests and console messages were captured, and where the session\'s HTTP Archive is saved.');

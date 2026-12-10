@@ -83,14 +83,14 @@ test('format 2: a chapter\'s page rows become its one text, cut where the pages 
   const raw = new DatabaseSync(file);
   BookStore.toText(raw);
   assert.equal(raw.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('page', 'page_by_chapter')").get(), undefined, 'the page rows are gone');
-  const store = new BookStore(raw, { readOnly: true });
-  assert.deepEqual(store.text('c1'), { blocks: [...one, ...two], cuts: [{ id: 'p1', at: 0 }, { id: 'pe', at: 2 }, { id: 'p2', at: 2 }] }, 'nothing joined or dropped');
-  assert.deepEqual(store.pages('c1'), [{ id: 'p1', blocks: one }, { id: 'pe', blocks: [] }, { id: 'p2', blocks: two }]);
+  const text = (id) => { const row = raw.prepare('SELECT blocks, cuts FROM chapter WHERE id = ?').get(id); return { blocks: JSON.parse(row.blocks), cuts: JSON.parse(row.cuts) }; };
+  assert.deepEqual(text('c1'), { blocks: [...one, ...two], cuts: [{ id: 'p1', at: 0 }, { id: 'pe', at: 2 }, { id: 'p2', at: 2 }] }, 'nothing joined or dropped');
+  assert.deepEqual(text('c2'), { blocks: [line('d', 'other chapter')], cuts: [{ id: 'p3', at: 0 }] });
   assert.deepEqual(raw.prepare('SELECT id, page_id, json_array_length(cuts) AS pages FROM chapter ORDER BY position').all().map((row) => [row.id, row.page_id, row.pages]), [['c1', 'p2', 3], ['c2', 'p3', 1]]);
   raw.close();
 });
 
-test('format 3: the cuts layout made go; split paragraphs are whole, a widget keeps its text, the reader their place', () => {
+test('format 1 to 6: split paragraphs are whole, the pages go, a widget keeps its text, the reader their place', () => {
   const file = path.join(temp(), 'flow.librorum');
   const one = [line('a', 'first'), line('b', 'a paragraph cut in ', { logicalId: 'b' })];
   const two = [line('b2', 'two', { logicalId: 'b' }), line('c', 'last')];
@@ -98,16 +98,19 @@ test('format 3: the cuts layout made go; split paragraphs are whole, a widget ke
   const db = bookFile.openBook(file);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
   const store = new BookStore(db);
-  assert.deepEqual(store.pages('c1'), [{ id: 'p1', blocks: [line('a', 'first'), line('b', 'a paragraph cut in two'), line('c', 'last')] }]);
-  assert.deepEqual(store.pages('c2'), [{ id: 'p3', blocks: [line('d', 'other chapter')] }]);
-  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.pageId, chapter.blockId, chapter.pages]), [['c1', 'p1', 'b', 1], ['c2', 'p3', 'd', 1]], 'the reader was on the page that began in that paragraph');
+  assert.deepEqual(store.blocks('c1'), [line('a', 'first'), line('b', 'a paragraph cut in two'), line('c', 'last')]);
+  assert.deepEqual(store.blocks('c2'), [line('d', 'other chapter')]);
+  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.blockId, chapter.blocks]), [['c1', 'b', 3], ['c2', 'd', 1]], 'the reader was on the page that began in that paragraph');
   const view = store.view();
-  assert.deepEqual([view.book.revision, view.panels.map((panel) => panel.placement)], [7, [{ kind: 'page', pageId: 'p1', column: 1, top: 0, blockId: 'b' }]]);
-  assert.equal(db.prepare("SELECT page_id FROM widget WHERE id = 'w'").get().page_id, 'p1');
+  assert.deepEqual([view.book.revision, view.panels.map((panel) => panel.placement)], [7, [{ kind: 'page', column: 1, top: 0, blockId: 'b' }]]);
+  assert.equal(db.prepare("SELECT chapter_id FROM widget WHERE id = 'w'").get().chapter_id, 'c1');
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('page', 'content_alias')").get(), undefined);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('block') WHERE name = 'anchor'").get().n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('widget') WHERE name = 'page_id'").get().n, 0);
   bookFile.closeBook(db);
 });
 
-test('ordered-block format 2 retains its aliases and reading position through the merge migration', () => {
+test('a book in the ordered rows of format 4 keeps its text and reading position; the page marks and aliases go', () => {
   const file = path.join(temp(), 'ordered.librorum');
   const first = line('root', 'First ', { logicalId: 'root' });
   const tail = line('tail', 'second', { logicalId: 'root' });
@@ -115,18 +118,23 @@ test('ordered-block format 2 retains its aliases and reading position through th
     ['p3', 'c2', 0, JSON.stringify([line('other', 'Another chapter')])]]);
   const old = new DatabaseSync(file);
   require('../canvas/blocks/chapter-blocks.cjs').migrate(old);
-  old.exec('PRAGMA user_version=2');
-  const original = old.prepare('SELECT * FROM block ORDER BY chapter_id,position').all();
+  old.exec('PRAGMA user_version=4');
+  assert.ok(old.prepare('SELECT count(*) AS n FROM content_alias').get().n > 0, 'the old book had aliases');
+  const original = old.prepare("SELECT chapter_id, id, body FROM block WHERE body IS NOT NULL AND kind != 'panelRef' ORDER BY chapter_id,position").all().map((row) => ({ ...row }));
   old.close();
   const db = bookFile.openBook(file);
   try {
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
-    assert.deepEqual(db.prepare('SELECT * FROM block ORDER BY chapter_id,position').all(), original);
+    assert.deepEqual(db.prepare('SELECT chapter_id, id, body FROM block ORDER BY chapter_id,position').all().map((row) => ({ ...row })), original, 'the text rows, in order');
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'content_alias'").get(), undefined);
     const store = new BookStore(db);
     const view = store.view();
+    assert.deepEqual(view.blocks, [line('root', 'First second')]);
     assert.equal(view.chapter.blockId, 'root');
-    assert.equal(store.locate('tail').pageId, view.chapter.pageId);
-    assert.equal(view.panels[0].placement.pageId, view.chapter.pageId);
+    assert.deepEqual(store.locate('root'), { chapterId: 'c1' });
+    assert.equal(store.locate('tail'), null);
+    assert.deepEqual(view.panels.map((panel) => [panel.id, panel.placement]), [['w', { kind: 'page', column: 1, top: 0, blockId: 'root' }]]);
+    assert.deepEqual(store.blocks('c2'), [line('other', 'Another chapter')]);
   } finally { bookFile.closeBook(db); }
 });
 
@@ -234,9 +242,13 @@ for (const version of [1, 2]) {
     const db = bookFile.openBook(file, { readOnly: true });
     try {
       const store = new BookStore(db, { readOnly: true });
-      assert.equal(store.pages('c1')[0].blocks[0].runs[0].text, 'Read here');
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
+      assert.deepEqual(store.blocks('c1'), [line('anchor', 'Read here')], 'the empty page before it is gone');
+      assert.equal(store.blocks('c2').length, 1, 'an empty chapter keeps one line');
       assert.equal(store.chapters()[0].blockId, 'anchor');
       assert.equal(store.view().panels[0].placement.blockId, 'anchor');
+      assert.equal(store.view().panels[0].placement.pageId, undefined);
+      assert.equal(db.prepare("SELECT chapter_id FROM widget WHERE id = 'w'").get().chapter_id, 'c1');
     } finally { db.close(); }
   });
 }

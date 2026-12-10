@@ -154,7 +154,8 @@ function scroller(node) {
 
 // kinds: [{ name, grab(event) → source | null, targets: [{ accept(source, point) → drop | null,
 // drop(source, drop) }], ghost?: false (no copy follows the pointer), start?(source),
-// end?(source) }]. A source is { node, count?, ... } (count: how many things move with it); a drop may carry mark: { node, at, axis }, onto: node,
+// end?(source), preview?(source, drop | null): lay the page out as the drop would leave it (null:
+// as it is) }]. A source is { node, count?, ... } (count: how many things move with it); a drop may carry mark: { node, at, axis }, onto: node,
 // spring: { key, run }. Returns { active() } (whether a drag is under way) and cancel().
 export function installDrag({ kinds }) {
   let active = null;
@@ -230,8 +231,10 @@ export function installDrag({ kinds }) {
       },
       over: (drop, point) => {
         follow(point);
-        show(drop);
+        // A kind that lays the page out as it would be (preview) needs no line: the page shows it.
+        show(kind.preview && drop && !drop.onto ? { ...drop, mark: null } : drop);
         spring(drop);
+        kind.preview?.(source, drop);
       },
       drop: drop => { Promise.resolve().then(() => drop.target.drop(source, drop)).catch(error => kind.failed?.(error)); },
       end: dragged => {
@@ -246,6 +249,7 @@ export function installDrag({ kinds }) {
         ghost = null;
         delete node.dataset.dragging;
         document.body.classList.remove('dragging');
+        kind.preview?.(source, null);
         if (dragged) swallowClick();
         kind.end?.(source);
         active = null;

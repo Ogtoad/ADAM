@@ -121,7 +121,7 @@ Adam only uses the two command-line tools; it does not sign in for you outside t
 
 1. Start Adam. It opens an empty book in a private folder. To work in a project folder, start it with `--workspace=/absolute/path`, or choose the folder in Settings › Workspace.
 2. **Click the voice card** in the middle of the window. If you are not signed in yet it offers *Sign in*, otherwise *Start voice*. Speak; the assistant answers aloud and acts on the page. Click the card again for *Mute microphone* and *End call*.
-3. **Double-click a paragraph** to edit it in place. **Right-click empty space** for *Write here*, *Insert here › Browser…* and context actions. Use the book menu in the footer to import or start a workflow recording. Press **Ctrl+F** to search the book or **Ctrl+Shift+P** to open Activity. Turn the mouse wheel over a part of the page that does not scroll to turn a page. See the [keys and gestures guide](desktop/guide/keys-and-gestures.md).
+3. **Double-click a paragraph** to edit it in place. **Right-click empty space** for *New ▸ Text* or *Image…* (written where you right-clicked; a click on empty space makes nothing new), *Widget ▸*, *Canvas layout ▸*, *Insert here › Browser…* and context actions. Use the book menu in the footer to import or start a workflow recording. Press **Ctrl+F** to search the book or **Ctrl+Shift+P** to open Activity. Turn the mouse wheel over a part of the page that does not scroll to turn a page. See the [keys and gestures guide](desktop/guide/keys-and-gestures.md).
 4. **The footer** holds the book's title (the book menu: new book, open a book file, save a copy, password, lock), the chapter showing (the chapter list) and the page numbers.
 5. **The cog** in the top bar opens Settings, with the tabs Workspace, Voice, Models, Secrets, Connections, MCP, Sharing, Libraries and Access.
 
@@ -159,34 +159,39 @@ Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 - **What was sent to a model provider**, which is subject to that provider's terms.
 - **Files in the project folder**, and anything you exported.
 
-## Holding Ctrl: adjust the layout and move things
+## Holding Ctrl or Alt: move, resize and size things
 
-Ctrl (Cmd on macOS) is the key for changing the page itself rather than what is written on it. It can be another key, and so can the shortcuts: Settings, *Keys*. Nothing below needs a settings dialog; you do it where you are looking.
+Two keys change the page itself rather than what is written on it. **Ctrl** (Cmd on macOS) moves nodes, resizes them by their sides and, with the wheel, scales what they hold. **Alt** (Option on macOS) with the wheel changes the canvas's layout: its columns, gaps and margins. Either can be another key, and so can the shortcuts: Settings, *Keys*. Nothing below needs a settings dialog; you do it where you are looking.
 
-**Hold Ctrl and the layout shows itself.** After a moment, outlines appear around the page, the columns and every panel, with dividers between the columns, and anything that can be moved shows that it can be grabbed. Release Ctrl and they are gone.
-
-**Hold Ctrl and turn the wheel over something to adjust it.** The thing under the pointer is highlighted and a small readout shows its value as it changes:
-
-| Pointer over | The wheel changes | Or, with the setting on *padding* |
-|---|---|---|
-| The page background | How wide the page is (40 to 100% of the window) | The page's margin |
-| A column | The gap between columns | The padding inside columns |
-| A panel | The panel's height | The panel's inner padding |
-
-Which of the two it changes is one workspace setting (`ctrlScrollAdjusts`: `size` or `padding`). There is no control for it in Settings yet: ask the assistant, for example "make Ctrl and scroll adjust padding". The change is saved with the book a moment after you stop, and Ctrl+wheel never zooms the page.
+**Hold Ctrl and the layout shows itself.** After a moment, the page, its columns and every block and panel show as boxes that fit around their content. The one under the pointer is outlined, with grips on its two sides. Release Ctrl and they are gone; without it nothing can be moved or resized by accident.
 
 **Hold Ctrl and drag to move things:**
 
 | Drag | To |
 |---|---|
 | A paragraph or any other block | Another place on the page, or onto a page number in the footer to send it to that page |
-| A panel, by its header | Another column or height on the page |
+| A panel, from anywhere on it | Another place in the text |
 | A page number in the footer | Another position, to reorder the pages |
 | A chapter in the chapter list | Another position, to reorder the chapters |
 
-While you drag, a line or outline shows where the thing will land, and a panel is followed by a copy of itself so what it is running is not disturbed until you drop. Press Esc or release Ctrl to cancel. Every one of these is a single step for Ctrl+Z.
+While you drag a block or a panel, the page is laid out as it would be if you let go there: the text makes room, and the thing stands, outlined, where it will land. Press Esc or release Ctrl to cancel, and the page goes back. Every one of these is a single step for Ctrl+Z.
 
-A panel's own size is changed the same way: with Ctrl held, a strip shows on its side edge and along its bottom. Drag the **side edge** for the width, which snaps to whole columns, from one up to all of them. Drag the **bottom edge** for the height; the height shows as you drag, and a panel made shorter than its content scrolls inside. Double-click the bottom edge (still holding Ctrl) to let the panel be as tall as its content again. Without Ctrl nothing can be moved or resized by accident, and no handle shows.
+**Hold Ctrl and drag a side to resize.** A block is one column wide or spans both columns of its page; a panel is one column up to the page's width. The page is laid out at the new width as you drag. Heights are never dragged: every box fits around its content, and a panel taller than its column scrolls inside.
+
+**Hold Ctrl and turn the wheel over a node to scale what it holds:** a paragraph, a table, a picture, a widget. Its place and width stay as they are, and a readout says by how much.
+
+**Hold Alt and turn the wheel to change the canvas's layout.** The region under the pointer is marked and a small readout shows its value as it changes:
+
+| Pointer over | The wheel changes |
+|---|---|
+| A column | How many columns the canvas has |
+| The room beside the page | The scale the page is drawn at |
+| A column's inner edge | The padding inside columns |
+| Between two columns | The gap between them |
+| The page's margin | The margin |
+| A panel's edge | The panel's inner padding |
+
+Each canvas keeps its own layout; what it has not changed is the book's (Settings, *Layout*, where the text size is set too). The change is saved with the book a moment after you stop, Ctrl+Z takes it back, and Ctrl+wheel never zooms the page.
 
 ## Widgets made on the fly
 

@@ -5,39 +5,43 @@ const { suggestedPlacement } = require('./panel-layout.cjs');
 
 const { runsMarkdown, formatted, cutRuns } = require('../editing/canvas-write.cjs');
 const { tablePlain } = require('../blocks/tables.cjs');
-const { windowPages, pageOfBlock } = require('./window-pages.cjs');
+const { windowPages, pageOfBlock, panelOnPage } = require('./window-pages.cjs');
+const { canvasIds } = require('../blocks/canvases.mjs');
+const { layoutOf, placeOf } = require('./canvas-places.cjs');
 const plain = (block) => (block.kind === 'image' ? '[image] ' + (block.alt ?? '') : block.kind === 'table' ? tablePlain(block) : (block.runs ?? []).map((run) => run.text).join(''));
 const preview = (text, max = 240) => (text.length > max ? text.slice(0, max - 1) + '…' : text);
 
-// options narrow what comes back: page (a number) or pageId for one page, kinds to keep only
-// some block kinds (for instance the headings), preview for how much of each block's text.
-// The pages are the window's (window-pages.cjs), numbered as its footer numbers them: `id` is
-// the stored page a page is part of (several may share it), `blockId` the block it begins with.
+// options narrow what comes back: page (a number) for one page, kinds to keep only some block
+// kinds (for instance the headings), preview for how much of each block's text. The pages are
+// the window's (window-pages.cjs), numbered as its footer numbers them, each with the block it
+// begins with (`blockId`).
 function overviewOf(doc, geometry, selection, viewId, options = {}) {
-  const sheets = windowPages(doc, geometry?.sheets);
+  const sheets = windowPages(doc, geometry?.pages);
   const wanted = Number.isInteger(options.page) ? sheets[options.page - 1] : undefined;
-  if ((options.pageId !== undefined && !doc.pages.some((page) => page.id === options.pageId)) || (options.page !== undefined && !wanted))
-    throw Error('canvas.overview: unknown page ' + (options.pageId ?? options.page) + '. The chapter showing has ' + sheets.length + ' pages.');
-  const anchoredOn = (panel, sheet) => sheet.page.blocks.some((block) => block.id === panel.placement.blockId) ? sheet.blocks.some((block) => block.id === panel.placement.blockId) : sheet.start === 0;
+  if (options.page !== undefined && !wanted)
+    throw Error('canvas.overview: unknown page ' + options.page + '. The chapter showing has ' + sheets.length + ' pages.');
   const kinds = Array.isArray(options.kinds) && options.kinds.length ? new Set(options.kinds) : null;
   const length = Number.isInteger(options.preview) ? Math.max(0, Math.min(options.preview, 2000)) : 240;
-  const fresh = geometry && geometry.revision === doc.revision && geometry.pageId === doc.pageId;
-  const currentPage = doc.pages.find((p) => p.id === doc.pageId);
-  const pages = sheets.filter((sheet) => (wanted ? sheet === wanted : options.pageId === undefined || sheet.pageId === options.pageId)).map((sheet) => ({
-    id: sheet.pageId,
+  const fresh = geometry && geometry.revision === doc.revision;
+  // (Each page with the canvas it is of and its text block, and where each free node was put:
+  // canvas-places.cjs.)
+  const ids = canvasIds(doc.blocks);
+  const placed = (kind, record, canvasId) => { const place = placeOf(doc, kind, record, canvasId); return place ? { place } : {}; };
+  const pages = sheets.filter((sheet) => !wanted || sheet === wanted).map((sheet) => ({
     number: sheet.number,
     ...(sheet.blockId ? { blockId: sheet.blockId } : {}),
     current: sheet.current,
+    ...layoutOf(doc, ids[sheet.start ?? 0] ?? ''),
     blocks: sheet.blocks.map((block, index) => ({ block, position: sheet.start + index })).filter(({ block }) => !kinds || kinds.has(block.kind)).map(({ block, position }) => {
       const text = plain(block);
       // Formatted text (marks, links, colour) also comes as the inline Markdown canvas.write takes, cut to the same preview.
       const markdown = length && !['image', 'math', 'code', 'table'].includes(block.kind) && formatted(block.runs)
         ? runsMarkdown(cutRuns(block.runs, text.length > length ? length - 1 : length)) + (text.length > length ? '…' : '') : undefined;
-      return { id: block.id, position: position + 1, kind: block.kind, align: block.align, ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}), length: text.length, ...(length ? { text: preview(text, length) } : {}), ...(markdown ? { markdown } : {}) };
+      return { id: block.id, position: position + 1, kind: block.kind, align: block.align, ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}), length: text.length, ...(length ? { text: preview(text, length) } : {}), ...(markdown ? { markdown } : {}), ...placed('block', block, ids[sheet.start ?? 0] ?? '') };
     }),
     panels: doc.panels
-      .filter((panel) => panel.placement.kind === 'workspace' || (panel.placement.pageId === sheet.pageId && anchoredOn(panel, sheet)))
-      .map((panel) => panelSummary(panel)),
+      .filter((panel) => panel.placement.kind === 'workspace' || panelOnPage(doc, panel, sheet))
+      .map((panel) => ({ ...panelSummary(panel), ...placed('panel', panel, ids[sheet.start ?? 0] ?? '') })),
   }));
   const columns = fresh
     ? geometry.columns.map((column) => ({
@@ -50,7 +54,7 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
         items: (column.items ?? []).map((item) => ({
           ...item,
           ...(item.kind === 'block'
-            ? { preview: preview(plain(currentPage?.blocks.find((b) => b.id === item.id) ?? {}), 80) }
+            ? { preview: preview(plain(doc.blocks.find((b) => b.id === item.id) ?? {}), 80) }
             : { title: doc.panels.find((p) => p.id === item.id)?.config?.title, panelKind: doc.panels.find((p) => p.id === item.id)?.kind }),
         })),
       }))
@@ -59,7 +63,6 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
     canvasId: doc.id,
     viewId,
     revision: doc.revision,
-    pageId: doc.pageId,
     pages,
     view: {
       measured: Boolean(fresh),
@@ -68,7 +71,7 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
       columns,
       suggestedPlacement: suggestedPlacement(fresh ? geometry : null),
     },
-    selection: selectionOf(doc, selection, geometry?.sheets),
+    selection: selectionOf(doc, selection, geometry?.pages),
   };
 }
 
@@ -84,25 +87,22 @@ function panelSummary(panel) {
   };
 }
 
-function selectionOf(doc, selection, sheets) {
+function selectionOf(doc, selection, reported) {
   if (!selection) return null;
-  const page = doc.pages.find((p) => p.id === selection.pageId);
-  if (!page) return null;
   const blocks = selection.blocks
     .map((range) => {
-      const position = page.blocks.findIndex((b) => b.id === range.id);
+      const position = doc.blocks.findIndex((b) => b.id === range.id);
       if (position === -1) return null;
-      const text = plain(page.blocks[position]);
+      const text = plain(doc.blocks[position]);
       const start = Math.max(0, Math.min(text.length, range.start));
       const end = Math.max(start, Math.min(text.length, range.end));
-      return { id: range.id, position: position + 1, kind: page.blocks[position].kind, start, end, text: text.slice(start, end), blockText: preview(text) };
+      return { id: range.id, position: position + 1, kind: doc.blocks[position].kind, start, end, text: text.slice(start, end), blockText: preview(text) };
     })
     .filter(Boolean);
   if (!blocks.length) return null;
   const collapsed = blocks.length === 1 && blocks[0].start === blocks[0].end;
   return {
-    pageId: selection.pageId,
-    pageNumber: (pageOfBlock(windowPages(doc, sheets), blocks[0].id) ?? { number: doc.pages.indexOf(page) + 1 }).number,
+    pageNumber: pageOfBlock(windowPages(doc, reported), blocks[0].id)?.number ?? 1,
     collapsed,
     text: collapsed ? '' : selection.text || blocks.map((b) => b.text).join('\n'),
     blocks,
@@ -115,21 +115,21 @@ function registerCanvasView({ add, canvas, geometry, viewId }) {
   let selection = null;
   add(
     'canvas.selectionReport',
-    { pageId: str, blocks: { type: 'array' }, text: { type: 'string', maxLength: 16000 } },
-    ['pageId', 'blocks'],
+    { blocks: { type: 'array' }, text: { type: 'string', maxLength: 16000 } },
+    ['blocks'],
     (a) => {
       if (a.blocks.length > 200 || !a.blocks.every((b) => b && typeof b.id === 'string' && Number.isSafeInteger(b.start) && Number.isSafeInteger(b.end)))
         throw Error('Invalid selection');
-      selection = a.blocks.length ? { pageId: a.pageId, blocks: a.blocks, text: a.text ?? '', at: new Date().toISOString() } : null;
+      selection = a.blocks.length ? { blocks: a.blocks, text: a.text ?? '', at: new Date().toISOString() } : null;
       return { recorded: true };
     },
     'Record the current selection in the document view.',
   );
-  add('canvas.selection', {}, [], () => selectionOf(canvas.read(), selection, geometry()?.sheets),
+  add('canvas.selection', {}, [], () => selectionOf(canvas.read(), selection, geometry()?.pages),
     'What the user currently has selected in the document: the page, the blocks with character ranges, and the selected text. Null when nothing is selected. A collapsed selection is just the caret position.');
-  add('canvas.overview', { page: { type: 'integer' }, pageId: { type: 'string' }, kinds: { type: 'array' }, preview: { type: 'integer' } }, [],
+  add('canvas.overview', { page: { type: 'integer' }, kinds: { type: 'array' }, preview: { type: 'integer' } }, [],
     (options) => overviewOf(canvas.read(), geometry(), selection, viewId, options),
-    'The canvas as the user sees it: every page with its blocks (kind, position, text preview, and markdown when the block has formatting: **bold**, _italic_, <u>underline</u>, `code`, [links](…), coloured text as [text]{color=name}) and panels; for the current page, each column\'s measured items with their top offset and height, the free space per column, and a suggested placement for something new; plus the current selection. On a large document ask for less: page or pageId for one page, kinds (for example ["heading1", "heading2"]) to keep only those blocks, preview for how many characters of each block (0 for none). Use block and panel ids with show_target to highlight, select, or scroll to them.');
+    'The canvas as the user sees it: every page with the canvas it is of and its textBlock (the node the page\'s text is: page.read explains), its blocks (kind, position, text preview, and markdown when the block has formatting: **bold**, _italic_, <u>underline</u>, `code`, [links](…), coloured text as [text]{color=name}) and panels, each with its place ({ column, span, at }) when it is a node of its own, standing free on the page; for the current page, each column\'s measured items with their top offset and height, the free space per column, and a suggested placement for something new; plus the current selection. On a large document ask for less: page for one page, kinds (for example ["heading1", "heading2"]) to keep only those blocks, preview for how many characters of each block (0 for none). Use block and panel ids with show_target to highlight, select, or scroll to them.');
   return { selection: () => selection };
 }
 
@@ -146,21 +146,21 @@ function registerMeasurements({ add, canvas, viewId, getGeometry, setGeometry })
     'canvas.measure',
     {
       revision: int,
-      pageId: str,
+      // The block the page showing begins with.
+      blockId: str,
       columns: { type: 'array' },
       overflow: { type: 'boolean' },
       freeSpace: { type: 'number' },
       height: { type: 'number' },
       width: { type: 'number' },
-      // The window's pages (window-pages.cjs): each one's stored page and first block.
-      sheets: { type: 'array' },
+      // The window's pages (window-pages.cjs): the block each one begins with.
+      pages: { type: 'array' },
     },
-    ['revision', 'pageId'],
+    ['revision'],
     (args) => {
       const doc = canvas.read();
-      const authority =
-        doc.revision === args.revision && doc.pages.some((page) => page.id === args.pageId);
-      if (authority) setGeometry(args);
+      const authority = doc.revision === args.revision;
+      if (authority) setGeometry({ ...args, chapterId: doc.chapterId });
       return { authority, revision: getGeometry()?.revision };
     },
   );

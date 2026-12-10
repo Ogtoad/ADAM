@@ -46,7 +46,7 @@ test('canvas.updated names what a save added and changed, and who made it', asyn
   for (const id of spoken.blockIds) assert(last().added.blocks.includes(id));
   // The window's own save is the user's editing: one block rewritten, nothing new.
   const doc = await workspace.call('canvas.read', {});
-  const block = doc.pages.flatMap((page) => page.blocks).find((item) => item.id === written.blockIds[0]);
+  const block = doc.blocks.find((item) => item.id === written.blockIds[0]);
   block.runs = [{ text: 'Rewritten by hand.', marks: [] }];
   const before = count();
   await workspace.call('canvas.save', { baseRevision: doc.revision, canvas: doc }, { window: true });
@@ -91,13 +91,12 @@ test('a rehearsal goes through the real journal when Adam is started for it, and
 
 test('ui.effect says which id is wrong and where the right one is found', async (t) => {
   const { workspace } = await workspaceFor(t);
-  const { pageId, blockIds } = await workspace.call('canvas.write', { markdown: '## Rå rim' }, { window: true });
+  const { blockIds } = await workspace.call('canvas.write', { markdown: '## Rå rim' }, { window: true });
   const effect = (target) => workspace.call('ui.effect', { action: 'highlight', target }, { window: true });
-  // The page id in place of the canvas id, as a voice call once did after writing a heading.
-  await assert.rejects(effect({ canvasId: pageId, element: { kind: 'block', id: blockIds[0] } }),
-    /target\.canvasId was given a page id\. It takes the canvasId that canvas\.overview \(workspace_layout for the voice\) returns \("workspace"\)/);
+  // The block id in place of the canvas id, as a voice call once did after writing a heading.
+  await assert.rejects(effect({ canvasId: blockIds[0], element: { kind: 'block', id: blockIds[0] } }),
+    /Unknown target\.canvasId\. It takes the canvasId that canvas\.overview \(workspace_layout for the voice\) returns \("workspace"\)/);
   await assert.rejects(effect({ canvasId: 'somewhere' }), /Unknown target\.canvasId[\s\S]*canvas\.overview/);
-  await assert.rejects(effect({ canvasId: 'workspace', element: { kind: 'block', id: pageId } }), /target\.element\.id was given a page id[\s\S]*blockIds/);
   await assert.rejects(effect({ canvasId: 'workspace', element: { kind: 'block', id: 'nope' } }), /No block has the id[\s\S]*blockIds/);
   await assert.rejects(effect({ canvasId: 'workspace', element: { kind: 'panel', id: 'nope' } }), /No panel has the id/);
   // The canvas id and the block id alone are a valid target.

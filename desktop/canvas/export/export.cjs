@@ -5,31 +5,39 @@
 const fs = require('node:fs');
 const { checkpoint } = require('../../runtime/cancel.cjs');
 const { palette, known } = require('../blocks/text-colours.cjs');
+const { TEXT_FONTS, TEXT_SIZES, knownFont, knownSize } = require('../blocks/text-styles.mjs');
 const { tableMarkdown } = require('../blocks/tables.cjs');
+const { windowPages } = require('../layout/window-pages.cjs');
 const { selectionBlocks } = require('./selection.mjs');
 const levelOf = (block) => (block.kind === 'listItem' ? Math.max(0, Math.min(4, Number(block.level) || 0)) : -1);
 
-// A stretch of runs of one colour is wrapped once: wrap(inner, color) for each such stretch.
-function byColour(runs, render, wrap) {
+// A stretch of runs of one colour, size and font is wrapped once: wrap(inner, { color, size,
+// font }) for each such stretch that has any of them.
+const styleOf = (run) => ({ color: known(run.color) ? run.color : undefined, size: knownSize(run.size) ? run.size : undefined, font: knownFont(run.font) ? run.font : undefined });
+function byStyle(runs, render, wrap) {
   let out = '';
   for (let i = 0; i < runs.length;) {
-    const color = known(runs[i].color) ? runs[i].color : undefined;
+    const style = styleOf(runs[i]);
+    const key = JSON.stringify(style);
     let j = i;
-    while (j < runs.length && (known(runs[j].color) ? runs[j].color : undefined) === color) j++;
+    while (j < runs.length && JSON.stringify(styleOf(runs[j])) === key) j++;
     const inner = runs.slice(i, j).map(render).join('');
-    out += color && inner ? wrap(inner, color) : inner;
+    out += (style.color || style.size || style.font) && inner ? wrap(inner, style) : inner;
     i = j;
   }
   return out;
 }
+// A size and a font as inline CSS (text-styles.mjs): they are the same on every page.
+const typeCss = ({ size, font }) => [size ? 'font-size: ' + TEXT_SIZES[size] + 'em' : '', font ? 'font-family: ' + TEXT_FONTS[font].replace(/"/g, "'") : ''].filter(Boolean);
 const printColour = (name) => palette().find((entry) => entry.name === name)?.print;
 
 // ---------- what is exported ----------
-// { title, what, book, chapters: [{ title, pages: [{ id, blocks }] }] }
-function collect(canvas, { what = 'chapter', pageId, page, chapterId, chapter, selection } = {}) {
+// { title, what, book, chapters: [{ id, title, blocks }] }. A page is one of the window's pages
+// (window-pages.cjs): by its number in the chapter showing, or the page showing.
+function collect(canvas, { what = 'chapter', page, chapterId, chapter, selection } = {}, reported = null) {
   const doc = canvas.read();
   if (doc.locked) throw Error('The book "' + doc.locked.title + '" is locked; unlock it before exporting.');
-  const whole = canvas.whole ? canvas.whole() : { book: { title: 'Document' }, chapterId: doc.chapterId, chapters: [{ id: doc.chapterId, title: '', pages: doc.pages }] };
+  const whole = canvas.whole ? canvas.whole() : { book: { title: 'Document' }, chapterId: doc.chapterId, chapters: [{ id: doc.chapterId, title: '', blocks: doc.blocks }] };
   const showing = whole.chapters.find((item) => item.id === whole.chapterId) ?? whole.chapters[0];
   const pick = () => {
     if (chapterId !== undefined || chapter !== undefined) {
@@ -39,28 +47,27 @@ function collect(canvas, { what = 'chapter', pageId, page, chapterId, chapter, s
     }
     return showing;
   };
-  const strip = ({ id, title, pages }) => ({ id, title, pages: pages.map(({ id: pageId, blocks }) => ({ id: pageId, blocks })) });
+  const strip = ({ id, title, blocks }) => ({ id, title, blocks });
   if (selection !== undefined && what !== 'selection') throw Error('Use what: selection to export a text range.');
   if (what === 'selection') {
     if (selection?.bookId !== undefined && selection.bookId !== doc.bookId)
       throw Error('The selection belongs to another book.');
     if (selection?.revision !== undefined && selection.revision !== doc.revision)
       throw Error('The document changed. Capture the selection again.');
-    const { id, title, pages } = pick();
-    const blocks = selectionBlocks(pages, selection);
+    const { id, title, blocks } = pick();
     return { what, title: (title || whole.book.title) + ' selection', book: whole.book.title,
-      chapters: [{ id, title, pages: [{ id, blocks }] }] };
+      chapters: [{ id, title, blocks: selectionBlocks(blocks, selection) }] };
   }
   if (what === 'book') return { what, title: whole.book.title, book: whole.book.title, chapters: whole.chapters.map(strip) };
   if (what === 'chapter') { const found = pick(); return { what, title: found.title || whole.book.title, book: whole.book.title, chapters: [strip(found)] }; }
   if (what !== 'page') throw Error('Export what: selection, page, chapter or book');
-  // A page: by id anywhere in the book, by number in a chapter, or the page showing.
-  let owner = null;
-  let found = null;
-  if (pageId) for (const item of whole.chapters) { found = item.pages.find((entry) => entry.id === pageId); if (found) { owner = item; break; } }
-  else { owner = pick(); found = page !== undefined ? owner.pages[page - 1] : owner.pages.find((entry) => entry.id === doc.pageId) ?? owner.pages[0]; }
-  if (!found) throw Error('Unknown page ' + (pageId ?? page) + '. Use page.list.');
-  return { what, title: pageTitle(found) || owner.title || whole.book.title, book: whole.book.title, chapters: [{ id: owner.id, title: owner.title, pages: [{ id: found.id, blocks: found.blocks }] }] };
+  // Page numbers are the window's, of the chapter showing.
+  if ((chapterId !== undefined || chapter !== undefined) && pick() !== showing)
+    throw Error('A page is one of the chapter showing: open that chapter first (chapter.open), or export what: chapter.');
+  const pages = windowPages(doc, reported);
+  const found = page !== undefined ? pages[page - 1] : pages.find((item) => item.current) ?? pages[0];
+  if (!found) throw Error('Unknown page ' + page + '. The chapter showing has ' + pages.length + ' pages; use page.list.');
+  return { what, title: pageTitle(found) || showing.title || whole.book.title, book: whole.book.title, chapters: [{ id: showing.id, title: showing.title, blocks: found.blocks }] };
 }
 const plain = (block) => (block.runs ?? []).map((run) => run.text).join('');
 const pageTitle = (page) => plain(page.blocks.find((block) => block.kind.startsWith('heading') && plain(block)) ?? { runs: [] }).slice(0, 120);
@@ -71,8 +78,9 @@ const safeImage = (src) => (/^data:image\/(svg\+xml|png|jpeg|gif|webp)[;,]/i.tes
 const longestRun = (text, char) => Math.max(0, ...(String(text).match(new RegExp('\\' + char + '+', 'g')) ?? []).map((run) => run.length));
 const escapeMarkdown = (text) => text.replace(/([\\`*_[\]<>$])/g, '\\$1');
 function markdownRuns(runs = []) {
-  // Colour is inline HTML, which Markdown viewers show and canvas.write reads back by its name.
-  const text = byColour(runs, (run) => {
+  // Colour, size and font are inline HTML, which Markdown viewers show and canvas.write reads
+  // back by their names.
+  const text = byStyle(runs, (run) => {
     if (!run.text) return '';
     const marks = run.marks ?? [];
     if (marks.includes('math')) return '$' + run.text + '$';
@@ -93,7 +101,8 @@ function markdownRuns(runs = []) {
       if (href) out = '[' + out + '](' + href.replace(/[()\s]/g, encodeURIComponent) + ')';
     }
     return lead + out + trail;
-  }, (inner, color) => '<span data-color="' + color + '" style="color: ' + printColour(color) + '">' + inner + '</span>');
+  }, (inner, style) => '<span' + ['color', 'size', 'font'].filter((key) => style[key]).map((key) => ' data-' + key + '="' + style[key] + '"').join('') +
+    ' style="' + [style.color ? 'color: ' + printColour(style.color) : '', ...typeCss(style)].filter(Boolean).join('; ') + '">' + inner + '</span>');
   // A line inside a block is a hard break; a line that would read as Markdown syntax is escaped.
   return text.split('\n').map((line) => line.replace(/^(\s*)(#{1,6}\s|[-+>]\s|\d+[.)]\s)/, '$1\\$2')).join('\\\n');
 }
@@ -114,17 +123,17 @@ function markdownBlock(block) {
   }
 }
 function toMarkdown(doc) {
-  const pages = (chapter) => chapter.pages.map((page) => {
+  const pages = (chapter) => {
     let out = '';
     let previous = null;
-    for (const block of page.blocks) {
+    for (const block of chapter.blocks) {
       const text = markdownBlock(block);
       if (!text.trim()) continue;
       out += (out ? (previous === 'listItem' && block.kind === 'listItem' ? '\n' : '\n\n') : '') + text;
       previous = block.kind;
     }
     return out;
-  }).filter(Boolean).join('\n\n---\n\n');
+  };
   const body = doc.what === 'book'
     ? doc.chapters.map((chapter) => '# ' + escapeMarkdown(chapter.title) + '\n\n' + pages(chapter)).join('\n\n---\n\n')
     : pages(doc.chapters[0]);
@@ -145,7 +154,7 @@ function typeset(tex, display) {
   }
 }
 function htmlRuns(runs = []) {
-  return byColour(runs, (run) => {
+  return byStyle(runs, (run) => {
     if (!run.text) return '';
     const marks = run.marks ?? [];
     if (marks.includes('math')) return typeset(run.text, false);
@@ -157,7 +166,7 @@ function htmlRuns(runs = []) {
     const href = run.link && safeLink(run.link);
     if (href) out = '<a href="' + escapeHtml(href) + '">' + out + '</a>';
     return out;
-  }, (inner, color) => '<span class="color-' + color + '">' + inner + '</span>');
+  }, (inner, style) => '<span' + (style.color ? ' class="color-' + style.color + '"' : '') + (style.size || style.font ? ' style="' + typeCss(style).join('; ') + '"' : '') + '>' + inner + '</span>');
 }
 // The text colours: the print value on the white page and in print, the screen value on the dark one.
 const colourStyle = () => {
@@ -221,7 +230,7 @@ function toHtml(doc) {
     close(-1);
     return out;
   };
-  const chapter = (item) => item.pages.map((entry) => '<section class="page">\n' + page(entry.blocks) + '</section>').join('\n<hr class="page">\n');
+  const chapter = (item) => '<section class="page">\n' + page(item.blocks) + '</section>';
   const body = doc.what === 'book'
     ? doc.chapters.map((item) => '<article class="chapter">\n<h1 class="chapter">' + escapeHtml(item.title) + '</h1>\n' + chapter(item) + '\n</article>').join('\n')
     : '<article>\n' + chapter(doc.chapters[0]) + '\n</article>';
@@ -241,37 +250,32 @@ const FORMATS = {
 async function build(canvas, { format = 'markdown', ...options }, context = {}) {
   const kind = FORMATS[format];
   if (!kind) throw Error('Unknown export format ' + format + '. Formats: ' + Object.keys(FORMATS).join(', '));
-  const doc = collect(canvas, options);
-  // Explicit page and selection exports contain the chosen excerpt. Whole chapters
-  // start with logical paragraphs and paginate again for PDF.
-  for (const chapter of doc.chapters) {
-    chapter.pages = require('../layout/chapter-flow.mjs').sections(chapter.pages);
-    if (format === 'pdf') chapter.pages = [{ id: chapter.id, blocks: chapter.pages.flatMap(p => p.blocks) }];
-  }
+  const doc = collect(canvas, options, context.pages ?? null);
   const bytes = await kind.render(doc, context);
   return { doc, bytes, format, extension: kind.extension, label: kind.label };
 }
 
 // choose({ title, extension, label }): the path the user picked in a save dialog, or null.
-function registerExport({ add, canvas, choose, printToPDF }) {
+// geometry(): the window's last measurements, whose `pages` say where its pages begin.
+function registerExport({ add, canvas, choose, printToPDF, geometry = () => null }) {
   const str = { type: 'string' }, int = { type: 'integer' };
   const point = { type: 'object', additionalProperties: false, required: ['blockId', 'offset'],
     properties: { blockId: str, offset: int } };
   const selection = { type: 'object', additionalProperties: false, required: ['start', 'end'],
     properties: { start: point, end: point, bookId: str, revision: int } };
   add('document.export', { what: { type: 'string', enum: ['page', 'chapter', 'book', 'selection'] },
-    format: { type: 'string', enum: Object.keys(FORMATS) }, pageId: str, page: int, chapterId: str, chapter: int, selection }, ['format'],
+    format: { type: 'string', enum: Object.keys(FORMATS) }, page: int, chapterId: str, chapter: int, selection }, ['format'],
     async (a) => {
-      const built = await build(canvas, a, { printToPDF });
+      const built = await build(canvas, a, { printToPDF, pages: geometry()?.pages });
       if (!choose) throw Error('Exporting needs the desktop app\'s save dialog');
       const target = await choose({ title: built.doc.title, extension: built.extension, label: built.label });
       if (!target) return { cancelled: true, what: built.doc.what, format: built.format, note: 'The user closed the save dialog; nothing was written.' };
       checkpoint();
       fs.writeFileSync(target, built.bytes);
       return { saved: target, what: built.doc.what, format: built.format, bytes: built.bytes.length, title: built.doc.title,
-        chapters: built.doc.chapters.length, pages: built.doc.chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0) };
+        chapters: built.doc.chapters.length };
     },
-    'Export a selection, page, chapter or the whole book as Markdown, standalone HTML (maths as MathML, code and images inline), or PDF. what defaults to chapter. A selection gives start and end logical blockId and UTF-16 offset, optionally guarded by bookId and revision. Choose chapterId or chapter number, defaulting to the current chapter. Choose a page by pageId or page number. The user picks the file in a save dialog. Returns the path or cancelled.',
+    'Export a selection, page, chapter or the whole book as Markdown, standalone HTML (maths as MathML, code and images inline), or PDF. what defaults to chapter. A selection gives start and end logical blockId and UTF-16 offset, optionally guarded by bookId and revision. Choose chapterId or chapter number, defaulting to the current chapter. A page is one of the chapter showing, by its number in the footer, defaulting to the page showing. The user picks the file in a save dialog. Returns the path or cancelled.',
     { timeoutMs: 600_000 });
 }
 

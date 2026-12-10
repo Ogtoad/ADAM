@@ -1,7 +1,7 @@
 // Real-app check for a box in the text: a panel Ctrl-dragged onto a page is anchored to the last
 // paragraph that starts at or above the drop and comes right after it, stays with that paragraph
 // when text is written above it, takes its turn among the boxes of one paragraph by where it was
-// dropped, starts a column the text has not reached, spans the page when it is two columns wide,
+// dropped, goes after the text when dropped in a column it has not reached, spans the page when it is two columns wide,
 // and goes to the paragraph before when its own is taken away.
 const assert = require('node:assert/strict');
 const { MOD, MOD_KEY } = require('./mod.cjs');
@@ -25,13 +25,14 @@ async function verifyAnchored({ window, call }) {
   await wait(async () => { const now = await js('innerWidth + "x" + innerHeight'); const same = now === size; size = now; if (!same) await pause(400); return same; });
   const config = await call('workspace.config', {});
   if (config.columns < 2) await call('workspace.configure', { columns: 2 });
-  const before = (await call('canvas.read', {})).pageId;
-  const { pageId } = await call('page.new', {});
+  // A chapter of its own, so nothing else in the book is laid out with it.
+  const before = (await call('canvas.read', {})).chapterId;
+  const own = (await call('chapter.create', { title: 'Anchored check' })).chapterId;
   const line = 'The page sets this sentence in its column, and then one more like it. ';
-  await call('canvas.write', { pageId, markdown: ['# Boxes', 'One. ' + line.repeat(2), 'Two. ' + line.repeat(2), 'Three. ' + line.repeat(2), 'Four. ' + line.repeat(2)].join('\n\n') });
-  await wait(async () => (await js(`document.getElementById('canvas').dataset.pageId`)) === pageId);
+  await call('canvas.write', { markdown: ['# Boxes', 'One. ' + line.repeat(2), 'Two. ' + line.repeat(2), 'Three. ' + line.repeat(2), 'Four. ' + line.repeat(2)].join('\n\n') });
+  await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Anchored check' && (await js(`document.querySelectorAll('#canvas .block').length`)) > 2);
   const doc = () => call('canvas.read', {});
-  const ids = (await doc()).pages.find((page) => page.id === pageId).blocks.filter((block) => block.runs.some((run) => run.text)).map((block) => block.id);
+  const ids = (await doc()).blocks.filter((block) => block.runs.some((run) => run.text)).map((block) => block.id);
   assert.equal(ids.length, 5);
   const [title, one, two, three, four] = ids;
   const widget = (name) => call('widget.create', { title: name, panelId: 'panel.widget.' + name.toLowerCase().replace(/\W+/g, ''), column: 2, top: 0.5,
@@ -58,9 +59,9 @@ async function verifyAnchored({ window, call }) {
         await pause(25);
       }
       const dragging = await js(`document.body.classList.contains('dragging')`);
-      // Where the line is drawn while the panel is held over the place: the column, and how far
-      // down it, on the screen.
-      shownLine = await js(`(()=>{ const c=document.querySelector('#canvas > .column[data-drop]'); if(!c) return null; const k=Number(document.getElementById('canvas').style.getPropertyValue('--page-scale'))||1; return { column: Number(c.dataset.column), y: c.getBoundingClientRect().top + Number.parseFloat(c.style.getPropertyValue('--drop-at')) * k } })()`);
+      // Where the page shows the panel while it is held over the place (laid out as it would
+      // be): its column, and the block it stands after there.
+      shownLine = await js(`(()=>{ const n=document.querySelector('#canvas[data-preview="true"] .panel[data-previewed="true"]'); const c=n?.closest('.column'); if(!c) return null; let b=n.previousElementSibling; while (b && !b.dataset.blockId) b=b.previousElementSibling; return { column: Number(c.dataset.column), after: b?.dataset.blockId ?? null } })()`);
       send({ type: 'mouseUp', x: to.x, y: to.y, button: 'left', clickCount: 1, modifiers: [MOD] });
       send({ type: 'keyUp', keyCode: MOD_KEY });
       await pause(80);
@@ -78,13 +79,13 @@ async function verifyAnchored({ window, call }) {
   // Dropped on a paragraph, it comes right after that paragraph.
   let at = await block(two);
   await ctrlDrag(await head(first), { x: at.x, y: at.y });
-  // While it is held there the line shows where it will come: under that paragraph, not at the pointer.
-  assert(shownLine && shownLine.column === base + 1 && Math.abs(shownLine.y - at.bottom) <= 8 && shownLine.y > at.y + 4, 'the line is under the paragraph it will come after: ' + JSON.stringify({ shownLine, at }));
+  // While it is held there the page shows it where it will come: right under that paragraph.
+  assert(shownLine && shownLine.after === two, 'before it is let go the page shows it under the paragraph it will come after: ' + JSON.stringify({ shownLine, at }));
   await wait(async () => { const p = await placed(first); return p?.blockId === two && p.flow === 'after'; });
   await wait(async () => after((await order())[base], two) === first);
   now = await settled();
   assert.equal(after(now[base], first), three, 'the text goes on under it: ' + JSON.stringify(now));
-  console.log('PASS a panel dropped on a paragraph is anchored to it and comes right after it in the text; the line shown while it is held is under that paragraph');
+  console.log('PASS a panel dropped on a paragraph is anchored to it and comes right after it in the text; while it is held the page shows it there');
 
   // Text written above moves the paragraph, and the box with it.
   const top = (await panel(first)).top;
@@ -114,14 +115,15 @@ async function verifyAnchored({ window, call }) {
   await wait(async () => after((await order())[base], first) === second);
   console.log('PASS a drop is undone');
 
-  // Dropped in the column the text has not reached, it starts that column, after all the text.
+  // Dropped in the column the text has not reached, it goes after all the text: anchored to the
+  // last paragraph, at the first place after it where it fits. No column is kept.
   await settled();
   const empty = await rect('#canvas > .column[data-column="' + (base + 2) + '"]');
   await ctrlDrag(await head(second), { x: empty.x, y: Math.round(empty.top + 200) });
-  const last = (await doc()).pages.find((page) => page.id === pageId).blocks.at(-1).id;
-  await wait(async () => { const p = await placed(second); return p?.blockId === last && p.starts === 2; }).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ last, four, placed: await placed(second) })); });
-  await wait(async () => (await order())[base + 1][0] === second);
-  console.log('PASS a box dropped in an empty column starts it, anchored to the last paragraph');
+  const last = (await doc()).blocks.at(-1).id;
+  await wait(async () => { const p = await placed(second); return p?.blockId === last && p.flow === 'after' && !('starts' in p) && !('column' in p); }).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ last, four, placed: await placed(second) })); });
+  await wait(async () => after((await order()).flat(), last) === second);
+  console.log('PASS a box dropped in an empty column goes after all the text, anchored to the last paragraph');
   if (process.env.ADAM_SHOTS) require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, 'anchored.png'), (await contents.capturePage()).toPNG());
 
   // Two columns wide, it spans the page as a block does: the text before it above, the rest beneath.
@@ -147,23 +149,22 @@ async function verifyAnchored({ window, call }) {
   await call('canvas.erase', { blockIds: [two] });
   await wait(async () => { const p = await placed(first); return p && p.blockId !== two; });
   const anchor = (await placed(first)).blockId;
-  const blocks = (await doc()).pages.find((page) => page.id === pageId).blocks.map((item) => item.id);
+  const blocks = (await doc()).blocks.map((item) => item.id);
   assert(blocks.includes(anchor), 'its anchor is a block of the page');
   await wait(async () => after((await order())[base], anchor) === first);
   console.log('PASS when its paragraph is taken away the box goes to the paragraph before');
 
   // A widget made with no place named is a box in the text too: after the page's text.
   const made = (await call('widget.create', { title: 'Box three', panelId: 'panel.widget.boxthree', spec: { elements: [{ kind: 'html', html: '<p class="h-text">Box three</p>' }] } })).panelId;
-  const lastText = (await doc()).pages.find((page) => page.id === pageId).blocks.findLast((item) => item.runs.some((run) => run.text)).id;
+  const lastText = (await doc()).blocks.findLast((item) => item.runs.some((run) => run.text)).id;
   await wait(async () => { const p = await placed(made); return p?.flow === 'after' && p.blockId === lastText; });
   await wait(async () => { const all = (await order()).flat(); const from = all.indexOf(lastText); return from >= 0 && all[from + 1] === made; })
     .catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ lastText, placed: await placed(made), order: await order() })); });
   console.log('PASS a widget made with no place named comes after the page\'s text, as a box in it');
 
   for (const id of [first, second, made]) await call('panel.close', { panelId: id });
-  // Like the spanning check, this one leaves an even number of pages behind.
-  await call('page.new', {});
-  await call('page.show', { pageId: before }).catch(() => {});
+  await call('chapter.open', { chapterId: before });
+  await call('chapter.delete', { chapterId: own });
 }
 
 module.exports = { verifyAnchored };

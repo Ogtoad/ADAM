@@ -26,7 +26,7 @@ export function explain(text) {
 }
 
 // The book menu, opened from the book control; showMenu opens it above that control.
-export async function openBookMenu(anchor, model, { showMenu, closeMenu, setModal, pageId }) {
+export async function openBookMenu(anchor, model, { showMenu, closeMenu, setModal }) {
   const { books } = await call('book.list');
   // The host's list is fresher than the view: a password set a moment ago is already in it.
   const listed = books.find(item => item.current);
@@ -59,7 +59,7 @@ export async function openBookMenu(anchor, model, { showMenu, closeMenu, setModa
         { label: 'Set password…', run: () => passwordForm('Protect “' + book.title + '” with a password', [['password', 'Password'], ['again', 'Password again']],
           ({ password, again }) => { same(password, again); return call('book.setPassword', { password }); }, setModal, 'Protect') },
       ]),
-      { label: 'Export…', run: () => exportDocument({ what: 'book', pageId, setModal }) },
+      { label: 'Export…', run: () => exportDocument({ what: 'book', setModal }) },
       copyEntry(),
       { label: 'Record a workflow…', run: () => form('Record a workflow', [
         { key: 'name', label: 'Workflow name' },

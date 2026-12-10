@@ -5,7 +5,7 @@ const { createPageHistory } = require('./page-history.cjs');
 const { markdownBlock } = require('../export/export.cjs');
 
 const block = (id, text, kind = 'paragraph') => ({ id, kind, align: 'left', runs: text ? [{ text, marks: [] }] : [] });
-const doc = (...blocks) => ({ chapterId: 'c1', chapters: [{ id: 'c1', title: 'Chapter 1', current: true }, { id: 'c2', title: 'Issues' }], pages: [{ id: 'p1', blocks }] });
+const doc = (...blocks) => ({ chapterId: 'c1', chapters: [{ id: 'c1', title: 'Chapter 1', current: true }, { id: 'c2', title: 'Issues' }], blocks });
 const history = (extra = {}) => {
   let at = Date.parse('2026-12-08T17:00:00Z');
   const clock = { tick: (ms) => { at += ms; } };
@@ -34,8 +34,8 @@ test('a change that takes text off the page keeps it: what was erased is found b
 test('a rewrite keeps both sides; a block that only moved or an empty one is no change; whose change it was is kept', () => {
   const { history: h } = history();
   const a = block('a', 'First.'), b = block('b', 'Second.');
-  // Moved to another page, and an empty block added: nothing to keep.
-  assert.equal(h.record({ before: doc(a, b), after: { ...doc(), pages: [{ id: 'p1', blocks: [b] }, { id: 'p2', blocks: [a, block('e', '')] }] }, by: { kind: 'user' } }), null);
+  // Moved after another block, and an empty block added: nothing to keep.
+  assert.equal(h.record({ before: doc(a, b), after: doc(b, a, block('e', '')), by: { kind: 'user' } }), null);
   assert.equal(h.count(), 0);
   h.record({ before: doc(a, b), after: doc(a, block('b', 'Second, rewritten.'), block('c', 'Third.')), by: { kind: 'voice' }, revision: 3 });
   const [found] = h.search({ text: 'rewritten' });

@@ -31,11 +31,11 @@ async function shots({ window, call, dir, themes = ['dark', '1930s'], extra = as
     if (await js('innerWidth === 1440 && innerHeight === 900')) break;
   }
   await pause(400);
-  const opening = await call('canvas.read', {});
-  const showing = opening.pageId;
-  const earlier = new Set(opening.pages.map((item) => item.id));
-  const page = await call('page.new', {});
-  await call('canvas.write', { markdown: SAMPLE, pageId: page.pageId });
+  // The sample in a chapter of its own, which goes again at the end.
+  const showing = (await call('canvas.read', {})).chapterId;
+  const own = (await call('chapter.create', { title: 'Shots' })).chapterId;
+  const page = { chapterId: own };
+  await call('canvas.write', { markdown: SAMPLE });
   await call('widget.create', { title: 'Shot widget', panelId: 'panel.widget.shots', column: 3, top: 0.1, spec: { elements: [
     { kind: 'text', text: 'A widget beside the text.', class: 'h-text' },
     { kind: 'table', key: 'rows', columns: ['Name', 'Count'], rows: [['alpha', '1'], ['beta', '22'], ['gamma', '333']] },
@@ -49,7 +49,7 @@ async function shots({ window, call, dir, themes = ['dark', '1930s'], extra = as
   const before = (await call('workspace.config', {})).theme;
   for (const theme of themes) {
     await call('workspace.configure', { theme });
-    await call('page.show', { pageId: page.pageId });
+    await call('page.show', { number: 1 });
     await pause(900);
     await js('document.activeElement?.blur(), getSelection().removeAllRanges()');
     await save(theme + '-page');
@@ -69,11 +69,9 @@ async function shots({ window, call, dir, themes = ['dark', '1930s'], extra = as
   }
   await call('workspace.configure', { theme: before });
   await call('widget.close', { panelId: 'panel.widget.shots' }).catch(() => call('panel.close', { panelId: 'panel.widget.shots' }).catch(() => {}));
-  await call('page.show', { pageId: showing }).catch(() => {});
   // Its text goes again, so the checks that follow count only their own headings.
-  const written = (await call('canvas.read', {})).pages.filter((item) => !earlier.has(item.id));
-  const ids = written.flatMap((item) => item.blocks.map((block) => block.id));
-  if (ids.length) await call('canvas.erase', { blockIds: ids }).catch((error) => console.log('shots: erase ' + error.message));
+  await call('chapter.open', { chapterId: showing });
+  await call('chapter.delete', { chapterId: own }).catch((error) => console.log('shots: delete ' + error.message));
   window.maximize();
   await pause(300);
   return page;

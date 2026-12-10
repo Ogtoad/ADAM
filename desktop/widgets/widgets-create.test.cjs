@@ -31,8 +31,8 @@ function workspace(t) {
   const save = async (args) => {
     const result = sources.transaction(() => {
       if (failNextSave) { const error = failNextSave; failNextSave = null; throw error; }
-      const pages = new Set(args.canvas.pages.map((page) => page.id));
-      for (const panel of args.canvas.panels) validatePanel(panel, pages, sources.list(user, scope));
+      const blocks = new Set((args.canvas.blocks ?? []).map((block) => block.id));
+      for (const panel of args.canvas.panels) validatePanel(panel, blocks, sources.list(user, scope));
       const saved = canvas.save(args);
       for (const hook of afterSave) hook();
       return saved;
@@ -56,6 +56,22 @@ test('a successful create reports the panel id, and the widget and its live stat
   assert.deepEqual(w.panels().map((panel) => panel.id), [made.panelId]);
   assert.deepEqual(w.rows().map((row) => row.id), [made.panelId]);
   assert.equal((await w.call('widget.read', { panelId: made.panelId })).title, 'Workspace index');
+});
+
+test('a widget made with a place stands free there on its page; with none it is in the text', async (t) => {
+  const w = workspace(t);
+  const made = await w.call('widget.create', { title: 'Workspace index', spec: index, place: { column: 7, span: 6, at: .25 } });
+  const placement = (id) => w.panels().find((panel) => panel.id === id).placement;
+  assert.deepEqual([placement(made.panelId).kind, placement(made.panelId).place, placement(made.panelId).at], ['page', { x: .5, w: .5 }, .25]);
+  await assert.rejects(w.call('widget.create', { title: 'Too wide', spec: index, place: { column: 10, span: 6 } }), /room for 3 of the 12/);
+  assert.equal(w.panels().length, 1, 'refused: nothing made');
+  // Another view of it, elsewhere on the page.
+  const again = await w.call('widget.mount', { panelId: made.panelId, place: { column: 1, span: 3, at: .5 } });
+  assert.deepEqual([placement(again.panelId).kind, placement(again.panelId).place, placement(again.panelId).at], ['page', { x: 0, w: .25 }, .5]);
+  // With no place: a box in the text, as before.
+  const plain = await w.call('widget.create', { title: 'In the text', spec: index });
+  assert.equal(placement(plain.panelId).place, undefined);
+  await assert.rejects(w.call('widget.create', { title: 'Pinned', spec: index, pinned: true, place: { column: 1 } }), /pinned widget is the view/);
 });
 
 test('an invalid spec leaves the canvas and the live state untouched', async (t) => {

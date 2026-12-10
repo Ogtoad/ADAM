@@ -153,22 +153,20 @@ test('a helper run still working when its book closes is cancelled and recorded 
   assert.match(ended.error, /was closed: the workspace switched to "Next"/);
 });
 
-test('page references hold the request chapter and overflow paragraph across a delayed helper read', async t => {
+test('page references hold the request chapter and the window\'s pages across a delayed helper read', async t => {
   const { books, made } = app();
   t.after(() => books.close());
   await books.start();
   const ws = made[0].workspace;
   const doc = await ws.call('canvas.read', {});
-  const part = (id, text) => ({ id, logicalId: 'para', kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
-  doc.pages = [
-    { id: 'one', blocks: [part('para', 'Earlier. ')] },
-    { id: 'two', blocks: [part('tail', 'Visible sentence. More.')] },
-  ];
-  doc.pageId = 'two';
+  const line = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
+  doc.blocks = [line('intro', 'Earlier.'), line('para', 'Visible sentence. More.')];
+  doc.blockId = 'para';
   await ws.call('canvas.save', { canvas: doc, baseRevision: doc.revision });
   const { revision } = await ws.call('canvas.read', {});
-  await ws.call('canvas.measure', { revision, pageId: 'two', columns: [{ column: 1,
-    items: [{ id: 'tail', start: 0, end: 17, visible: true }] }] });
+  // The window shows the chapter as two pages; the second, showing, has part of its paragraph in view.
+  await ws.call('canvas.measure', { revision, blockId: 'para', pages: [{ first: 'intro' }, { first: 'para' }], columns: [{ column: 1,
+    items: [{ id: 'para', start: 0, end: 17, visible: true }] }] });
   ws.captureVoiceView();
   ws.agents.modelEnabled = true;
   ws.agents.workerTools.complete = async run => {
@@ -176,11 +174,15 @@ test('page references hold the request chapter and overflow paragraph across a d
     const page = await read('read.page', { number: 2 });
     assert.equal(page.layout, 'measured');
     assert.equal(page.revision, revision);
-    assert.deepEqual(page.items[0], { blockId: 'para', fragmentId: 'tail', kind: 'paragraph',
-      start: 9, end: 26, text: 'Visible sentence.', column: 1 });
+    assert.equal(page.blockId, 'para');
+    assert.ok(!('pageId' in page));
+    assert.deepEqual(page.items[0], { blockId: 'para', kind: 'paragraph',
+      start: 0, end: 17, text: 'Visible sentence.', column: 1 });
     const full = await read('read.block', { blockId: page.items[0].blockId });
-    assert.equal(full.text, 'Earlier. Visible sentence. More.');
-    assert.deepEqual((await read('read.page', { number: 1 })).items.map(item => item.text), ['Earlier. ']);
+    assert.equal(full.text, 'Visible sentence. More.');
+    const first = await read('read.page', { number: 1 });
+    assert.equal(first.layout, 'chapter-page');
+    assert.deepEqual(first.items.map(item => item.text), ['Earlier.']);
     return { text: 'Read captured chapter' };
   };
   // Move before the helper is even admitted. Both the caller and its worker
@@ -188,7 +190,8 @@ test('page references hold the request chapter and overflow paragraph across a d
   const run = await ws.coordinate('Read page two', 'page-reference', undefined,
     () => ws.call('chapter.create', { title: 'Elsewhere' }));
   assert.equal(run.state, 'complete');
-  assert.equal((await ws.callAsVoice('read.page', {})).pageId, 'two');
+  const captured = await ws.callAsVoice('read.page', {});
+  assert.deepEqual([captured.number, captured.blockId, captured.chapterTitle], [2, 'para', 'Chapter 1']);
   assert.equal((await ws.call('read.page', {})).chapterTitle, 'Elsewhere');
   await assert.rejects(ws.call('read.page', { number: 2 }), /Unknown page/);
 });

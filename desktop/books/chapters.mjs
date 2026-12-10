@@ -15,6 +15,9 @@ import { nameInPlace } from '../ui/naming.mjs';
 import { layoutKeyName } from '../ui/keys.mjs';
 
 const pagesOf = count => count + (count === 1 ? ' page' : ' pages');
+// What a chapter holds: the chapter showing in pages, as the window shows them; another one,
+// which is not laid out here, in blocks of text.
+const sizeOf = chapter => chapter.current ? pagesOf(hooks.pages()) : chapter.blocks + (chapter.blocks === 1 ? ' block' : ' blocks');
 let hooks;
 
 // Open a menu above a footer control, so it never covers the strip it was opened from.
@@ -38,7 +41,7 @@ function control(id, label) {
 }
 
 // The two controls, before the first page number. app: { showMenu, closeMenu, setModal, model(),
-// pageId(), revision() } from main.mjs.
+// page(), pages(), pageBlocks(), revision() } from main.mjs.
 export function renderFooter(model, app) {
   hooks = app;
   const nav = get('pages');
@@ -49,7 +52,7 @@ export function renderFooter(model, app) {
   book.textContent = bookTitle;
   book.title = model.locked ? state + ' “' + bookTitle + '”' : bookTitle + ' · the book: rename, password, export, other books (double-click to rename)';
   book.dataset.locked = String(Boolean(model.locked));
-  book.onclick = event => { if (event.detail < 2) toggle(book, () => openBookMenu(book, app.model(), { ...menuHooks(), pageId: app.pageId() })); };
+  book.onclick = event => { if (event.detail < 2) toggle(book, () => openBookMenu(book, app.model(), menuHooks())); };
   book.ondblclick = () => { if (!app.model().locked) { app.closeMenu(); renameBook(book); } };
   const selector = control('chapter', 'Chapter ' + (chapter?.title ?? '') + ', open the list of chapters');
   selector.textContent = chapter?.title ?? 'Chapter';
@@ -83,8 +86,7 @@ export function openChapterList({ naming } = {}) {
   const selector = get('chapter');
   menuAbove(selector, [
     [{ title: 'Chapters' }, ...model.chapters.map(chapter => ({
-      // The chapter showing is counted here: its pages may have grown since the view was read.
-      key: 'chapter:' + chapter.id, label: chapter.title, hint: pagesOf(chapter.current ? model.pages.length : chapter.pages), current: chapter.current,
+      key: 'chapter:' + chapter.id, label: chapter.title, hint: sizeOf(chapter), current: chapter.current,
       tip: 'Turn to ' + chapter.title + ' · right-click for its menu · ' + layoutKeyName() + '-drag to reorder',
       run: () => chapter.current ? undefined : call('chapter.open', { chapterId: chapter.id }),
       menu: event => openChapterMenu(chapter, event),
@@ -136,17 +138,15 @@ function openChapterMenu(chapter, event, { inPlace } = {}) {
     ...(index > 0 ? [{ label: 'Move up', run: () => position(index) }] : []),
     ...(index < model.chapters.length - 1 ? [{ label: 'Move down', run: () => position(index + 2) }] : []),
   ];
-  // The chapter showing is counted here: its pages may have grown since the view was read.
-  const pages = chapter.current ? model.pages.length : chapter.pages;
   const sections = [
-    [{ title: chapter.title }, { note: pagesOf(pages) }],
+    [{ title: chapter.title }, { note: sizeOf(chapter) }],
     [
       { id: 'chapter.rename', label: 'Rename', run: () => inPlace ? renameChapter(inPlace, chapter) : openChapterList({ naming: chapter.id }) },
-      { label: 'Export this chapter…', run: () => exportDocument({ what: 'chapter', chapterId: chapter.id, pageId: hooks.pageId(), setModal: hooks.setModal }) },
-      ...(chapter.current ? [] : [{ label: 'Move this page here', run: () => call('page.move', { pageId: hooks.pageId(), chapterId: chapter.id }).then(result => notice('Moved the page to “' + chapter.title + '”, page ' + result.number)) }]),
+      { label: 'Export this chapter…', run: () => exportDocument({ what: 'chapter', chapterId: chapter.id, setModal: hooks.setModal }) },
+      ...(chapter.current ? [] : [{ label: 'Move this page here', run: () => call('page.move', { blockIds: hooks.pageBlocks(), chapterId: chapter.id }).then(() => notice('Moved the page to the end of “' + chapter.title + '”')) }]),
       ...moves,
     ],
-    model.chapters.length > 1 ? [{ label: 'Delete chapter…', run: () => deleteChapter({ ...chapter, pages }) }] : [{ note: 'The only chapter cannot be deleted' }],
+    model.chapters.length > 1 ? [{ label: 'Delete chapter…', run: () => deleteChapter(chapter) }] : [{ note: 'The only chapter cannot be deleted' }],
   ];
   if (inPlace) menuAbove(inPlace, sections);
   else hooks.showMenu(event.clientX, event.clientY, sections);
@@ -161,8 +161,8 @@ function deleteChapter(chapter) {
   const panels = hooks.panelsIn?.(chapter.id);
   form('Delete the chapter “' + chapter.title + '”?', [], async () => {
     const result = await call('chapter.delete', { chapterId: chapter.id, ...baseRevision() });
-    notice('Deleted the chapter “' + result.title + '”: ' + pagesOf(result.pages) + (result.widgets.length ? ', ' + result.widgets.length + (result.widgets.length === 1 ? ' widget' : ' widgets') : ''), 9000);
+    notice('Deleted the chapter “' + result.title + '”' + (result.widgets.length ? ', ' + result.widgets.length + (result.widgets.length === 1 ? ' widget' : ' widgets') : ''), 9000);
   }, hooks.setModal, 'Delete');
-  explain('Its ' + pagesOf(chapter.pages) + (panels ? ' and the ' + panels + (panels === 1 ? ' widget' : ' widgets') + ' on them' : ' and the widgets on them') +
+  explain('Its text (' + sizeOf(chapter) + ')' + (panels ? ' and the ' + panels + (panels === 1 ? ' widget' : ' widgets') + ' in it' : ' and the widgets in it') +
     ' are deleted; terminals and shell processes shown there are stopped. This cannot be undone.');
 }
