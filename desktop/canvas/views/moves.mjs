@@ -30,7 +30,7 @@ import { layoutHeld } from '../../ui/keys.mjs';
 import { call, get, notice } from '../../ui/ui.mjs';
 import { newBlock } from '../blocks/document.mjs';
 import { moveSet, relocate, staysPut } from './move-set.mjs';
-import { canvasIds, putInCanvas, settleCanvases } from '../blocks/canvases.mjs';
+import { FREE_UNITS, canvasIds, putInCanvas, settleCanvases } from '../blocks/canvases.mjs';
 import { unscaled } from '../layout/scale.mjs';
 import { applyMoves, translate, unmoved } from '../layout/placements.mjs';
 import { baseRevision, openChapterList } from '../../books/chapters.mjs';
@@ -41,7 +41,7 @@ const under = point => document.elementFromPoint(point.x, point.y);
 
 // app: { canvas, model(), renderedPage(), selectedBlockIds(), selectedNodeIds(), queueOperation(operation, redraw),
 //        changePanel(id, update, options), droppedPlacement(panel, drop), panelById(id), isNarrow(), capacity(),
-//        modeFor(canvasId), trackCount(canvasId), displayedPlace(id), cellAt, placeAt, pageColumn, sheetAt, boxPlace, previewLayout }
+//        displayedPlace(id), freeSpot(x, y, moving, lead), clearGuides(), pageColumn, sheetAt, boxPlace, previewLayout }
 export function installMoves(app) {
   const { canvas } = app;
   const columns = () => [...canvas.querySelectorAll(':scope > .column')];
@@ -193,37 +193,35 @@ export function installMoves(app) {
     const sheet = app.sheetAt(viewColumn);
     if (!sheet) return null;
     const canvasId = sheet.canvas ?? '';
-    const mode = 'free';
     // As the page showed them when the drag began (a preview is the page as it would be: not that).
     const items = source.places ??= source.all.map(id => app.displayedPlace(id)).filter(Boolean);
     if (!items.some(item => item.id === source.lead)) return null;
     // Where the node held comes to rest: where its top left is let go, drawn to a line of the
     // page, of the soft grid or of a node that stays when it is near one (the line is shown).
-    const spot = app.freeSpot(column, point.x - (source.grabX ?? 0), point.y - (source.grabY ?? 0), source.all, source.lead);
+    const spot = app.freeSpot(point.x - (source.grabX ?? 0), point.y - (source.grabY ?? 0), source.all, source.lead);
     if (!spot) return null;
     // What moves is where each was put (the page may show one lower, pushed down under another:
     // that is not where it is), by as much as the one held is seen to move.
-    const count = app.trackCount(canvasId);
     const put = items.map(item => ({ ...item, track: item.own?.track ?? item.track, at: item.own?.at ?? item.at }));
     const seen = items.find(item => item.id === source.lead);
     const held = put.find(item => item.id === source.lead);
-    const moved = translate(put, source.lead, { track: held.track + (spot.track - seen.track), at: held.at + (spot.at - seen.at) }, count);
+    const moved = translate(put, source.lead, { track: held.track + (spot.track - seen.track), at: held.at + (spot.at - seen.at) }, FREE_UNITS);
     if (unmoved(put, moved)) return { positioned: true, stay: true, mark: null };
     const kept = moved.map(({ own: _own, ...rest }) => rest);
     // (A panel that is not on this canvas's text yet is anchored to a block of it.)
     const moves = kept.map(item => item.kind === 'panel' && !item.anchored
       ? { ...item, anchor: app.boxPlace(viewColumn, point.y, item.id)?.placement ?? null } : item);
-    return { positioned: true, mode, canvas: canvasId, moves, mark: null, key: mode + ':' + moves.map(item => item.id + '@' + item.track + '^' + item.at).join(',') };
+    return { positioned: true, canvas: canvasId, moves, mark: null, key: 'free:' + moves.map(item => item.id + '@' + item.track + '^' + item.at).join(',') };
   };
   const previewPositioned = (source, drop) => app.previewLayout({
     key: drop.key, ids: source.all,
-    blocks: list => { applyMoves({ blocks: list, panels: [] }, drop.mode, drop.moves.filter(move => move.kind === 'block')); return list; },
-    panels: list => { applyMoves({ blocks: [], panels: list }, drop.mode, drop.moves.filter(move => move.kind === 'panel')); return list; },
+    blocks: list => { applyMoves({ blocks: list, panels: [] }, drop.moves.filter(move => move.kind === 'block')); return list; },
+    panels: list => { applyMoves({ blocks: [], panels: list }, drop.moves.filter(move => move.kind === 'panel')); return list; },
   });
   // One change of the document, and one step to undo.
   const dropPositioned = drop => app.queueOperation(state => {
     settleCanvases(state.blocks);
-    return applyMoves(state, drop.mode, drop.moves);
+    return applyMoves(state, drop.moves);
   }, true);
   // Over what is being moved, as the page shows it where it would land: the drop stays as it is.
   const overMoved = (nodes, point) => nodes.some(node => node?.isConnected && inside(box(node), point));

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { columnFloat, outlineOf } from './voice-wrap.mjs';
+import { boxOutline, columnFloat, columnFloats, joinOutlines, outlineOf } from './voice-wrap.mjs';
 
 // A circle of radius 100 centred on the gutter between two columns, with 6px of clear space.
 const circle = { cx: 500, cy: 400, r: 100 };
@@ -74,4 +74,42 @@ test('a stretched page stretches the head about its centre, but the stem ends at
   assert.equal(outline.bottom, 906, 'the stem ends at its foot and the clear space, not a stretched foot');
   assert.equal(outline.at(920), null);
   assert.deepEqual(outline.at(700), [444, 556]);
+});
+
+test('a box on the page takes its own height of a column, and no more', () => {
+  const box = boxOutline({ left: 380, right: 620, top: 200, bottom: 300 }, 6);
+  const [left] = columnFloats([box], leftColumn, { min: 72 });
+  assert.deepEqual([left.side, left.top, left.height, left.reach, left.of], ['right', 194, 113, 106, [0]]);
+  assert.deepEqual(left.polygon.slice(0, 3), [[106, 0], [0, 0], [0, 112]], 'straight sides: the box');
+  assert.deepEqual(columnFloats([box], { left: 1000, right: 1300, top: 0 }), [], 'a column it does not reach has no float');
+  // Where the strip left beside it is too narrow to set text in, the whole line is taken.
+  const wide = columnFloats([boxOutline({ left: 150, right: 620, top: 200, bottom: 300 }, 6)], leftColumn, { min: 72 });
+  assert.equal(wide[0].reach, 380);
+});
+
+test('a column has a float for each thing in it, from the top down, and one for those that meet', () => {
+  const voice = outlineOf({ circle, log: null }, 6);
+  const above = boxOutline({ left: 100, right: 200, top: 50, bottom: 150 }, 6);
+  const below = boxOutline({ left: 100, right: 200, top: 600, bottom: 700 }, 6);
+  const floats = columnFloats([voice, below, above], leftColumn, { min: 72 });
+  assert.deepEqual(floats.map(float => [float.side, float.of]), [['left', [2]], ['right', [0]], ['left', [1]]]);
+  assert(floats[0].top < floats[1].top && floats[1].top < floats[2].top);
+  // Two on the same side at the same height are one float; between them nothing is taken.
+  const first = boxOutline({ left: 100, right: 200, top: 100, bottom: 200 }, 0);
+  const second = boxOutline({ left: 100, right: 260, top: 150, bottom: 400 }, 0);
+  const [one, ...rest] = columnFloats([first, second], leftColumn, { min: 72 });
+  assert.deepEqual([rest.length, one.of, one.top, one.height, one.reach], [0, [0, 1], 100, 301, 160]);
+  // Two on either side that leave no strip worth setting text in are one, as wide as the column.
+  const facing = columnFloats([boxOutline({ left: 100, right: 260, top: 100, bottom: 300 }, 0), boxOutline({ left: 300, right: 480, top: 200, bottom: 400 }, 0)], leftColumn, { min: 72 });
+  assert.deepEqual([facing.length, facing[0].of, facing[0].reach], [1, [0, 1], 380]);
+  // And with room between them they stay two, the text between.
+  const apart = columnFloats([boxOutline({ left: 100, right: 180, top: 100, bottom: 300 }, 0), boxOutline({ left: 400, right: 480, top: 200, bottom: 400 }, 0)], leftColumn, { min: 72 });
+  assert.deepEqual(apart.map(float => [float.side, float.reach]), [['left', 80], ['right', 80]]);
+});
+
+test('joined outlines take nothing at a height neither covers', () => {
+  const joined = joinOutlines([boxOutline({ left: 0, right: 10, top: 0, bottom: 10 }), boxOutline({ left: 5, right: 30, top: 40, bottom: 50 })]);
+  assert.deepEqual([joined.top, joined.bottom, joined.at(5), joined.at(20), joined.at(45)], [0, 50, [0, 10], null, [5, 30]]);
+  const float = columnFloat(joined, { left: 0, right: 100, top: 0 }, { side: 'left' });
+  assert.deepEqual(float.polygon, [[0, 0], [10, 0], [10, 10], [0, 11], [0, 39], [30, 40], [30, 50], [30, 51], [0, 51]]);
 });

@@ -1,5 +1,5 @@
 // Everything here is measured in the page's own pixels (scale.mjs): the floats are laid out in them.
-import { pageRect, unscaled } from '../../canvas/layout/scale.mjs';
+import { pageRect } from '../../canvas/layout/scale.mjs';
 // Text wrapping around the voice widget. The widget floats over the page, so nothing in the
 // columns knows it is there. Each column it reaches into gets one invisible float at its own
 // edge, shaped like the part of the widget that is really inside the column right now: the
@@ -7,6 +7,10 @@ import { pageRect, unscaled } from '../../canvas/layout/scale.mjs';
 // meets that shape is shortened by exactly what the shape takes; lines that do not meet it are
 // untouched, and nothing runs underneath. The shape is measured from the page, not estimated,
 // and measured again when the widget, its log or a column moves.
+//
+// What stands free on the page (a free node: canvas/layout/placements.mjs) is wrapped the same
+// way: its box, with the same clear space round it, is one more outline (boxOutline), and a
+// column has one float for each thing that reaches into it (columnFloats).
 //
 // The shape is the keyhole exactly, grown by the same clear space all round: the head, the
 // stem, and the concave corners where they meet, which are left as they are (no fillet), so a
@@ -54,7 +58,7 @@ export function outlineOf({ circle, log }, gap, stretch = 1) {
 // `line` is the height of a line of the page's text: next to a stretch where the whole line is
 // taken, an opening shorter than that cannot hold a line, and the browser would squeeze a
 // fragment of a word into it, so such a pocket is closed as well.
-export function columnFloat(outline, column, { min = 0, step = 1, line = 0 } = {}) {
+export function columnFloat(outline, column, { min = 0, step = 1, line = 0, side: given = null } = {}) {
   const width = column.right - column.left;
   const rows = [];
   // The edge is sampled exactly, every pixel: the browser takes, for each line box, the widest
@@ -67,7 +71,8 @@ export function columnFloat(outline, column, { min = 0, step = 1, line = 0 } = {
     const last = y >= outline.bottom;
     const height = last ? outline.bottom : y;
     const span = outline.at(height) ?? outline.at(Math.min(outline.bottom, height + step / 2));
-    if (span) rows.push({ y: height, left: span[0], right: span[1] });
+    // (A height the outline does not cover, between two things joined in one: nothing is taken.)
+    rows.push(span ? { y: height, left: span[0], right: span[1] } : { y: height, left: Infinity, right: -Infinity });
     if (last) break;
   }
   const inside = rows.filter((row) => row.right > column.left && row.left < column.right);
@@ -75,7 +80,7 @@ export function columnFloat(outline, column, { min = 0, step = 1, line = 0 } = {
   // The widget sits to one side of the column: the side most of it is on.
   const middle = (column.left + column.right) / 2;
   const centre = inside.reduce((sum, row) => sum + (Math.max(row.left, column.left) + Math.min(row.right, column.right)) / 2, 0) / inside.length;
-  const side = centre >= middle ? 'right' : 'left';
+  const side = given ?? (centre >= middle ? 'right' : 'left');
   const taken = (row) => {
     if (!(row.right > column.left && row.left < column.right)) return 0;
     const depth = side === 'right' ? column.right - Math.max(row.left, column.left) : Math.min(row.right, column.right) - column.left;
@@ -109,6 +114,48 @@ export function columnFloat(outline, column, { min = 0, step = 1, line = 0 } = {
   return { side, top: Math.round(top - column.top), height, reach, polygon: [[outer, 0], ...trimmed, [edge.at(-1)[0], height], [outer, height]] };
 }
 
+// A box on the page (a free node) as an outline: the box, with the clear space round it.
+export function boxOutline(box, gap = 0) {
+  const top = box.top - gap, bottom = box.bottom + gap;
+  return { top, bottom, at: y => (y >= top && y <= bottom ? [box.left - gap, box.right + gap] : null) };
+}
+// Several outlines as one: at each height, from the leftmost to the rightmost of them.
+export function joinOutlines(outlines) {
+  if (outlines.length === 1) return outlines[0];
+  return {
+    top: Math.min(...outlines.map(outline => outline.top)),
+    bottom: Math.max(...outlines.map(outline => outline.bottom)),
+    at: y => {
+      const spans = outlines.map(outline => outline.at(y)).filter(Boolean);
+      return spans.length ? [Math.min(...spans.map(span => span[0])), Math.max(...spans.map(span => span[1]))] : null;
+    },
+  };
+}
+// The floats one column needs for everything that reaches into it, from the top down: one for
+// each thing, and one for several that cannot be told apart by the text: two on the same side
+// at the same height, or two on either side that leave no strip worth setting text in between
+// them (those are joined, and the text passes below). Each is a columnFloat, with `of`: the
+// indices of the outlines it is for.
+export function columnFloats(outlines, column, options = {}) {
+  const width = column.right - column.left;
+  const make = of => ({ of, float: columnFloat(joinOutlines(of.map(index => outlines[index])), column, options) });
+  let groups = outlines.map((_, index) => make([index])).filter(group => group.float);
+  const clash = (a, b) => a.float.top < b.float.top + b.float.height && b.float.top < a.float.top + a.float.height
+    && (a.float.side === b.float.side || a.float.reach + b.float.reach + (options.min ?? 0) > width);
+  for (let joined = true; joined;) {
+    joined = false;
+    search: for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
+      if (!clash(groups[i], groups[j])) continue;
+      const one = make([...groups[i].of, ...groups[j].of].sort((a, b) => a - b));
+      groups = groups.filter((_, index) => index !== i && index !== j);
+      if (one.float) groups.push(one);
+      joined = true;
+      break search;
+    }
+  }
+  return groups.sort((a, b) => a.float.top - b.float.top).map(group => ({ ...group.float, of: group.of }));
+}
+
 // What the widget covers on the page right now, in viewport px: the head, and the stem whenever
 // the log has a line to show. The stem is reserved whole, from the head down to its foot, as
 // soon as there is anything in it, not line by line: the log fills from the foot upwards, so a
@@ -131,29 +178,32 @@ export function measure(voice) {
   return { circle, log: { left: frame.left, right: frame.right, top: frame.top, bottom, corner } };
 }
 
-// The two nodes a column keeps at its start for the wrap: a spacer that pushes the shaped float
-// down to where the widget is, and the float itself. They are always in the column (so the
-// layout need not add and remove them) and take no room until they are given a shape.
+// The nodes a column keeps at its start for the wrap, two for each float: a spacer that pushes
+// the shaped float down to where the thing it is for stands, and the float itself. A column
+// always has the first two (so the layout need not add and remove them) and gets two more for
+// each further thing that reaches into it; they take no room until they are given a shape.
 const kept = new WeakMap();
-export function wrapNodes(column) {
-  if (!kept.has(column)) {
+export function wrapNodes(column, floats = 1) {
+  if (!kept.has(column)) kept.set(column, []);
+  const nodes = kept.get(column);
+  while (nodes.length < 2 * floats) {
     const spacer = document.createElement('div');
     spacer.className = 'voice-wrap-spacer';
     const shape = document.createElement('div');
     shape.className = 'voice-wrap';
     for (const node of [spacer, shape]) { node.setAttribute('aria-hidden', 'true'); node.contentEditable = 'false'; node.hidden = true; }
-    kept.set(column, [spacer, shape]);
+    nodes.push(spacer, shape);
   }
-  return kept.get(column);
+  return nodes;
 }
 
-// Shape every column's float to the widget as it is now. Returns how far below the circle the
+// Shape every column's floats to the widget, and to the free nodes (`boxes`: [{ id, left, right,
+// top, bottom }], in the page's pixels), as they are now. Returns how far below the circle the
 // widget reaches (its log), which the layout uses to estimate what the wrap costs a column.
-export function wrapAround(voice, columns, { gap = 6, min = 72, stretch = 1 } = {}) {
+export function wrapAround(voice, columns, { gap = 6, min = 72, stretch = 1, boxes = [] } = {}) {
   const parts = voice?.dataset.floating === 'true' ? measure(voice) : null;
-  const outline = parts && outlineOf(parts, gap, stretch);
+  const things = [...(parts ? [{ id: 'voice', outline: outlineOf(parts, gap, stretch) }] : []), ...boxes.map(box => ({ id: box.id, outline: boxOutline(box, gap) }))];
   for (const column of columns) {
-    const [spacer, shape] = wrapNodes(column);
     const box = pageRect(column);
     const style = getComputedStyle(column);
     const left = box.left + column.clientLeft + (Number.parseFloat(style.paddingLeft) || 0);
@@ -163,16 +213,31 @@ export function wrapAround(voice, columns, { gap = 6, min = 72, stretch = 1 } = 
     // The height of a line of this column's text.
     const size = Number.parseFloat(style.fontSize) || 16;
     const line = Number.parseFloat(style.lineHeight) || size * 1.6;
-    const float = outline && columnFloat(outline, { left, right, top }, { min, line });
-    if (!float || float.top + float.height <= 0) { spacer.hidden = shape.hidden = true; continue; }
-    const cut = Math.max(0, -float.top);   // the part of the shape above the column's first line
-    const polygon = float.polygon.map(([x, y]) => [x, Math.max(0, y - cut)]);
-    spacer.hidden = shape.hidden = false;
-    spacer.style.float = shape.style.float = shape.style.clear = float.side;
-    spacer.style.height = Math.max(0, float.top) + 'px';
-    shape.style.width = float.reach + 'px';
-    shape.style.height = float.height - cut + 'px';
-    shape.style.shapeOutside = `polygon(${polygon.map(([x, y]) => `${x}px ${y}px`).join(', ')})`;
+    const floats = columnFloats(things.map(thing => thing.outline), { left, right, top }, { min, line }).filter(float => float.top + float.height > 0);
+    const nodes = wrapNodes(column, Math.max(1, floats.length));
+    // (One the column did not have yet goes in after the ones it has, before its text.)
+    nodes.forEach((node, index) => { if (index >= 2 && node.parentElement !== column && nodes[0].parentElement === column) nodes[index - 1].after(node); });
+    // A float is never higher than one before it in the column, on either side: each spacer
+    // begins under the last float of its side, or level with the float before it.
+    const under = { left: 0, right: 0 };
+    let level = 0;
+    for (let index = 0; index < nodes.length / 2; index++) {
+      const [spacer, shape] = nodes.slice(2 * index, 2 * index + 2);
+      const float = floats[index];
+      if (!float) { spacer.hidden = shape.hidden = true; delete shape.dataset.wrapOf; continue; }
+      const cut = Math.max(0, -float.top);   // the part of the shape above the column's first line
+      const polygon = float.polygon.map(([x, y]) => [x, Math.max(0, y - cut)]);
+      const at = Math.max(0, float.top);
+      spacer.hidden = shape.hidden = false;
+      spacer.style.float = shape.style.float = shape.style.clear = spacer.style.clear = float.side;
+      spacer.style.height = Math.max(0, at - Math.max(under[float.side], level)) + 'px';
+      shape.style.width = float.reach + 'px';
+      shape.style.height = float.height - cut + 'px';
+      shape.style.shapeOutside = `polygon(${polygon.map(([x, y]) => `${x}px ${y}px`).join(', ')})`;
+      shape.dataset.wrapOf = float.of.map(of => things[of].id).join(' ');
+      under[float.side] = at + float.height - cut;
+      level = at;
+    }
   }
   return parts ? Math.max(0, Math.round((parts.log?.bottom ?? 0) - (parts.circle.cy + parts.circle.r))) : 0;
 }

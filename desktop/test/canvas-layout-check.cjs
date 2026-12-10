@@ -356,6 +356,49 @@ async function verifyCanvasLayout({ window, call }) {
     send({ type: 'keyDown', keyCode: 'Escape' }); send({ type: 'keyUp', keyCode: 'Escape' });
   }
 
+  // The text makes way for what stands free on its page: its lines go beside a node that leaves
+  // room for them and pass below one that does not, and none runs under it.
+  {
+    const made = await call('page.new', {});
+    await wait(() => js(`!!document.querySelector('#canvas .block[data-block-id="${made.blockId}"]')`));
+    await call('canvas.write', { markdown: Array.from({ length: 9 }, (_, index) => 'Paragraph ' + (index + 1) + ' of the text. ' + line.repeat(5)).join('\n\n') });
+    const beside = (await call('canvas.write', { markdown: svg, column: 1, span: 2, at: .2 })).blockIds[0];
+    const node = blockSel(beside);
+    // The lines of the page's text, and the node's box: [those that meet the box, those beside it].
+    const lines = (selector) => js(`(() => {
+      const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      const meet = [], beside = [];
+      for (const block of document.querySelectorAll('#canvas > .column > .block')) {
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+          const range = document.createRange(); range.selectNodeContents(text);
+          for (const r of range.getClientRects()) {
+            if (!r.width || r.bottom <= box.top + 1 || r.top >= box.bottom - 1) continue;
+            if (r.left < box.right - 1 && r.right > box.left + 1) meet.push([Math.round(r.left), Math.round(r.top), Math.round(r.right)]);
+            else if (r.left >= box.right - 1 && r.left < box.right + 60) beside.push(Math.round(r.left - box.right));
+          }
+        }
+      }
+      return { meet, beside: beside.length, gap: beside.length ? Math.min(...beside) : null, box: [Math.round(box.left), Math.round(box.top), Math.round(box.right), Math.round(box.bottom)],
+        cut: [...document.querySelectorAll('#canvas > .column')].filter(c => c.dataset.overflow === 'true').length };
+    })()`);
+    await stable(node);
+    const wrapped = await wait(async () => { const now = await lines(node); return !now.meet.length && now.beside > 3 && now; }).catch(async () => assert.fail('the text goes beside the node, not under it: ' + JSON.stringify(await lines(node))));
+    assert(wrapped.gap >= 3 && wrapped.gap < 40, 'with a little clear space between them: ' + JSON.stringify(wrapped));
+    assert.equal(wrapped.cut, 0, 'and no column is cut off at its foot');
+    if (process.env.ADAM_SHOTS) await shot('canvas-wrap-beside');
+    // As wide as the column of text it stands in: the lines pass below it.
+    await call('canvas.place', { blockId: beside, column: 1, span: 6, at: .2 });
+    await stable(node);
+    const below = await wait(async () => { const now = await lines(node); return !now.meet.length && now; }).catch(async () => assert.fail('no line runs under a node as wide as the column: ' + JSON.stringify(await lines(node))));
+    assert.equal(below.cut, 0, 'and no column is cut off at its foot');
+    if (process.env.ADAM_SHOTS) await shot('canvas-wrap-below');
+    // Back in the text, it is in the column as any picture is, and nothing is kept clear for it.
+    await call('canvas.place', { blockId: beside, automatic: true });
+    await wait(() => js(`[...document.querySelectorAll('#canvas .voice-wrap')].every(n => n.hidden || (n.dataset.wrapOf ?? 'voice') === 'voice')`));
+    console.log('PASS the text makes way for a free node: beside one that leaves room (' + wrapped.beside + ' lines, ' + wrapped.gap + 'px clear), below one as wide as the column, and none under it');
+  }
+
   await call('chapter.open', { chapterId: before });
   await call('chapter.delete', { chapterId: own });
   await call('workspace.configure', { columns: set.columns, autoColumns: set.autoColumns !== false });

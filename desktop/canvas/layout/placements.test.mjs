@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { applyMoves, arrange, authored, place, translate, turnCss, turnOf, turned, unmoved, wholeTurn, withTracks } from './placements.mjs';
 
 test('a position is read from where each kind keeps it, in thousandths of the page\'s width', () => {
-  assert.deepEqual(authored('free', 'block', { place: { x: .25, w: .5 }, at: .2 }), { track: 251, span: 500, at: .2 });
-  assert.deepEqual(authored('free', 'panel', { placement: { place: { x: 0, w: .333 } } }), { track: 1, span: 333, at: null });
-  assert.deepEqual(authored('free', 'block', {}), { track: null, span: null, at: null });
+  assert.deepEqual(authored('block', { place: { x: .25, w: .5 }, at: .2 }), { track: 251, span: 500, at: .2 });
+  assert.deepEqual(authored('panel', { placement: { place: { x: 0, w: .333 } } }), { track: 1, span: 333, at: null });
+  assert.deepEqual(authored('block', {}), { track: null, span: null, at: null });
   // What an older canvas placed by cell (a grid of N) or by column (separate columns) is the place it was.
-  assert.deepEqual(authored('free', 'block', { cell: { col: 7, colSpan: 3 }, at: .1 }, { grid: true, columns: 12 }), { track: 501, span: 250, at: .1 });
-  assert.deepEqual(authored('free', 'block', { region: 2, span: 2 }, { separate: true, columns: 4, tracks: [1, 2, 1.5, 1] }), { track: 183, span: 636, at: null });
-  assert.deepEqual(authored('free', 'block', { region: 2 }, {}), { track: null, span: null, at: null }, 'a column of a canvas that has none: nowhere');
+  assert.deepEqual(authored('block', { cell: { col: 7, colSpan: 3 }, at: .1 }, { grid: true, columns: 12 }), { track: 501, span: 250, at: .1 });
+  assert.deepEqual(authored('block', { region: 2, span: 2 }, { separate: true, columns: 4, tracks: [1, 2, 1.5, 1] }), { track: 183, span: 636, at: null });
+  assert.deepEqual(authored('block', { region: 2 }, {}), { track: null, span: null, at: null }, 'a column of a canvas that has none: nowhere');
 });
 
 test('a selection moves as one: the others keep their places beside the one grabbed', () => {
@@ -31,12 +31,12 @@ test('a move is clamped as a group: nothing leaves the canvas, nothing changes i
 });
 
 test('a position is stored as a share of the page\'s width, with a block or in a panel\'s placement', () => {
-  assert.deepEqual(place('free', 'block', { id: 'a', cell: { col: 1, colSpan: 3 }, region: 2, span: 2 }, { track: 251, span: 500, at: .25 }), { id: 'a', place: { x: .25, w: .5 }, at: .25 });
-  assert.deepEqual(place('free', 'block', { id: 'a', at: .4 }, { track: 1, span: 1000 }), { id: 'a', place: { x: 0, w: 1 } }, 'with no height: under what comes before it');
-  assert.deepEqual(place('free', 'panel', { id: 'w', placement: { kind: 'page', blockId: 'a', flow: 'after', rank: 1, scale: 1.2, cell: { col: 1 } } }, { track: 101, span: 300, at: .1 }).placement,
+  assert.deepEqual(place('block', { id: 'a', cell: { col: 1, colSpan: 3 }, region: 2, span: 2 }, { track: 251, span: 500, at: .25 }), { id: 'a', place: { x: .25, w: .5 }, at: .25 });
+  assert.deepEqual(place('block', { id: 'a', at: .4 }, { track: 1, span: 1000 }), { id: 'a', place: { x: 0, w: 1 } }, 'with no height: under what comes before it');
+  assert.deepEqual(place('panel', { id: 'w', placement: { kind: 'page', blockId: 'a', flow: 'after', rank: 1, scale: 1.2, cell: { col: 1 } } }, { track: 101, span: 300, at: .1 }).placement,
     { kind: 'page', blockId: 'a', flow: 'after', rank: 1, scale: 1.2, place: { x: .1, w: .3 }, at: .1 });
   // A pinned panel put on the canvas: anchored to a block of it, its old place gone.
-  assert.deepEqual(place('free', 'panel', { id: 'w', placement: { kind: 'workspace', column: 2, top: .3 } }, { track: 501, span: 250, at: .6 }, { blockId: 'b', flow: 'after', rank: 0 }).placement,
+  assert.deepEqual(place('panel', { id: 'w', placement: { kind: 'workspace', column: 2, top: .3 } }, { track: 501, span: 250, at: .6 }, { blockId: 'b', flow: 'after', rank: 0 }).placement,
     { kind: 'page', place: { x: .5, w: .25 }, blockId: 'b', flow: 'after', rank: 0, at: .6 });
   // A width dragged: a copy with other tracks, its height kept.
   const block = { id: 'a', place: { x: 0, w: .5 }, at: .3 };
@@ -47,10 +47,10 @@ test('a position is stored as a share of the page\'s width, with a block or in a
 test('a move is applied to blocks and panels at once', () => {
   const state = { blocks: [{ id: 'a', place: { x: .5, w: .25 } }, { id: 'b', place: { x: .75, w: .25 }, at: .2 }], panels: [{ id: 'w', placement: { kind: 'page', flow: 'after', blockId: 'a', place: { x: .5, w: .25 }, at: .5 } }] };
   const moves = [{ id: 'a', kind: 'block', track: 251, span: 250, at: 0 }, { id: 'w', kind: 'panel', track: 251, span: 250, at: .5 }];
-  assert.equal(applyMoves(state, 'free', moves), true);
+  assert.equal(applyMoves(state, moves), true);
   assert.deepEqual(state.blocks, [{ id: 'a', place: { x: .25, w: .25 }, at: 0 }, { id: 'b', place: { x: .75, w: .25 }, at: .2 }]);
   assert.deepEqual(state.panels[0].placement, { kind: 'page', flow: 'after', blockId: 'a', place: { x: .25, w: .25 }, at: .5 }, 'a panel on a canvas is one of its things: after its block');
-  assert.equal(applyMoves(state, 'free', moves), false, 'again: nothing changes');
+  assert.equal(applyMoves(state, moves), false, 'again: nothing changes');
 });
 
 test('everything on a positioned canvas is arranged by one rule: where it was put, else under what comes before, and nothing overlaps', () => {

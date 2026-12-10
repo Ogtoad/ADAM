@@ -15,7 +15,7 @@ const REACH = 12;   // screen pixels beside a side that still take it
 // means there is the sizer's (columnSizer: in the text, whole columns of its page; freeSizer: a
 // free node, as wide as it is dragged).
 // app: { canvas, perPage(), setWide(ids, wide), selectedIds(), panelById(id),
-//        groupCells(id), resizedCells(group, id, was, next), setCells(cells), freeEdge(column, x, moving, node), clearGuides(),
+//        groupCells(id), resizedCells(group, id, was, next), setCells(cells), freeEdge(x, moving, node), clearGuides(),
 //        withTracks(kind, record, track, span), units, resizePanel(id, { column, columnSpan }),
 //        previewLayout(preview | null), isNarrow() }
 export function installEdges(app) {
@@ -110,7 +110,6 @@ export function installEdges(app) {
   // to a line near it (the page's, the soft grid's, another node's: app.freeEdge shows it). What
   // is selected with it, blocks and panels alike, is made wider or narrower by as much.
   const freeSizer = (box, side) => {
-    const column = null;
     const drawn = app.groupCells(box.id).find(item => item.id === box.id);
     if (!drawn) return null;
     const cell = { col: drawn.col, colSpan: drawn.span };
@@ -124,7 +123,7 @@ export function installEdges(app) {
       was: cell, same,
       at: ev => {
         // (The edge between tracks the pointer is at: the node ends there, or begins after it.)
-        const edge = app.freeEdge(column, ev.clientX, moving, box.node);
+        const edge = app.freeEdge(ev.clientX, moving, box.node);
         if (side === 'end') return { col: cell.col, colSpan: Math.max(least, edge - cell.col + 1) };
         const col = Math.min(edge + 1, right - least + 1);
         return { col, colSpan: right - col + 1 };

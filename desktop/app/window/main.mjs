@@ -64,6 +64,10 @@ const heights = new Map();
 const echoes = new Map();
 const frontPart = new Map();
 let lastSplits = [];
+// What the free nodes took of the pages when they were last counted (renderNow): their boxes by
+// screen of pages, and what those said.
+let freeBoxes = new Map();
+let freeSaid = '';
 const estimates = new Map();
 const tableWidths = new Map();   // each table's natural width, as last measured
 let pendingReflow = false;
@@ -640,7 +644,7 @@ function freeBox() {
   return { box: pageRect(canvas), left: area.left, top: area.top, wide: area.wide, high: area.high };
 }
 // The track (canvases.mjs FREE_UNITS) a point on the screen is over.
-function cellAt(_column, x) {
+function cellAt(x) {
   const { box, left, wide } = freeBox();
   return { col: Math.max(1, Math.min(FREE_UNITS, Math.round((unscaled(x) - box.left - left) / wide * FREE_UNITS) + 1)) };
 }
@@ -650,7 +654,7 @@ function drawnCell(node) {
   return col ? { col, span: span || 1 } : null;
 }
 // A node's rectangle within the area things stand in.
-function rectIn(node, _column, { box, left, top } = freeBox()) {
+function rectIn(node, { box, left, top } = freeBox()) {
   const r = pageRect(node);
   return { left: r.left - box.left - left, top: r.top - box.top - top, width: r.right - r.left, height: r.bottom - r.top };
 }
@@ -663,9 +667,9 @@ function laidRect(node, geo = freeBox()) {
 }
 // The lines a moved or sized node can come to rest on (guides.mjs): the page's, a soft grid's and
 // those of the nodes that stay (not `moving`).
-function freeLines(_column, moving, geo = freeBox()) {
+function freeLines(moving, geo = freeBox()) {
   const others = [...canvas.querySelectorAll(':scope > [data-free="true"]')]
-    .filter(node => !node.hidden && !moving.has(node.dataset.blockId ?? node.dataset.panelId)).map(node => rectIn(node, null, geo));
+    .filter(node => !node.hidden && !moving.has(node.dataset.blockId ?? node.dataset.panelId)).map(node => rectIn(node, geo));
   // (The columns of the page's text are lines too: a node set on one stands with the text.)
   // (The text block is a node too: its edges, its middle, and the edges of its columns.)
   const text = frameRect(frameNow(), geo);
@@ -682,14 +686,14 @@ const frameFor = (rect, geo = freeBox()) => tidyFrame({ x: rect.left / geo.wide,
 // The lines the text block can come to rest on when it is moved or sized: the page's, the soft
 // grid's and the free nodes' (not its own columns').
 function frameLines(geo = freeBox()) {
-  const others = [...canvas.querySelectorAll(':scope > [data-free="true"]')].filter(node => !node.hidden).map(node => rectIn(node, null, geo));
+  const others = [...canvas.querySelectorAll(':scope > [data-free="true"]')].filter(node => !node.hidden).map(node => rectIn(node, geo));
   return guideLines({ width: geo.wide, height: geo.high, grid: GRID, gap: Number.parseFloat(getComputedStyle(canvas).columnGap) || 0 }, others);
 }
 // The guides of the lines taken, drawn over the column while the node is held.
 const guideLayer = document.createElement('div');
 guideLayer.className = 'guide-layer';
 guideLayer.dataset.overlay = 'true';
-function showGuides(_column, guides, geo = freeBox()) {
+function showGuides(guides, geo = freeBox()) {
   if (!guides?.length) { guideLayer.remove(); return; }
   guideLayer.replaceChildren(...guides.map(guide => {
     const line = document.createElement('div');
@@ -708,38 +712,38 @@ const clearGuides = () => guideLayer.remove();
 // drawn to a line near it, and the line shown. moving: the ids that move with it; lead: the one
 // held. Returns its track and its height on the page (`at`, a share of it; at the nearest line of
 // the text unless a line across took it).
-function freeSpot(_column, x, y, moving, lead) {
+function freeSpot(x, y, moving, lead) {
   const geo = freeBox();
   const node = blocks.get(lead) ?? mounted.get(lead)?.node;
   if (!node?.isConnected) return null;
   // (x and y are of what is seen, the rectangle around it; its box is where it stands.)
-  const seen = rectIn(node, null, geo);
+  const seen = rectIn(node, geo);
   const laid = node.dataset.track ? laidRect(node, geo) : seen;
   const page = { width: geo.wide, height: geo.high };
   const asked = within({ left: unscaled(x) - geo.box.left - geo.left - (seen.left - laid.left), top: unscaled(y) - geo.box.top - geo.top - (seen.top - laid.top), width: laid.width, height: laid.height }, page);
   // (With the guides off, in Settings, it goes exactly where it is let go.)
-  const { rect, guides } = config.alignGuides === false ? { rect: asked, guides: [] } : snapMove(asked, freeLines(null, new Set(moving), geo), SNAP / scale());
+  const { rect, guides } = config.alignGuides === false ? { rect: asked, guides: [] } : snapMove(asked, freeLines(new Set(moving), geo), SNAP / scale());
   const rest = within(rect, page);
-  showGuides(null, guides, geo);
+  showGuides(guides, geo);
   const step = config.fontSize * config.lineHeight * stretch();
   const top = guides.some(guide => guide.axis === 'y') ? rest.top : Math.round(rest.top / step) * step;
   return { track: Math.max(1, Math.min(FREE_UNITS, Math.round(rest.left / geo.wide * FREE_UNITS) + 1)), at: Math.max(0, Math.min(1, Math.round(top / geo.high * 10000) / 10000)) };
 }
 // Where a side that is dragged comes to rest: the edge between tracks (0 to FREE_UNITS) nearest
 // the pointer, drawn to a line near it. node: the one sized (the guide runs beside it).
-function freeEdge(_column, x, moving, node) {
+function freeEdge(x, moving, node) {
   const geo = freeBox();
-  const own = rectIn(node, null, geo);
+  const own = rectIn(node, geo);
   const at = Math.max(0, Math.min(geo.wide, unscaled(x) - geo.box.left - geo.left));
   const { rect, guides } = config.alignGuides === false ? { rect: { left: at }, guides: [] }
-    : snapSide({ left: at, top: own.top, width: geo.wide, height: own.height }, 'left', freeLines(null, new Set(moving), geo), SNAP / scale(), 0);
-  showGuides(null, guides, geo);
+    : snapSide({ left: at, top: own.top, width: geo.wide, height: own.height }, 'left', freeLines(new Set(moving), geo), SNAP / scale(), 0);
+  showGuides(guides, geo);
   return Math.max(0, Math.min(FREE_UNITS, Math.round(rect.left / geo.wide * FREE_UNITS)));
 }
 
 // Where a height on the screen is on the page, as a share of its height, at the nearest line of
 // the text.
-function columnPlaceAt(_column, y) {
+function columnPlaceAt(y) {
   const step = config.fontSize * config.lineHeight * stretch();
   const tall = pageCapacity();
   const geo = freeBox();
@@ -758,7 +762,7 @@ function displayedPlace(id) {
   if (!drawn || (!block && !panel)) return null;
   // (own: where it was put: the page may show it lower, pushed down under another. Seen exactly,
   // not at the nearest line: a move is by as much as it is seen to move.)
-  const own = authored('free', block ? 'block' : 'panel', block ?? panel, layoutOfRecord(block ? 'block' : 'panel', block ?? panel));
+  const own = authored(block ? 'block' : 'panel', block ?? panel, layoutOfRecord(block ? 'block' : 'panel', block ?? panel));
   const geo = freeBox();
   return { id, kind: block ? 'block' : 'panel', track: drawn.col, span: drawn.span, at: Math.round(laidRect(node, geo).top / geo.high * 10000) / 10000, own: { track: own.track, at: own.at },
     anchored: Boolean(panel?.placement.kind === 'page' && panel.placement.blockId) };
@@ -783,9 +787,9 @@ function writeTarget(event, { fresh = false } = {}) {
   // New ▸ Text: a free block where it was right-clicked, after what the page holds.
   if (fresh) {
     const next = putInCanvas(newBlock(), sheet.canvas ?? '');
-    const { col } = cellAt(columnAt(event), event.clientX);
+    const { col } = cellAt(event.clientX);
     Object.assign(next, withTracks('block', next, col, Math.min(FREE_SPAN, FREE_UNITS - col + 1)));
-    next.at = columnPlaceAt(columnAt(event), event.clientY);
+    next.at = columnPlaceAt(event.clientY);
     return { beforeId: sheet.next ?? null, next };
   }
   const found = columnClick(laid, column, event.clientY);
@@ -1580,7 +1584,7 @@ function newEntries(event) {
   // Another view of a widget of the book: the same widget, its state shared (widget.mount).
   const place = viewColumn ? boxPlace(viewColumn, event.clientY) : null;
   const freeSpotOf = viewColumn && columnAt(event)
-    ? { place: { column: Math.min(10, Math.round(((cellAt(columnAt(event), event.clientX).col - 1) / FREE_UNITS * 12 + 1) * 100) / 100), span: 3, at: columnPlaceAt(columnAt(event), event.clientY) } } : null;
+    ? { place: { column: Math.min(10, Math.round(((cellAt(event.clientX).col - 1) / FREE_UNITS * 12 + 1) * 100) / 100), span: 3, at: columnPlaceAt(event.clientY) } } : null;
   if (place && bookWidgets.length) {
     entries.push({ label: 'Widget', submenu: bookWidgets.slice(0, 24).map(widget => ({
       label: widget.title || 'Untitled widget',
@@ -2230,7 +2234,10 @@ let wrapFrame = null;
 function wrapVoice() {
   wrapFrame = null;
   const voice = canvas.querySelector(':scope > .voice');
-  const tail = wrapAround(voice, [...canvas.querySelectorAll(':scope > .column')], { gap: VOICE_GAP, min: VOICE_MIN_TEXT, stretch: voiceStretch() });
+  // (What stands free on the page is wrapped too: the text makes way for it as for the widget.)
+  const boxes = [...canvas.querySelectorAll(':scope > [data-free="true"]')].filter(node => !node.hidden && node !== voice)
+    .map(node => { const box = pageRect(node); return { id: node.dataset.blockId ?? node.dataset.panelId, left: box.left, right: box.right, top: box.top, bottom: box.bottom }; });
+  const tail = wrapAround(voice, [...canvas.querySelectorAll(':scope > .column')], { gap: VOICE_GAP, min: VOICE_MIN_TEXT, stretch: voiceStretch(), boxes });
   // A paragraph cut between columns is cut again at its lines as they now wrap.
   if (lastSplits.length) settleSplits(lastSplits);
   // A log that grew or emptied changes what a column can hold: lay the page out again for it.
@@ -2488,7 +2495,7 @@ function spaceFor(panelId, index) {
 // A block or a panel with a place of its own (placements.mjs: across, in thousandths of the
 // page's width; down, a share of its height) stands there, over the page, whatever the text under
 // it does. (What an older canvas placed by column or by cell is read as the place it was.)
-const isFree = (kind, record) => authored('free', kind, record, layoutOfRecord(kind, record)).track !== null;
+const isFree = (kind, record) => authored(kind, record, layoutOfRecord(kind, record)).track !== null;
 const layoutOfRecord = (kind, record) => {
   const id = kind === 'block' ? record.id : record.placement?.blockId;
   const at = model.blocks.findIndex(block => block.id === id);
@@ -2504,19 +2511,24 @@ function pageArea() {
 // Lay the free nodes of the pages in view over them (items: { block } or { panel }, in the order
 // of the text). One whose place another covers is pushed down under it (placements.mjs arrange):
 // free nodes do not overlap each other. Returns their nodes, to be children of the canvas.
-function layFree(items, { capacity, hint }) {
-  const area = pageArea();
-  if (!items.length || !area) return [];
+// Where the free nodes of a page stand on it (placements.mjs arrange), before anything is drawn:
+// nodeOf gives each item's node (to be laid, or only to be measured).
+function freePlaces(items, area, capacity, nodeOf) {
   const across = span => span / FREE_UNITS * area.wide;
-  const nodeOf = item => (item.block ? renderBlock(item.block, hint) : getPanel(item.panel));
   const nodes = items.map((item, index) => {
-    const own = authored('free', item.block ? 'block' : 'panel', item.block ?? item.panel, layoutOfRecord(item.block ? 'block' : 'panel', item.block ?? item.panel));
+    const own = authored(item.block ? 'block' : 'panel', item.block ?? item.panel, layoutOfRecord(item.block ? 'block' : 'panel', item.block ?? item.panel));
     const span = own.span ?? FREE_SPAN;
     const node = nodeOf(item);
     return { key: index, track: own.track, span, asked: own.at === null ? null : Math.round(own.at * capacity),
       height: () => (item.block ? estimatedHeight(item.block, across(span)) : estimatedPanelHeight(item.panel, node)), node };
   });
-  const placed = arrangePlaces(nodes, { columns: FREE_UNITS, capacity });
+  return { nodes, placed: arrangePlaces(nodes, { columns: FREE_UNITS, capacity }) };
+}
+function layFree(items, { capacity, hint }) {
+  const area = pageArea();
+  if (!items.length || !area) return [];
+  const across = span => span / FREE_UNITS * area.wide;
+  const { nodes, placed } = freePlaces(items, area, capacity, item => (item.block ? renderBlock(item.block, hint) : getPanel(item.panel)));
   return nodes.map(({ key, node }) => {
     const { block, panel } = items[key];
     const { track, span, top } = placed.get(key);
@@ -2638,7 +2650,7 @@ function liftOut(ids) {
   const spots = ids.map(id => {
     const node = blocks.get(id) ?? mounted.get(id)?.node;
     if (!node?.isConnected || id === voiceId) return null;
-    const rect = rectIn(node, null, geo);
+    const rect = rectIn(node, geo);
     const span = Math.max(FREE_UNITS / 40, Math.min(FREE_UNITS, Math.round(rect.width / geo.wide * FREE_UNITS)));
     return { id, track: Math.max(1, Math.min(FREE_UNITS - span + 1, Math.round(rect.left / geo.wide * FREE_UNITS) + 1)), span, at: Math.max(0, Math.min(1, Math.round(rect.top / geo.high * 1000) / 1000)) };
   }).filter(Boolean);
@@ -2905,14 +2917,64 @@ function renderNow(bookmark = rememberSelection()) {
       : item.panel.placement.flow === 'after' && item.index > 0 ? ids[item.index - 1] : ids[Math.min(item.index, ids.length - 1)] ?? '');
   })();
   const ghost = { style: { removeProperty() {}, setProperty() {}, getPropertyValue: () => '' }, dataset: {} };
+  // What a column of the view (`index`, from 0) loses to boxes on the page (free nodes with the
+  // clear space round them, in the page's pixels within the area things stand in): for each that
+  // reaches into it, where it begins in the column, how tall it is there, and how much text that
+  // costs (its height, by the share of the column's width it takes: all of it where the strip
+  // left beside it is too narrow to set text in).
+  const boxHoles = (boxes, index, per) => {
+    if (!boxes.length) return [];
+    const frame = frameNow();
+    const area = pageArea();
+    const left = frame.x * area.wide + index * (width + gutterWidth) + Math.floor(index / per) * (gutterWidth + (fitted.gap || 0));
+    const right = left + width;
+    const above = frame.at * area.high;
+    const out = [];
+    for (const box of boxes) {
+      if (box.right <= left || box.left >= right) continue;
+      const top = Math.max(0, box.top - above), bottom = Math.min(capacity, box.bottom - above);
+      if (bottom <= top) continue;
+      const side = (Math.max(box.left, left) + Math.min(box.right, right)) / 2 >= (left + right) / 2 ? 'right' : 'left';
+      let depth = side === 'right' ? right - Math.max(box.left, left) : Math.min(box.right, right) - left;
+      if (width - depth < VOICE_MIN_TEXT) depth = width;
+      out.push({ top, height: bottom - top, loss: (bottom - top) * depth / width });
+    }
+    return out;
+  };
+  // The boxes of the free nodes of each screen of pages (by the first of its sheets), from where
+  // the layout will put them, and what they say taken together (to tell when they have changed).
+  const freeBoxesOf = sheets => {
+    const area = pageArea();
+    const boxes = new Map();
+    if (!area) return { boxes, said: '' };
+    sheets.forEach((sheet, index) => {
+      if (!sheet.free?.length) return;
+      const screen = index - sheet.slot;
+      boxes.set(screen, [...(boxes.get(screen) ?? []), ...sheet.free]);
+    });
+    for (const [screen, items] of boxes) {
+      const { nodes, placed } = freePlaces(items, area, pageCapacity(), item => (item.block ? blocks.get(item.block.id) : mounted.get(item.panel.id)?.node) ?? ghost);
+      boxes.set(screen, nodes.map(({ key }) => {
+        const { track, span, top, tall } = placed.get(key);
+        const left = (track - 1) / FREE_UNITS * area.wide;
+        return { left: Math.round(left - VOICE_GAP), right: Math.round(left + span / FREE_UNITS * area.wide + VOICE_GAP), top: Math.round(top - VOICE_GAP), bottom: Math.round(top + tall + VOICE_GAP) };
+      }));
+    }
+    return { boxes, said: JSON.stringify([...boxes]) };
+  };
   // carry: the page before ended part way through a paragraph, { id, first } (how much of it,
   // in pixels, that page showed): this page begins with the rest. prior: that cut's record when
   // the page before is in view beside this one (the two parts share the block's node and its
   // echo). beside: the page after this one is in view.
-  const fill = (source, from, own, live, slot = 0, { carry = null, prior = null, beside = false } = {}) => {
+  const fill = (source, from, own, live, slot = 0, { carry = null, prior = null, beside = false, screen = 0 } = {}) => {
     // The columns of a page of this canvas (its own layout, or the book's).
     const per = perFor(canvasOfItems(source)[from] ?? viewCanvas);
     const base = slot * per;
+    // What each of its columns loses to what the text wraps around: the voice widget, and the
+    // free nodes of the pages it is in view with (`screen`: the first of them).
+    const holes = Array.from({ length: per }, (_, column) => [
+      ...(voice?.holes.has(base + column) ? [{ top: voice.holeTop, height: voice.holeHeight, loss: voice.holes.get(base + column).loss }] : []),
+      ...boxHoles(freeBoxes.get(screen) ?? [], base + column, per)]);
     const items = itemsOf(source);
     const hint = live ? hintFor(source) : '';
     const queued = Array.from({ length: per }, () => []);
@@ -2947,10 +3009,13 @@ function renderNow(bookmark = rememberSelection()) {
     let strict = false;
     const reach = Array.from({ length: per }, () => 0);
     const wrapVoice = wanted => {
-      const hole = voice?.holes.get(base + ci);
-      if (!hole || wrapped.has(ci) || occupied + wanted <= voice.holeTop || occupied >= voice.holeTop + voice.holeHeight) return 0;
-      wrapped.add(ci);
-      return hole.loss;
+      let loss = 0;
+      for (const hole of holes[ci]) {
+        if (wrapped.has(hole) || occupied + wanted + loss <= hole.top || occupied >= hole.top + hole.height) continue;
+        wrapped.add(hole);
+        loss += hole.loss;
+      }
+      return loss;
     };
     // Put a panel at its vertical target, leaving whatever gap the text above it did not fill.
     const settle = ({ panel, node, top, span = 1, slot, fixed }) => {
@@ -3218,9 +3283,9 @@ function renderNow(bookmark = rememberSelection()) {
       // It does not run under the voice widget: it starts below it.
       // (Unless it would not fit the page from there and does from where the text ends: then it
       // stays, and the widget stands over it until it is moved away.)
-      if (voice && [...voice.holes.keys()].some(column => column >= base && column < base + per) &&
-        top < voice.holeTop + voice.holeHeight && top + wanted > voice.holeTop &&
-        (voice.holeTop + voice.holeHeight + wanted <= available || top + wanted > available)) top = voice.holeTop + voice.holeHeight;
+      // (Nor under a node that stands free on the page.)
+      for (const hole of holes.flat().sort((a, b) => a.top - b.top))
+        if (top < hole.top + hole.height && top + wanted > hole.top && (hole.top + hole.height + wanted <= available || top + wanted > available)) top = hole.top + hole.height;
       // A paragraph as wide as the page that runs past its foot is cut there, after the last
       // line that fits, as one in a column is (placeText): the rest goes on at the top of the
       // next page, as wide as this part. Not for a line or two either side: then it moves on
@@ -3327,9 +3392,9 @@ function renderNow(bookmark = rememberSelection()) {
       const canvasHere = canvasOfItems(source)[at] ?? '';
       if (canvasHere !== canvasAt) { canvasAt = canvasHere; canvasFrom = out.length; }
       const slot = (out.length - canvasFrom) % across;
-      let end, to, cut;
+      let end, to, cut, free;
       for (;;) {
-        ({ end, to, carry: cut } = fill(source, at, own, false, slot, { carry }));
+        ({ end, to, carry: cut, freeItems: free } = fill(source, at, own, false, slot, { carry, screen: out.length - slot }));
         const more = anchored.filter(item => !taken.has(item.id) && !own.has(item.id) && (item.at < end || !source.blocks.length));
         if (!more.length) break;
         for (const item of more) own.add(item.id);
@@ -3340,13 +3405,23 @@ function renderNow(bookmark = rememberSelection()) {
       // A page that begins with the rest of a paragraph is named by the block after it, when it
       // holds one: the paragraph itself is the page before's, where it begins.
       const first = carry && start + 1 < end ? source.blocks[start + 1]?.id : source.blocks[start]?.id;
-      out.push({ source, slot, at, start, end, first: first ?? null, next: source.blocks[end]?.id ?? null, panels: own, canvas: canvasHere, ...(carry ? { carry } : {}) });
+      out.push({ source, slot, at, start, end, first: first ?? null, next: source.blocks[end]?.id ?? null, panels: own, canvas: canvasHere, free, ...(carry ? { carry } : {}) });
       at = to;
       carry = cut ? { id: cut.id, first: cut.first } : null;
     } while (at < items.length || carry);
     return out;
   };
-  sheets = sheetsOf(source);
+  // The text makes way for the free nodes of its page (the wrap: voice-wrap.mjs), which costs
+  // its columns room; and which page a free node is on comes of how the text fills the pages.
+  // So the pages are counted with the boxes known, and again when they turn out otherwise (a
+  // time or two: boxes that will not settle are left as they were last counted with).
+  for (let pass = 0; ; pass++) {
+    sheets = sheetsOf(source);
+    const next = freeBoxesOf(sheets);
+    if (next.said === freeSaid || pass === 2) break;
+    freeBoxes = next.boxes;
+    freeSaid = next.said;
+  }
   // The page showing is the one that holds the block the reader is at: the block being written
   // in, otherwise the block the view was last turned to; or the empty page after the last
   // (New page), until something is written. The view shows its sheets side by side.
@@ -3369,7 +3444,7 @@ function renderNow(bookmark = rememberSelection()) {
   const free = [];
   let prior = null;
   spread.forEach((sheet, index) => {
-    const filled = fill(sheet.source, sheet.at, sheet.panels, true, sheet.slot, { carry: sheet.carry, prior, beside: index < spread.length - 1 });
+    const filled = fill(sheet.source, sheet.at, sheet.panels, true, sheet.slot, { carry: sheet.carry, prior, beside: index < spread.length - 1, screen: sheets.indexOf(sheet) - sheet.slot });
     filled.wantedNodes.forEach((list, at) => { wantedNodes[sheet.slot * per + at] = list; });
     wide.push(...filled.wide);
     splits.push(...filled.splits);
@@ -3527,6 +3602,13 @@ function measurePage() {
     // In the page's own pixels, which is what the layout counts in.
     const rect = pageRect(column);
     const items = [];
+    // The floats that keep the column's text clear of the free nodes (voice-wrap.mjs), and how
+    // wide the text is set. A paragraph beside or around one is taller by what the float takes
+    // of it; the layout counts that room by itself (fill: holes), so it is not part of the
+    // paragraph's height. (The voice widget's own float is small, and counted as it always was.)
+    const wraps = [...column.querySelectorAll(':scope > .voice-wrap:not([hidden])')].filter(wrap => !(wrap.dataset.wrapOf ?? 'voice').split(' ').includes('voice')).map(wrap => pageRect(wrap));
+    const set = column.clientWidth - (Number.parseFloat(getComputedStyle(column).paddingLeft) || 0) - (Number.parseFloat(getComputedStyle(column).paddingRight) || 0);
+    const taken = box => wraps.reduce((sum, wrap) => sum + Math.max(0, Math.min(box.top + box.height, wrap.bottom) - Math.max(box.top, wrap.top)) * Math.min(1, wrap.width / Math.max(1, set)), 0);
     for (const node of column.querySelectorAll(':scope > .block:not(.block-echo), :scope > .panel, :scope > .panel-space')) {
       const id = node.dataset.blockId ?? node.dataset.panelId ?? node.dataset.spaceFor;
       const slot = node.classList.contains('panel-space');
@@ -3536,6 +3618,7 @@ function measurePage() {
       // A paragraph cut between two columns counts whole (settleSplits): it is one block.
       const full = (slot ? sized : node).dataset.full;
       let measured = (full ? Number(full) : box.height) + (Number.parseFloat(style.marginBottom) || 0);
+      if (wraps.length && !full && !slot && node.classList.contains('block') && !islandNode(node)) measured = Math.max(config.fontSize * config.lineHeight, measured - taken(box));
       // What has a height of its own has room around it, `own` times that height (--box,
       // canvas.css): counted so here whether that room is there yet or not, and given to it
       // below. Laid over its slots it has no room of its own, and the slots get it.
@@ -3566,14 +3649,29 @@ function measurePage() {
     }
     // The floating voice card takes room in the columns it reaches into (its wrap float there):
     // that room is taken, so nothing new is placed under or against the card.
-    const wrap = column.querySelector(':scope > .voice-wrap:not([hidden])');
-    const float = wrap ? pageRect(wrap) : null;
-    if (float?.height) items.push({ kind: 'panel', id: voiceId, top: Math.round(float.top - rect.top + column.scrollTop), height: Math.round(float.height) });
+    // (So does a free node the text wraps around: `wrap` says its room is not its place.)
+    for (const wrap of column.querySelectorAll(':scope > .voice-wrap:not([hidden])')) {
+      const float = pageRect(wrap);
+      if (!float.height) continue;
+      const of = wrap.dataset.wrapOf ?? 'voice';
+      items.push({ kind: 'panel', id: of.split(' ').includes('voice') ? voiceId : 'wrap', top: Math.round(float.top - rect.top + column.scrollTop), height: Math.round(float.height) });
+    }
     // Columns stretch to full height, so occupancy comes from the last item's bottom edge.
     const used = overflow ? column.scrollHeight : items.reduce((max, item) => Math.max(max, item.top + item.height), 0);
     return { column: index + 1, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
       occupied: used, ...columnSpace(items, capacity), overflow, items };
   });
+  // A block that stands free on the page is measured too: its height is what the layout counts
+  // with, where it pushes another free node down under it and where the text makes way for it.
+  for (const node of canvas.querySelectorAll(':scope > .block[data-free="true"]')) {
+    const id = node.dataset.blockId;
+    const measured = node.offsetHeight * (Number(getComputedStyle(node).zoom) || 1);
+    if (!measured) continue;
+    const before = heights.get(id) ?? estimates.get(id) ?? measured;
+    estimates.delete(id);
+    heights.set(id, measured);
+    if (Math.abs(measured - before) > 1 && !document.body.classList.contains('resizing') && !document.body.classList.contains('dragging')) pendingReflow = true;
+  }
   const layout = {
     revision, ...(shown?.first ? { blockId: shown.first } : {}), columns: facts, overflow: facts.some(value => value.overflow),
     // The window's pages: the block each canvas of the chapter begins with.
@@ -4074,7 +4172,7 @@ async function boot() {
   installSearch({ openSession: runId => openActivity({ subscribe, setModal, runId }) });
   installTables({ canvas, model: () => model, findBlock, queueOperation, readRuns, writeRuns });
   installMoves({
-    canvas, model: () => model, renderedPage, queueOperation, changePanel, droppedPlacement, previewLayout, panelById, isNarrow, closeMenu, cellAt, placeAt: columnPlaceAt,
+    canvas, model: () => model, renderedPage, queueOperation, changePanel, droppedPlacement, previewLayout, panelById, isNarrow, closeMenu,
     // The block the next canvas of the page begins with (null: this is its last).
     sheetNext: () => spread.at(-1)?.next ?? shown?.next ?? null,
     // The sheet in view that owns a column of the view ({ first, next }), and that column's
@@ -4084,7 +4182,7 @@ async function boot() {
     selectedBlockIds: () => chosenBlockIds(),
     // Every node selected on the canvas, blocks and panels alike, and where each is shown.
     selectedNodeIds: () => nodeSelection?.ids() ?? [],
-    displayedPlace, trackCount: () => FREE_UNITS, freeSpot, clearGuides,
+    displayedPlace, freeSpot, clearGuides,
     capacity: () => metrics?.capacity,
   });
   nodeSelection = installNodeSelection({
@@ -4096,11 +4194,11 @@ async function boot() {
     canvas, box: freeBox, rect: () => frameRect(), lines: () => frameLines(), frameFor: rect => frameFor(rect),
     preview: frame => previewCanvasLayout(frame === undefined ? undefined : { frame }),
     save: frame => setCanvasLayout(viewCanvas, { frame }),
-    showGuides: guides => showGuides(null, guides), clearGuides, scale, isNarrow, snapping: () => config.alignGuides !== false,
+    showGuides, clearGuides, scale, isNarrow, snapping: () => config.alignGuides !== false,
   });
   installEdges({
     canvas, perPage, setWide: setSpan, panelById, previewLayout, isNarrow,
-    cellAt, groupCells, resizedCells, setCells, freeEdge, clearGuides, withTracks, units: FREE_UNITS,
+    groupCells, resizedCells, setCells, freeEdge, clearGuides, withTracks, units: FREE_UNITS,
     resizePanel: (id, { column, columnSpan }) => changePanel(id, item => ({ ...item, placement: { ...item.placement, column, columnSpan } }), { show: false }),
     selectedIds: () => chosenBlockIds(),
   });

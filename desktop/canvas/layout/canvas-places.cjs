@@ -51,7 +51,7 @@ const canvasOfPanel = (doc, panel) => canvasOfBlock(doc, panel.placement?.blockI
 // is the view's, not the page's).
 function placeOf(doc, kind, record, canvasId) {
   if (kind === 'panel' && record.placement?.kind !== 'page') return undefined;
-  const at = authored('free', kind, record, doc.canvases?.[canvasId ?? ''] ?? {});
+  const at = authored(kind, record, doc.canvases?.[canvasId ?? ''] ?? {});
   if (at.track === null) return undefined;
   // (rotate: degrees clockwise about its middle; mirror: h left to right, v top to bottom, hv both.)
   const { turn, flip } = turnOf(kind, record);
@@ -85,7 +85,7 @@ function putAt(tool, doc, kind, record, canvasId, asked) {
   // (A panel that is not on this canvas yet is anchored to its first block.)
   const anchor = kind === 'panel' && (record.placement?.kind !== 'page' || canvasOfPanel(doc, record) !== (canvasId ?? '') || !record.placement.blockId)
     ? { blockId: doc.blocks.find((block, index) => canvasIds(doc.blocks)[index] === (canvasId ?? ''))?.id, flow: 'after' } : null;
-  place('free', kind, record, { track: toTrack(column), span: Math.min(toTracks(span), FREE_UNITS - toTrack(column) + 1), at }, anchor);
+  place(kind, record, { track: toTrack(column), span: Math.min(toTracks(span), FREE_UNITS - toTrack(column) + 1), at }, anchor);
   return placeOf(doc, kind, record, canvasId);
 }
 

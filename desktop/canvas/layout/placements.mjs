@@ -20,7 +20,7 @@ const round = value => Math.round(value * 1000) / 1000;
 // thousandths of its width, canvases.mjs FREE_UNITS). A part that is not stored is null.
 // layout: the canvas's own, for what an older canvas placed by column or by cell: a cell of a
 // grid of N is that share of the page, and a column of separate columns is that column's.
-export function authored(mode, kind, record, layout = {}) {
+export function authored(kind, record, layout = {}) {
   const from = kind === 'panel' ? record.placement ?? {} : record;
   const at = Number.isFinite(from.at) ? from.at : null;
   const tracks = (x, w) => { const span = Math.max(1, Math.min(FREE_UNITS, Math.round(w * FREE_UNITS))); return { track: Math.max(1, Math.min(FREE_UNITS - span + 1, Math.round(x * FREE_UNITS) + 1)), span, at }; };
@@ -108,7 +108,7 @@ export const unmoved = (items, moved) => moved.every((item, index) => item.track
 
 // Store a position with a block or a panel (in place). anchor: for a panel that is not on this
 // canvas's text yet, the block it is anchored to ({ blockId, flow, rank }).
-export function place(mode, kind, record, { track, span, at }, anchor = null) {
+export function place(kind, record, { track, span, at }, anchor = null) {
   const moved = withTracks(kind, record, track, span);
   if (kind === 'block') {
     for (const key of ['cell', 'region', 'span']) delete record[key];
@@ -125,13 +125,13 @@ export function place(mode, kind, record, { track, span, at }, anchor = null) {
 
 // A move applied to a document (state.blocks, state.panels), all of it at once.
 // moves: [{ id, kind, track, span, at, anchor? }]. Returns whether anything changed.
-export function applyMoves(state, mode, moves) {
+export function applyMoves(state, moves) {
   let changed = false;
   for (const move of moves) {
     const record = move.kind === 'panel' ? state.panels.find(panel => panel.id === move.id) : state.blocks.find(block => block.id === move.id);
     if (!record) continue;
     const before = JSON.stringify(move.kind === 'panel' ? record.placement : [record.place, record.region, record.cell, record.at]);
-    place(mode, move.kind, record, move, move.anchor ?? null);
+    place(move.kind, record, move, move.anchor ?? null);
     if (before !== JSON.stringify(move.kind === 'panel' ? record.placement : [record.place, record.region, record.cell, record.at])) changed = true;
   }
   return changed;
