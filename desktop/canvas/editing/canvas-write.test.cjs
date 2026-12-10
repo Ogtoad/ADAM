@@ -508,6 +508,11 @@ test('a page number is the window\'s: a chapter the window shows on three screen
   // Going to a block says which of the window's pages it is on.
   { const { revision, ...went } = await f.call('canvas.goto', { blockId: 'd' }); assert.deepEqual(went, { page: 2, blockId: 'd' }); }
   assert.equal(f.doc().blockId, 'd');
+  // A block on the page showing is where the reader is from then on; going where the reader is
+  // already writes nothing.
+  const there = await f.call('canvas.goto', { blockId: 'c' });
+  assert.deepEqual([there.page, f.doc().blockId], [2, 'c']);
+  assert.equal((await f.call('canvas.goto', { blockId: 'c' })).revision, there.revision);
   { const { revision, ...went } = await f.call('canvas.goto', { page: 1 }); assert.deepEqual(went, { page: 1 }); }
   // A search hit is on the window's page that holds its block.
   const found = await f.call('canvas.search', { text: 'text' });

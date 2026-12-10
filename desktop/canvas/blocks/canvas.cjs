@@ -9,9 +9,9 @@ const { checkFont, checkSize } = require('./text-styles.mjs');
 const { validTable } = require('./tables.cjs');
 const { MAX_CANVAS_ID, MAX_REGION, cellRefusal, layoutRefusal, settleCanvases } = require('./canvases.mjs');
 
-// A node turned and mirrored on a free canvas (placements.mjs).
+// A free node turned and mirrored (placements.mjs).
 const validTurn = (holder) => (holder.turn === undefined || (Number.isInteger(holder.turn) && holder.turn >= -179 && holder.turn <= 180)) && (holder.flip === undefined || ['h', 'v', 'hv'].includes(holder.flip));
-// Where a node stands across a free canvas (placements.mjs): { x, w }, shares of its width.
+// Where a free node stands across the page (placements.mjs): { x, w }, shares of its width.
 const validPlace = (place) => place && typeof place === 'object' && Object.keys(place).every((key) => key === 'x' || key === 'w') &&
   [place.x, place.w].every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1) && place.w > 0;
 // Rich text: runs of text with marks, a colour that is a palette name (tokens.css; an unknown
@@ -68,15 +68,14 @@ function validate(canvas) {
       // window is dropped when the block is written.
       if (block.span !== undefined && (!Number.isInteger(block.span) || block.span < 1 || block.span > 8))
         throw Error('Invalid block column span');
-      // Where it stands in its column, in a canvas with separate columns: a share of the column's
-      // height from its top, 0 to 1 (canvases.mjs).
+      // Where a free node's top is: a share of the page's height, 0 to 1 (placements.mjs).
       if (block.at !== undefined && (typeof block.at !== 'number' || !Number.isFinite(block.at) || block.at < 0 || block.at > 1))
-        throw Error('Invalid block place: at is a share of its column\'s height, from 0 to 1');
-      // The cell it is in, in a canvas that is a grid (canvases.mjs).
+        throw Error('Invalid block place: at is a share of the page\'s height, from 0 to 1');
+      // The cell an older canvas that was a grid had it in (canvases.mjs).
       if (block.cell !== undefined) { const why = cellRefusal(block.cell); if (why) throw Error('Invalid block cell: ' + why); }
       if (!validTurn(block)) throw Error('Invalid block turn or flip: turn is whole degrees from -179 to 180, flip is h, v or hv');
       if (block.place !== undefined && !validPlace(block.place)) throw Error('Invalid block place: { x, w } are shares of the page\'s width, 0 to 1');
-      // The column it is in, in a canvas with separate columns (canvases.mjs).
+      // The column an older canvas with separate columns had it in (canvases.mjs).
       if (block.region !== undefined && (!Number.isInteger(block.region) || block.region < 1 || block.region > MAX_REGION))
         throw Error('Invalid block region');
       // The canvas it is in (canvases.mjs): an id, or none for the chapter's first.
@@ -91,7 +90,7 @@ function validate(canvas) {
   for (const panel of canvas.panels) {
     identify(panel);
     if (!panel.placement || typeof panel.kind !== 'string') throw Error('Invalid panel');
-    // Where it stands on a canvas with separate columns or a grid (placements.mjs), as a block's.
+    // Where it stands as a free node (placements.mjs), as a block's.
     const { at, cell, region, place } = panel.placement;
     if (!validTurn(panel.placement)) throw Error('Invalid panel turn or flip: turn is whole degrees from -179 to 180, flip is h, v or hv');
     if (place !== undefined && !validPlace(place)) throw Error('Invalid panel place: { x, w } are shares of the page\'s width, 0 to 1');

@@ -56,7 +56,7 @@ test('a move is applied to blocks and panels at once', () => {
 test('everything on a positioned canvas is arranged by one rule: where it was put, else under what comes before, and nothing overlaps', () => {
   const tall = px => () => px;
   const at = (map, key) => [map.get(key).track, map.get(key).top];
-  // Separate columns: each node in its column. One put at 100 keeps it; those with no height of
+  // Each node in its tracks. One put at 100 keeps it; those with no height of
   // their own stand from the top, in the order of the text, around it.
   const columns = arrange([
     { key: 'a', track: 1, span: 1, asked: null, height: tall(60) },

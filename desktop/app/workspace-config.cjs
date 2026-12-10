@@ -69,7 +69,7 @@ const DEFAULTS = Object.freeze({
   // that a page fills the window's height. Either can be turned off.
   autoColumns: true,
   stretchLines: true,
-  // On a free canvas a node that is moved or sized is drawn to the lines near it (the page's, a
+  // A node on the page that is moved or sized is drawn to the lines near it (the page's, a
   // soft grid's, the other nodes'), which are shown (canvas/layout/guides.mjs). Off: it goes
   // exactly where it is let go.
   alignGuides: true,

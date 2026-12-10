@@ -532,10 +532,15 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       } else if (a.blockId) { locate(doc, a.blockId); at = a.blockId; }
       else at = sheetOf(doc, a).blockId;
       const before = pagesOf(doc).find((item) => item.current);
+      const was = doc.blockId ?? null;
       delete doc.blank;
       doc.blockId = at;
       const now = pagesOf(doc).find((item) => item.current);
-      return { page: now?.number, ...(a.blockId ? { blockId: a.blockId } : {}), ...(a.panelId ? { panelId: a.panelId } : {}), same: !switched && !before?.blank && before?.number === now?.number };
+      // (Nothing to write when the reader is there already. A block named on the page showing is
+      // written all the same: it is where the reader is from then on, which is what a panel
+      // opened next is anchored to.)
+      return { page: now?.number, ...(a.blockId ? { blockId: a.blockId } : {}), ...(a.panelId ? { panelId: a.panelId } : {}),
+        same: !switched && !before?.blank && before?.number === now?.number && (was === (at ?? null) || !(a.blockId || a.panelId)) };
     }, (found) => found.same);
     if (a.blockId || a.panelId) effect(a.panelId ? { kind: 'panel', id: a.panelId } : { kind: 'block', id: a.blockId }, 'highlight');
     const { same, ...view } = result;

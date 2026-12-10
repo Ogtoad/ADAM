@@ -1,7 +1,9 @@
-// Real-app check for canvases with layouts of their own (canvases.mjs): a canvas's own column
-// count, separate columns that each hold their own blocks (a click writes in the column clicked),
-// New ▸ and Widget ▸ in the page menu at the place right-clicked, the size key with the wheel
-// over a column's empty space changing the canvas's columns, and back to the book's layout.
+// Real-app check for the page as a canvas of nodes (canvases.mjs, placements.mjs): the text block
+// with columns of its own, moved and sized as a node; New ▸ and Widget ▸ in the page menu at the
+// place right-clicked; free nodes snapped to lines, sized by a side and by the wheel, turned,
+// mirrored, pushed down under one another, selected and deleted together; a paragraph lifted out
+// of the text and put back; what an older grid placed by cell; a new page; and the text making
+// way for a free node.
 const assert = require('node:assert/strict');
 const { MOD, MOD_KEY } = require('./mod.cjs');
 

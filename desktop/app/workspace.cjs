@@ -182,7 +182,7 @@ const workerTools = [
   // the start of each block only.
   'page.read',
   'canvas.move',
-  // Where a thing stands on a canvas with separate columns or a grid (canvas-places.cjs).
+  // Where a free node stands on its page (canvas-places.cjs).
   'canvas.place',
   'chapter.list',
   'chapter.move',
