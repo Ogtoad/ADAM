@@ -1,4 +1,5 @@
 import { AudioCall, PipelineCall, wireLabel } from './media.mjs';
+import { StreamCall } from './xai-call.mjs';
 import { lineDriver } from './scope.mjs';
 import { call, element, notice } from '../../ui/ui.mjs';
 import { follower } from './voice-log.mjs';
@@ -331,9 +332,10 @@ export function voiceView(callbacks, config = {}) {
         'First incoming audio above threshold': 'audio',
       };
       // A session with no realtime service has nothing to connect to: its call only records and plays.
-      const pipeline = await window.voice.settings().then(read => read.session === 'pipeline', () => false);
+      const opener = await window.voice.settings().then(read => read.session, () => '');
+      const pipeline = opener === 'pipeline';
       if (attempt !== generation) return;
-      const current = new (pipeline ? PipelineCall : AudioCall)(audio, (label, at) => {
+      const current = new (pipeline ? PipelineCall : opener === 'xai' ? StreamCall : AudioCall)(audio, (label, at) => {
         if (processingStates[label]) observe({ kind: processingStates[label], at });
       }, connection => {
         if (connection === 'connected') {
@@ -409,6 +411,8 @@ export function voiceView(callbacks, config = {}) {
     }
     if (event.kind === 'play') track.play?.(event);
     if (event.kind === 'hush') track.hush?.();
+    // A session whose audio comes through the host (xai-call.mjs): what it says, and what it reports of the turn.
+    if (event.kind === 'pcm' || event.kind === 'stage') track.feed?.(event);
     if (event.kind === 'mark' && /^Dispatch: /.test(event.label)) notice(event.label);
     if (event.kind === 'wire') {
       const label = wireLabel(event.type, event.role);

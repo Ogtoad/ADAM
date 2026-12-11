@@ -499,6 +499,22 @@ async function voicePane(context) {
   programOnly.hidden = true;
   sessionGroup.append(element('h3', '', 'Session'), labelled('Who opens the call', session), sessionHint, programOnly, speechField);
   const own = () => session.value === 'realtime';
+  // On xAI's voice API: the agent, the voice, and the key, which goes to the Secrets Wallet and is never shown again.
+  const onXai = () => session.value === 'xai';
+  const xai = read.xai ?? { voices: [], defaultAgent: '', keyFrom: null };
+  const xaiAgent = textInput(saved.xaiAgentId, xai.defaultAgent);
+  xaiAgent.dataset.setting = 'xaiAgentId';
+  const xaiVoice = selectInput([['', 'The agent’s own'], ...xai.voices.map(name => [name, name])], saved.xaiVoice ?? '');
+  xaiVoice.dataset.setting = 'xaiVoice';
+  const xaiKey = textInput('', xai.keyFrom === 'environment' ? 'Set by XAI_API_KEY' : xai.keyFrom === 'wallet' ? 'Stored in the Secrets Wallet' : 'None set');
+  xaiKey.type = 'password';
+  xaiKey.dataset.setting = 'xaiKey';
+  xaiKey.disabled = xai.keyFrom === 'environment';
+  const xaiGroup = element('div', 'settings-pair');
+  xaiGroup.append(labelled('Agent id', xaiAgent, 'The id of a voice agent saved at xAI. Empty: ' + xai.defaultAgent + '.'), labelled('Voice', xaiVoice),
+    labelled('xAI API key', xaiKey, xai.keyFrom === 'environment' ? 'Adam was started with XAI_API_KEY, which is used.'
+      : 'Kept in the Secrets Wallet as “' + xai.keyName + '” and sent only to xAI. Leave empty to keep the stored one; it can be removed under Secrets. XAI_API_KEY in the environment is used instead when it is set.'));
+  sessionGroup.append(xaiGroup);
   const parts = () => session.value === 'pipeline';
 
   // ----- hearing: the microphone (applied at once) and when a turn ends
@@ -508,7 +524,8 @@ async function voicePane(context) {
   const transcription = selectInput(picked(realtime?.transcriptionModels ?? [], saved.transcriptionModel || realtime?.defaultTranscription), saved.transcriptionModel || realtime?.defaultTranscription || '');
   const turnHint = element('p', 'quiet settings-note');
   const hearingOwn = element('div', 'settings-pair');
-  hearingOwn.append(labelled('A turn ends', turnDetection), labelled('Transcription model', transcription));
+  const transcriptionField = labelled('Transcription model', transcription);
+  hearingOwn.append(labelled('A turn ends', turnDetection), transcriptionField);
   // With separate services, each is asked for by a model name: picked from the usual ones, or
   // typed when the speech server has names of its own.
   const typedOrPicked = (values, stored, fallback, setting) => {
@@ -599,16 +616,19 @@ async function voicePane(context) {
     const chosen = sessions.find(item => item.id === session.value);
     sessionHint.textContent = (chosen?.hint ?? '') + (mine ? ' The key and the endpoint are under Models.' : '');
     speechField.hidden = !split;
-    hearingOwn.hidden = !mine;
     hearingParts.hidden = !split;
     partsVoiceField.hidden = !split;
     partsModelField.hidden = !split;
     turnHint.textContent = split ? (partsTurn.value === 'none' ? 'A turn is what you say while the microphone is open. Use it with “Only while the talk key is held” above: letting go hands the turn over, and pressing again interrupts the answer.'
         : 'Adam listens for you to start and to pause, on this machine. Speaking while the answer is read interrupts it; in a noisy room, prefer the talk key.')
+      : onXai() ? (turnDetection.value === 'none' ? 'A turn is what you say while the microphone is open. Use it with “Only while the talk key is held” above: letting go hands the turn over, and pressing again interrupts the answer.' : 'xAI hears the pause itself (it has one way of doing so). Speaking while the assistant talks interrupts it.')
       : !mine ? 'The service decides when a turn ends on this sign-in: its session does not let that be chosen.'
       : turnDetection.value === 'none' ? 'A turn is what you say while the microphone is open. Use it with “Only while the talk key is held” above: letting go hands the turn over, and pressing again interrupts the answer.'
       : 'Speaking while the assistant talks interrupts it.';
-    const codexOpens = !mine && !split;
+    const codexOpens = !mine && !split && !onXai();
+    xaiGroup.hidden = !onXai();
+    hearingOwn.hidden = !mine && !onXai();
+    transcriptionField.hidden = onXai();
     replay.hidden = !codexOpens;
     voiceField.hidden = !codexOpens;
     programOnly.hidden = !codexOpens || read.codexEmbeddedAvailable === true;
@@ -671,6 +691,7 @@ async function voicePane(context) {
       const text = { voice: voice.value, model: model.value, prompt: prompt.value,
         session: session.value, turnDetection: parts() ? partsTurn.value : turnDetection.value,
         realtimeVoice: ownVoice.value, realtimeModel: ownModel.value, transcriptionModel: transcription.value,
+        xaiAgentId: xaiAgent.value, xaiVoice: xaiVoice.value,
         speechBaseUrl: speechServer.value, hearingModel: hearingModel.input.value, speakingModel: speakingModel.input.value, speakingVoice: speakingVoice.input.value };
       for (const [key, value] of Object.entries(text)) {
         if (value.trim()) next[key] = value.trim();
@@ -692,6 +713,14 @@ async function voicePane(context) {
       await window.voice.saveSettings(next);
       Object.keys(saved).forEach(key => delete saved[key]);
       Object.assign(saved, next);
+      // A typed xAI key replaces the wallet's; the field is emptied, and the value is not kept here.
+      if (xaiKey.value.trim()) {
+        const secret = xaiKey.value.trim();
+        xaiKey.value = '';
+        const existing = (await call('wallet.list')).credentials.find(item => item.name === xai.keyName);
+        await call('wallet.save', { ...(existing ? { id: existing.id } : {}), name: xai.keyName, kind: 'api-key', secret, allow: existing?.allow?.length ? existing.allow : [xai.keyUse] });
+        xaiKey.placeholder = 'Stored in the Secrets Wallet';
+      }
     },
   };
 }

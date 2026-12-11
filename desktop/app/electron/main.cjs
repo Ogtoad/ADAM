@@ -14,6 +14,7 @@ const { current: platform } = require('../../runtime/platform.cjs');
 const { createCodexBackend } = require('../../agents/voice/codex-backend.cjs');
 const { createRealtimeBackend } = require('../../agents/voice/realtime-backend.cjs');
 const { createPipelineBackend } = require('../../agents/voice/pipeline-backend.cjs');
+const { createXaiBackend } = require('../../agents/voice/xai-backend.cjs');
 const { createVoiceBackend } = require('../../agents/voice/session.cjs');
 const { realtimeUsage } = require('../../agents/voice/codex-backend.cjs');
 app.setName('Adam');
@@ -501,7 +502,26 @@ async function launch() {
     contextBriefing: () => books.workspace?.contextBriefing() ?? '',
     attachVoice: (relay) => books.workspace?.attachVoice(relay),
   });
-  voice = createVoiceBackend({ bind, adapters: { codex: codexVoice, realtime: realtimeVoice, pipeline: pipelineVoice }, readSession: readVoiceSession });
+  // On xAI's voice API: the key is the environment's XAI_API_KEY, else the Secrets Wallet's.
+  const xaiVoice = (ownBind) => createXaiBackend({
+    onUserTurn: () => books.workspace?.captureVoiceView(),
+    userData: stateDir,
+    bind: startsWithBook(ownBind),
+    notify: voiceNotify,
+    key: () => process.env.XAI_API_KEY || books.workspace?.xaiKey() || '',
+    // Another address is taken only on this machine (a check's stand-in for xAI): the key goes nowhere else.
+    url: () => (/^ws:\/\/127\.0\.0\.1:\d+\//.test(process.env.ADAM_XAI_URL ?? '') ? process.env.ADAM_XAI_URL : undefined),
+    keySource: () => process.env.XAI_API_KEY ? 'environment' : books.workspace?.xaiKey() ? 'wallet' : null,
+    workspaceTools: voiceTools,
+    callWorkspaceTool: (name, args) => {
+      if (!Object.hasOwn(voiceCommands, name)) throw Error('Unknown operation ' + name);
+      return open().callAsVoice(voiceCommands[name], args);
+    },
+    memory: voiceMemory,
+    contextBriefing: () => books.workspace?.contextBriefing() ?? '',
+    attachVoice: (relay) => books.workspace?.attachVoice(relay),
+  });
+  voice = createVoiceBackend({ bind, adapters: { codex: codexVoice, realtime: realtimeVoice, pipeline: pipelineVoice, xai: xaiVoice }, readSession: readVoiceSession });
   await books.start(bookArgument);
   wc.on('render-process-gone', () => voice.stop());
   wc.on('did-start-navigation', (_event, _url, inPage, main) => {

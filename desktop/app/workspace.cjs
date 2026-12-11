@@ -1073,6 +1073,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     thinkingRoute: (options) => models.thinking(options),
     // The endpoint of Settings, Models with its key, for a voice session Adam opens itself.
     endpointAccess: () => models.endpoint(),
+    // The xAI API key of the Secrets Wallet, for a voice session on xAI (voice/xai-backend.cjs).
+    xaiKey: () => { const { XAI } = require('../agents/voice/xai-settings.cjs'); try { return wallet.use(XAI.keyName, XAI.keyUse).secret; } catch { return ''; } },
     // What the user linked to the conversation's context, for the helper's instructions.
     contextBriefing: () => contextLinks.briefing(),
     // A call made by the voice assistant, so commands can tell who is asking.

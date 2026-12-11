@@ -139,6 +139,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // ADAM_CHECK_ONLY=codex-embedded: the setting for the Codex call made by Adam's own module (no call is made).
   if (process.env.ADAM_CHECK_ONLY === 'codex-embedded') { await require('./codex-embedded-check.cjs').verifyCodexEmbedded({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'voice-session') { await require('./voice-session-check.cjs').verifyVoiceSession({ window, js, call }); return; }
+  if (process.env.ADAM_CHECK_ONLY === 'xai-voice') { await require('./xai-voice-check.cjs').verifyXaiVoice({ window, js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'connector') { await require('./connector-check.cjs').verifyConnector({ call, wait }); return; }

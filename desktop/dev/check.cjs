@@ -28,7 +28,7 @@ if (!only && !process.env.ADAM_CHECK_ONLY && !process.env.ADAM_CHECK_BASE) {
     console.log('Checking ' + (scenario || 'workspace'));
     const env = { ...process.env, ADAM_CHECK_BASE: '1' };
     if (scenario === 'sessions') env.ADAM_REHEARSE = '1';
-    if (['voice-session', 'structure-migration'].includes(scenario)) env.ADAM_FAKE_MEDIA = '1';
+    if (['voice-session', 'xai-voice', 'structure-migration'].includes(scenario)) env.ADAM_FAKE_MEDIA = '1';
     const result = spawnSync(process.execPath, [__filename, ...(scenario ? [scenario] : []), ...args], { stdio: 'inherit', env });
     if (result.status !== 0) process.exit(result.status ?? 1);
   }

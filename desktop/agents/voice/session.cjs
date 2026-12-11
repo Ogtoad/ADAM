@@ -40,11 +40,14 @@
 // there that follows the call; the call is then an AHP session the voice and the helper both
 // follow: call-session.cjs), realtime (realtime-backend.cjs; Adam opens it
 // with an API key and writes the session itself) and pipeline (pipeline-backend.cjs; no realtime
-// session: hearing, thinking and speaking are separate services and the loop is Adam's).
+// session: hearing, thinking and speaking are separate services and the loop is Adam's) and xai
+// (xai-backend.cjs; Adam opens a WebSocket on xAI's realtime voice API, and the audio travels
+// through the host as PCM instead of over WebRTC).
 const SESSIONS = [
   ['codex', 'Your ChatGPT sign-in', 'The voice connection is opened on your ChatGPT sign-in. No key and no charge per use for the call. This is only the voice: the model that does the work is chosen under Helper Models, from any provider.'],
   ['realtime', 'Adam, with an API key', 'Adam opens the call itself against the endpoint of Settings, Models, and writes the session: turn detection, the voice, the tools. Charged per use by the endpoint.'],
   ['pipeline', 'Adam, with separate hearing and speaking', 'No realtime service: what you say while the talk key is held is transcribed, any model thinks, and the answer is read aloud. Each part can be its own service, a local speech server included. Slower to answer than a realtime session.'],
+  ['xai', 'Adam, on xAI’s voice API', 'Adam opens the call itself on xAI’s realtime voice API, with the agent named below and an xAI API key, and gives it the workspace’s tools. Charged per use by xAI.'],
 ]
 const IDS = SESSIONS.map(([id]) => id)
 
@@ -60,7 +63,9 @@ function createVoiceBackend({ bind, adapters, readSession, store = 'codex' }) {
   }
   const chosen = () => { const id = readSession(); return handlers[id] ? id : store }
   let active = null   // the adapter of the call in progress
-  bind('settings:read', async () => ({ ...await handlers[store]['settings:read'](), session: chosen(),
+  // What an adapter adds for Settings to show (settings:extra), beside the stored settings.
+  const extras = async () => Object.assign({}, ...await Promise.all(IDS.map(id => Promise.resolve(handlers[id]?.['settings:extra']?.()).catch(() => null))))
+  bind('settings:read', async () => ({ ...await handlers[store]['settings:read'](), ...await extras(), session: chosen(),
     sessions: SESSIONS.filter(([id]) => handlers[id]).map(([id, label, hint]) => ({ id, label, hint })) }))
   bind('settings:save', settings => handlers[store]['settings:save'](settings))
   bind('account', () => handlers[chosen()].account())

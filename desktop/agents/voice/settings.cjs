@@ -1,7 +1,7 @@
 // The voice a call uses when the user has chosen none in Settings, Voice.
 const DEFAULT_VOICE = 'arbor'
 // Who opens the call's session (session.cjs): Codex unless the user chose to open it themselves.
-const SESSION_IDS = ['codex', 'realtime', 'pipeline']
+const SESSION_IDS = ['codex', 'realtime', 'pipeline', 'xai']
 // What a session Adam opens itself can be given (realtime-backend.cjs). The endpoint has no
 // list of these to ask for, so they are the documented ones; a model can also be typed.
 const REALTIME = Object.freeze({
@@ -106,6 +106,7 @@ function preferences(input, voices) {
   // The session Adam opens itself: stored only where it differs from the default.
   if (input.session !== undefined && input.session !== '' && !SESSION_IDS.includes(input.session)) throw new Error('Unknown session: ' + input.session)
   if (['realtime', 'pipeline'].includes(input.session)) result.session = input.session
+  require('./xai-settings.cjs').xaiPreferences(input, result)
   if (input.thinking !== undefined && input.thinking !== '' && !REALTIME.thinkings.includes(input.thinking)) throw new Error('Unknown choice of who thinks.')
   if (input.thinking === 'route') result.thinking = 'route'
   if (input.turnDetection !== undefined && input.turnDetection !== '' && !REALTIME.turnDetections.includes(input.turnDetection)) throw new Error('Unknown turn detection.')
