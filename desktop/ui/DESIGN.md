@@ -194,6 +194,15 @@ own class. The workspace config names it; switching it changes no element.
     density-<density>` on `<html>`. It re-measures the page.
   - Every widget frame follows the switch live: scripted frames by message, the others by being
     refilled. The host serves a new scripted frame with the theme in effect.
+- **`workspace.config.palette`** is one of the theme's palettes, or `""` for its default
+  colouring. A palette is another set of token values for the same rules: the sheet holds it as
+  a `:root.palette-<name> { … }` block, and `palettesOf` (`ui/themes.cjs`) lists the names it
+  finds; `theme.list` gives them by theme. The renderer puts `palette-<name>` on `<html>` (and
+  on every widget frame's). A palette the theme lacks is refused; choosing another theme without
+  naming a palette goes back to `""`. Settings › Workspace shows a Palette select beside Theme for
+  a theme that has palettes.
+  - Why in the sheet: the palettes share the rules and the embedded fonts, so a change to a
+    rule is made once, and a colouring costs a few hundred bytes rather than a copy of the sheet.
 - **`workspace.config.density`** is `regular` or `compact`. It puts `density-compact` on
   `<html>`, which tightens `--space-3…9`, `--control-h` and the `--h-*` density values.
   `h-compact` is the same inside one widget.
@@ -203,7 +212,7 @@ own class. The workspace config names it; switching it changes no element.
 - **Token values** on `:root`, for tokens that `tokens.css` defines. A theme may add only its
   own helpers (`--glass*`, `--glow`, `--branch*`). Literal colours appear only in token values.
 - **Rules for role classes:**
-  - Selectors may use `h-*`, `is-*`, `theme-*` and `density-*` classes, element types, states
+  - Selectors may use `h-*`, `is-*`, `theme-*`, `density-*` and `palette-*` classes, element types, states
     (`:hover`, `:focus-visible`, `:active`, `:disabled`, `[aria-*]`, `[open]`) and `:root`.
   - Never a surface class, an id or a `data-` attribute.
 - **Embedded files only.** Every `url()` is a `data:` URL: frames load nothing else. A font
@@ -229,9 +238,27 @@ through these tokens, which are `initial` (the `dark` look) unless a theme sets 
 | `--body-font` | the page's body face, over the workspace's (unset: the workspace's) |
 | `--panel-min-width` | the least width a panel takes beside something floating in its column (the voice widget's wrap); with less left, it goes below |
 | `--code-surface` | behind inline code |
+| `--block-indent` | page body blocks (text, lists, code, maths, tables) set in from the headings |
+| `--list-indent` | the indent of each page list level |
+| `--code-block-surface`, `--code-block-shadow` | behind a page code block, and its inset edge |
+| `--arrived-tint`, `--arrived-rule` | the mark of a block or panel that arrived: its tint and its leading rule |
 
 The voice card and terminals draw on canvases. They read the colour tokens `--voice-wave`,
 `--voice-line`, `--voice-pupil` and `--voice-pupil-open`, and `--paper`, `--ink` and `--mono`.
+
+The voice card is a surface too. A theme reaches it through these tokens, `initial` unless set:
+
+| Token | What it changes |
+| --- | --- |
+| `--voice-surface`, `--voice-blur` | the circle and the log's stem (default: the paper), and a backdrop-filter behind the circle for a translucent one |
+| `--voice-state-before`, `--voice-state-after` | text around the call's state, such as `"[ "` and `" ]"` |
+| `--voice-live-dot`, `--voice-live-mark`, `--voice-live-colour` | `none` hides the dot before a live state; a character that blinks after it like a cursor, and its colour |
+| `--voice-line-before`, `--voice-reply-before` | text before each log line that is not a reply (a prompt such as `"> "`), and before each reply |
+| `--voice-reply-style`, `--voice-reply-font` | a reply's font-style (default italic) and family (default the serif) |
+| `--voice-point` | the tick on the rim towards what is pointed out |
+| `--voice-line-width`, `--voice-glow` | numbers: the line's width in px, and the waveform's glow from 0 |
+| `--voice-cells` | a number: the line in that many character cells, dashes at rest (lids too) and a stepped waveform while the voice speaks; 0 or unset is the smooth line |
+
 
 ### Role classes
 
@@ -307,13 +334,40 @@ the menu. Enter or Space presses an entry.
   - Scrollbars are the segmented track: short bars, the part in view lit, brighter on hover and
     focus.
   - A changed value glows for a few seconds.
+- **`spool`:** a console listing.
+  - One light monospace for everything: Noto Sans Mono Light and Regular, subset and embedded
+    as "Adam Console Mono" (SIL OFL, `themes/OFL-NotoSansMono.txt`). Bold is Regular.
+  - Pale greys, nothing white. The backdrop is a sun-bleached oil painting of broad strokes,
+    each with its own direction and bristle streaks, washed out and toned dark on the left where
+    text is read. It is painted by `dev/spool-paint.py` (numpy, Pillow), one image per palette,
+    embedded as WebP (about 35 KB each) in the palette's `--glass-fields`, under a vignette and
+    faint scanlines.
+  - No boxes: page text sits on the canvas (no arrived tint or rule, code blocks unfilled), and
+    body blocks are set a tab in from the headings (`--block-indent: 8ch`, `--list-indent: 4ch`).
+  - Character spacing on everything (`letter-spacing` on `:root`), wider on capitals; interface
+    words, headings and labels in capitals, flush left.
+  - Rules are rows of dashes; panel titles carry a column ruler (`....+....1`).
+  - Menus, the current tab or nav item and hovered buttons and links are inverse video.
+  - Buttons are bracketed words, the primary one `[> …]`; a busy button blinks a cursor.
+  - Fields are a dotted line, brass while typing; the caret and the focus ring are brass.
+  - The voice card is dark glass over the painting. Its state is bracketed, with a cursor
+    blinking after it while live; its line is plotted in 40 character cells (dashes at rest, a
+    stepped waveform while the voice speaks), thin and almost without glow; the log reads as a
+    console, `> ` before each line, replies upright in the monospace.
+  - Notices carry listing prefixes (`MSG-ERR`, `MSG-WRN`, `MSG-OK`); the toast ends in a
+    blinking cursor; a changed value is reprinted (inverse for a beat).
+  - Palettes: the default, the painting in bleached umber and rose, lit low on the right, brass
+    for the caret, focus and cursors; `olive`, pale greys with a little green, the painting in
+    olive and khaki lit right of centre with a steel-teal stroke here and there, the accents pale
+    steel-teal.
 - **`plain`:** a deliberately different test theme. Black on white, one sans face, square
   corners, a blue focus ring. A light starting point for a team's own theme.
 
 ### Acceptance
 
 `test/theme-acceptance.cjs` runs in the real-app check and on the preview with the mock bridge:
-- It switches dark → 1930s → plain → dark through `workspace.configure`, and checks after each
+- It switches dark → 1930s → plain → spool → spool in its palette olive → dark through
+  `workspace.configure`, and checks after each
   switch:
   - The page carries the theme's classes.
   - The role classes of the page's elements are exactly as before.

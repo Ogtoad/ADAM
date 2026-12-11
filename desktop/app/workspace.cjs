@@ -478,11 +478,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const workspaceConfig = createWorkspaceConfig({ doc: docOf('workspace-config'), notify: send, themes: themesStore, spelling, globalTalk });
   registerWorkspaceConfig({ add, config: workspaceConfig, themes: themesStore });
   require('../ui/themes.cjs').registerThemes({ add, themes: themesStore, current: () => workspaceConfig.read().theme, setCurrent: theme => workspaceConfig.set({ theme }), notify: send });
-  // The theme in effect, for widget frames: its name, stylesheet and the density.
+  // The theme in effect, for widget frames: its name, stylesheet, palette and the density.
   const currentTheme = () => {
-    const { theme, density } = workspaceConfig.read();
-    try { return { name: theme, css: themesStore.read(theme), density }; }
-    catch { const fallback = require('../ui/themes.cjs').DEFAULT; return { name: fallback, css: themesStore.read(fallback), density }; }
+    const { theme, palette, density } = workspaceConfig.read();
+    try { return { name: theme, css: themesStore.read(theme), palette, density }; }
+    catch { const fallback = require('../ui/themes.cjs').DEFAULT; return { name: fallback, css: themesStore.read(fallback), palette: '', density }; }
   };
   // Outside feeds are backend connections, made by agents; they start from what was stored.
   const { createConnections, registerConnections } = require('../sources/connectors/connections.cjs');

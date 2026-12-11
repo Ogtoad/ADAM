@@ -1,27 +1,28 @@
 // The theme in effect (DESIGN.md, "Theme contract"): its stylesheet goes in after the app's own,
-// and <html> carries theme-<name> and density-<density>. Widget frames follow through onTheme.
-// The workspace config names the theme and the density; nothing else chooses them.
+// and <html> carries theme-<name>, palette-<palette> (when one is chosen) and density-<density>.
+// Widget frames follow through onTheme. The workspace config names the theme, its palette and the
+// density; nothing else chooses them.
 import { call } from './ui.mjs';
 
 // The theme a new book starts in, as the host has it (host/themes.cjs DEFAULT).
 export const DEFAULT_THEME = '1930s';
 
-let applied = { name: null, density: null, css: '' };
+let applied = { name: null, palette: '', density: null, css: '' };
 let sequence = 0;
 const listeners = new Set();
 
 export const currentTheme = () => applied;
-export const themeClasses = (theme = applied) => (theme.name ? 'theme-' + theme.name + ' density-' + (theme.density ?? 'regular') : '');
+export const themeClasses = (theme = applied) => (theme.name ? 'theme-' + theme.name + (theme.palette ? ' palette-' + theme.palette : '') + ' density-' + (theme.density ?? 'regular') : '');
 // Stylesheet text for a <style> element written as markup (a widget frame's document): nothing
 // in it can end the element. Every "<" that could begin a closing tag becomes its CSS escape,
 // which reads the same inside a string or a url() and leaves no "</" in the text at all.
 export const styleText = css => String(css ?? '').replace(/<(?=\/)/g, '\\3c ');
 export function onTheme(listener) { listeners.add(listener); return () => listeners.delete(listener); }
 
-// config: { theme, density }. force: read the stylesheet again even if the name is the same
+// config: { theme, palette, density }. force: read the stylesheet again even if the name is the same
 // (the book's copy of the theme changed).
-export async function applyTheme({ theme = DEFAULT_THEME, density = 'regular' } = {}, { force = false } = {}) {
-  if (!force && theme === applied.name && density === applied.density) return applied;
+export async function applyTheme({ theme = DEFAULT_THEME, palette = '', density = 'regular' } = {}, { force = false } = {}) {
+  if (!force && theme === applied.name && palette === applied.palette && density === applied.density) return applied;
   const mine = ++sequence;
   let { name, css } = applied;
   if (force || theme !== applied.name) {
@@ -40,9 +41,10 @@ export async function applyTheme({ theme = DEFAULT_THEME, density = 'regular' } 
   }
   sheet.textContent = css ?? '';
   const root = document.documentElement;
-  for (const old of [...root.classList].filter(name => /^(theme|density)-/.test(name))) root.classList.remove(old);
+  for (const old of [...root.classList].filter(name => /^(theme|palette|density)-/.test(name))) root.classList.remove(old);
   const before = applied;
-  applied = { name, density, css: css ?? '' };
+  // A palette is the chosen theme's: a theme the host fell back to is shown in its own colours.
+  applied = { name, palette: name === theme ? palette ?? '' : '', density, css: css ?? '' };
   root.classList.add(...themeClasses().split(' '));
   root.dataset.theme = name;
   for (const listener of listeners) { try { listener(applied); } catch {} }

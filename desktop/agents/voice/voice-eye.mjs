@@ -339,8 +339,11 @@ export function drawEye(canvas, { open = 0, pupil = { x: 0, y: 0 } } = {}) {
   if (!w || !h) return;
   const ctx = prepare(canvas, w, h);
   const g = eyeGeometry(w, h);
-  ctx.lineWidth = 1;
+  ctx.lineWidth = tokenNumber(canvas, '--voice-line-width', 1);
   ctx.lineJoin = ctx.lineCap = 'round';
+  // In character cells (--voice-cells), the line is a row of dashes, one to a cell.
+  const cells = tokenNumber(canvas, '--voice-cells', 0);
+  if (cells > 0) { ctx.lineCap = 'butt'; ctx.setLineDash([w / cells * .6, w / cells * .4]); }
   ctx.strokeStyle = fade(ctx, w, tokenRgb(canvas, '--voice-line', '122,122,119'));
   const steps = 40;
   const lid = (sign) => {
@@ -391,6 +394,12 @@ export function tokenRgb(node, name, fallback) {
   if (hex) return hex.slice(1).map(part => parseInt(part, 16)).join(',');
   const rgb = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(probe.fillStyle);
   return rgb ? rgb.slice(1, 4).join(',') : fallback;
+}
+// A number token (the theme's, or tokens.css), such as a line width; fallback where it is unset or
+// there is no style to read (tests).
+export function tokenNumber(node, name, fallback) {
+  const value = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(node).getPropertyValue(name)) : NaN;
+  return Number.isFinite(value) ? value : fallback;
 }
 // A stroke that dissolves towards both ends of the line.
 export function fade(ctx, w, ink) {

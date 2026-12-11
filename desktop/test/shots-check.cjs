@@ -1,6 +1,7 @@
 // Screenshots of the main surfaces, for comparing a theme before and after a change. Run when
 // ADAM_SHOTS names a folder (with the real-app check); ADAM_SHOTS_ONLY=1 stops the check after
-// it. The window is set to one size, the document to one fixed text, so two runs compare pixel for
+// it, ADAM_SHOTS_THEMES (names, comma-separated, theme:palette for a palette) picks the themes,
+// ADAM_SHOTS_VOICE=1 adds the voice card as in a call. The window is set to one size, the document to one fixed text, so two runs compare pixel for
 // pixel: <folder>/<theme>-<surface>.png.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -47,8 +48,10 @@ async function shots({ window, call, dir, themes = ['dark', '1930s'], extra = as
     fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
   };
   const before = (await call('workspace.config', {})).theme;
+  // A name may carry a palette: spool:olive.
   for (const theme of themes) {
-    await call('workspace.configure', { theme });
+    const [name, palette = ''] = theme.split(':');
+    await call('workspace.configure', { theme: name, palette });
     await call('page.show', { number: 1 });
     await pause(900);
     await js('document.activeElement?.blur(), getSelection().removeAllRanges()');
@@ -65,6 +68,25 @@ async function shots({ window, call, dir, themes = ['dark', '1930s'], extra = as
     await js('document.getElementById("settings").click()');
     await save(theme + '-settings');
     await js('document.querySelector("dialog[open]")?.close()');
+    // ADAM_SHOTS_VOICE=1: the voice card as in a call, live, with a log and the waveform drawn.
+    if (process.env.ADAM_SHOTS_VOICE === '1') {
+      await js(`(async () => {
+        const root = document.querySelector('.voice-control'); if (!root) return;
+        const state = root.querySelector('.voice-state'); state.dataset.live = 'true'; state.querySelector('span').textContent = 'Speaking';
+        const log = root.querySelector('.voice-log');
+        log.replaceChildren(...[['', 'Call started'], ['', 'Open the working notes'], ['reply', 'Opened. Lists and code are on page one.'], ['', 'Make the list numbered']]
+          .map(([kind, text]) => { const li = document.createElement('li'); if (kind) li.className = kind; li.textContent = text; return li; }));
+        root.dataset.empty = 'false'; root.dataset.show = 'log';
+        window.dispatchEvent(new Event('resize'));
+        await new Promise((r) => setTimeout(r, 300));
+        const { drawScope } = await import(new URL('../../agents/voice/scope.mjs', location.href).href);
+        const samples = Float32Array.from({ length: 1024 }, (_, i) => Math.sin(i / 9) * .35 + Math.sin(i / 3.1) * .15 * Math.sin(i / 40));
+        // a copy of the line's canvas, so the eye does not draw over the waveform before the picture
+        const live = root.querySelector('.voice-scope canvas'); const still = live.cloneNode(); live.replaceWith(still);
+        drawScope(still, samples, 1);
+      })()`);
+      fs.writeFileSync(path.join(dir, theme + '-voice.png'), (await contents.capturePage()).toPNG());
+    }
     await extra({ theme, save, js, page });
   }
   await call('workspace.configure', { theme: before });

@@ -1,6 +1,6 @@
 // The theme acceptance check (renderer/DESIGN.md, "Theme contract"), run on the real app by
-// electron-check.cjs and on the Vite preview with the mock bridge: switching the theme through
-// workspace.configure changes no element (the same role classes on the same elements), and in
+// electron-check.cjs and on the Vite preview with the mock bridge: switching the theme or its
+// palette through workspace.configure changes no element (the same role classes on the same elements), and in
 // every theme each visible text holds its contrast and keyboard focus is visible.
 //
 // js(source): evaluate in the page; key(code, modifiers): send one key press to the window;
@@ -68,14 +68,17 @@ const FOCUSED = String.raw`(() => {
 // The role classes on the page's elements (bar, canvas, strip), to show a theme switch changed none of them.
 const ROLES = String.raw`[...document.querySelectorAll('#bar [class], #canvas [class], #strip [class]')].map((node) => [...node.classList].filter((name) => /^(h-|is-)/.test(name) && name !== 'is-recently-updated' && name !== 'is-busy').join(' ')).filter(Boolean).join('|')`;
 
-async function acceptance({ js, key, configure, themes = ['dark', '1930s', 'plain'], wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
+async function acceptance({ js, key, configure, themes = ['dark', '1930s', 'plain', 'spool', 'spool:olive'], wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
   const report = {};
   const roles = await js(ROLES);
+  // A name may carry a palette: "spool:olive" is the theme spool in its palette olive.
   for (const theme of themes) {
-    await configure({ theme });
+    const [name, palette = ''] = theme.split(':');
+    await configure({ theme: name, palette });
     await wait(900);
-    const applied = await js('document.documentElement.className');
-    if (!applied.split(' ').includes('theme-' + theme)) throw Error('Theme ' + theme + ' was not applied: <html class="' + applied + '">');
+    const applied = (await js('document.documentElement.className')).split(' ');
+    if (!applied.includes('theme-' + name) || (palette && !applied.includes('palette-' + palette)) || (!palette && applied.some((item) => item.startsWith('palette-'))))
+      throw Error('Theme ' + theme + ' was not applied: <html class="' + applied.join(' ') + '">');
     if ((await js(ROLES)) !== roles) throw Error('Switching to ' + theme + ' changed the role classes of the page');
     const page = await js(CONTRAST);
     // The settings dialog, walked with the keyboard: every stop shows focus.
@@ -92,7 +95,7 @@ async function acceptance({ js, key, configure, themes = ['dark', '1930s', 'plai
     if (page.failures.length || dialog.failures.length) throw Error('Contrast in ' + theme + ': ' + [...page.failures, ...dialog.failures].join('; '));
     if (unseen.length) throw Error('Focus not visible in ' + theme + ': ' + JSON.stringify(unseen));
   }
-  await configure({ theme: 'dark' });
+  await configure({ theme: 'dark', palette: '' });
   await wait(600);
   return report;
 }

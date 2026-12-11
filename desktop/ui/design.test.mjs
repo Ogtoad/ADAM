@@ -88,7 +88,10 @@ test('the widget classes agents are shown are exactly the documented classes of 
 
 // ---------- themes (DESIGN.md, "Theme contract") ----------
 const THEMES = fs.readdirSync(new URL('themes/', here)).filter(name => name.endsWith('.css'));
-const tokenValues = css => Object.fromEntries([...strip(css).replace(/:root\.density-[^{]*\{[^}]*\}/g, '').matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
+const tokenValues = css => Object.fromEntries([...strip(css).replace(/:root\.(density|palette)-[^{]*\{[^}]*\}/g, '').matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
+// The token values of one palette of a theme sheet: its :root.palette-<name> blocks alone.
+const paletteValues = (css, palette) => Object.fromEntries([...strip(css).matchAll(new RegExp(':root\\.palette-' + palette + '\\s*\\{([^}]*)\\}', 'g'))]
+  .flatMap(([, body]) => [...body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)]).map(([, name, value]) => [name, value.trim()]));
 // A token's colour, following var() to another token: { r, g, b, a } or null.
 function colourOf(tokens, name, depth = 0) {
   const value = tokens[name];
@@ -117,15 +120,20 @@ test('a theme sheet holds token values and role rules only, on the tokens, and e
       assert.doesNotMatch(value, /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?)\(/i, theme + ': ' + property + ' uses a colour literal; give it a token');
       if (property === 'z-index') assert.match(value, /^var\(--layer-/, theme);
     }
-    for (const name of Object.keys(tokenValues(css)))
+    const { palettesOf } = (await import('./themes.cjs')).default;
+    for (const name of [...Object.keys(tokenValues(css)), ...palettesOf(css).flatMap((palette) => Object.keys(paletteValues(css, palette)))])
       assert(known.has(name) || /^--(glass|glow|branch)/.test(name), theme + ' sets ' + name + ', which tokens.css does not define');
   }
 });
 
-test('in every theme, text holds 4.5:1 on the page and on overlays, state colours too, and the focus ring 3:1', () => {
+test('in every theme and each of its palettes, text holds 4.5:1 on the page and on overlays, state colours too, and the focus ring 3:1', async () => {
+  const { palettesOf } = (await import('./themes.cjs')).default;
   const base = tokenValues(read('tokens.css'));
-  for (const theme of THEMES) {
-    const tokens = { ...base, ...tokenValues(read('themes/' + theme)) };
+  const looks = THEMES.flatMap((file) => {
+    const css = read('themes/' + file);
+    return [[file, {}], ...palettesOf(css).map((palette) => [file + ' (palette ' + palette + ')', paletteValues(css, palette)])].map(([name, own]) => [name, { ...base, ...tokenValues(css), ...own }]);
+  });
+  for (const [theme, tokens] of looks) {
     const paper = colourOf(tokens, '--paper');
     const overlay = over(colourOf(tokens, '--overlay'), paper);
     const well = over(colourOf(tokens, '--well') ?? { r: 0, g: 0, b: 0, a: 0 }, paper);

@@ -1,11 +1,11 @@
-import { drawEye, eyeMachine, fade, prepare, pupilToward, tokenRgb } from './voice-eye.mjs'
+import { drawEye, eyeMachine, fade, prepare, pupilToward, tokenNumber, tokenRgb } from './voice-eye.mjs'
 
 // The voice widget's oscilloscope: one line through the centre of the circle. It dissolves
 // towards both ends, so it reads as part of the page rather than as an instrument in a box.
 // When the agent speaks the waveform swells from the middle and tapers to nothing at the edges;
 // `amp` (0..1) scales it down as it settles back to the flat line. Without samples it is the
 // flat line with its centre dot, which is the listening eye shut (voice-eye.mjs).
-function drawScope(canvas, samples, amp = 1) {
+export function drawScope(canvas, samples, amp = 1) {
   if (!samples || amp <= 0) { drawEye(canvas); return }
   const w = canvas.clientWidth, h = canvas.clientHeight
   if (!w || !h) return
@@ -17,21 +17,35 @@ function drawScope(canvas, samples, amp = 1) {
     if (samples[i - 1] <= 0 && samples[i] > 0) { start = i; break }
   }
   const count = Math.floor(samples.length * .75)
+  // The envelope pins both ends to the centre line.
+  const at = (t) => mid - Math.tanh((samples[start + Math.round(t * (count - 1))] ?? 0) * 4) * h * .44 * Math.sin(Math.PI * t) ** .7 * amp
+  const cells = tokenNumber(canvas, '--voice-cells', 0)
   ctx.beginPath()
-  for (let i = 0; i < count; i++) {
-    const t = i / (count - 1)
-    // The envelope pins both ends to the centre line.
-    const envelope = Math.sin(Math.PI * t) ** .7
-    const y = mid - Math.tanh((samples[start + i] ?? 0) * 4) * h * .44 * envelope * amp
-    if (i === 0) ctx.moveTo(0, y)
-    else ctx.lineTo(w * t, y)
+  if (cells > 0) {
+    // In character cells (--voice-cells): one level a cell, on rows, stepping from cell to cell,
+    // as a terminal or a logic analyser would plot it.
+    const cell = w / cells, row = Math.max(2, h / 13)
+    ctx.moveTo(0, mid)
+    for (let c = 0; c < cells; c++) {
+      const y = mid + Math.round((at((c + .5) / cells) - mid) / row) * row
+      ctx.lineTo(c * cell, y)
+      ctx.lineTo((c + 1) * cell, y)
+    }
+  } else {
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1)
+      if (i === 0) ctx.moveTo(0, at(t))
+      else ctx.lineTo(w * t, at(t))
+    }
   }
   const wave = tokenRgb(canvas, '--voice-wave', '244,244,242')
+  const glow = tokenNumber(canvas, '--voice-glow', .35)
   ctx.strokeStyle = fade(ctx, w, wave)
-  ctx.lineWidth = 1.4
-  ctx.lineJoin = 'round'
-  ctx.shadowColor = 'rgba(' + wave + ',.35)'
-  ctx.shadowBlur = 7
+  ctx.lineWidth = tokenNumber(canvas, '--voice-line-width', 1.4)
+  ctx.lineJoin = cells > 0 ? 'miter' : 'round'
+  ctx.lineCap = cells > 0 ? 'square' : 'round'
+  ctx.shadowColor = 'rgba(' + wave + ',' + glow + ')'
+  ctx.shadowBlur = glow > 0 ? 7 : 0
   ctx.stroke()
   ctx.shadowBlur = 0
 }

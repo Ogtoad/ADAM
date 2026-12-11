@@ -25,7 +25,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   const call = workspace.call;
   await wait(() => js('!!document.querySelector(".voice-control canvas")'));
   if (process.env.ADAM_SHOTS) {
-    await require('./shots-check.cjs').shots({ window, call, dir: process.env.ADAM_SHOTS });
+    await require('./shots-check.cjs').shots({ window, call, dir: process.env.ADAM_SHOTS, ...(process.env.ADAM_SHOTS_THEMES ? { themes: process.env.ADAM_SHOTS_THEMES.split(',') } : {}) });
     console.log('PASS screenshots in ' + process.env.ADAM_SHOTS);
     if (process.env.ADAM_SHOTS_ONLY === '1') return;
   }
@@ -520,11 +520,16 @@ async function verifyThemes({ window, js, call }) {
     .filter((frame) => frame.url.startsWith('adam-widget:')).map((frame) => frame.executeJavaScript('document.documentElement.className').catch(() => null)));
   const report = await acceptance({ js, key, configure: async (patch) => {
     await call('workspace.configure', patch);
-    // A scripted widget frame follows the page.
-    await wait(async () => (await frameClasses()).every((classes) => classes === null || classes.includes('theme-' + patch.theme)), 5000);
+    // A scripted widget frame follows the page, palette included.
+    const wanted = (classes) => classes.split(' ').includes('theme-' + patch.theme) && (patch.palette ? classes.split(' ').includes('palette-' + patch.palette) : !/\bpalette-/.test(classes));
+    await wait(async () => (await frameClasses()).every((classes) => classes === null || wanted(classes)), 5000);
   } });
   const keys = await menuKeys({ js, key });
   await assert.rejects(call('workspace.configure', { theme: 'nope' }), /No theme nope/);
+  // A palette is its theme's: one the theme lacks is refused, and another theme starts in its own.
+  await assert.rejects(call('workspace.configure', { palette: 'olive' }), /has no palettes/);
+  await call('workspace.configure', { theme: 'spool', palette: 'olive' });
+  assert.equal((await call('workspace.configure', { theme: 'dark' })).palette, '');
   assert.equal((await call('workspace.config', {})).theme, 'dark');
   console.log('PASS themes: ' + Object.entries(report).map(([name, r]) => name + ' (' + r.texts + ' texts, ' + r.focusStops + ' focus stops)').join(', ') +
     ' switched live with no element changed, contrast and focus held, frames followed; menu keys reached the ' + keys.submenuRow + ' submenu and back');

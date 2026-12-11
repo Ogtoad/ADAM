@@ -233,7 +233,8 @@ export function voiceView(callbacks, config = {}) {
     vstate.status(next, performance.now());
     reflect();
     root.dataset.input = source;
-    caption.textContent = next === 'Idle' ? (signed || !window.voice ? 'Voice' : 'Signed out') : next;
+    // The words in a span of their own, so a theme can set text around them (--voice-state-*).
+    caption.replaceChildren(element('span', '', next === 'Idle' ? (signed || !window.voice ? 'Voice' : 'Signed out') : next));
     caption.dataset.live = String(next !== 'Idle');
     wave.dataset.input = source;
   }

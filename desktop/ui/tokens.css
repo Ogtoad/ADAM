@@ -148,6 +148,7 @@
   --motion-pointed: .28s;   /* the frame around what is pointed out, drawing in */
   --motion-pulse: 1.4s;     /* a running shell's dot */
   --motion-breathe: 2.4s;   /* a live call's dot */
+  --motion-blink: 1s;       /* a cursor blinking */
   --motion-spin: 800ms;     /* a busy button's ring */
   --motion-updated: 1.6s;   /* how long a just-changed value stays marked */
   --ease-out: ease-out;
@@ -185,6 +186,28 @@
   --branch-colour: initial;       /* their colour (default: the text's) */
   --panel-min-width: 11rem;       /* the least width a panel takes beside something that floats in its column */
   --body-font: initial;           /* the page's body face, over the workspace's (1930s: Caladea) */
+  --block-indent: initial;        /* page body blocks (text, lists, code, maths, tables) set in from the headings (default 0) */
+  --list-indent: initial;         /* the indent of each list level (default 1.25em) */
+  --code-block-surface: initial;  /* behind a page code block (default: the well) */
+  --code-block-shadow: initial;   /* the inset edge of a page code block (default: a soft paper edge) */
+  --arrived-tint: initial;        /* the tint of a block or panel that arrived (default: --updated) */
+  --arrived-rule: initial;        /* the rule down its leading edge (default: ink-soft) */
+  /* the voice card (canvas.css, scope.mjs, voice-eye.mjs) */
+  --voice-surface: initial;       /* its circle and the log's stem (default: the paper) */
+  --voice-blur: initial;          /* a backdrop-filter behind the circle, for a translucent surface (default: none) */
+  --voice-state-before: initial;  /* text before the call's state, such as "[ " (default: none) */
+  --voice-state-after: initial;   /* text after it (default: none) */
+  --voice-live-dot: initial;      /* none hides the dot before a live state (default: shown) */
+  --voice-live-mark: initial;     /* a character that blinks after a live state, like a cursor, such as "_" */
+  --voice-live-colour: initial;   /* that character's colour (default: ink-soft) */
+  --voice-line-before: initial;   /* text before each line of the log that is not a reply, such as "> " */
+  --voice-reply-before: initial;  /* text before each reply */
+  --voice-reply-style: initial;   /* a reply's font-style (default: italic) */
+  --voice-reply-font: initial;    /* a reply's family (default: the serif) */
+  --voice-point: initial;         /* the tick on the rim towards what is pointed out (default: ink) */
+  --voice-line-width: initial;    /* the line's width in px, a number (default 1; the waveform 1.4) */
+  --voice-glow: initial;          /* the waveform's glow, a number from 0 (default .35) */
+  --voice-cells: initial;         /* draw the line in this many character cells, a number: dashes at rest, a stepped waveform (default 0: smooth) */
 }
 
 /* Density "compact" (workspace.config.density): tighter spacing and lower controls. */

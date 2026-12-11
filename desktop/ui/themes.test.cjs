@@ -35,7 +35,7 @@ test('a book keeps its own themes, which win over a built-in of the same name; b
   assert.throws(() => themes.save('Team Theme', ':root{}'), /lowercase letters/);
   assert.throws(() => themes.save('team', '.menu { color: red; }'), /theme contract/);
   assert.deepEqual(themes.save('team', ':root { --ink: #eee; }'), { name: 'team', source: 'book' });
-  assert.deepEqual(themes.list().find((theme) => theme.name === 'team'), { name: 'team', source: 'book' });
+  assert.deepEqual(themes.list().find((theme) => theme.name === 'team'), { name: 'team', source: 'book', palettes: [] });
   themes.save('dark', ':root { --ink: #ddd; }');
   assert.match(themes.read('dark'), /#ddd/);
   assert.equal(themes.list().find((theme) => theme.name === 'dark').source, 'book');
@@ -56,12 +56,36 @@ test('the workspace config names the theme and the density, and refuses a theme 
   assert.throws(() => config.set({ density: 'roomy' }), /density must be one of/);
 });
 
+test('a theme offers palettes as :root.palette-<name> blocks; the config takes one of its own, and another theme starts in its default colouring', (t) => {
+  const { palettesOf } = require('./themes.cjs');
+  const sheet = ':root { --ink: #eee; }\n/* .palette-notme in a comment */\n:root.palette-olive { --ink: #dde; }\n:root.palette-olive .h-button { color: var(--ink); }\n:root.palette-dusk-2 { --ink: #ccd; }';
+  assert.deepEqual(palettesOf(sheet), ['olive', 'dusk-2']);
+  assert.deepEqual(lintTheme(sheet), [], 'palette classes are the theme\'s to use');
+  const files = folderFiles(temp(t));
+  const themes = createThemes({ files });
+  themes.save('team', sheet);
+  assert.deepEqual(themes.list().find((theme) => theme.name === 'team').palettes, ['olive', 'dusk-2']);
+  assert.deepEqual(themes.list().find((theme) => theme.name === 'plain').palettes, []);
+  assert.deepEqual(themes.palettes('spool'), ['olive'], 'the built-in spool has its olive palette');
+  const config = createWorkspaceConfig({ stateDir: temp(t), themes });
+  assert.equal(config.read().palette, '', 'a book starts in the theme\'s default colouring');
+  assert.equal(config.set({ theme: 'team', palette: 'olive' }).palette, 'olive');
+  assert.equal(config.set({ density: 'compact' }).palette, 'olive', 'other changes keep it');
+  assert.throws(() => config.set({ palette: 'rose' }), /The theme team has no palette rose\. Palettes: olive, dusk-2/);
+  assert.throws(() => config.set({ palette: 'Olive!' }), /palette must be the name/);
+  assert.equal(config.set({ theme: 'plain' }).palette, '', 'another theme starts in its own colouring');
+  assert.throws(() => config.set({ palette: 'olive' }), /The theme plain has no palettes/);
+  assert.equal(config.set({ theme: 'team', palette: 'dusk-2' }).palette, 'dusk-2', 'a theme and its palette in one change');
+  assert.equal(config.set({ palette: '' }).palette, '');
+});
+
 test('a widget frame carries the theme in effect after its own styles, with its classes on <html>', () => {
   const doc = frameDocument({ panelId: 'p', html: '<p class="h-title">x</p>', script: 'root.textContent = 1;', theme: { name: '1930s', css: ':root { --ink: #abcdef; }', density: 'compact' } });
   assert.match(doc, /<html class="theme-1930s density-compact">/);
   assert(doc.indexOf('.h-title') < doc.indexOf('--ink: #abcdef'), 'the theme comes after the shared classes');
   assert.match(doc, /message\.type === 'theme'/);
   assert.match(frameDocument({ panelId: 'p', html: '', script: 'x' }), /<html class="">/);
+  assert.match(frameDocument({ panelId: 'p', html: '', script: 'x', theme: { name: 'spool', css: '', palette: 'olive', density: 'regular' } }), /<html class="theme-spool palette-olive density-regular">/);
 });
 
 test('a theme an agent offers waits for the user: it cannot be chosen until approved, and only the user decides', async (t) => {

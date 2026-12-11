@@ -172,7 +172,7 @@ button:disabled { cursor: default; opacity: .55; }
    marker to its own text. Unset (dark), the branches have no width and nested markers are dim. */
 .block[data-kind="listItem"] {
   --level: 0; --stem: 0; --rail-1: 0; --rail-2: 0; --rail-3: 0; --rail-4: 0;
-  --list-step: 1.25em; --branch-w: var(--branch-width, 0px); --branch-ink: var(--branch-colour, currentColor); --mark-x: .4em; --rail-x: calc(var(--mark-x) - var(--branch-w) / 2); --mark-y: calc(var(--leading) * .5em);
+  --list-step: var(--list-indent, 1.25em); --branch-w: var(--branch-width, 0px); --branch-ink: var(--branch-colour, currentColor); --mark-x: .4em; --rail-x: calc(var(--mark-x) - var(--branch-w) / 2); --mark-y: calc(var(--leading) * .5em);
   position: relative; padding-inline-start: calc(var(--list-step) * (var(--level) + 1)); margin-bottom: 0; padding-bottom: calc(.3em * var(--stretch, 1));
   background-image: linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink));
   background-repeat: no-repeat;
@@ -196,6 +196,8 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-kind="listItem"]:is([data-align="center"], [data-align="right"]) { padding-inline-start: 0; background: none; }
 .block[data-kind="listItem"]:is([data-align="center"], [data-align="right"])::after, .block[data-kind="listItem"]:is([data-align="center"], [data-align="right"])::before { content: none; }
 #canvas[data-justify="true"] .block:is([data-kind="paragraph"], [data-kind="listItem"])[data-align="left"] { text-align: justify; }
+/* A theme may set the body blocks in from the headings (--block-indent), like a listing's statements under its labels. */
+#canvas .block:is([data-kind="paragraph"], [data-kind="listItem"], [data-kind="code"], [data-kind="math"], [data-kind="table"]) { margin-inline-start: var(--block-indent, 0); }
 #canvas[data-hyphenate="false"] .block { hyphens: manual; -webkit-hyphens: manual; }
 /* an image block: scaled to the column, never taller than it, flowing with the text */
 .block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { position: relative; top: calc(var(--room, 0) * var(--box, 0px) / 2); margin-bottom: calc(var(--block-gap) * var(--stretch, 1) + var(--room, 0) * var(--box, 0px)); }
@@ -238,9 +240,9 @@ button:disabled { cursor: default; opacity: .55; }
 }
 .block[data-kind="image"] img { --fade: 6px; }
 #canvas .panel:not(.voice) > .panel-body { --fade: max(6px, var(--panel-padding, 0px)); padding-inline: 6px; padding-bottom: 6px; }
-.block[data-kind="code"] { box-shadow: inset 0 0 .45em .25em var(--paper); }
+.block[data-kind="code"] { box-shadow: var(--code-block-shadow, inset 0 0 .45em .25em var(--paper)); }
 .block[data-kind="code"] {
-  position: relative; padding: calc(.7em * var(--stretch, 1)) .9em; border-radius: var(--radius-s); background: var(--well); color: var(--ink-soft);
+  position: relative; padding: calc(.7em * var(--stretch, 1)) .9em; border-radius: var(--radius-s); background: var(--code-block-surface, var(--well)); color: var(--ink-soft);
   font: var(--weight-regular) calc(var(--text-size) * .8) / calc(var(--leading-text) * var(--stretch, 1)) var(--mono); font-variant-numeric: normal; font-kerning: none;
   white-space: pre-wrap; overflow-wrap: anywhere; hyphens: manual; -webkit-hyphens: manual; tab-size: 2; text-align: left;
 }
@@ -315,7 +317,7 @@ button:disabled { cursor: default; opacity: .55; }
 .panel.arrived, .block.arrived { animation: arrived var(--motion-arrived) var(--ease-out); }
 .panel.arrived.highlight, .block.arrived.highlight { animation: focus var(--motion-highlight) var(--ease-out), arrived var(--motion-arrived) var(--ease-out); }
 @keyframes arrived {
-  0%, 55% { background-color: var(--updated); box-shadow: -3px 0 0 0 var(--ink-soft); }
+  0%, 55% { background-color: var(--arrived-tint, var(--updated)); box-shadow: -3px 0 0 0 var(--arrived-rule, var(--ink-soft)); }
   100% { background-color: transparent; box-shadow: -3px 0 0 0 transparent; }
 }
 
@@ -449,7 +451,8 @@ pre.output { padding: var(--space-4) var(--space-5); color: var(--ink-soft); }
 .voice {
   --voice-size: clamp(168px, 15vw, 204px);
   width: var(--voice-size); aspect-ratio: 1; margin: 4px auto calc(1.2em + var(--voice-tail, 0px));
-  border-radius: 50%; background: var(--paper); cursor: context-menu;
+  border-radius: 50%; background: var(--voice-surface, var(--paper)); cursor: context-menu;
+  -webkit-backdrop-filter: var(--voice-blur, none); backdrop-filter: var(--voice-blur, none);
 }
 /* floating: centred on the canvas, over the middle gutter */
 .voice[data-floating="true"] { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; z-index: var(--layer-voice); touch-action: none; }
@@ -463,13 +466,16 @@ body.layout-outlines .voice[data-floating="true"] { cursor: grab; }
 /* the tail is as black as the circle, so whatever the widget is dragged over stays behind it */
 .voice-control::before {
   content: ""; position: absolute; left: 50%; top: 50%; bottom: calc(0px - var(--voice-tail, 0px)); width: var(--voice-tail-width, 80%);
-  transform: translateX(-50%); border-radius: 0 0 var(--voice-corner, 24px) var(--voice-corner, 24px); background: var(--paper);
+  transform: translateX(-50%); border-radius: 0 0 var(--voice-corner, 24px) var(--voice-corner, 24px); background: var(--voice-surface, var(--paper));
+  /* no backdrop blur here: it would take up the circle's edge as a shadow. The part inside the
+     circle is left out, so a translucent surface is not laid on twice; it reaches a pixel under the circle's edge, so no seam shows */
+  mask-image: radial-gradient(circle calc(var(--voice-size) / 2) at 50% 0, transparent calc(100% - 2px), #000 calc(100% - 1px));
 }
 .voice-control:is([data-show="none"], [data-empty="true"])::before { display: none; }
 /* a tick on the rim towards what is being pointed out on the page (voice.mjs sets the angle) */
 .voice-control[data-pointing="true"]::after {
   content: ""; position: absolute; inset: 5%; border-radius: 50%; pointer-events: none; transform: rotate(var(--point-angle, 0rad));
-  background: radial-gradient(circle 2.5px at calc(100% - 3px) 50%, var(--ink) 96%, transparent);
+  background: radial-gradient(circle 2.5px at calc(100% - 3px) 50%, var(--voice-point, var(--ink)) 96%, transparent);
 }
 .voice-scope { display: contents; }
 /* the line spans the whole circle and fades out towards both ends */
@@ -481,7 +487,13 @@ body.layout-outlines .voice[data-floating="true"] { cursor: grab; }
   transition: color var(--motion-slow);
 }
 .voice-state[data-live="true"] { color: var(--ink-soft); }
-.voice-state[data-live="true"]::before { content: ""; display: inline-block; width: 4px; height: 4px; margin-right: .7em; border-radius: 50%; background: var(--ink-soft); vertical-align: 1px; animation: voice-live var(--motion-breathe) ease-in-out infinite; }
+.voice-state[data-live="true"]::before { content: ""; display: var(--voice-live-dot, inline-block); width: 4px; height: 4px; margin-right: .7em; border-radius: 50%; background: var(--ink-soft); vertical-align: 1px; animation: voice-live var(--motion-breathe) ease-in-out infinite; }
+/* a theme may bracket the state, and draw the live mark as a character (--voice-state-*, --voice-live-*) */
+.voice-state > span::before { content: var(--voice-state-before, none); }
+.voice-state > span::after { content: var(--voice-state-after, none); }
+.voice-state[data-live="true"]::after { content: var(--voice-live-mark, none); color: var(--voice-live-colour, var(--ink-soft)); animation: voice-blink var(--motion-blink) steps(1) infinite; }
+@keyframes voice-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .voice-state[data-live="true"]::after { animation: none; } }
 @keyframes voice-live { 50% { opacity: .25; } }
 /* the log: oldest first, the newest line at the foot. Older lines rise into the lower half of
    the oscilloscope and dissolve there; scrolled back, the foot fades too, to say there is more. */
@@ -502,7 +514,9 @@ body.layout-outlines .voice[data-floating="true"] { cursor: grab; }
 .voice-log li:nth-last-child(-n+3) { color: var(--faint); }
 .voice-log li:last-child { color: var(--quiet); }
 /* what the assistant said, set like a quotation in the page's own typeface */
-.voice-log li.reply { font: italic var(--size-small)/var(--leading-snug) var(--serif); letter-spacing: 0; color: var(--ink-soft); -webkit-line-clamp: 3; }
+.voice-log li.reply { font: var(--voice-reply-style, italic) var(--size-small)/var(--leading-snug) var(--voice-reply-font, var(--serif)); letter-spacing: 0; color: var(--ink-soft); -webkit-line-clamp: 3; }
+.voice-log li:not(.reply)::before { content: var(--voice-line-before, none); }
+.voice-log li.reply::before { content: var(--voice-reply-before, none); }
 .voice-log li[data-tone="warn"] { color: var(--bad); }
 /* expanded: the tail is as wide as the circle and several times as tall, lines are whole and can be selected */
 .voice-log[data-expanded="true"] { gap: var(--space-3); font-size: var(--size-label); line-height: var(--leading-ui); user-select: text; cursor: text; scrollbar-width: thin; }
@@ -605,7 +619,7 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; }
   .panel.highlight, .block.highlight { outline: 1px solid var(--ink-soft); }
-  .panel.arrived, .block.arrived { background-color: var(--updated); box-shadow: -3px 0 0 0 var(--ink-soft); }
+  .panel.arrived, .block.arrived { background-color: var(--arrived-tint, var(--updated)); box-shadow: -3px 0 0 0 var(--arrived-rule, var(--ink-soft)); }
 }
 
 /* Spelling languages in Settings: the chosen ones, one to a row, each with its Remove. */

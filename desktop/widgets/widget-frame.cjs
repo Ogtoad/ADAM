@@ -96,9 +96,9 @@ const inScript = (text) => String(text).replace(/<(\/?)(script)/gi, '<\\$1$2').r
 // recorded under the globals it defined; ES modules are imported, and the author's script waits
 // for them. The script gets libraries: name -> module namespace, or the global(s) a classic
 // script defined. failure: why the libraries cannot be loaded; the script does not run then.
-// theme: { name, css, density } in effect (themes.cjs); its sheet comes after the frame's own, and
-// <html> carries its classes, exactly as on the page.
-const themeClasses = (theme) => (theme ? 'theme-' + theme.name + ' density-' + (theme.density ?? 'regular') : '');
+// theme: { name, css, palette, density } in effect (themes.cjs); its sheet comes after the frame's
+// own, and <html> carries its classes, exactly as on the page (ui/theme.mjs themeClasses).
+const themeClasses = (theme) => (theme ? 'theme-' + theme.name + (theme.palette ? ' palette-' + theme.palette : '') + ' density-' + (theme.density ?? 'regular') : '');
 function frameDocument({ panelId, html, script, libraries = [], failure = null, theme = null }) {
   const quote = (value) => inScript(JSON.stringify(value));
   const styles = libraries.flatMap((library) => library.files.filter((file) => file.format === 'style')

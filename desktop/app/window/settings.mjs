@@ -115,17 +115,32 @@ async function workspacePane({ current, preview }) {
     setters.push(() => { box.input.checked = config[key]; });
     return box.label;
   };
-  // The theme (built-in or the book's own) and the density: the whole look, page and widgets.
+  // The theme (built-in or the book's own), its palette and the density: the whole look, page and widgets.
   const { themes = [], pending: offeredThemes = [] } = await call('theme.list').catch(() => ({}));
   const look = element('section', 'settings-group');
   const lookPair = element('div', 'settings-pair');
   const themeInput = selectInput((themes.length ? themes : [{ name: config.theme ?? DEFAULT_THEME }]).map(theme => [theme.name, theme.name + (theme.source === 'book' ? ' (this book)' : '')]), config.theme);
-  themeInput.onchange = () => push({ theme: themeInput.value });
+  // Another theme starts in its own colouring, as the host has it (workspace-config.cjs).
+  themeInput.onchange = () => { push({ theme: themeInput.value, palette: '' }); fillPalettes(); };
   setters.push(() => { themeInput.value = config.theme; });
+  // A theme's palettes are other colourings of it; '' is its own. Shown only for a theme that has some.
+  const palettesOf = new Map(themes.map(theme => [theme.name, theme.palettes ?? []]));
+  const paletteInput = selectInput([['', 'Default']], '');
+  const paletteField = labelled('Palette', paletteInput);
+  const fillPalettes = () => {
+    const offered = palettesOf.get(config.theme) ?? [];
+    paletteInput.replaceChildren(new Option('Default', ''), ...offered.map(name => new Option(name[0].toUpperCase() + name.slice(1).replace(/-/g, ' '), name)));
+    paletteInput.value = offered.includes(config.palette) ? config.palette : '';
+    paletteField.hidden = !offered.length;
+  };
+  paletteInput.onchange = () => push({ palette: paletteInput.value });
+  setters.push(fillPalettes);
+  fillPalettes();
+  const relist = async () => { for (const theme of (await call('theme.list')).themes ?? []) palettesOf.set(theme.name, theme.palettes ?? []); fillPalettes(); };
   const densityInput = selectInput(named(choices.densities, DENSITY_NAMES), config.density ?? 'regular');
   densityInput.onchange = () => push({ density: densityInput.value });
   setters.push(() => { densityInput.value = config.density ?? 'regular'; });
-  lookPair.append(labelled('Theme', themeInput), labelled('Density', densityInput));
+  lookPair.append(labelled('Theme', themeInput), paletteField, labelled('Density', densityInput));
   look.append(element('h3', '', 'Theme'), lookPair);
   const installed = new Set(themes.filter(theme => theme.source === 'book').map(theme => theme.name));
   const removeTheme = button('Remove selected book theme', async () => {
@@ -136,6 +151,7 @@ async function workspacePane({ current, preview }) {
     const available = await call('theme.list');
     themeInput.replaceChildren(...available.themes.map(theme => new Option(theme.name + (theme.source === 'book' ? ' (this book)' : ''), theme.name)));
     themeInput.value = available.current;
+    for (const theme of available.themes) palettesOf.set(theme.name, theme.palettes ?? []);
     syncRemove();
   });
   const syncRemove = () => { removeTheme.hidden = !installed.has(themeInput.value); };
@@ -159,6 +175,7 @@ async function workspacePane({ current, preview }) {
       await call('theme.approve', { name: offered.name });
       if (![...themeInput.options].some(option => option.value === offered.name)) themeInput.add(new Option(offered.name + ' (this book)', offered.name));
       installed.add(offered.name);
+      await relist().catch(notice);
       syncRemove();
       entry.remove();
       notice('Theme ' + offered.name + ' approved. Choose it under Theme to use it.');

@@ -22,8 +22,14 @@ const checkName = (name) => {
   return name;
 };
 
+// The palettes a theme sheet offers: the names of its :root.palette-<name> blocks, in the order
+// they first appear. A palette is another set of token values for the same rules; the sheet's own
+// :root values are its default palette, which has no name.
+const PALETTE = /\.palette-([a-z0-9][a-z0-9-]{0,39})(?![a-z0-9-])/g;
+const palettesOf = (css) => [...new Set([...String(css).replace(/\/\*[\s\S]*?\*\//g, '').matchAll(PALETTE)].map((match) => match[1]))];
+
 // What a theme may say: values for tokens, and rules whose selectors name only role classes
-// (h-*, is-*), the theme and density classes, element types, states (:hover, [aria-…], …) and
+// (h-*, is-*), the theme, density and palette classes, element types, states (:hover, [aria-…], …) and
 // the root. Never a surface's own class or id, never anything fetched. Returns the problems.
 function lintTheme(css) {
   const problems = [];
@@ -45,7 +51,7 @@ function lintTheme(css) {
     if (/^(from|to|[\d.]+%)(\s*,\s*(from|to|[\d.]+%))*$/.test(prelude)) continue;
     for (const selector of prelude.split(',').map((part) => part.trim()).filter(Boolean)) {
       for (const [, name] of selector.matchAll(/\.([A-Za-z0-9_-]+)/g))
-        if (!/^(h-|is-|theme-|density-)/.test(name)) problems.push(selector + ': .' + name + ' is a surface class; style its role class instead');
+        if (!/^(h-|is-|theme-|density-|palette-)/.test(name)) problems.push(selector + ': .' + name + ' is a surface class; style its role class instead');
       if (/#[A-Za-z]/.test(selector.replace(/\[[^\]]*\]/g, ''))) problems.push(selector + ': ids are not allowed');
       for (const [, attribute] of selector.matchAll(/\[\s*([A-Za-z-]+)/g))
         if (!/^(aria-|open$|disabled$|hidden$|type$|role$)/.test(attribute)) problems.push(selector + ': [' + attribute + '] is not a state');
@@ -61,8 +67,10 @@ function createThemes({ files = null, builtIn = BUILT_IN } = {}) {
   const list = () => {
     const book = new Set(kept());
     const names = [...new Set([...builtIns(), ...book])].sort((a, b) => (a === DEFAULT ? -1 : b === DEFAULT ? 1 : a.localeCompare(b)));
-    return names.map((name) => ({ name, source: book.has(name) ? 'book' : 'built-in' }));
+    return names.map((name) => ({ name, source: book.has(name) ? 'book' : 'built-in', palettes: palettesOf(readQuietly(name)) }));
   };
+  const readQuietly = (name) => { try { return read(name); } catch { return ''; } };
+  const palettes = (name) => palettesOf(readQuietly(name));
   const has = (name) => NAME.test(String(name)) && list().some((theme) => theme.name === name);
   const read = (name) => {
     checkName(name);
@@ -121,14 +129,14 @@ function createThemes({ files = null, builtIn = BUILT_IN } = {}) {
     files.remove(name + '.css');
     return { removed: name };
   };
-  return { list, has, read, save, remove, pending, request, readPending, approve, decline };
+  return { list, has, read, palettes, save, remove, pending, request, readPending, approve, decline };
 }
 
 // current(): the theme name in effect (from the workspace config).
 function registerThemes({ add, themes, current, setCurrent, notify = () => {} }) {
   const str = { type: 'string' };
   add('theme.list', {}, [], () => ({ current: current(), themes: themes.list(), pending: themes.pending() }),
-    'The themes this workspace can use: built-in ones and the book\'s own, and which is in effect. pending: themes offered and waiting for the user\'s approval, which cannot be chosen yet. Switch with workspace.configure { theme }.');
+    'The themes this workspace can use: built-in ones and the book\'s own, each with its palettes (other colourings of the same theme; none named is its default), and which is in effect. pending: themes offered and waiting for the user\'s approval, which cannot be chosen yet. Switch with workspace.configure { theme, palette }.');
   add('theme.read', { name: str, pending: { type: 'boolean' } }, [], ({ name, pending } = {}) => {
     if (pending) return { name, pending: true, css: themes.readPending(name) };
     const wanted = name ?? current();
@@ -138,8 +146,8 @@ function registerThemes({ add, themes, current, setCurrent, notify = () => {} })
   add('theme.save', { name: str, css: str }, ['name', 'css'], ({ name, css }) => {
     const offered = themes.request(name, css);
     notify({ type: 'theme.requested', payload: { name, replaces: themes.pending().find((item) => item.name === name)?.replaces ?? null } });
-    return { ...offered, note: 'The theme is kept and waits for the user: it restyles the whole application, so they approve it in Settings, Workspace before it can be chosen. Tell them it is there; do not try to switch to it until theme.list shows it under themes.' };
-  }, 'Offer a theme for this book: one stylesheet that sets token values (tokens.css names) and styles role classes (h-*, is-*) and their states, never a surface\'s own class, with any font embedded as a data: URL. It is checked against that contract, then waits for the user to approve it in Settings, Workspace; until then it is listed under pending and cannot be chosen.');
+    return { ...offered, note: 'The theme is kept and waits for the user: it restyles the whole application, so they approve it in Settings, Canvas before it can be chosen. Tell them it is there; do not try to switch to it until theme.list shows it under themes.' };
+  }, 'Offer a theme for this book: one stylesheet that sets token values (tokens.css names) and styles role classes (h-*, is-*) and their states, never a surface\'s own class, with any font embedded as a data: URL. Palettes are further :root.palette-<name> { … } blocks of token values; the :root values are the default palette. It is checked against that contract, then waits for the user to approve it in Settings, Canvas; until then it is listed under pending and cannot be chosen.');
   // The user's alone: no agent tool list holds these.
   add('theme.approve', { name: str }, ['name'], ({ name }) => {
     const approved = themes.approve(name);
@@ -159,4 +167,4 @@ function registerThemes({ add, themes, current, setCurrent, notify = () => {} })
   }, 'Remove a theme kept in this book. Built-in themes stay. For the user only.');
 }
 
-module.exports = { BUILT_IN, NAME, DEFAULT, DENSITIES, lintTheme, createThemes, registerThemes, checkName };
+module.exports = { BUILT_IN, NAME, DEFAULT, DENSITIES, lintTheme, palettesOf, createThemes, registerThemes, checkName };
