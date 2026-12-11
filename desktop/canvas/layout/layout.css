@@ -39,7 +39,35 @@ body.layout-outlines #canvas .block[data-move-with="true"] { outline-style: soli
 .edge-grip { position: absolute; z-index: var(--layer-ghost); width: calc(12px * var(--on-screen)); margin-left: calc(-6px * var(--on-screen)); cursor: ew-resize; touch-action: none; user-select: none; }
 .edge-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(4.5px * var(--on-screen)); width: calc(3px * var(--on-screen)); border-radius: var(--radius-round); background: var(--ink-soft); opacity: .55; transition: opacity var(--motion-fast); }
 .edge-grip:hover::after, body.resizing .edge-grip::after { opacity: 1; }
-body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none; }
+/* A free node (main.mjs layFree): a block or a panel put somewhere on the page stands there, over
+   the text and the columns: across (left, width) and down (top), set by the layout. */
+#canvas > [data-free="true"] { position: absolute; margin: 0; min-width: 0; box-sizing: border-box; z-index: var(--layer-panel); }
+#canvas > .block[data-free="true"] { background: var(--paper, transparent); }
+/* The lines a node that is moved or sized comes to rest on (canvas/layout/guides.mjs): the page's
+   and the soft grid's across the whole page, a neighbour's along the two of them. */
+/* The text block as a node (canvas/views/frame.mjs), with the layout key held: its outline, a tab
+   to move it by and a grip on each side to size it. */
+.text-frame { position: absolute; pointer-events: none; z-index: var(--layer-guides); box-sizing: border-box; outline: calc(1px * var(--on-screen)) dashed var(--line-strong); outline-offset: calc(3px * var(--on-screen)); }
+.text-frame-tab { position: absolute; z-index: var(--layer-ghost); transform: translateY(-100%); padding: 0 calc(6px * var(--on-screen)); font: var(--size-micro, 10px)/1.6 var(--ui-font); letter-spacing: .06em; text-transform: uppercase;
+  color: var(--paper); background: var(--ink-soft); border-radius: var(--radius-xs) var(--radius-xs) 0 0; cursor: grab; user-select: none; touch-action: none; }
+.text-frame-grip { position: absolute; z-index: var(--layer-ghost); touch-action: none; }
+.text-frame-grip:is([data-side="left"], [data-side="right"]) { width: calc(12px * var(--on-screen)); margin-left: calc(-6px * var(--on-screen)); cursor: ew-resize; }
+.text-frame-grip:is([data-side="top"], [data-side="bottom"]) { height: calc(12px * var(--on-screen)); margin-top: calc(-6px * var(--on-screen)); cursor: ns-resize; }
+.text-frame-grip::after { content: ""; position: absolute; background: var(--ink-soft); opacity: .45; border-radius: var(--radius-xs); }
+.text-frame-grip:is([data-side="left"], [data-side="right"])::after { top: 0; bottom: 0; left: calc(4.5px * var(--on-screen)); width: calc(3px * var(--on-screen)); }
+.text-frame-grip:is([data-side="top"], [data-side="bottom"])::after { left: 0; right: 0; top: calc(4.5px * var(--on-screen)); height: calc(3px * var(--on-screen)); }
+.text-frame-grip:hover::after, body.resizing .text-frame-grip::after { opacity: 1; }
+.guide-layer { position: absolute; inset: 0; pointer-events: none; z-index: var(--layer-guides); }
+.guide-line { position: absolute; background: var(--hue-blue); opacity: .85; }
+.guide-line[data-axis="x"] { width: calc(1px * var(--on-screen)); }
+.guide-line[data-axis="y"] { height: calc(1px * var(--on-screen)); }
+.guide-line[data-of="grid"] { opacity: .45; }
+.guide-line[data-of="page"] { background: var(--hue-red); }
+
+/* Nodes selected on the canvas (node-selection.mjs), and the rectangle that selects them. */
+#canvas :is(.block, .panel)[data-selected="true"] { outline: calc(2px * var(--on-screen)) solid var(--ink); outline-offset: calc(3px * var(--on-screen)); border-radius: var(--radius-xs); }
+.select-band { position: absolute; z-index: var(--layer-ghost); pointer-events: none; border: calc(1px * var(--on-screen)) solid var(--ink-soft); background: var(--veil-faint); }
+body.selecting, body.selecting * { user-select: none; cursor: crosshair !important; }
 
 /* The page as it would be, while a drag or a resize is under way (main.mjs previewLayout): what
    moves or changes stands where it would land, outlined; nothing is stored until it is let go. */

@@ -2,7 +2,7 @@
 // columns it spans (set by dragging its side with the layout key held), its vertical offset, and
 // the inner padding set with the wheel and the size key. Its height is not kept: a panel is as
 // tall as its content, capped at its column. The renderer reads the same fields.
-const PATCH_FIELDS = ['column', 'top', 'columnSpan', 'padding'];
+const PATCH_FIELDS = ['column', 'top', 'columnSpan', 'padding', 'scale'];
 const inRange = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
 const isColumn = value => Number.isInteger(value) && inRange(value, 1, 8);
 const columnRule = key => [isColumn, key + ' must be a whole number from 1 to 8'];
@@ -12,6 +12,7 @@ const numericRules = {
   columnSpan: columnRule('columnSpan'),
   top: [value => inRange(value, 0, 1), 'top must be a number from 0 to 1'],
   padding: [value => inRange(value, 0, 120), 'padding must be a number of pixels from 0 to 120'],
+  scale: [value => inRange(value, 0.5, 3), 'scale must be a number from 0.5 to 3'],
 };
 
 // Callers supply their field order and may preserve their own public error wording.
@@ -63,10 +64,10 @@ function suggestedPlacement(geometry) {
 function registerPanelLayout({ add, canvas, save }) {
   const int = { type: 'integer' };
   const num = { type: 'number' };
-  add('panel.arrange', { panelId: { type: 'string' }, column: int, top: num, columnSpan: int, padding: num, automatic: { type: 'array' } }, ['panelId'],
+  add('panel.arrange', { panelId: { type: 'string' }, column: int, top: num, columnSpan: int, padding: num, scale: num, automatic: { type: 'array' } }, ['panelId'],
     async ({ panelId, automatic = [], ...patch }) => {
       for (const key of automatic) {
-        if (!['top', 'columnSpan', 'padding'].includes(key)) throw Error('automatic takes top, columnSpan or padding, not ' + key);
+        if (!['top', 'columnSpan', 'padding', 'scale'].includes(key)) throw Error('automatic takes top, columnSpan, padding or scale, not ' + key);
         patch[key] = null;
       }
       for (let attempt = 0; ; attempt++) {
@@ -83,7 +84,7 @@ function registerPanelLayout({ add, canvas, save }) {
         }
       }
     },
-    'Move or size a panel on the canvas. column (1 to 8) and top (0 to 1 of the column height) place it; columnSpan makes it that many columns wide, up to the columns the layout has (a wide panel that would run off the right edge starts further left); padding is in pixels (0 to 120). A panel\'s height is its content\'s, capped at its column: it is not set. automatic lists fields to clear back to their automatic value. Returns the placement now in effect.');
+    'Move or size a panel on the canvas. column (1 to 8) and top (0 to 1 of the column height) place it; columnSpan makes it that many columns wide, up to the columns the layout has (a wide panel that would run off the right edge starts further left); padding is in pixels (0 to 120); scale (0.5 to 3) scales its content (the user does it with Ctrl and the wheel over it). A panel\'s height is its content\'s, capped at its column: it is not set. automatic lists fields to clear back to their automatic value. Returns the placement now in effect.');
 }
 
 function registerPlacementCommands({ add, change, processEntries }) {

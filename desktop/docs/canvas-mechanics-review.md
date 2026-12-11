@@ -1,5 +1,12 @@
 # The canvas: blocks laid out, nothing placed
 
+> **Since then (2026-12-10).** This note is the first stage, and still holds for a canvas whose
+> text flows. A chapter is now one or more canvases, and a canvas may instead have separate
+> columns or a grid, where a thing *is* put somewhere and that is stored: the column it starts
+> in, how many it is wide, and where its top is. What is current is in
+> [chapters and pages](../guide/chapters-and-pages.md) (layouts, places and the tools) and in
+> `canvas/blocks/canvases.mjs` and `canvas/layout/placements.mjs`.
+
 Agreed 2026-12-09. The canvas is a container of block objects. The book keeps:
 - the blocks in order;
 - what each block is, including intrinsic properties such as "spans the page" (`span: 2`).
@@ -23,7 +30,7 @@ places are worked out every time the chapter is drawn, from the window and the s
   fits, and the rest goes on at the top of the next page, spanning both columns there too. Its
   width is a property of the block (`span: 2`), so both parts keep it.
 - **Clicks and moves only change the order.**
-  - A click on bare page adds a block after the text that comes before the click.
+  - A click on bare page makes nothing new: it puts the caret into a block that is there, or ends writing. New text comes from the page menu (*New ▸ Text*, at the place right-clicked) or Enter.
   - A drag puts blocks between the blocks they are dropped between, spanning ones included.
   - The layout then decides where things stand.
 - **New page** puts the caret at the first place after the last block where a line fits. That is
@@ -82,6 +89,12 @@ there (`main.mjs previewLayout`): nothing is stored until it is let go, and Esc 
 the key puts the page back. Heights are never dragged: a panel is as tall as its content (no
 stored `height`). The size key (Alt; Option on macOS; `sizeKey`) with the wheel changes the
 region under the pointer: text size, page scale, margins, gaps and paddings.
+
+**Canvases (in a worktree, being tried):** a chapter is a run of canvases, each a container of
+blocks laid out on its own from a fresh page (`canvas/blocks/canvases.mjs`). Which canvas a block
+is in is a property of the block (`canvas`), so the format does not change. New page makes a new
+canvas; a move puts blocks into the canvas of the place they are put. Next: per-canvas layout
+(columns, then grids) with Alt + wheel changing it, and a *scale to fit* mode.
 
 **Still open:** page panels that agents place by column and height (`panel.open`,
 `panel.arrange` with `column`/`top`). Under this rule they would become boxes in the text, which

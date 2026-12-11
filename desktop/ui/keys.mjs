@@ -11,6 +11,7 @@
 // The actions that can be bound, in the order Settings lists them.
 export const ACTIONS = [
   ['search', 'Find in the book'],
+  ['goto', 'Go to a chapter, page or heading'],
   ['processes', 'Open Activity'],
   ['settings', 'Open Settings'],
   ['undo', 'Undo'],
@@ -27,6 +28,7 @@ export const ACTIONS = [
 ];
 export const DEFAULT_KEYS = Object.freeze({
   search: ['Mod+F'],
+  goto: ['Mod+P'],
   processes: ['Mod+Shift+P'],
   settings: ['Mod+,'],
   undo: ['Mod+Z'],

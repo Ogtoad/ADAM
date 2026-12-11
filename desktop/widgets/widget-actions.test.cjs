@@ -89,7 +89,7 @@ test('an index widget opens pages and jumps to headings by itself, through bound
   // A button bound straight to a built-in action; an unbound one has nothing to invoke.
   const before = (await w.call('page.list')).length;
   await w.call('widget.invoke', { panelId: made.panelId, element: 1, event: 'click', itemId: 'new' });
-  assert.equal(w.canvas.read().blank, true, 'the window is on a fresh page');
+  assert.ok(w.canvas.read().blocks.at(-1).canvas, 'the window is on a fresh page: a new canvas');
   assert.equal(await w.showing(), before + 1);
   await assert.rejects(w.call('widget.invoke', { panelId: made.panelId, element: 1, event: 'click', itemId: 'tell' }), /nothing is bound to click/);
   await assert.rejects(w.call('widget.invoke', { panelId: made.panelId, element: 0, event: 'click', itemId: 'gone' }), /has no item gone/);

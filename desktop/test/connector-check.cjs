@@ -22,7 +22,8 @@ async function verifyConnector({ call, wait }) {
   const now = await one();
   assert.equal(now.sourceId, 'workspace.check-connector');
   assert.ok(now.lastRun, JSON.stringify(now));
-  assert.match(now.error ?? '', /meant to keep running/);
+  // (Read once it has ended again: while the book starts it again, it has no error to show.)
+  await wait(async () => /meant to keep running/.test((await one()).error ?? ''), 15000).catch(async () => assert.match((await one()).error ?? '', /meant to keep running/));
   const off = await call('connections.disconnect', { id: 'check' });
   assert.equal(off.status, 'disconnected');
   const count = (await call('sources.snapshot', { sourceId: 'workspace.check-connector' })).entries.length;

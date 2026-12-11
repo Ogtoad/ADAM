@@ -7,8 +7,14 @@
 //             it (move-set.mjs): the other blocks selected with it; under a heading, its part of
 //             the text; under a list item, the items nested in it. Alt held: that block alone.
 //             With Ctrl held, pointing at a block shows what would come with it.
-//   panel     Ctrl-drag its header: to a column, at a height (snapped as before;
-//             a panel two columns wide keeps its span), or onto a page number (to that page)
+//   panel     Ctrl-drag it: to a column, at a height (snapped as before; a panel two columns wide
+//             keeps its span), or onto a page number (to that page)
+//
+// A free node (placements.mjs: a block or a panel with a place of its own) and
+// a panel move by the same operation (placements.mjs): the one grabbed goes where its top left is
+// let go, drawn to a line near it (guides.mjs), and what is selected with it, blocks and panels
+// alike, keeps its place beside it. In flowing text a move is a place in the order of the text.
+//
 //   page      Ctrl-drag a page number: between other page numbers (reorders the chapter's pages),
 //             or onto the chapter selector, which opens the chapter list, and onto a chapter there
 //             (moves the page to that chapter)
@@ -24,15 +30,18 @@ import { layoutHeld } from '../../ui/keys.mjs';
 import { call, get, notice } from '../../ui/ui.mjs';
 import { newBlock } from '../blocks/document.mjs';
 import { moveSet, relocate, staysPut } from './move-set.mjs';
+import { FREE_UNITS, canvasIds, putInCanvas, settleCanvases } from '../blocks/canvases.mjs';
 import { unscaled } from '../layout/scale.mjs';
+import { applyMoves, translate, unmoved } from '../layout/placements.mjs';
 import { baseRevision, openChapterList } from '../../books/chapters.mjs';
 
 const box = node => node.getBoundingClientRect();
 const inside = (rect, point, slack = 0) => point.x >= rect.left - slack && point.x <= rect.right + slack && point.y >= rect.top - slack && point.y <= rect.bottom + slack;
 const under = point => document.elementFromPoint(point.x, point.y);
 
-// app: { canvas, model(), renderedPage(), selectedBlockIds(), queueOperation(operation, redraw), changePanel(id, update, options),
-//        dropPanel(panel, { column, top }), panelById(id), isNarrow(), capacity() }
+// app: { canvas, model(), renderedPage(), selectedBlockIds(), selectedNodeIds(), queueOperation(operation, redraw),
+//        changePanel(id, update, options), droppedPlacement(panel, drop), panelById(id), isNarrow(), capacity(),
+//        displayedPlace(id), freeSpot(x, y, moving, lead), clearGuides(), pageColumn, sheetAt, boxPlace, previewLayout }
 export function installMoves(app) {
   const { canvas } = app;
   const columns = () => [...canvas.querySelectorAll(':scope > .column')];
@@ -49,7 +58,7 @@ export function installMoves(app) {
     accept: (source, point) => {
       const node = under(point)?.closest?.('#pages ol button[data-page]');
       if (!node || node === source.node || node.getAttribute('aria-current') === 'page' || node.dataset.blank) return null;
-      return { onto: node, start: node.dataset.start ?? null, next: node.dataset.next ?? null };
+      return { onto: node, start: node.dataset.start ?? null, next: node.dataset.next ?? null, canvas: node.dataset.canvas ?? '' };
     },
     drop: (source, drop) => move(source, drop),
   });
@@ -58,14 +67,46 @@ export function installMoves(app) {
   // ids: the blocks that move together, in the order of the text (move-set.mjs).
   // before: the block they go before (null: the very end of the chapter; 'end': the end of its
   // writing, before the empty lines that close it, as canvas.move puts them on the last page).
-  const moveBlocks = (ids, before) => app.queueOperation(state => {
-    if (!relocate(state.blocks, state.blocks, ids, before)) return false;
+  // canvas: the canvas they go into (canvases.mjs; '' the first); undefined: each keeps its own.
+  // (In a canvas whose text flows. On one of positioned nodes a move changes places, not the
+  // order of the text: positionedDrop.)
+  const placeBlocks = (list, ids, before, canvas) => {
+    // (Each block's canvas written out first: a canvas whose first block goes keeps the rest.)
+    settleCanvases(list);
+    let changed = relocate(list, list, ids, before);
+    const wanted = new Set(ids);
+    if (canvas !== undefined) {
+      for (const block of list) if (wanted.has(block.id) && (block.canvas ?? '') !== canvas) { putInCanvas(block, canvas); changed = true; }
+    }
+    return changed;
+  };
+  // withPanels: the panels selected with them. In the flow they come along: each after the last
+  // of the blocks moved, in the order they were in.
+  const moveBlocks = (ids, before, canvas, withPanels = []) => app.queueOperation(state => {
+    let changed = placeBlocks(state.blocks, ids, before, canvas);
+    const last = ids.at(-1);
+    withPanels.forEach((id, rank) => {
+      const panel = state.panels.find(item => item.id === id);
+      if (!panel || panel.placement.kind !== 'page' || (ids.includes(panel.placement.blockId) && panel.placement.flow === 'after')) return;
+      const { column: _column, top: _top, starts: _starts, ...rest } = panel.placement;
+      panel.placement = { ...rest, blockId: last, flow: 'after', rank };
+      changed = true;
+    });
+    if (!changed) return false;
     if (!state.blocks.length) state.blocks.push(newBlock());
     return true;
   }, true);
+  // Whether a drop leaves the blocks as they are: in the same place, in the same canvas.
+  const sameCanvas = (ids, canvas) => {
+    if (canvas === undefined) return true;
+    const list = pageBlocks();
+    const of = canvasIds(list);
+    return ids.every(id => of[list.findIndex(block => block.id === id)] === canvas);
+  };
   // The chapter's blocks.
   const pageBlocks = () => app.model().blocks;
   const nodeOf = id => canvas.querySelector('.block[data-block-id="' + CSS.escape(id) + '"]');
+  const anyNode = id => nodeOf(id) ?? canvas.querySelector('.panel[data-panel-id="' + CSS.escape(id) + '"]');
   // What would move with the block under a press or the pointer: Alt takes that block alone.
   const setFor = (node, event) => moveSet(pageBlocks(node.dataset.blockId), node.dataset.blockId, { selected: app.selectedBlockIds?.() ?? [], alone: event.altKey === true });
   const grabbable = event => {
@@ -104,7 +145,7 @@ export function installMoves(app) {
     if (!sheet) {
       let last = null;
       for (let at = viewColumn - 1; at >= 1 && !last; at--) last = app.sheetAt(at);
-      return last ? { before: last.next ?? null, mark: { node: column, at: 2, axis: 'y' } } : null;
+      return last ? { before: last.next ?? null, canvas: last.canvas ?? '', mark: { node: column, at: 2, axis: 'y' } } : null;
     }
     const order = app.model().blocks.map(block => block.id);
     const known = new Set(order);
@@ -122,15 +163,66 @@ export function installMoves(app) {
     if (!here.length) {
       // A column the text has not reached: what is dropped there goes after the text before it.
       const later = columns().slice(viewColumn, viewColumn + (2 - number)).flatMap(itemsOf)[0];
-      return { before: later?.id ?? sheet.next ?? null, mark: { node: column, at: 2, axis: 'y' } };
+      return { before: later?.id ?? sheet.next ?? null, canvas: sheet.canvas ?? '', mark: { node: column, at: 2, axis: 'y' } };
     }
     const rects = here.map(item => box(item.node));
     const index = insertionIndex(rects, point, 'y');
-    if (index < here.length) return { before: here[index].id, mark: lineAt(column, rects[index].top - gap / 2) };
+    if (index < here.length) return { before: here[index].id, canvas: sheet.canvas ?? '', mark: lineAt(column, rects[index].top - gap / 2) };
     let after = order.indexOf(here.at(-1).id) + 1;
     while (after < order.length && skip.has(order[after])) after++;
-    return { before: order[after] ?? null, mark: lineAt(column, rects.at(-1).bottom + gap / 2) };
+    return { before: order[after] ?? null, canvas: sheet.canvas ?? '', mark: lineAt(column, rects.at(-1).bottom + gap / 2) };
   };
+  // ---------- positioned canvases: one move for every kind of node (placements.mjs) ----------
+  // What moves with the node grabbed: the nodes selected with it (blocks and panels alike), else
+  // what was grabbed (`own`: a block's set, a panel alone).
+  const groupFor = (id, own) => {
+    const chosen = app.selectedNodeIds?.() ?? [];
+    return chosen.includes(id) ? [...new Set([...own, ...chosen])] : own;
+  };
+  // A free node dropped: it goes where its top left is let go, and what moves with it keeps its place beside
+  // it (clamped as a group). The proposal is worked out once: the preview draws it and the drop
+  // stores it, as it is. source: { lead, all, grabX, grabY }.
+  const positionedDrop = (source, point) => {
+    // (What is held is free: what is in the text moves in the order of the text.)
+    if (!anyNode(source.lead)?.dataset.free) return null;
+    // Anywhere on the page, over its text or beside it: the page is the one in view. (The
+    // column under the point, or the first, is only where a panel new to the page is anchored.)
+    const column = columnAt(point) ?? columns()[0];
+    if (!column) return null;
+    const viewColumn = app.sheetAt(columns().indexOf(column) + 1) ? columns().indexOf(column) + 1 : 1;
+    const sheet = app.sheetAt(viewColumn);
+    if (!sheet) return null;
+    const canvasId = sheet.canvas ?? '';
+    // As the page showed them when the drag began (a preview is the page as it would be: not that).
+    const items = source.places ??= source.all.map(id => app.displayedPlace(id)).filter(Boolean);
+    if (!items.some(item => item.id === source.lead)) return null;
+    // Where the node held comes to rest: where its top left is let go, drawn to a line of the
+    // page, of the soft grid or of a node that stays when it is near one (the line is shown).
+    const spot = app.freeSpot(point.x - (source.grabX ?? 0), point.y - (source.grabY ?? 0), source.all, source.lead);
+    if (!spot) return null;
+    // What moves is where each was put (the page may show one lower, pushed down under another:
+    // that is not where it is), by as much as the one held is seen to move.
+    const put = items.map(item => ({ ...item, track: item.own?.track ?? item.track, at: item.own?.at ?? item.at }));
+    const seen = items.find(item => item.id === source.lead);
+    const held = put.find(item => item.id === source.lead);
+    const moved = translate(put, source.lead, { track: held.track + (spot.track - seen.track), at: held.at + (spot.at - seen.at) }, FREE_UNITS);
+    if (unmoved(put, moved)) return { positioned: true, stay: true, mark: null };
+    const kept = moved.map(({ own: _own, ...rest }) => rest);
+    // (A panel that is not on this canvas's text yet is anchored to a block of it.)
+    const moves = kept.map(item => item.kind === 'panel' && !item.anchored
+      ? { ...item, anchor: app.boxPlace(viewColumn, point.y, item.id)?.placement ?? null } : item);
+    return { positioned: true, canvas: canvasId, moves, mark: null, key: 'free:' + moves.map(item => item.id + '@' + item.track + '^' + item.at).join(',') };
+  };
+  const previewPositioned = (source, drop) => app.previewLayout({
+    key: drop.key, ids: source.all,
+    blocks: list => { applyMoves({ blocks: list, panels: [] }, drop.moves.filter(move => move.kind === 'block')); return list; },
+    panels: list => { applyMoves({ blocks: [], panels: list }, drop.moves.filter(move => move.kind === 'panel')); return list; },
+  });
+  // One change of the document, and one step to undo.
+  const dropPositioned = drop => app.queueOperation(state => {
+    settleCanvases(state.blocks);
+    return applyMoves(state, drop.moves);
+  }, true);
   // Over what is being moved, as the page shows it where it would land: the drop stays as it is.
   const overMoved = (nodes, point) => nodes.some(node => node?.isConnected && inside(box(node), point));
   const block = {
@@ -140,31 +232,40 @@ export function installMoves(app) {
       const node = grabbable(event);
       if (!node) return null;
       const ids = setFor(node, event);
-      return ids.length ? { node, id: node.dataset.blockId, ids, count: ids.length } : null;
+      // (Where in it it was pressed: a free node's top left goes where it is let go.)
+      const all = groupFor(node.dataset.blockId, ids);
+      return ids.length ? { node, id: node.dataset.blockId, ids, lead: node.dataset.blockId, all, count: all.length, grabX: event.clientX - box(node).left, grabY: event.clientY - box(node).top } : null;
     },
     // Everything that moves dims where it is, not only the block under the pointer.
-    start: source => { showWith([]); for (const id of source.ids) { const node = nodeOf(id); if (node) node.dataset.dragging = 'true'; } },
-    end: source => { for (const id of source.ids) delete nodeOf(id)?.dataset.dragging; },
+    start: source => { showWith([]); for (const id of source.all) { const node = anyNode(id); if (node) node.dataset.dragging = 'true'; } },
+    end: source => { app.clearGuides?.(); for (const id of source.all) delete anyNode(id)?.dataset.dragging; },
     targets: [
       // To the end of what that page shows.
-      pageNumber((source, drop) => moveBlocks(source.ids, drop.next ?? 'end')),
+      pageNumber((source, drop) => moveBlocks(source.ids, drop.next ?? 'end', drop.canvas)),
       {
         accept: (source, point) => {
+          // A free block: the one move of every free node (positionedDrop).
+          const positioned = positionedDrop(source, point);
+          if (positioned) { source.last = positioned; return positioned; }
           if (source.last && overMoved(movedNodes(source), point)) return source.last;
           const place = textPlace(point, new Set(source.ids));
           if (!place) return null;
           // Dropped where it already is: nothing to show or do.
-          source.last = staysPut(pageBlocks(), source.ids, place.before) ? { mark: null, stay: true } : place;
+          source.last = staysPut(pageBlocks(), source.ids, place.before) && sameCanvas(source.ids, place.canvas) ? { mark: null, stay: true } : place;
           return source.last;
         },
-        drop: (source, drop) => { if (!drop.stay) moveBlocks(source.ids, drop.before); },
+        drop: (source, drop) => {
+          if (drop.stay) return;
+          if (drop.positioned) dropPositioned(drop);
+          else moveBlocks(source.ids, drop.before, drop.canvas, source.all.filter(id => !source.ids.includes(id)));
+        },
       },
     ],
     // The page as it would be: the blocks where they would land.
-    preview: (source, drop) => app.previewLayout(!drop || drop.stay || drop.onto ? null : {
-      key: 'block:' + source.ids.join(',') + '>' + drop.before,
+    preview: (source, drop) => drop?.positioned && !drop.stay ? previewPositioned(source, drop) : app.previewLayout(!drop || drop.stay || drop.onto ? null : {
+      key: 'block:' + source.ids.join(',') + '>' + drop.before + '@' + drop.canvas,
       ids: source.ids,
-      blocks: list => { relocate(list, list, source.ids, drop.before); return list; },
+      blocks: list => { placeBlocks(list, source.ids, drop.before, drop.canvas); return list; },
     }),
   };
   // The nodes of what moves: a block, and the slots of one laid over the columns.
@@ -183,6 +284,9 @@ export function installMoves(app) {
       // the paragraph it is anchored to. A pinned panel stays at the height it is dropped at.
       const panel = app.panelById(source.panelId);
       if (!panel) return null;
+      // A free panel: the one move of every free node (positionedDrop).
+      const positioned = positionedDrop(source, point);
+      if (positioned) { source.last = positioned; return positioned; }
       if (source.last && overMoved([source.node, ...canvas.querySelectorAll('.panel-space[data-space-for="' + CSS.escape(source.panelId) + '"]')], point)) return source.last;
       const pinned = panel.placement.kind === 'workspace';
       const place = pinned ? null : app.boxPlace(columns().indexOf(column) + 1, point.y, source.panelId);
@@ -193,7 +297,11 @@ export function installMoves(app) {
       source.last = drop;
       return drop;
     },
-    drop: (source, drop) => app.changePanel(source.panelId, item => ({ ...item, placement: drop.placement })),
+    drop: (source, drop) => {
+      if (drop.stay) return;
+      if (drop.positioned) dropPositioned(drop);
+      else app.changePanel(source.panelId, item => ({ ...item, placement: drop.placement }));
+    },
   };
   const panel = {
     name: 'panel',
@@ -204,9 +312,15 @@ export function installMoves(app) {
       const node = layoutHeld(event) && !event.target.closest?.('.edge-grip') ? event.target.closest?.('#canvas .panel') : null;
       if (!node || event.target.closest('input, textarea, select')) return null;
       if (!node || node.classList.contains('voice') || !app.panelById(node.dataset.panelId)) return null;
-      return { node, panelId: node.dataset.panelId };
+      const r = box(node);
+      const id = node.dataset.panelId;
+      const all = groupFor(id, [id]);
+      return { node, panelId: id, lead: id, all, count: all.length, grabX: event.clientX - r.left, grabY: event.clientY - r.top };
     },
+    start: source => { for (const id of source.all) { const node = anyNode(id); if (node && node !== source.node) node.dataset.dragging = 'true'; } },
+    end: source => { app.clearGuides?.(); for (const id of source.all) delete anyNode(id)?.dataset.dragging; },
     preview: (source, drop) => {
+      if (drop?.positioned && !drop.stay) { previewPositioned(source, drop); return; }
       if (!drop?.placement) { app.previewLayout(null); return; }
       const { placement } = drop;
       app.previewLayout({
@@ -254,9 +368,15 @@ export function installMoves(app) {
           if (before === at || before === at + 1) return { stay: true };
           const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
           const x = before < rects.length ? rects[before].left - gap / 2 : rects.at(-1).right + gap / 2;
-          return { before: buttons[before]?.dataset.start ?? 'end', mark: { node: list, at: x - box(list).left, axis: 'x' } };
+          // A whole canvas dropped where a canvas begins (or at the end) stays a canvas of its
+          // own; a page of one goes into the canvas it is dropped in.
+          // (buttons[source.page]: the page after it.)
+          const whole = source.node.dataset.canvasStart === 'true' && (!buttons[source.page] || buttons[source.page].dataset.canvasStart === 'true');
+          const atStart = before >= buttons.length || buttons[before].dataset.canvasStart === 'true';
+          const canvas = whole && atStart ? undefined : (buttons[before] ?? buttons.at(-1)).dataset.canvas ?? '';
+          return { before: buttons[before]?.dataset.start ?? 'end', canvas, mark: { node: list, at: x - box(list).left, axis: 'x' } };
         },
-        drop: (source, drop) => { if (!drop.stay) moveBlocks(source.ids, drop.before); },
+        drop: (source, drop) => { if (!drop.stay) moveBlocks(source.ids, drop.before, drop.canvas); },
       },
       {
         // Resting on the chapter selector opens the chapter list.

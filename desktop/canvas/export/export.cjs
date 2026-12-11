@@ -5,24 +5,30 @@
 const fs = require('node:fs');
 const { checkpoint } = require('../../runtime/cancel.cjs');
 const { palette, known } = require('../blocks/text-colours.cjs');
+const { TEXT_FONTS, TEXT_SIZES, knownFont, knownSize } = require('../blocks/text-styles.mjs');
 const { tableMarkdown } = require('../blocks/tables.cjs');
 const { windowPages } = require('../layout/window-pages.cjs');
 const { selectionBlocks } = require('./selection.mjs');
 const levelOf = (block) => (block.kind === 'listItem' ? Math.max(0, Math.min(4, Number(block.level) || 0)) : -1);
 
-// A stretch of runs of one colour is wrapped once: wrap(inner, color) for each such stretch.
-function byColour(runs, render, wrap) {
+// A stretch of runs of one colour, size and font is wrapped once: wrap(inner, { color, size,
+// font }) for each such stretch that has any of them.
+const styleOf = (run) => ({ color: known(run.color) ? run.color : undefined, size: knownSize(run.size) ? run.size : undefined, font: knownFont(run.font) ? run.font : undefined });
+function byStyle(runs, render, wrap) {
   let out = '';
   for (let i = 0; i < runs.length;) {
-    const color = known(runs[i].color) ? runs[i].color : undefined;
+    const style = styleOf(runs[i]);
+    const key = JSON.stringify(style);
     let j = i;
-    while (j < runs.length && (known(runs[j].color) ? runs[j].color : undefined) === color) j++;
+    while (j < runs.length && JSON.stringify(styleOf(runs[j])) === key) j++;
     const inner = runs.slice(i, j).map(render).join('');
-    out += color && inner ? wrap(inner, color) : inner;
+    out += (style.color || style.size || style.font) && inner ? wrap(inner, style) : inner;
     i = j;
   }
   return out;
 }
+// A size and a font as inline CSS (text-styles.mjs): they are the same on every page.
+const typeCss = ({ size, font }) => [size ? 'font-size: ' + TEXT_SIZES[size] + 'em' : '', font ? 'font-family: ' + TEXT_FONTS[font].replace(/"/g, "'") : ''].filter(Boolean);
 const printColour = (name) => palette().find((entry) => entry.name === name)?.print;
 
 // ---------- what is exported ----------
@@ -72,8 +78,9 @@ const safeImage = (src) => (/^data:image\/(svg\+xml|png|jpeg|gif|webp)[;,]/i.tes
 const longestRun = (text, char) => Math.max(0, ...(String(text).match(new RegExp('\\' + char + '+', 'g')) ?? []).map((run) => run.length));
 const escapeMarkdown = (text) => text.replace(/([\\`*_[\]<>$])/g, '\\$1');
 function markdownRuns(runs = []) {
-  // Colour is inline HTML, which Markdown viewers show and canvas.write reads back by its name.
-  const text = byColour(runs, (run) => {
+  // Colour, size and font are inline HTML, which Markdown viewers show and canvas.write reads
+  // back by their names.
+  const text = byStyle(runs, (run) => {
     if (!run.text) return '';
     const marks = run.marks ?? [];
     if (marks.includes('math')) return '$' + run.text + '$';
@@ -94,7 +101,8 @@ function markdownRuns(runs = []) {
       if (href) out = '[' + out + '](' + href.replace(/[()\s]/g, encodeURIComponent) + ')';
     }
     return lead + out + trail;
-  }, (inner, color) => '<span data-color="' + color + '" style="color: ' + printColour(color) + '">' + inner + '</span>');
+  }, (inner, style) => '<span' + ['color', 'size', 'font'].filter((key) => style[key]).map((key) => ' data-' + key + '="' + style[key] + '"').join('') +
+    ' style="' + [style.color ? 'color: ' + printColour(style.color) : '', ...typeCss(style)].filter(Boolean).join('; ') + '">' + inner + '</span>');
   // A line inside a block is a hard break; a line that would read as Markdown syntax is escaped.
   return text.split('\n').map((line) => line.replace(/^(\s*)(#{1,6}\s|[-+>]\s|\d+[.)]\s)/, '$1\\$2')).join('\\\n');
 }
@@ -146,7 +154,7 @@ function typeset(tex, display) {
   }
 }
 function htmlRuns(runs = []) {
-  return byColour(runs, (run) => {
+  return byStyle(runs, (run) => {
     if (!run.text) return '';
     const marks = run.marks ?? [];
     if (marks.includes('math')) return typeset(run.text, false);
@@ -158,7 +166,7 @@ function htmlRuns(runs = []) {
     const href = run.link && safeLink(run.link);
     if (href) out = '<a href="' + escapeHtml(href) + '">' + out + '</a>';
     return out;
-  }, (inner, color) => '<span class="color-' + color + '">' + inner + '</span>');
+  }, (inner, style) => '<span' + (style.color ? ' class="color-' + style.color + '"' : '') + (style.size || style.font ? ' style="' + typeCss(style).join('; ') + '"' : '') + '>' + inner + '</span>');
 }
 // The text colours: the print value on the white page and in print, the screen value on the dark one.
 const colourStyle = () => {

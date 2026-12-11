@@ -93,6 +93,9 @@ button:disabled { cursor: default; opacity: .55; }
 #pages ol { display: flex; gap: var(--space-1); flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
 #pages button { position: relative; min-width: var(--control-h); height: var(--control-h); padding: 0 var(--space-3); font-variant-numeric: tabular-nums; color: var(--quiet); }
 #pages button[aria-current="page"] { color: var(--ink); background: var(--selected); }
+/* the screens of one canvas stand together; the next canvas stands apart (canvases.mjs) */
+#pages li:has(> button[data-canvas-start="true"]):not(:first-child) { margin-left: var(--space-4); }
+#pages button[data-page]:not([data-canvas-start]) { min-width: 0; padding: 0 var(--space-2); }
 #pages [data-active="true"]::before { content: ""; position: absolute; left: var(--space-3); right: var(--space-3); bottom: 3px; height: 1px; background: var(--quiet); }
 #pages [data-finished="true"]::after { content: ""; position: absolute; top: var(--space-2); right: var(--space-2); width: 3px; height: 3px; border-radius: 50%; background: var(--ink-soft); }
 /* A page that got something new while another was showing: a mark under its number until it is turned to. */
@@ -116,12 +119,21 @@ button:disabled { cursor: default; opacity: .55; }
 #canvas[data-fixed="true"] { width: max-content; max-width: none !important; grid-template-columns: repeat(var(--columns), var(--column-width)); min-height: 0;
   justify-self: start; align-self: start; transform-origin: 0 0; }
 #canvas[data-fixed="true"] > .column { height: var(--column-height); }
+/* The page keeps its size whatever its text block's (main.mjs sets its least width and height),
+   and the block's columns stand in it where the block was put (--frame-x, --frame-y). */
+#canvas[data-fixed="true"] { align-content: start; justify-content: start; }
+#canvas[data-fixed="true"] > .column { left: var(--frame-x, 0px); top: var(--frame-y, 0px); }
 /* Its spacing is its own, not the window's: a gutter that grew with the window would make the
    page another size in another window. Pages side by side stand a gutter further apart. */
 #canvas[data-fixed="true"] { --gutter-base: 27px; }
 #canvas[data-fixed="true"] > .column[data-page-start="true"] { margin-left: calc(var(--gutter) + var(--page-gap, 0px)); }
 #canvas:focus { outline: none; }
 #canvas[data-editing="false"] { caret-color: transparent; }
+/* The caret shows only in a block being written in: never in a column's empty space, between
+   blocks, or in a copy of a cut paragraph (a panel's own fields keep theirs). */
+#canvas > .column, #canvas .block-echo { caret-color: transparent; }
+#canvas[data-editing="true"] > .column > .block:not(.block-echo), #canvas[data-editing="true"] > .block { caret-color: var(--ink); }
+#canvas .panel :is(input, textarea, [contenteditable="true"]) { caret-color: var(--ink); }
 #canvas[data-editing="false"]:focus-visible { box-shadow: inset 0 0 0 1px var(--dim); }
 #canvas[data-editing="false"] .block:empty { cursor: text; }
 /* A column never scrolls: what does not fit a page goes to the next one (main.mjs handleOverflow)
@@ -188,8 +200,22 @@ button:disabled { cursor: default; opacity: .55; }
 /* an image block: scaled to the column, never taller than it, flowing with the text */
 .block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { position: relative; top: calc(var(--room, 0) * var(--box, 0px) / 2); margin-bottom: calc(var(--block-gap) * var(--stretch, 1) + var(--room, 0) * var(--box, 0px)); }
 #canvas > .block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { position: absolute; }
-.block[data-kind="image"] { min-height: 0; line-height: 0; white-space: normal; user-select: none; }
-.block[data-kind="image"] img { display: block; max-width: 100%; max-height: calc(var(--column-height, 80vh) / var(--stretch, 1) / (1 + var(--room, 0)) - 24px); height: auto; object-fit: contain; }
+/* (The block is as wide as its picture, so its box fits around it; aligned in the column.) */
+.block[data-kind="image"] { min-height: 0; line-height: 0; white-space: normal; user-select: none; width: fit-content; max-width: 100%; }
+.column > .block[data-kind="image"][data-align="center"] { margin-inline: auto; }
+.column > .block[data-kind="image"][data-align="right"] { margin-inline-start: auto; }
+.block[data-kind="image"] img { display: block; max-width: min(100%, calc(var(--column-width, 442px) * var(--block-scale, 1))); max-height: calc(var(--column-height, 80vh) / var(--stretch, 1) / (1 + var(--room, 0)) - 24px); height: auto; object-fit: contain; }
+/* A picture given a size of its own: its box is that size (in its column), so it can be aligned there. */
+.column > .block[data-kind="image"][style*="--block-scale"] { width: min(100%, calc(var(--column-width, 442px) * var(--block-scale))); }
+/* Any other block, and a panel's content, scaled as a whole (Ctrl and the wheel): its text, its
+   maths, its table; as wide as its column all the same. */
+#canvas .block:not([data-kind="image"])[style*="--block-scale"] { zoom: var(--block-scale); }
+.panel[style*="--panel-scale"] > .panel-body { zoom: var(--panel-scale); }
+#canvas > .block[data-kind="image"] { max-width: none; }
+/* A free block of text set in columns of its own (a block's `columns`). */
+#canvas .block[style*="column-count"] { column-gap: 1.6em; }
+/* A free picture is as wide as its box, which its sides and the wheel size. */
+#canvas > .block[data-free="true"][data-kind="image"] img { width: 100%; max-width: 100%; }
 .block[data-kind="image"][data-align="center"] img { margin-inline: auto; }
 .block[data-kind="image"][data-align="right"] img { margin-inline-start: auto; }
 /* maths, typeset by KaTeX: inline as a unit in the line, displayed as a block of its own */
@@ -201,6 +227,18 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-kind="math"][data-align="right"] .katex-display { text-align: right; }
 .block[data-kind="math"] .katex { font-size: 1.16em; }
 /* a code block: verbatim, monospaced, wrapped to the column */
+/* What fills a node to its edges fades out softly over its inner margin (--fade), so a node's edge
+   is not a hard line: a picture, a panel's content (more, with more padding: Alt and the wheel
+   at its edge), a code block's ground. (On the content, not the node: the node's own outline,
+   while the layout key is held, stays crisp.) */
+.block[data-kind="image"] img, #canvas .panel:not(.voice) > .panel-body {
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent),
+    linear-gradient(to bottom, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+  mask-composite: intersect;
+}
+.block[data-kind="image"] img { --fade: 6px; }
+#canvas .panel:not(.voice) > .panel-body { --fade: max(6px, var(--panel-padding, 0px)); padding-inline: 6px; padding-bottom: 6px; }
+.block[data-kind="code"] { box-shadow: inset 0 0 .45em .25em var(--paper); }
 .block[data-kind="code"] {
   position: relative; padding: calc(.7em * var(--stretch, 1)) .9em; border-radius: var(--radius-s); background: var(--well); color: var(--ink-soft);
   font: var(--weight-regular) calc(var(--text-size) * .8) / calc(var(--leading-text) * var(--stretch, 1)) var(--mono); font-variant-numeric: normal; font-kerning: none;
@@ -225,6 +263,19 @@ button:disabled { cursor: default; opacity: .55; }
 .block u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .14em; text-decoration-color: var(--quiet); }
 .block [data-color] { color: var(--run-color); }
 .block [data-color] code { color: inherit; }
+/* A run's size (a step of the type scale, of the text around it) and its font (a face by its
+   role: tokens.css), as text-styles.mjs names them. */
+.block [data-size="small"] { font-size: .85em; }
+.block [data-size="large"] { font-size: 1.25em; }
+.block [data-size="larger"] { font-size: 1.6em; }
+.block [data-size="huge"] { font-size: 2.2em; }
+.block [data-size]:is([data-size="larger"], [data-size="huge"]) { line-height: 1.15; }
+.block [data-font="serif"] { font-family: var(--serif); }
+.block [data-font="sans"] { font-family: var(--sans); }
+.block [data-font="mono"] { font-family: var(--mono); }
+.block [data-font="rounded"] { font-family: var(--rounded); }
+.block [data-font="slab"] { font-family: var(--slab); }
+.block [data-font="hand"] { font-family: var(--hand); }
 .block code { font: var(--weight-medium) .84em / 1 var(--mono); color: var(--ink-soft); background: var(--code-surface, var(--well)); padding: .12em .38em; border-radius: var(--radius-xs); font-variant-numeric: normal; }
 /* a table: an island in the text, in the page's type; each cell takes up to a comfortable measure
    (CELL_MEASURE_EM, page-blocks.mjs), and a table that needs more spans adjacent columns */
@@ -566,3 +617,14 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
 .key-bindings .key-binding { font-variant-numeric: tabular-nums; white-space: pre; }
 
 #page-boundary { position: absolute; bottom: 100%; color: var(--quiet); font-variant-numeric: tabular-nums; pointer-events: none; }
+
+/* Go to (app/window/goto.mjs): one field and the places it finds, the chosen one marked. */
+dialog[data-view="goto"] { width: min(640px, 92vw); margin-top: 12vh; padding: var(--space-3); }
+dialog[data-view="goto"] form { display: flex; flex-direction: column; gap: var(--space-2); }
+.goto-field { width: 100%; box-sizing: border-box; font: inherit; }
+.goto-list { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow-y: auto; }
+.goto-entry { display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-xs); cursor: pointer; }
+.goto-entry[aria-selected="true"] { background: var(--veil); }
+.goto-kind { flex: 0 0 5.5em; font-size: var(--size-small); }
+.goto-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goto-detail { flex: 0 0 auto; font-size: var(--size-small); }

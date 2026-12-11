@@ -2,7 +2,7 @@
 // tables. main.mjs renders the page and owns the document; these take what they need from it.
 import { actionOf } from '../../ui/keys.mjs';
 import { levelOf, nextLevel } from './lists.mjs';
-import { pageRect, unscaled } from '../layout/scale.mjs';
+import { pageRect } from '../layout/scale.mjs';
 
 // Nest the list items (nodes) one level deeper (step 1) or shallower (-1). An item never goes
 // more than one level below the item before it.
@@ -227,8 +227,3 @@ export function tableEntries(node, target, ctx) {
   ];
 }
 
-// A new table: a header and one empty row, two columns.
-export const newTable = () => ({
-  id: crypto.randomUUID(), kind: 'table', align: 'left', runs: [],
-  rows: [[[{ text: 'Column 1', marks: [] }], [{ text: 'Column 2', marks: [] }]], [[], []]], aligns: ['left', 'left'],
-});

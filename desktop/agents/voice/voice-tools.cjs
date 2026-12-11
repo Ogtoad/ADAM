@@ -42,6 +42,8 @@ const VOICE_COMMANDS = Object.freeze({
   read_result: 'result.read',
   search_result: 'result.search',
   new_page: 'page.new',
+  canvas_layout: 'canvas.layout',
+  place_content: 'canvas.place',
   show_page: 'page.show',
   list_chapters: 'chapter.list',
   open_chapter: 'chapter.open',

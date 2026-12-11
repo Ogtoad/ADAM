@@ -173,15 +173,19 @@ async function workspacePane({ current, preview }) {
   const layout = element('section', 'settings-group');
   const times = value => Math.round(value * 100) + '%';
   // What the wheel does with the size key held is not a setting: it is said here.
-  const adjustInput = element('p', 'settings-note', 'changes the region it is over, which is marked. Over content it scales it: the page from the room beside it, the text over a column. Over the room around content it changes that room: the page\'s margin, a column\'s padding, the gap between two columns, a panel\'s padding.');
+  const adjustInput = element('p', 'settings-note', 'changes the layout of the page it is over, for that page alone, which is marked: over a column of the text block, how many columns it has; at a column\'s inner edge, its padding; between two columns, the gap; in the page\'s margin, the margin; beside the page, the scale it is drawn at. What a block or a widget holds is scaled with the move key instead.');
   adjustInput.dataset.setting = 'layoutWheel';
-  layout.append(element('h3', '', 'Layout'), toggle('Show as many pages side by side as fit the window best', 'autoColumns'),
-    slider('Columns', 'columns', 1, 6, 1, value => String(value)),
+  layout.append(element('h3', '', 'Layout'),
+    element('p', 'quiet settings-note', 'These are the book\'s: every page uses them. A page holds nodes. Its text is one of them: a text block, which fills the page until it is moved or sized, sets its text in columns, and goes on in the same block on the next page. Pictures, widgets and blocks of text lifted out of it are nodes of their own, standing where they are put.'),
+    toggle('Show as many pages side by side as fit the window best', 'autoColumns'),
+    slider('Columns of the text block', 'columns', 1, 6, 1, value => String(value)),
     toggle('Stretch the line spacing so a page fills the window\'s height', 'stretchLines'),
     slider('Page width', 'pageWidth', 40, 100, 1, value => Math.round(value) + '% of the window'),
     slider('Page margin', 'pageMargin', 0, 4, 0.05, times),
     slider('Column gap', 'columnGap', 0, 4, 0.05, times),
     slider('Column padding', 'columnPadding', 0, 80, 1, value => Math.round(value) + ' px'),
+    toggle('Line nodes up as they are moved and sized', 'alignGuides'),
+    element('p', 'quiet settings-note', 'A node that comes near a line is drawn to it, and the line is shown: the page\'s edges and its middle, a soft grid of twelve columns, and the edges and middles of the other nodes, the text block among them. Off, it goes exactly where it is let go. One page\'s text block can have columns of its own (right-click the page), and so can a block of text that stands by itself.'),
     labelled('The wheel, with ' + sizeKeyName(config.sizeKey ?? 'auto', isMac(), config.layoutKey ?? 'auto') + ' held, over what it marks', adjustInput,
       'The same amounts as the sliders above, set where they show. The key held is chosen under Keys.'));
   const type = element('section', 'settings-group');
@@ -277,8 +281,8 @@ async function keysPane({ current, preview }) {
   sizeInput.onchange = () => save({ sizeKey: sizeInput.value });
   const moving = element('section', 'settings-group');
   moving.append(element('h3', '', 'Moving and resizing'),
-    labelled('Key held to move and resize', layoutInput, 'Held, it outlines the blocks and panels: drag one to move it, or drag its side to make it one or two columns wide. The page shows where it lands before you let go. Also for page numbers, chapters and the voice card. Automatic is Cmd on a Mac and Ctrl elsewhere.'),
-    labelled('Key held to change sizes', sizeInput, 'Held, it marks the region under the pointer; the wheel then changes its size, or the room around it: the text size over a column, the page scale beside the page, a margin, a gap or a padding. Automatic is ' + layoutKeyName('alt') + ' (or the other key, when the move key is ' + layoutKeyName('alt') + '). The two keys must differ.'));
+    labelled('Key held to move and resize', layoutInput, 'Held, it outlines the blocks and widgets: drag one to move it, drag its side to make it wider or narrower, or turn the wheel over it to scale what it holds. The text block has a tab to move it by and a grip on each side. A node that stands by itself goes anywhere on the page, a picture is sized by the wheel, and with Shift the wheel turns it. What is selected with it (Shift and a click, or a rectangle drawn from bare page) moves, is sized and turns with it. The page shows where it lands before you let go. Also for page numbers, chapters and the voice card. Automatic is Cmd on a Mac and Ctrl elsewhere.'),
+    labelled('Key held to change the layout', sizeInput, 'Held, it marks the region under the pointer; the wheel then changes that page\'s layout there: how many columns its text block has, a margin, a gap or a padding, or the page scale beside the page. Automatic is ' + layoutKeyName('alt') + ' (or the other key, when the move key is ' + layoutKeyName('alt') + '). The two keys must differ.'));
   // How the window behaves, beside its keys.
   const wheelInput = Object.assign(document.createElement('input'), { type: 'checkbox', checked: config.wheelTurnsPages !== false });
   wheelInput.onchange = () => save({ wheelTurnsPages: wheelInput.checked });

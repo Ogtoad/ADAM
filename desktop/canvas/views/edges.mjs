@@ -6,13 +6,18 @@
 // will land, at its new width. Letting go keeps it; Esc, or letting go of the key, puts it back.
 import { isLayoutKey, layoutHeld, layoutKeyName } from '../../ui/keys.mjs';
 import { pageRect, unscaled } from '../layout/scale.mjs';
-import { MAX_SPAN, resizedStart, snapSpan } from '../layout/layout.mjs';
+import { MAX_SPAN, resizedStart } from '../layout/layout.mjs';
 import { edges } from './resize.mjs';
 
 const REACH = 12;   // screen pixels beside a side that still take it
 
+// The gesture is one, whatever is sized and however its canvas lays things out; what a width
+// means there is the sizer's (columnSizer: in the text, whole columns of its page; freeSizer: a
+// free node, as wide as it is dragged).
 // app: { canvas, perPage(), setWide(ids, wide), selectedIds(), panelById(id),
-//        resizePanel(id, { column, columnSpan }), previewLayout(preview | null), isNarrow() }
+//        groupCells(id), resizedCells(group, id, was, next), setCells(cells), freeEdge(x, moving, node), clearGuides(),
+//        withTracks(kind, record, track, span), units, resizePanel(id, { column, columnSpan }),
+//        previewLayout(preview | null), isNarrow() }
 export function installEdges(app) {
   const { canvas } = app;
   const grips = ['start', 'end'].map(side => {
@@ -70,8 +75,7 @@ export function installEdges(app) {
   const hideGrips = () => { for (const grip of grips) grip.remove(); delete over?.node.dataset.edgeBox; over = null; };
   const showGrips = box => {
     if (over?.node !== box?.node) { delete over?.node.dataset.edgeBox; }
-    const at = box?.node.isConnected ? where(box) : null;
-    if (!at) { hideGrips(); return; }
+    if (!box?.node.isConnected || !(box.node.dataset.free || where(box))) { hideGrips(); return; }
     over = box;
     box.node.dataset.edgeBox = 'true';
     const origin = pageRect(canvas);
@@ -98,37 +102,97 @@ export function installEdges(app) {
   window.addEventListener('keyup', event => { if (!sizing && isLayoutKey(event)) hideGrips(); }, true);
   window.addEventListener('blur', () => { if (!sizing) hideGrips(); });
 
-  for (const grip of grips) grip.addEventListener('pointerdown', event => {
-    const box = over;
-    const at = box?.node.isConnected ? where(box) : null;
-    if (event.button !== 0 || !layoutHeld(event) || !at) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const side = grip.dataset.side;
-    const one = edges(at.all[at.first]);
-    const two = edges(at.all[at.first + 1]);
-    const width = one.right - one.left;
-    const pitch = two.left - one.left;
-    // The side that stays put while the other is dragged, and the room on the page that way.
-    const anchor = side === 'end' ? edges(at.all[at.index]).left : edges(at.all[at.index + at.span - 1]).right;
+  // ---------- what a width is ----------
+  // A sizer: { was, at(event) → the width the pointer asks for, same(width), label(width),
+  // preview(width) → what app.previewLayout shows, keep(width) }. ids: what is sized with it.
+
+  // A free node: as wide as it is dragged, from the side that stays, the side dragged drawn
+  // to a line near it (the page's, the soft grid's, another node's: app.freeEdge shows it). What
+  // is selected with it, blocks and panels alike, is made wider or narrower by as much.
+  const freeSizer = (box, side) => {
+    const drawn = app.groupCells(box.id).find(item => item.id === box.id);
+    if (!drawn) return null;
+    const cell = { col: drawn.col, colSpan: drawn.span };
+    const right = cell.col + cell.colSpan - 1;
+    const group = app.groupCells(box.id);
+    const moving = group.map(item => item.id);
+    const least = Math.round(app.units / 40);
+    const same = next => next.col === cell.col && next.colSpan === cell.colSpan;
+    const cellsFor = next => new Map(app.resizedCells(group, box.id, cell, next).map(item => [item.id, item.cell]));
+    return {
+      was: cell, same,
+      at: ev => {
+        // (The edge between tracks the pointer is at: the node ends there, or begins after it.)
+        const edge = app.freeEdge(ev.clientX, moving, box.node);
+        if (side === 'end') return { col: cell.col, colSpan: Math.max(least, edge - cell.col + 1) };
+        const col = Math.min(edge + 1, right - least + 1);
+        return { col, colSpan: right - col + 1 };
+      },
+      label: next => Math.round(next.colSpan / app.units * 100) + '% of the page',
+      preview: next => {
+        const cells = cellsFor(next);
+        const all = [...cells.keys()];
+        const sized = kind => item => (cells.has(item.id) ? app.withTracks(kind, item, cells.get(item.id).col, cells.get(item.id).colSpan ?? 1) : item);
+        return { key: 'cells:' + all.join(',') + '>' + next.col + '+' + next.colSpan, ids: all, resized: all, blocks: list => list.map(sized('block')), panels: list => list.map(sized('panel')) };
+      },
+      keep: next => app.setCells(app.resizedCells(group, box.id, cell, next)),
+    };
+  };
+  // In the text: how many of its page's columns it is wide. A block is one column wide or across
+  // the whole page; a panel is up to its page's width.
+  const columnSizer = (box, side, ids) => {
+    const at = where(box);
+    if (!at) return null;
     const onPage = at.index - at.first + 1;
     const room = Math.min(box.kind === 'block' ? at.per : MAX_SPAN, side === 'end' ? at.per - onPage + 1 : onPage + at.span - 1);
-    const ids = box.kind === 'block' ? (() => { const selected = app.selectedIds(); return selected.includes(box.id) ? selected : [box.id]; })() : [box.id];
-    let next = at.span;
     const changeFor = span => box.kind === 'block'
       ? { wide: span > 1 }
       : { column: resizedStart(onPage, at.span, span, side), columnSpan: span };
-    const preview = () => {
-      if (next === at.span) { app.previewLayout(null); return; }
-      const change = changeFor(next);
-      app.previewLayout(box.kind === 'block'
-        ? { key: 'span:' + ids.join(',') + '>' + next, ids, resized: ids,
-          blocks: list => list.map(block => !ids.includes(block.id) ? block : change.wide ? { ...block, span: 2 } : block.kind === 'table' ? { ...block, span: 1 } : (({ span: _span, ...rest }) => rest)(block)) }
-        : { key: 'panel-span:' + box.id + '>' + next, ids, resized: ids,
-          panels: list => list.map(item => item.id === box.id ? { ...item, placement: { ...item.placement, ...change } } : item) });
+    // How many columns, from the side that stays, the pointer has passed the middle of (columns
+    // may be of widths of their own).
+    const spanTo = x => {
+      let count = 1;
+      for (let k = 1; k < room; k++) {
+        const column = at.all[side === 'end' ? at.index + k : at.index + at.span - 1 - k];
+        if (!column) break;
+        const { left, right } = edges(column);
+        if (side === 'end' ? x >= (left + right) / 2 : x <= (left + right) / 2) count = k + 1; else break;
+      }
+      return count;
     };
+    return {
+      was: at.span, same: next => next === at.span,
+      at: ev => { const span = spanTo(unscaled(ev.clientX)); return box.kind === 'block' && span > 1 ? room : span; },
+      label: next => (next === 1 ? 'One column' : next === 2 && at.per === 2 ? 'Both columns' : next === at.per ? 'The whole page' : next + ' columns'),
+      preview: next => {
+        const change = changeFor(next);
+        return box.kind === 'block'
+          ? { key: 'span:' + ids.join(',') + '>' + next, ids, resized: ids,
+            blocks: list => list.map(block => {
+              if (!ids.includes(block.id)) return block;
+              const sized = change.wide ? { ...block, span: 2, ...(block.kind === 'image' && (block.align ?? 'left') === 'left' ? { align: 'center' } : {}) }
+                : block.kind === 'table' ? { ...block, span: 1 } : (({ span: _span, ...rest }) => rest)(block);
+              return sized;
+            }) }
+          : { key: 'panel-span:' + box.id + '>' + next, ids, resized: ids,
+            panels: list => list.map(item => item.id === box.id ? { ...item, placement: { ...item.placement, ...change } } : item) };
+      },
+      keep: next => { const change = changeFor(next); if (box.kind === 'block') app.setWide(ids, change.wide); else app.resizePanel(box.id, change); },
+    };
+  };
+
+  // ---------- the drag of a side ----------
+  for (const grip of grips) grip.addEventListener('pointerdown', event => {
+    const box = over;
+    if (event.button !== 0 || !layoutHeld(event) || !box?.node.isConnected) return;
+    const ids = box.kind === 'block' ? (() => { const selected = app.selectedIds(); return selected.includes(box.id) ? selected : [box.id]; })() : [box.id];
+    const sizer = (box.node.dataset.free ? freeSizer : columnSizer)(box, grip.dataset.side, ids);
+    if (!sizer) return;
+    event.preventDefault();
+    event.stopPropagation();
+    let next = sizer.was;
     const say = (x, y) => {
-      readout.textContent = next === 1 ? 'One column' : next === at.per ? (at.per === 2 ? 'Both columns' : 'The whole page') : next + ' columns';
+      readout.textContent = sizer.label(next);
       readout.hidden = false;
       readout.style.left = Math.round(x + 14) + 'px';
       readout.style.top = Math.round(y + 16) + 'px';
@@ -142,11 +206,10 @@ export function installEdges(app) {
     const move = ev => {
       if (ev.pointerId !== pointerId) return;
       if (!layoutHeld(ev)) { stop({ type: 'cancel' }); return; }
-      next = snapSpan(Math.abs(unscaled(ev.clientX) - anchor), width, pitch, room);
-      preview();
+      next = sizer.at(ev);
+      app.previewLayout(sizer.same(next) ? null : sizer.preview(next));
       // The grip follows the side being dragged.
-      const origin = pageRect(canvas);
-      grip.style.left = Math.round(unscaled(ev.clientX) - origin.left) + 'px';
+      grip.style.left = Math.round(unscaled(ev.clientX) - pageRect(canvas).left) + 'px';
       say(ev.clientX, ev.clientY);
     };
     const key = ev => {
@@ -166,12 +229,9 @@ export function installEdges(app) {
       delete box.node.dataset.resizing;
       document.body.classList.remove('resizing');
       hideGrips();
+      app.clearGuides?.();
       // Kept first, then the page as it would be is let go of: it is the page as it is now.
-      if (ev.type === 'pointerup' && next !== at.span) {
-        const change = changeFor(next);
-        if (box.kind === 'block') app.setWide(ids, change.wide);
-        else app.resizePanel(box.id, change);
-      }
+      if (ev.type === 'pointerup' && !sizer.same(next)) sizer.keep(next);
       app.previewLayout(null);
     }
     document.addEventListener('pointermove', move, true);

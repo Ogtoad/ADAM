@@ -387,32 +387,47 @@ async function verifyMoves({ window, call }) {
       assert.equal((await call('page.list', {})).length, count, 'no page is made');
       console.log('PASS a block Ctrl-dragged into an empty column of the canvas goes after the page\'s text');
     }
-    // New page: writing goes on at the first place after the last block where a line fits. The
-    // last page has room here, so that is where the caret goes, and the view stays there: what is
-    // typed is on the page showing, and no page is stored.
+    // New page: a new canvas after the one showing (canvases.mjs). It begins on a fresh screen of
+    // its own, numbered as a canvas in the footer; nothing is written until something is typed,
+    // and what is typed stays on it, never flowing back onto the pages before.
     {
       const strip = () => js(`({ count: document.querySelectorAll('#pages ol button[data-page]').length, current: Number(document.querySelector('#pages [aria-current=page]')?.dataset.page),
-        blank: document.getElementById('canvas').dataset.blank === 'true', editing: document.getElementById('canvas').dataset.editing === 'true' })`);
+        starts: document.querySelector('#pages [aria-current=page]')?.dataset.canvasStart === 'true', label: document.querySelector('#pages [aria-current=page]')?.textContent ?? null,
+        canvases: document.querySelectorAll('#pages ol button[data-canvas-start]').length, editing: document.getElementById('canvas').dataset.editing === 'true' })`);
       const before = await strip();
       const blocks = (await doc()).blocks.length;
+      // Left without writing, the new canvas is not kept.
+      await js(`document.querySelector("#pages [aria-label='New page']").click()`);
+      await wait(async () => (await strip()).editing);
+      await wait(async () => (await strip()).count === before.count + 1);
+      key('Escape');
+      await wait(async () => !(await strip()).editing);
+      await js(`document.querySelector('#pages ol button[data-page="1"]').click()`);
+      await wait(async () => (await strip()).count === before.count);
+      assert.equal((await doc()).blocks.length, blocks, 'an untouched new canvas writes nothing');
+      // Written in, it is kept, on a page of its own.
+      await js(`document.querySelector('#pages ol button[data-page="${before.count}"]').click()`);
+      await wait(async () => (await strip()).current === before.count);
       await js(`document.querySelector("#pages [aria-label='New page']").click()`);
       await wait(async () => (await strip()).editing);
       await settled();
       const after = await strip();
-      assert.equal(after.count, before.count, 'no page is added while the last one has room');
-      assert.equal(after.current, before.count, 'the view is on the last page');
-      assert.equal(after.blank, false, 'not an empty page to look at');
+      assert.equal(after.count, before.count + 1, 'a page is added even though the last one has room: ' + JSON.stringify({ before, after }));
+      assert.deepEqual([after.current, after.starts, after.canvases, after.label], [before.count + 1, true, before.canvases + 1, String(before.canvases + 1)], 'the view is on the new canvas, numbered as one: ' + JSON.stringify(after));
       assert.equal((await doc()).blocks.length, blocks, 'nothing is written until something is typed');
-      type('Typed after New page');
-      await wait(async () => (await doc()).blocks.map(text).filter(Boolean).at(-1) === 'Typed after New page');
+      type('Typed on a new canvas');
+      await wait(async () => (await doc()).blocks.some((block) => text(block) === 'Typed on a new canvas'));
       await settled();
-      const typed = (await doc()).blocks.at(-1);
-      assert.ok(!typed.column && !typed.top, 'a paragraph of the text, not placed: ' + JSON.stringify(typed));
-      assert.equal(await js(`[...document.querySelectorAll('#canvas .block')].some(n => n.textContent === 'Typed after New page')`), true, 'it is on the page showing');
-      assert.equal((await strip()).current, before.count, 'the view did not turn away');
+      const typed = (await doc()).blocks.find((block) => text(block) === 'Typed on a new canvas');
+      assert.ok(typeof typed.canvas === 'string' && typed.canvas.length, 'it is in a canvas of its own: ' + JSON.stringify(typed));
+      assert.equal(await js(`[...document.querySelectorAll('#canvas .block')].some(n => n.textContent === 'Typed on a new canvas')`), true, 'it is on the page showing');
+      const now = await strip();
+      assert.deepEqual([now.count, now.current], [before.count + 1, before.count + 1], 'it stays on its own page, which is still the one showing');
       key('Escape');
       await wait(() => js(`document.querySelector('#canvas').dataset.editing !== 'true'`));
-      console.log('PASS New page puts the caret at the first place after the last block where a line fits, and what is typed is written there, in view');
+      // The host counts it as a page of its own too.
+      await wait(async () => (await call('page.list', {})).length === before.count + 1);
+      console.log('PASS New page makes a new canvas on a page of its own (not kept if nothing is written); what is typed stays there');
     }
     await call('workspace.configure', { columns: set.columns, autoColumns: set.autoColumns !== false });
     await call('chapter.open', { chapterId: dragChapter });

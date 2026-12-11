@@ -37,16 +37,17 @@ export function canon(value) {
 }
 
 // What the document is now, as far as undo cares: every block with its place (the block before
-// it) and JSON, every panel with its index and JSON. The block the reader is at (blockId) is
-// where the user is looking, not a change of theirs.
+// it) and JSON, every panel with its index and JSON, and the layout of each canvas (canvases.mjs)
+// by its id. The block the reader is at (blockId) is where the user is looking, not a change of theirs.
 export function capture(state) {
   const blocks = new Map();
   const panels = new Map();
+  const canvases = new Map(Object.entries(state.canvases ?? {}).map(([id, layout]) => [id, { json: canon(layout) }]));
   state.blocks.forEach((block, at) => blocks.set(block.id, {
     prev: state.blocks[at - 1]?.id ?? null, next: state.blocks[at + 1]?.id ?? null, json: canon(block),
   }));
   state.panels.forEach((panel, index) => panels.set(panel.id, { index, json: canon(panel) }));
-  return { blocks, panels };
+  return { blocks, panels, canvases };
 }
 
 const placed = (a, b, keys) => keys.every(key => a[key] === b[key]);
@@ -67,9 +68,10 @@ export function diff(before, after) {
   return {
     blocks: compare(before.blocks, after.blocks, ['prev']),
     panels: compare(before.panels, after.panels, []),
+    canvases: compare(before.canvases ?? new Map(), after.canvases ?? new Map(), []),
   };
 }
-const isEmpty = change => !change.blocks.size && !change.panels.size;
+const isEmpty = change => !change.blocks.size && !change.panels.size && !change.canvases?.size;
 
 // A then B as one change: each thing from where A found it to where B left it.
 export function merge(first, second) {
@@ -87,6 +89,7 @@ export function merge(first, second) {
   return {
     blocks: join(first.blocks, second.blocks, ['prev']),
     panels: join(first.panels, second.panels, []),
+    canvases: join(first.canvases ?? new Map(), second.canvases ?? new Map(), []),
   };
 }
 
@@ -95,6 +98,7 @@ export function describe(change) {
   const entries = map => [...map.values()];
   const panels = entries(change.panels);
   const blocks = entries(change.blocks);
+  if (change.canvases?.size && !panels.length && !blocks.length) return 'canvas layout';
   if (panels.length && !blocks.length) {
     if (panels.some(entry => !entry.before)) return 'add panel';
     if (panels.some(entry => !entry.after)) return 'close panel';
@@ -162,6 +166,11 @@ export function apply(state, change, side) {
     if (!entry[from]) { if (panel) return refuse('panel'); continue; }
     if (!panel || canon(panel) !== entry[from].json) return refuse('panel');
   }
+  for (const [id, entry] of change.canvases ?? []) {
+    const layout = state.canvases?.[id];
+    if (!entry[from]) { if (layout) return refuse('layout'); continue; }
+    if (!layout || canon(layout) !== entry[from].json) return refuse('layout');
+  }
 
   // Take out everything the change touched, then put back what the other side has, each after
   // the one before it (in as many passes as that takes; a neighbour that is gone falls back on the
@@ -199,6 +208,11 @@ export function apply(state, change, side) {
     const index = state.panels.findIndex(item => item.id === id);
     if (index !== -1) state.panels.splice(index, 1);
     if (entry[side]) state.panels.splice(Math.min(entry[side].index, state.panels.length), 0, JSON.parse(entry[side].json));
+  }
+  if (change.canvases?.size) {
+    const all = { ...(state.canvases ?? {}) };
+    for (const [id, entry] of change.canvases) { if (entry[side]) all[id] = JSON.parse(entry[side].json); else delete all[id]; }
+    state.canvases = all;
   }
   if (state.blockId && !state.blocks.some(block => block.id === state.blockId)) state.blockId = null;
   return { ok: true };

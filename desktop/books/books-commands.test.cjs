@@ -34,12 +34,12 @@ test('chapter tools list, create, rename and open chapters; page tools work in t
   assert.equal((await call('page.list')).length, 1, 'page numbers count within the chapter showing');
   await call('canvas.write', { markdown: 'We measured the flux $\\Phi$ twice.' });
   const fresh = await call('page.new');
-  assert.equal(fresh.number, 2, 'the empty page after the last');
+  assert.equal(fresh.number, 2, 'a new canvas: a page of its own after the last');
   assert.equal((await call('page.list')).length, 2);
-  assert.equal(canvas.read().blank, true);
+  assert.equal(canvas.read().blocks.at(-1).canvas, fresh.canvas, 'it holds one empty line, in the new canvas');
   const list = await call('chapter.list');
-  assert.deepEqual(list.chapters.map((chapter) => [chapter.number, chapter.title, chapter.blocks, chapter.current]), [[1, 'Chapter 1', 3, false], [2, 'Methods', 2, true]],
-    'blocks counted: a heading, a paragraph and the empty line kept at the end; a new page writes nothing');
+  assert.deepEqual(list.chapters.map((chapter) => [chapter.number, chapter.title, chapter.blocks, chapter.current]), [[1, 'Chapter 1', 3, false], [2, 'Methods', 3, true]],
+    'blocks counted: a heading, a paragraph and the empty line kept at the end; a new canvas has an empty line');
   assert.ok(list.chapters.every((chapter) => !('pages' in chapter)));
   await call('chapter.rename', { number: 1, title: 'Introduction' });
   await call('chapter.open', { number: 1 });

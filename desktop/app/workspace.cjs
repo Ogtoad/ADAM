@@ -71,6 +71,8 @@ const publicTools = [
   'panel.arrange',
   'page.new',
   'page.show',
+  'canvas.layout',
+  'canvas.place',
   'workspace.config',
   'workspace.configure',
   'theme.list',
@@ -180,6 +182,8 @@ const workerTools = [
   // the start of each block only.
   'page.read',
   'canvas.move',
+  // Where a free node stands on its page (canvas-places.cjs).
+  'canvas.place',
   'chapter.list',
   'chapter.move',
   'page.move',
@@ -216,7 +220,7 @@ const workerTools = [
 // of the work in front of it.
 const CALL_SESSION_TOOLS = ['helper.sessions', 'helper.subscribe', 'helper.inbox', 'helper.read', 'helper.history', 'helper.start', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'];
 // What a session of a call is told outright on Codex, so that it need not look its tools up.
-const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'canvas.overview', 'canvas.selection', 'page.read', 'canvas.write', 'canvas.revise', 'canvas.erase', 'canvas.search', 'ui.effect'];
+const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'canvas.overview', 'canvas.selection', 'page.read', 'canvas.write', 'canvas.place', 'canvas.revise', 'canvas.erase', 'canvas.search', 'ui.effect'];
 // A session a call's turn started (the route "Thinking in a call"), or one that was handed work on a call.
 const ofCall = (run) => run?.route === 'assistant' || String(run?.origin ?? '').startsWith('voice-tool-');
 // The workspace of one book. book: the open book file ({ db, entry() } from the app: the database

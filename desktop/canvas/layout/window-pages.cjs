@@ -1,3 +1,4 @@
+const { canvasRuns } = require('../blocks/canvases.mjs');
 // The pages a page number means: the window's. The book stores a chapter as its blocks in order
 // and nothing about pages; a page is what the window shows at once (all the columns in view), so
 // how much of the text one holds depends on the window, which works its pages out and reports
@@ -9,7 +10,8 @@
 // every page here comes with the id of the block it begins with.
 //
 // A paragraph that does not fit the foot of a page goes on at the top of the next: it is the
-// page's where it begins, and the next page is named by the block after it.
+// page's where it begins, and the next page is named by the block after it. A canvas begins a
+// page of its own.
 //
 // Pure. doc: { blocks, blockId?, blank? }. reported: the window's last report, [{ first, rest? }], or
 // nothing (no window has measured: the chapter is one page). A report may be older than the
@@ -32,6 +34,9 @@ function windowPages(doc, reported) {
     if (page?.rest && at >= 0) { empty.push(at + 1); continue; }
     if (at > 0) starts.add(at);   // its block is gone: its text is read with the page before
   }
+  // A canvas always begins a page of its own (canvases.mjs), whether the window has laid it out
+  // yet or not.
+  for (const run of canvasRuns(blocks)) starts.add(run.from);
   // An empty one comes before the page that begins where it stands.
   const list = [...[...starts].map((at) => [at, 1]), ...empty.map((at) => [at, 0])]
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([at]) => at);

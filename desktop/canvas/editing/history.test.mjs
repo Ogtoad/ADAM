@@ -25,6 +25,18 @@ test('an edit is undone and redone from what it did to the model', () => {
   same(state, edited);
 });
 
+test('a canvas\'s layout is undone and redone, and named so', () => {
+  const state = { ...doc(), canvases: { '': { columns: 3 } } };
+  const step = change(state, s => { s.canvases = { '': { columns: 2, separate: true }, x: { columns: 1 } }; });
+  assert.equal(describe(step), 'canvas layout');
+  assert.deepEqual(apply(state, step, 'before'), { ok: true });
+  assert.deepEqual(state.canvases, { '': { columns: 3 } });
+  assert.deepEqual(apply(state, step, 'after'), { ok: true });
+  assert.deepEqual(state.canvases, { '': { columns: 2, separate: true }, x: { columns: 1 } });
+  state.canvases[''] = { columns: 4 };
+  assert.deepEqual(apply(state, step, 'before'), { ok: false, reason: 'layout' }, 'changed since: refused');
+});
+
 test('a kind of change it has never heard of is undone all the same', () => {
   const state = doc();
   const original = structuredClone(state);

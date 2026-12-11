@@ -1,6 +1,6 @@
 const { validateNumericPlacement } = require('./panel-layout.cjs');
 
-const SAVED_FIELDS = ['column', 'columnStart', 'columnSpan', 'top', 'padding'];
+const SAVED_FIELDS = ['column', 'columnStart', 'columnSpan', 'top', 'padding', 'scale'];
 const SAVED_ERRORS = {
   column: 'Invalid column selection',
   columnStart: 'Invalid column selection',

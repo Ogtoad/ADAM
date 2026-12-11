@@ -47,6 +47,7 @@ const MIGRATIONS = [
   } },
   { version: 5, what: 'shared widget resources and independent placements', up: require('../widgets/resources.cjs').migrateResources },
   { version: 6, what: 'pages go: a chapter is its blocks, a widget is anchored to a block', up: (db) => BookStore.toBlocks(db) },
+  { version: 7, what: 'canvases: a chapter keeps the layout of each of its canvases', up: (db) => BookStore.toCanvases(db) },
 ];
 const FORMAT = MIGRATIONS.at(-1).version;
 

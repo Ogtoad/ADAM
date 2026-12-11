@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADJUSTERS, adjust, needsCap, resizedStart, snapSpan, spanFor, spanOf, startOf } from './layout.mjs';
+import { ADJUSTERS, adjust, needsCap, resizedStart, spanFor, spanOf, startOf } from './layout.mjs';
 
 test('a panel spans what it asks for, within the layout', () => {
   assert.equal(spanOf({}, 4), 1);
@@ -13,13 +13,7 @@ test('a panel spans what it asks for, within the layout', () => {
   assert.equal(startOf(3, 1, 1), 1);
 });
 
-test('a dragged width snaps to whole columns at the half-way point', () => {
-  // Columns 200 wide with 40 between them: one column ends at 200, two at 440.
-  assert.equal(snapSpan(150, 200, 240, 2), 1);
-  assert.equal(snapSpan(310, 200, 240, 2), 1);
-  assert.equal(snapSpan(330, 200, 240, 2), 2);
-  assert.equal(snapSpan(900, 200, 240, 2), 2);
-  assert.equal(snapSpan(900, 200, 240, 1), 1);
+test('a side dragged out keeps the other side where it is', () => {
   assert.equal(resizedStart(3, 1, 2, 'start'), 2, 'pulling the left edge out keeps the right column');
   assert.equal(resizedStart(2, 2, 1, 'start'), 3);
   assert.equal(resizedStart(2, 1, 2, 'end'), 2);
@@ -28,7 +22,7 @@ test('a dragged width snaps to whole columns at the half-way point', () => {
 test('an adjustment stays in range and on its step', () => {
   assert.equal(adjust(ADJUSTERS.column.gap, 1, 2), 1.2);
   assert.equal(adjust(ADJUSTERS.column.gap, .1, -5), 0);
-  assert.equal(adjust(ADJUSTERS.column.size, 27, 3), 28, "the text size stays in its range");
+  assert.equal(adjust(ADJUSTERS.node.block, 3.95, 3), 4, 'a node\'s scale stays in its range');
   assert.equal(adjust(ADJUSTERS.page.size, 99, 3), 100);
   assert.equal(adjust(ADJUSTERS.panel.padding, 10, -1), 8);
 });

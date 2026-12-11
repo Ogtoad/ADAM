@@ -121,7 +121,7 @@ Adam only uses the two command-line tools; it does not sign in for you outside t
 
 1. Start Adam. It opens an empty book in a private folder. To work in a project folder, start it with `--workspace=/absolute/path`, or choose the folder in Settings › Workspace.
 2. **Click the voice card** in the middle of the window. If you are not signed in yet it offers *Sign in*, otherwise *Start voice*. Speak; the assistant answers aloud and acts on the page. Click the card again for *Mute microphone* and *End call*.
-3. **Double-click a paragraph** to edit it in place. **Right-click empty space** for *Write here*, *Insert here › Browser…* and context actions. Use the book menu in the footer to import or start a workflow recording. Press **Ctrl+F** to search the book or **Ctrl+Shift+P** to open Activity. Turn the mouse wheel over a part of the page that does not scroll to turn a page. See the [keys and gestures guide](desktop/guide/keys-and-gestures.md).
+3. **Double-click a paragraph** to edit it in place. **Right-click empty space** for *New ▸ Text* or *Image…* (written where you right-clicked; a click on empty space makes nothing new), *Widget ▸*, *Text in 1 column* (or 2, 3, 4), *Insert here › Browser…* and context actions. Use the book menu in the footer to import or start a workflow recording. Press **Ctrl+F** to search the book or **Ctrl+Shift+P** to open Activity. Turn the mouse wheel over a part of the page that does not scroll to turn a page. See the [keys and gestures guide](desktop/guide/keys-and-gestures.md).
 4. **The footer** holds the book's title (the book menu: new book, open a book file, save a copy, password, lock), the chapter showing (the chapter list) and the page numbers.
 5. **The cog** in the top bar opens Settings, with the tabs Workspace, Voice, Models, Secrets, Connections, MCP, Sharing, Libraries and Access.
 
@@ -161,7 +161,7 @@ Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 
 ## Holding Ctrl or Alt: move, resize and size things
 
-Two keys change the page itself rather than what is written on it. **Ctrl** (Cmd on macOS) moves things and resizes them by their sides. **Alt** (Option on macOS) changes sizes with the wheel. Either can be another key, and so can the shortcuts: Settings, *Keys*. Nothing below needs a settings dialog; you do it where you are looking.
+Two keys change the page itself rather than what is written on it. **Ctrl** (Cmd on macOS) moves nodes, resizes them by their sides and, with the wheel, scales what they hold. **Alt** (Option on macOS) with the wheel changes the canvas's layout: its columns, gaps and margins. Either can be another key, and so can the shortcuts: Settings, *Keys*. Nothing below needs a settings dialog; you do it where you are looking.
 
 **Hold Ctrl and the layout shows itself.** After a moment, the page, its columns and every block and panel show as boxes that fit around their content. The one under the pointer is outlined, with grips on its two sides. Release Ctrl and they are gone; without it nothing can be moved or resized by accident.
 
@@ -178,18 +178,20 @@ While you drag a block or a panel, the page is laid out as it would be if you le
 
 **Hold Ctrl and drag a side to resize.** A block is one column wide or spans both columns of its page; a panel is one column up to the page's width. The page is laid out at the new width as you drag. Heights are never dragged: every box fits around its content, and a panel taller than its column scrolls inside.
 
-**Hold Alt and turn the wheel over something to change its size.** The region under the pointer is marked and a small readout shows its value as it changes:
+**Hold Ctrl and turn the wheel over a node to scale what it holds:** a paragraph, a table, a picture, a widget. Its place and width stay as they are, and a readout says by how much.
+
+**Hold Alt and turn the wheel to change the canvas's layout.** The region under the pointer is marked and a small readout shows its value as it changes:
 
 | Pointer over | The wheel changes |
 |---|---|
-| A column | The text size |
+| A column | How many columns the canvas has |
 | The room beside the page | The scale the page is drawn at |
 | A column's inner edge | The padding inside columns |
 | Between two columns | The gap between them |
 | The page's margin | The margin |
 | A panel's edge | The panel's inner padding |
 
-The change is saved with the book a moment after you stop, and Ctrl+wheel never zooms the page.
+Each canvas keeps its own layout; what it has not changed is the book's (Settings, *Layout*, where the text size is set too). The change is saved with the book a moment after you stop, Ctrl+Z takes it back, and Ctrl+wheel never zooms the page.
 
 ## Widgets made on the fly
 

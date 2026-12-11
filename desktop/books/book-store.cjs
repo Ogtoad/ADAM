@@ -1,3 +1,4 @@
+const { settleCanvases, putInCanvas, keptLayouts } = require('../canvas/blocks/canvases.mjs');
 const resources = require('../widgets/resources.cjs');
 const { randomUUID } = require('node:crypto');
 const { widgetIdOf } = require('../widgets/widget-identity.cjs');
@@ -19,7 +20,7 @@ const V1 = `
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS book (id TEXT PRIMARY KEY, title TEXT NOT NULL, revision INTEGER NOT NULL,
     chapter_id TEXT NOT NULL, created TEXT NOT NULL, modified TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, block_id TEXT);
+  CREATE TABLE IF NOT EXISTS chapter (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, block_id TEXT, canvases TEXT);
   ${flow.schema}
   CREATE TABLE IF NOT EXISTS widget (id TEXT PRIMARY KEY, kind TEXT NOT NULL, chapter_id TEXT, position INTEGER NOT NULL,
     placement TEXT NOT NULL, definition TEXT, settings TEXT NOT NULL, state TEXT, extra TEXT);
@@ -133,7 +134,12 @@ class BookStore {
     if (table('widget') && !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='placed_widget' AND type='view'").get()) resources.migrateResources(db);
     if (table('block')) flow.toBlocks(db);
     db.exec(SCHEMA);
+    BookStore.toCanvases(db);
     resources.migrateResources(db);
+  }
+  // Format 7: a chapter keeps the layouts of its canvases (canvases.mjs), as JSON by canvas id.
+  static toCanvases(db) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('chapter') WHERE name='canvases'").get()) db.exec('ALTER TABLE chapter ADD COLUMN canvases TEXT');
   }
   static toText(db) { toText(db); }
   static toFlow(db) { toFlow(db); }
@@ -222,19 +228,28 @@ class BookStore {
   view() {
     const book = this.book();
     const chapter = this.chapter(book.chapterId);
-    return { book, chapter, blocks: this.blocks(chapter.id), panels: this.panels(chapter.id).map(panelOf) };
+    return { book, chapter, blocks: this.blocks(chapter.id), panels: this.panels(chapter.id).map(panelOf), canvases: this.canvasLayouts(chapter.id) };
+  }
+  // The layouts of a chapter's canvases, by canvas id ('' for its first).
+  canvasLayouts(chapterId) {
+    const row = this.db.prepare('SELECT canvases FROM chapter WHERE id = ?').get(chapterId);
+    try { const parsed = row?.canvases ? JSON.parse(row.canvases) : {}; return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; }
   }
   bump(revision) {
     this.db.prepare('UPDATE book SET revision = ?, modified = ?').run(revision, now());
   }
   // Replace the chapter's blocks and the panels shown with it by the given ones.
-  writeChapter(chapterId, blocks, blockId, panels) {
+  writeChapter(chapterId, blocks, blockId, panels, canvases) {
     for (const block of blocks) {
       const owner = this.blockChapter(block.id);
       if (owner && owner !== chapterId) throw Error('Block ' + block.id + ' belongs to another chapter. Use page.move to move text to another chapter.');
     }
     flow.writeBlocks(this.db, chapterId, blocks);
     this.db.prepare('UPDATE chapter SET block_id = ? WHERE id = ?').run(blockId ?? null, chapterId);
+    if (canvases !== undefined) {
+      const kept = keptLayouts(blocks, canvases);
+      this.db.prepare('UPDATE chapter SET canvases = ? WHERE id = ?').run(Object.keys(kept).length ? JSON.stringify(kept) : null, chapterId);
+    }
     const shown = new Set(this.panels(chapterId).map((row) => row.id));
     this.writePanels(panels, shown, chapterId);
   }
@@ -313,7 +328,10 @@ class BookStore {
     const lifted = [];
     for (const from of sources) {
       const kept = [];
-      for (const block of this.blocks(from)) (wanted.has(block.id) ? lifted : kept).push(block);
+      // (Each block's canvas written out first: a canvas whose first block goes keeps the rest.)
+      const all = this.blocks(from);
+      settleCanvases(all);
+      for (const block of all) (wanted.has(block.id) ? lifted : kept).push(block);
       if (from !== target.id) {
         flow.writeBlocks(this.db, from, kept.length ? kept : [emptyBlock()]);
         const at = this.chapter(from).blockId;
@@ -322,7 +340,11 @@ class BookStore {
     }
     lifted.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
     const into = this.blocks(target.id).filter((block) => !wanted.has(block.id));
+    settleCanvases(into);
     const at = before ? into.findIndex((block) => block.id === before) : -1;
+    // They go into the canvas of the block they come after (at the start, of the one they come before).
+    const near = at === -1 ? into.at(-1) : into[Math.max(0, at - 1)];
+    for (const block of lifted) putInCanvas(block, near?.canvas);
     into.splice(at === -1 ? into.length : at, 0, ...lifted);
     // Moved out first, so no block is in two chapters while they are written.
     flow.writeBlocks(this.db, target.id, into);

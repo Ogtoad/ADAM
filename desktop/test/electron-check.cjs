@@ -125,6 +125,10 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'layout') { await require('./layout-check.cjs').verifyLayout({ window, call }); return; }
   // ADAM_CHECK_ONLY=spanning: a block made as wide as its page, alone.
   if (process.env.ADAM_CHECK_ONLY === 'spanning') { await require('./spanning-check.cjs').verifySpanning({ window, call }); return; }
+  // ADAM_CHECK_ONLY=canvas-layout: canvases with layouts of their own, New ▸ and Widget ▸.
+  if (process.env.ADAM_CHECK_ONLY === 'canvas-layout') { await require('./canvas-layout-check.cjs').verifyCanvasLayout({ window, call }); return; }
+  // ADAM_CHECK_ONLY=placements: a selection of blocks and a widget moved as one (placements.mjs).
+  if (process.env.ADAM_CHECK_ONLY === 'placements') { await require('./placements-check.cjs').verifyPlacements({ window, call }); return; }
   // ADAM_CHECK_ONLY=anchored: a panel as a box in the text, after its paragraph, alone.
   if (process.env.ADAM_CHECK_ONLY === 'anchored') { await require('./anchored-check.cjs').verifyAnchored({ window, call }); return; }
   // ADAM_CHECK_ONLY=fit: the page fitted to the window (pages across, the stretch of the lines), alone.
@@ -175,6 +179,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   await verifyThemes({ window, js, call });
   await require('./layout-check.cjs').verifyLayout({ window, call });
   await require('./spanning-check.cjs').verifySpanning({ window, call });
+  await require('./canvas-layout-check.cjs').verifyCanvasLayout({ window, call });
+  await require('./placements-check.cjs').verifyPlacements({ window, call });
   await require('./anchored-check.cjs').verifyAnchored({ window, call });
   await require('./fit-check.cjs').verifyFit({ window, call });
   await require('./keys-check.cjs').verifyKeys({ window, call });
@@ -456,9 +462,11 @@ async function verify({ window, workspace, browser, stateDir, model }) {
           ),
         10000,
       );
-      const before = await call('canvas.read', {});
+      // New page: a new canvas, on a page of its own, which the window turns to.
+      const pagesBefore = await js(`document.querySelectorAll('#pages ol button[data-page]').length`);
       await js('document.querySelector("[aria-label=\'New page\']").click()');
-      await wait(() => call('canvas.read', {}).then((d) => d.blank === true && !before.blank));
+      await wait(() => js(`document.querySelectorAll('#pages ol button[data-page]').length === ${pagesBefore} + 1 && document.querySelector('#pages [aria-current=page]')?.dataset.canvasStart === 'true'`));
+      await js(`document.activeElement?.blur?.(); true`);
       const result = await resultPromise;
       assert(result.output.trim().length > 0);
       assert.equal(workspace.agents.get(result.runId).state, 'complete');
@@ -1429,11 +1437,14 @@ async function verifyChapterFlow({ window, js, call }) {
   };
   const count = await wait(async () => await measured() && (await call('page.list', {})).length >= 2 && (await call('page.list', {})).length);
   await delay(1500);
-  // New page: the view turns to an empty page after the last; nothing is written.
+  // New page: a new canvas after the last, with one empty line, on a page of its own that the
+  // view turns to (the footer numbers it as the second canvas).
   const blocksBefore = (await call('canvas.read', {})).blocks;
-  await call('page.new', {});
-  await wait(async () => await js(`document.querySelector('#page-boundary')?.textContent === '${count + 1}' && document.getElementById('canvas').dataset.blank === 'true'`));
-  assert.deepEqual((await call('canvas.read', {})).blocks, blocksBefore, 'a new page writes nothing');
+  const fresh = await call('page.new', {});
+  await wait(async () => await js(`document.querySelector('#page-boundary')?.textContent === '2' && document.querySelector('#pages [aria-current=page]')?.dataset.canvasStart === 'true'`));
+  await wait(async () => (await call('page.list', {})).length === count + 1);
+  const added = (await call('canvas.read', {})).blocks;
+  assert.deepEqual([added.length, added.at(-1).id, added.at(-1).canvas], [blocksBefore.length + 1, fresh.blockId, fresh.canvas], 'one empty line, in the new canvas');
   // Merely pointing at blank space creates no durable block.
   const before = await call('canvas.read',{});
   await js(`(() => {
@@ -1454,6 +1465,7 @@ async function verifyChapterFlow({ window, js, call }) {
     return !d.blank && last && last.runs.map(r => r.text).join('') === passage && await measured() && last;
   });
   assert.deepEqual((await call('canvas.read',{})).blocks.slice(0, blocksBefore.length).map(b => b.id), blocksBefore.map(b => b.id), 'typed after the text that was there');
+  assert.equal(typed.canvas, fresh.canvas, 'typed into the new canvas');
   await wait(async () => await measured() && (await current()) === (await pageWith(typed.id)));
   const typedPage = await pageWith(typed.id);
   assert((await call('page.list', {})).at(-1).number === typedPage, 'the typed paragraph is on the last page');
@@ -1519,10 +1531,10 @@ async function verifyChapterFlow({ window, js, call }) {
         boxes:g.columns?.map(c=>c.items.map(i=>[i.id===panelId?'pin':i.kind,i.top,i.height]))}));
     });
   }
-  // Type on a new page while the pin occupies both columns of the sheet: the text goes on at the
-  // end of the chapter, clear of the pin.
-  await call('page.new', {});
-  await wait(() => js(`document.getElementById('canvas').dataset.blank === 'true'`));
+  // Type on a new page (a new canvas) while the pin occupies both columns of the sheet: the text
+  // goes into it, clear of the pin.
+  const pinFresh = await call('page.new', {});
+  await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.dataset.canvasStart === 'true' && !!document.querySelector('#canvas .block[data-block-id="${pinFresh.blockId}"]')`));
   await js(`(() => {
     const col = document.querySelector('#canvas > .column');
     const r = col.getBoundingClientRect();
@@ -1573,7 +1585,7 @@ async function verifyChapterFlow({ window, js, call }) {
   } finally { await view.sendCommand('Emulation.clearDeviceMetricsOverride'); view.detach(); }
   await call('chapter.open', { chapterId: home });
   await call('chapter.delete', { chapterId: own });
-  console.log('PASS new page writes nothing, blank click, typing on a new page goes on at the chapter end with the view, viewport reflow keeps blocks and print, undo and redo, and a two-column pin across page turns');
+  console.log('PASS new page makes a new canvas with one empty line, blank click, typing on it goes into that canvas with the view, viewport reflow keeps blocks and print, undo and redo, and a two-column pin across page turns');
 }
 
 async function verifyPageReference({ call, workspace, js }) {
