@@ -3,9 +3,9 @@ Text goes onto a page as Markdown; blocks can then be replaced, erased or moved 
 
 ## Write
 
-`canvas.write { markdown, pageId?, after?, before?, replace?, align? }`
+`canvas.write { markdown, after?, before?, replace?, align? }`
 
-By default the text goes to the end of what the page showing shows (where the text goes on after that page, just before the next page's first block). Give `after` or `before` (a block id) to insert there, `replace` (a block id) to swap out one block, `pageId` for another page, `align` (`left`, `center`, `right`) for the alignment. It returns the ids of the new blocks.
+By default the text goes to the end of what the page showing shows (where the text goes on after that page, just before the next page's first block). On the empty page after the last (New page), the end of the chapter. Give `after` or `before` (a block id) to insert there, `replace` (a block id) to swap out one block, `align` (`left`, `center`, `right`) for the alignment. It returns the ids of the new blocks.
 
 The Markdown it takes:
 
@@ -32,7 +32,7 @@ To change a block, read it (`page.read` gives its Markdown), then write the new 
 ## Erase and move
 
 - `canvas.erase { blockIds: [...] }`: remove blocks.
-- `canvas.move { blockIds | panelId, toPage | pageId | after | before, show? }`: move blocks (kept in their document order) or one panel to another page. `toPage` is a page number; `after` and `before` name a block on the destination page. `show: true` also turns to that page.
+- `canvas.move { blockIds | panelId, toPage | after | before, show? }`: move blocks (kept in their document order) or one panel within the chapter. `toPage` is a page number (blocks go at the end of its text, a panel is anchored to the block it begins with); `after` and `before` name a block. `show: true` also turns to them. To another chapter: `page.move`.
 
 ## Pages fill and turn
 

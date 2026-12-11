@@ -25,8 +25,8 @@ function open(dir) {
   const owner = { id: 'local-owner', grants: new Set() };
   const afterSave = [];
   const save = async (args) => sources.transaction(() => {
-    const pages = new Set(args.canvas.pages.map((page) => page.id));
-    for (const panel of args.canvas.panels) validatePanel(panel, pages, sources.list(user, scope));
+    const blocks = new Set((args.canvas.blocks ?? []).map((block) => block.id));
+    for (const panel of args.canvas.panels) validatePanel(panel, blocks, sources.list(user, scope));
     const saved = canvas.save(args);
     for (const hook of afterSave) hook();
     return saved;

@@ -1,7 +1,8 @@
 // Where a panel sits and how big it is, kept in its placement: the column it starts in, how many
-// columns it spans (1 or 2, snapped by the user's resize handle), its vertical offset, and the
-// height and inner padding the user set with Ctrl+scroll. The renderer reads the same fields.
-const PATCH_FIELDS = ['column', 'top', 'columnSpan', 'height', 'padding'];
+// columns it spans (set by dragging its side with the layout key held), its vertical offset, and
+// the inner padding set with the wheel and the size key. Its height is not kept: a panel is as
+// tall as its content, capped at its column. The renderer reads the same fields.
+const PATCH_FIELDS = ['column', 'top', 'columnSpan', 'padding'];
 const inRange = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
 const isColumn = value => Number.isInteger(value) && inRange(value, 1, 8);
 const columnRule = key => [isColumn, key + ' must be a whole number from 1 to 8'];
@@ -10,7 +11,6 @@ const numericRules = {
   columnStart: columnRule('columnStart'),
   columnSpan: columnRule('columnSpan'),
   top: [value => inRange(value, 0, 1), 'top must be a number from 0 to 1'],
-  height: [value => inRange(value, 60, 1600), 'height must be a number of pixels from 60 to 1600'],
   padding: [value => inRange(value, 0, 120), 'padding must be a number of pixels from 0 to 120'],
 };
 
@@ -27,14 +27,14 @@ function validateNumericPlacement(placement, fields, errors = {}) {
 function sizeSummary(placement) {
   return {
     columnSpan: placement.columnSpan ?? 1,
-    ...(placement.height !== undefined ? { height: placement.height } : {}),
     ...(placement.padding !== undefined ? { padding: placement.padding } : {}),
   };
 }
 
 // A patch to a placement: null clears a field back to automatic.
 function arrangePlacement(placement, patch) {
-  const next = { ...placement };
+  // (A height an older book kept goes.)
+  const { height: _height, ...next } = placement;
   for (const key of PATCH_FIELDS) {
     if (patch[key] === undefined) continue;
     if (patch[key] === null && key !== 'column') delete next[key];
@@ -63,10 +63,10 @@ function suggestedPlacement(geometry) {
 function registerPanelLayout({ add, canvas, save }) {
   const int = { type: 'integer' };
   const num = { type: 'number' };
-  add('panel.arrange', { panelId: { type: 'string' }, column: int, top: num, columnSpan: int, height: num, padding: num, automatic: { type: 'array' } }, ['panelId'],
+  add('panel.arrange', { panelId: { type: 'string' }, column: int, top: num, columnSpan: int, padding: num, automatic: { type: 'array' } }, ['panelId'],
     async ({ panelId, automatic = [], ...patch }) => {
       for (const key of automatic) {
-        if (!['top', 'columnSpan', 'height', 'padding'].includes(key)) throw Error('automatic takes top, columnSpan, height or padding, not ' + key);
+        if (!['top', 'columnSpan', 'padding'].includes(key)) throw Error('automatic takes top, columnSpan or padding, not ' + key);
         patch[key] = null;
       }
       for (let attempt = 0; ; attempt++) {
@@ -83,7 +83,7 @@ function registerPanelLayout({ add, canvas, save }) {
         }
       }
     },
-    'Move or size a panel on the canvas. column (1 to 8) and top (0 to 1 of the column height) place it; columnSpan makes it that many columns wide, up to the columns the layout has (a wide panel that would run off the right edge starts further left); height and padding are in pixels (height 60 to 1600, padding 0 to 120). automatic lists fields to clear back to their automatic value. Returns the placement now in effect.');
+    'Move or size a panel on the canvas. column (1 to 8) and top (0 to 1 of the column height) place it; columnSpan makes it that many columns wide, up to the columns the layout has (a wide panel that would run off the right edge starts further left); padding is in pixels (0 to 120). A panel\'s height is its content\'s, capped at its column: it is not set. automatic lists fields to clear back to their automatic value. Returns the placement now in effect.');
 }
 
 function registerPlacementCommands({ add, change, processEntries }) {
@@ -103,29 +103,6 @@ function registerPlacementCommands({ add, change, processEntries }) {
       const panel = doc.panels.find((p) => p.id === a.panelId);
       if (!panel) throw Error('Unknown panel');
       panel.placement = { ...panel.placement, kind: 'workspace' };
-    }),
-  );
-  add('canvas.turnPage', { baseRevision: int }, ['baseRevision'], (a) =>
-    change(a.baseRevision, (doc) => {
-      const next = randomUUID(),
-        running = new Set(
-          processEntries()
-            .filter((e) => ['running', 'queued'].includes(e.runState))
-            .map((e) => e.id),
-        );
-      for (const panel of doc.panels)
-        if (
-          panel.placement.kind === 'page' &&
-          panel.placement.pageId === doc.pageId &&
-          !panel.leaveBehind &&
-          running.has(panel.config.runId)
-        )
-          panel.placement.pageId = next;
-      doc.pageId = next;
-      doc.pages.push({
-        id: next,
-        blocks: [{ id: randomUUID(), kind: 'paragraph', align: 'left', runs: [] }],
-      });
     }),
   );
 }

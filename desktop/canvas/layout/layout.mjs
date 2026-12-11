@@ -39,12 +39,6 @@ export function resizedStart(start, span, next, side) {
   return side === 'start' ? start + span - next : start;
 }
 
-// The height a panel's body gets when its bottom edge is dragged by delta pixels from start,
-// kept within what a panel may be (ADJUSTERS.panel.size).
-export function draggedHeight(start, delta, { min = 60, max = 1600 } = {}) {
-  return Math.round(Math.min(max, Math.max(min, start + delta)));
-}
-
 // How tall a scripted frame is: its content's height, at least the height its spec asks for,
 // within what a frame may be.
 const FRAME_HEIGHT = { min: 24, max: 4000 };
@@ -53,16 +47,9 @@ export function frameHeight(content, asked) {
   return Math.max(FRAME_HEIGHT.min, Math.min(FRAME_HEIGHT.max, Math.max(least, Math.ceil(content))));
 }
 
-// A panel's own size and padding, from its placement; height is the panel body's height.
-export function paintPanelSize(node, placement, minimumHeight = 60) {
-  const height = Number(placement?.height);
-  if (Number.isFinite(height)) {
-    node.dataset.sized = 'true';
-    node.style.setProperty('--panel-body-height', Math.max(minimumHeight, height) + 'px');
-  } else {
-    delete node.dataset.sized;
-    node.style.removeProperty('--panel-body-height');
-  }
+// A panel's padding, from its placement.
+// (Its height is its content's: the box fits around what it holds, capped at its column.)
+export function paintPanelSize(node, placement) {
   const padding = Number(placement?.padding);
   if (Number.isFinite(padding) && padding > 0) node.style.setProperty('--panel-padding', padding + 'px');
   else node.style.removeProperty('--panel-padding');
@@ -85,8 +72,7 @@ export function capPanel(node, capacity, room = 0) {
   // or not, or it would be capped and let go in turns.
   const style = getComputedStyle(node);
   const margin = (Number.parseFloat(style.marginBottom) || 0) - (node.dataset.capped === 'true' ? 0 : room * (Number.parseFloat(style.getPropertyValue('--box')) || 0));
-  const set = node.dataset.sized === 'true' ? Number.parseFloat(node.style.getPropertyValue('--panel-body-height')) : NaN;
-  const natural = node.offsetHeight - body.offsetHeight + (Number.isFinite(set) ? set : body.scrollHeight);
+  const natural = node.offsetHeight - body.offsetHeight + body.scrollHeight;
   // A panel that something floating in its column pushed down (the voice widget's wrap, when too
   // little width is left beside it) has only the rest of the column below that.
   const left = roomBelowFloat(node, capacity);
@@ -154,7 +140,6 @@ export const ADJUSTERS = {
     padding: { key: 'columnPadding', store: 'config', step: 2, min: 0, max: 80, label: 'Column padding', show: v => Math.round(v) + 'px' },
   },
   panel: {
-    size: { key: 'height', store: 'placement', step: 20, min: 60, max: 1600, label: 'Panel height', show: v => Math.round(v) + 'px' },
     padding: { key: 'padding', store: 'placement', step: 2, min: 0, max: 120, label: 'Panel padding', show: v => Math.round(v) + 'px' },
   },
 };

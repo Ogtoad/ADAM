@@ -31,6 +31,24 @@ function validate(schema, value, key) {
     }
   }
 }
+// Argument names models give in place of a command's own, taken as meant: each such slip cost a
+// whole model step of a call's helper to be refused and tried again (measured in calls of
+// 2026-12-08 and -09: helper.history and canvas.search with query, call.tell with its text as
+// speak, the pass with text). Only where the command has no argument of that name itself.
+const SAME_AS = {
+  'helper.history': { query: 'text' },
+  'canvas.search': { query: 'text' },
+  'helper.pass': { text: 'reason' },
+};
+function usual(name, args) {
+  let out = args;
+  for (const [given, own] of Object.entries(SAME_AS[name] ?? {})) {
+    if (out[given] !== undefined && out[own] === undefined) { const { [given]: value, ...rest } = out; out = { ...rest, [own]: value }; }
+  }
+  // call.tell { speak: "…" }: the text to say, spoken.
+  if (name === 'call.tell' && typeof out.speak === 'string' && out.text === undefined) out = { ...out, text: out.speak, speak: true };
+  return out;
+}
 class Commands {
   // timeoutMs: how long any command may take before its caller is answered regardless.
   constructor({ timeoutMs = 150_000 } = {}) {
@@ -78,6 +96,7 @@ class Commands {
     if (!args || typeof args !== 'object' || Array.isArray(args))
       throw Error(name + ': expected an object of arguments');
     const schema = command.descriptor.inputSchema;
+    if (!command.external) args = usual(name, args);
     if (!command.external) {
       try { validate(schema, args, name); }
       catch (error) { throw Error(error.message.includes(name) ? error.message : name + ': ' + error.message); }

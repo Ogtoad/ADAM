@@ -70,7 +70,7 @@ async function verifyStructureMigration({ window, workspace, call, js, wait }) {
   const duringActivity = await call('canvas.read', {});
   assert.equal(duringActivity.revision, beforeActivity.revision);
   assert.deepEqual(duringActivity.panels, beforeActivity.panels);
-  assert.deepEqual(duringActivity.pages, beforeActivity.pages);
+  assert.deepEqual(duringActivity.blocks, beforeActivity.blocks);
   await js('document.querySelector("#dialog").close()');
 
   // Force a new measured layout before closing the original chapter.

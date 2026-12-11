@@ -66,3 +66,12 @@ test('a pocket shorter than a line, next to a stretch that takes the whole line,
   // Beside the gutter, where no row takes the whole line, nothing changes.
   assert.deepEqual(columnFloat(outline, leftColumn, { min: 72, line: 25 }), columnFloat(outline, leftColumn, { min: 72 }));
 });
+
+test('a stretched page stretches the head about its centre, but the stem ends at the log\'s foot', () => {
+  const log = { left: 450, right: 550, top: 450, bottom: 900, corner: 10 };
+  const outline = outlineOf({ circle, log }, 6, 1.1);
+  assert.equal(Math.round(outline.top), Math.round(400 - 106 * 1.1), 'the head is that many times as tall');
+  assert.equal(outline.bottom, 906, 'the stem ends at its foot and the clear space, not a stretched foot');
+  assert.equal(outline.at(920), null);
+  assert.deepEqual(outline.at(700), [444, 556]);
+});

@@ -218,6 +218,8 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-align="center"] { text-align: center; }
 .block[data-align="right"] { text-align: right; }
 .block:empty::after { content: attr(data-placeholder); position: static; color: var(--dim); font-style: italic; pointer-events: none; }
+/* The empty page after the last (New page) holds no block: it says how to begin, as a blank one does. */
+#canvas[data-blank="true"]:not([data-editing="true"]) > .column[data-column="1"]::before { content: 'Click to write'; color: var(--dim); font-style: italic; pointer-events: none; }
 .block strong { font-weight: var(--weight-bold); }
 .block em { font-style: italic; }
 .block u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .14em; text-decoration-color: var(--quiet); }
@@ -277,7 +279,7 @@ button:disabled { cursor: default; opacity: .55; }
    moves when the track appears (a panel's body only where it can scroll: capped or sized), and
    the terminal's own bar gives way to it */
 [data-scrollbar="segmented"] { scrollbar-width: none; }
-[data-scrollbar="segmented"]:not(.panel-body, .voice-log), .panel:is([data-capped="true"], [data-sized="true"]) > .panel-body[data-scrollbar="segmented"],
+[data-scrollbar="segmented"]:not(.panel-body, .voice-log), .panel[data-capped="true"] > .panel-body[data-scrollbar="segmented"],
 .voice-log[data-expanded="true"][data-scrollbar="segmented"] { border-inline-end: var(--scrollbar-room) solid transparent; }
 [data-scrollbar="segmented"] .xterm-scrollable-element > .scrollbar { opacity: 0 !important; pointer-events: none; }
 
@@ -344,8 +346,8 @@ pre.output { padding: var(--space-4) var(--space-5); color: var(--ink-soft); }
 
 .recording-overlay {
   box-sizing: border-box;
-  width: min(1050px, calc(100vw - 48px));
-  height: min(780px, calc(100dvh - 60px));
+  width: min(1400px, calc(100vw - 48px));
+  height: calc(100dvh - 60px);
   max-width: none;
   padding: var(--space-5);
   background: var(--paper);
@@ -357,6 +359,16 @@ pre.output { padding: var(--space-4) var(--space-5); color: var(--ink-soft); }
 .recording-overlay::backdrop { background: var(--backdrop); }
 .recording-overlay .browser-address { min-width: 0; }
 .recording-surface { flex: 1 1 auto; min-height: 0; background: var(--sunk); }
+/* The overlay's tabs: one per browser session, all recorded together. */
+.browser-tabs { display: flex; gap: var(--space-2); align-items: stretch; margin-bottom: var(--space-3); overflow-x: auto; scrollbar-width: thin; }
+.browser-tab { display: flex; align-items: center; min-width: 0; max-width: 16em; border: var(--rule); border-radius: var(--radius-s); background: var(--sunk); }
+.browser-tab[data-current="true"] { background: var(--paper); border-color: var(--quiet); }
+.browser-tab button { background: transparent; border: 0; color: var(--ink-soft); font-size: var(--size-small); padding: var(--space-2) var(--space-3); cursor: pointer; }
+.browser-tab[data-current="true"] .browser-tab-show { color: var(--ink); }
+.browser-tab-show { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.browser-tab-close { padding-left: 0; color: var(--faint); }
+.browser-tab-close:hover, .browser-tab-show:hover { color: var(--ink); }
+.browser-tab-new { flex: none; }
 .recording-actions { display: flex; gap: var(--space-4); align-items: center; justify-content: flex-end; padding-top: var(--space-4); }
 
 /* ---------- panels: widgets (the built-in elements; agents' own markup uses classes.css) ---------- */

@@ -68,7 +68,7 @@ test('agents write colour with canvas.write and canvas.edit, read it back from p
   assert.match(describe('canvas.edit'), /color is a palette name: red, orange/);
   assert.match(describe('page.read'), /\[text\]\{color=name\}/);
   const { blockIds: [id] } = await call('canvas.write', { markdown: 'The [quick brown]{color=orange} fox' });
-  const stored = canvas.read().pages[0].blocks.find((block) => block.id === id);
+  const stored = canvas.read().blocks.find((block) => block.id === id);
   assert.deepEqual(stored.runs, [run('The '), run('quick brown', [], { color: 'orange' }), run(' fox')]);
   await assert.rejects(call('canvas.write', { markdown: 'a [b]{color=teal}' }), /Unknown text colour "teal". Colours: red, orange, green, blue, purple, grey/);
 
@@ -86,35 +86,35 @@ test('agents write colour with canvas.write and canvas.edit, read it back from p
   assert.equal(overview.pages[0].blocks.find((block) => block.id === id).markdown, 'The [quick brown]{color=orange} fox');
   assert.equal(overviewOf(doc, null, null, 'view', { preview: 8 }).pages[0].blocks.find((block) => block.id === id).markdown, 'The [qui]{color=orange}…', 'cut to the preview, still valid');
 
-  const edited = await call('canvas.edit', { baseRevision: doc.revision, pageId: doc.pageId, block: { id, kind: 'paragraph', align: 'left', markdown: '[all blue]{color=blue}' } });
+  const edited = await call('canvas.edit', { baseRevision: doc.revision, block: { id, kind: 'paragraph', align: 'left', markdown: '[all blue]{color=blue}' } });
   assert.ok(edited.revision > doc.revision);
-  assert.deepEqual(canvas.read().pages[0].blocks.find((block) => block.id === id).runs, [run('all blue', [], { color: 'blue' })]);
+  assert.deepEqual(canvas.read().blocks.find((block) => block.id === id).runs, [run('all blue', [], { color: 'blue' })]);
   const now = canvas.read();
-  assert.throws(() => call('canvas.edit', { baseRevision: now.revision, pageId: now.pageId, block: { id, kind: 'paragraph', align: 'left', runs: [{ text: 'x', marks: [], color: '#ff0000' }] } }), /Unknown text colour "#ff0000"/);
+  assert.throws(() => call('canvas.edit', { baseRevision: now.revision, block: { id, kind: 'paragraph', align: 'left', runs: [{ text: 'x', marks: [], color: '#ff0000' }] } }), /Unknown text colour "#ff0000"/);
 });
 
 test('the canvas store keeps a colour across a reload and refuses one that is not in the palette', () => {
   const db = new DatabaseSync(':memory:');
   const canvas = new Canvas(db);
   const doc = canvas.read();
-  doc.pages[0].blocks = [{ id: 'b', kind: 'paragraph', align: 'left', runs: [run('red', ['italic'], { color: 'red' }), run(' plain')] }];
+  doc.blocks = [{ id: 'b', kind: 'paragraph', align: 'left', runs: [run('red', ['italic'], { color: 'red' }), run(' plain')] }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
-  assert.deepEqual(new Canvas(db).read().pages[0].blocks[0].runs, [run('red', ['italic'], { color: 'red' }), run(' plain')]);
+  assert.deepEqual(new Canvas(db).read().blocks[0].runs, [run('red', ['italic'], { color: 'red' }), run(' plain')]);
   const bad = canvas.read();
-  bad.pages[0].blocks[0].runs[0].color = 'magenta';
+  bad.blocks[0].runs[0].color = 'magenta';
   assert.throws(() => canvas.save({ baseRevision: bad.revision, canvas: bad }), /Unknown text colour "magenta"/);
 });
 
 test('exports keep the colour: inline HTML in Markdown, a class per colour in HTML with print and dark values', async () => {
   const canvas = new Canvas(new DatabaseSync(':memory:'));
   const doc = canvas.read();
-  doc.pages[0].blocks = [{ id: 'b', kind: 'paragraph', align: 'left', runs: [run('Say '), run('stop', ['bold'], { color: 'red' }), run(' now', [], { color: 'red' }), run(' and '), run('go', [], { color: 'green', link: 'https://example.com/' })] }];
+  doc.blocks = [{ id: 'b', kind: 'paragraph', align: 'left', runs: [run('Say '), run('stop', ['bold'], { color: 'red' }), run(' now', [], { color: 'red' }), run(' and '), run('go', [], { color: 'green', link: 'https://example.com/' })] }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   const red = palette().find((entry) => entry.name === 'red');
   const green = palette().find((entry) => entry.name === 'green');
   const md = (await build(canvas, { format: 'markdown', what: 'page', page: 1 })).bytes.toString('utf8');
   assert.equal(md, 'Say <span data-color="red" style="color: ' + red.print + '">**stop** now</span> and <span data-color="green" style="color: ' + green.print + '">[go](https://example.com/)</span>\n');
-  assert.deepEqual(markdownToBlocks(md)[0].runs, doc.pages[0].blocks[0].runs, 'the Markdown export writes back as the same runs');
+  assert.deepEqual(markdownToBlocks(md)[0].runs, doc.blocks[0].runs, 'the Markdown export writes back as the same runs');
   const html = (await build(canvas, { format: 'html', what: 'page', page: 1 })).bytes.toString('utf8');
   assert.ok(html.includes('<p>Say <span class="color-red"><strong>stop</strong> now</span> and <span class="color-green"><a href="https://example.com/">go</a></span></p>'), html);
   assert.ok(html.includes('.color-red { color: ' + red.print + '; }'), 'the print value on the white page');

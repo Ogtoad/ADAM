@@ -8,7 +8,7 @@ These rules are fixed. They do not depend on settings, and no agent, widget scri
 | Open another book, create a book, open a book file, save a copy, delete a book | The book menu: click the book's title in the footer |
 | Set, change or remove a book's password; lock and unlock a book | The book menu |
 | Import from another book | The book menu |
-| Delete a chapter (with every page and widget in it) | The chapter list: click the chapter in the footer |
+| Delete a chapter (with all its text and every widget in it) | The chapter list: click the chapter in the footer |
 | Approve or decline a command that is waiting | *Run* or *Decline* in the command's shell widget |
 | Keep a process running after the run or call that started it has ended | *Keep running* in its shell widget |
 | Change whether agents may run commands (ask, allow, off) | Settings › Access |

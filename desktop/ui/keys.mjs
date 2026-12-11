@@ -43,6 +43,9 @@ export const DEFAULT_KEYS = Object.freeze({
 });
 export const MAX_BINDINGS = 3;   // per action
 export const LAYOUT_KEYS = ['auto', 'ctrl', 'alt', 'meta'];
+// The size key: held with the wheel over something to change its size or the room around it.
+// auto is Alt (Option on a Mac).
+export const SIZE_KEYS = LAYOUT_KEYS;
 // How the window behaves, beside its keys (workspace-config.cjs): whether the wheel turns the
 // page, and whether the microphone in a call is open or only on while the talk key is held.
 export const VOICE_INPUTS = ['open', 'hold'];
@@ -125,11 +128,13 @@ export const actionFor = (keys, binding) => ACTIONS.map(([action]) => action).fi
 // ----- what the window runs with now (main.mjs gives it the workspace's settings as they change)
 let current = resolveKeys(null);
 let layout = 'auto';
+let size = 'auto';
 let behaviour = { ...DEFAULT_BEHAVIOUR };
 const changed = new Set();
-export function configureKeys({ keys, layoutKey, wheelTurnsPages, voiceInput } = {}) {
+export function configureKeys({ keys, layoutKey, sizeKey, wheelTurnsPages, voiceInput } = {}) {
   current = resolveKeys(keys);
   layout = LAYOUT_KEYS.includes(layoutKey) ? layoutKey : 'auto';
+  size = SIZE_KEYS.includes(sizeKey) ? sizeKey : 'auto';
   behaviour = { wheelTurnsPages: wheelTurnsPages !== false, voiceInput: VOICE_INPUTS.includes(voiceInput) ? voiceInput : 'open' };
   for (const tell of changed) tell();
 }
@@ -145,10 +150,19 @@ export const hint = action => current[action]?.[0] ? shown(current[action][0]) :
 export const layoutKeyOf = (choice = layout, mac = isMac()) => HELD[choice === 'auto' ? (mac ? 'meta' : 'ctrl') : choice] ?? HELD.ctrl;
 export const layoutHeld = event => event[layoutKeyOf().flag] === true;
 export const isLayoutKey = event => event.key === layoutKeyOf().key;
-export function layoutKeyName(choice = layout, mac = isMac()) {
-  const { key } = layoutKeyOf(choice, mac);
-  return key === 'Control' ? 'Ctrl' : key === 'Alt' ? (mac ? 'Option' : 'Alt') : mac ? 'Cmd' : 'Super';
-}
+const nameOf = (key, mac) => key === 'Control' ? 'Ctrl' : key === 'Alt' ? (mac ? 'Option' : 'Alt') : mac ? 'Cmd' : 'Super';
+export function layoutKeyName(choice = layout, mac = isMac()) { return nameOf(layoutKeyOf(choice, mac).key, mac); }
+
+// The size key: held with the wheel to change the size of what is under the pointer (or the room
+// around it). auto is Alt, Option on a Mac.
+// (Not the layout key: with that one on Alt, auto is the key the layout key's auto would be.)
+export const sizeKeyOf = (choice = size, mac = isMac(), layoutChoice = layout) =>
+  HELD[choice === 'auto' ? (layoutKeyOf(layoutChoice, mac).key === 'Alt' ? (mac ? 'meta' : 'ctrl') : 'alt') : choice] ?? HELD.alt;
+export const sizeHeld = event => event[sizeKeyOf().flag] === true;
+export const isSizeKey = event => event.key === sizeKeyOf().key;
+export function sizeKeyName(choice = size, mac = isMac(), layoutChoice = layout) { return nameOf(sizeKeyOf(choice, mac, layoutChoice).key, mac); }
+// Whether two choices are the same key on this platform (the two keys must differ).
+export const sameKey = (layoutChoice, sizeChoice, mac = isMac()) => layoutKeyOf(layoutChoice, mac).key === sizeKeyOf(sizeChoice, mac, layoutChoice).key;
 
 // A held action: `start` when its key goes down, `end` when that key comes up (or the window
 // loses the keyboard, or the Command key comes up). The key's repeats while held are swallowed. bound(event) names the action

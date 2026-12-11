@@ -2,8 +2,10 @@ const assert = require('node:assert/strict');
 
 async function verifyActionRouting({ js, call, wait }) {
   const block = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
+  // A chapter of its own: its text is replaced whole.
+  await call('chapter.create', { title: 'Action routing' });
   const doc = await call('canvas.read', {});
-  const page = doc.pages.find(page => page.id === doc.pageId);
+  const page = doc;
   page.blocks = [
     block('action-first', 'Select this passage.'),
     block('action-second', 'Paragraph outside the selection.'),
@@ -40,7 +42,7 @@ async function verifyActionRouting({ js, call, wait }) {
     range.setStart(text(first), ${start}); range.setEnd(text(last), ${end});
     s.removeAllRanges(); s.addRange(range);
   })()`);
-  const stored = async id => (await call('canvas.read', {})).pages.flatMap(page => page.blocks).find(block => block.id === 'action-' + id);
+  const stored = async id => (await call('canvas.read', {})).blocks.find(block => block.id === 'action-' + id);
 
   await wait(() => js(`!!${get(byId('first'))}`));
   await js(`${get(byId('first'))}.click()`);
@@ -102,7 +104,7 @@ async function verifyActionRouting({ js, call, wait }) {
   await wait(() => js(`!!document.querySelector('[data-block-id="' + ${JSON.stringify(inserted)} + '"]')`));
   await pick('Bold');
   await wait(() => js(`document.getElementById('message').textContent.includes('changed')`));
-  const insertedBlock = (await call('canvas.read', {})).pages.flatMap(page => page.blocks).find(block => block.id === inserted);
+  const insertedBlock = (await call('canvas.read', {})).blocks.find(block => block.id === inserted);
   assert(insertedBlock.runs.every(run => !run.marks.includes('bold')));
   await select('second', 0, 'table', 4);
   const mixed = await rightClick(byId('second'), 'getSelection().getRangeAt(0).getClientRects()[0].left + 1, getSelection().getRangeAt(0).getClientRects()[0].top + 2');
@@ -117,7 +119,7 @@ async function verifyActionRouting({ js, call, wait }) {
     column.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.right - 10, clientY: r.bottom - 20 })); })()`);
   await wait(() => js('document.getElementById("canvas").isContentEditable'));
   await js(`document.execCommand('insertText', false, 'Written from clicked position')`);
-  await wait(async () => (await call('canvas.read', {})).pages.some(page => page.blocks.some(block => block.runs.some(run => run.text.includes('Written from clicked position')))));
+  await wait(async () => (await call('canvas.read', {})).blocks.some(block => block.runs.some(run => run.text.includes('Written from clicked position'))));
   console.log('PASS a primary click starts an edit at the captured empty-column position');
 
   await rightClick(byId('math'));

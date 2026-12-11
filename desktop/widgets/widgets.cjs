@@ -16,6 +16,8 @@ const LIMITS = { elements: 40, options: 40, rows: 200, columns: 12, text: 4000, 
 const ELEMENT_KINDS = ['text', 'field', 'select', 'choice', 'checklist', 'table', 'progress', 'actions', 'html', 'list'];
 const { checkOn, checkMethods, runBinding, EVENTS: WIDGET_EVENTS } = require('./widget-actions.cjs');
 const { checkClasses, shared: sharedClasses } = require('../ui/style-classes.cjs');
+// A new panel on the text: anchored to the reader's block, or after the last text on the empty page (window-pages.cjs anchorOf).
+const anchoredAt = (doc) => { const id = require('../canvas/layout/window-pages.cjs').anchorOf(doc); return id ? { blockId: id } : {}; };
 const RETRY_WINDOW_MS = 60_000;
 const FIELD_TYPES = ['text', 'number', 'date', 'multiline'];
 const VALUE_KINDS = ['field', 'select', 'choice', 'checklist'];
@@ -443,7 +445,7 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
       const w = worker(principal);
       const same = (panel) => panel.kind === 'widget' && panel.config.title === a.title && sameSpec(panel.config.spec, spec) &&
         (!w || panel.config.runId === w.runId);
-      const existing = (panel, doc) => ({ panelId: panel.id, widgetId: widgetIdOf(panel), pageId: panel.placement.pageId ?? doc.pageId, created: false, existing: true,
+      const existing = (panel) => ({ panelId: panel.id, widgetId: widgetIdOf(panel), created: false, existing: true,
         note: 'This widget already exists; nothing was added. Use widget.replace to change it.' });
       // Everything up to here fails without touching anything. From here on the widget either
       // exists and is reported with its id, or it does not and the error says so.
@@ -451,13 +453,13 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
         const id = a.panelId || 'panel.widget.' + randomUUID();
         const taken = doc.panels.find((p) => p.id === id);
         // Creating the same widget again under the same id is a retry, not an error.
-        if (taken && same(taken)) return { panel: taken, pageId: doc.pageId, already: true, unchanged: true };
+        if (taken && same(taken)) return { panel: taken, already: true, unchanged: true };
         if (taken) throw Error('widget.create: a panel with id ' + id + ' already exists with a different title or spec. Nothing was created. Use widget.replace to change it, or widget.close first.');
         const all = widgets({ panels: canvas.panels?.() ?? doc.panels });
         if (all.some((panel) => widgetIdOf(panel) === id)) throw Error('A widget with ID ' + id + ' still has a placement. Use widget.mount to place another view.');
         // Without an id, an identical widget made a moment ago is the same request sent twice.
         const twin = !a.panelId && widgets(doc).find((p) => same(p) && Date.now() - (createdAt.get(p.id) ?? 0) < RETRY_WINDOW_MS);
-        if (twin) return { panel: twin, pageId: doc.pageId, already: true, unchanged: true };
+        if (twin) return { panel: twin, already: true, unchanged: true };
         if (w && viewsForRun(all, w.runId).length >= LIMITS.perRun)
           throw Error('This assignment already has ' + LIMITS.perRun + ' widgets');
         const fit = a.column === undefined ? roomiest(doc) : { column: a.column, top: a.top ?? 0 };
@@ -466,14 +468,16 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
         const panel = { id, widgetId: id, kind: 'widget', config: { title: a.title, spec, ...stamp },
           // On the page the user's window shows: at the column and height asked for, or, with
           // none asked for, after that page's text (a box in the text, window-pages.cjs).
-          placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column, top,
-            ...(a.column === undefined ? require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry()?.sheets) : {}) } };
+          placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', ...anchoredAt(doc), column, top,
+            ...(a.column === undefined ? require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry()?.pages) : {}) } };
         doc.panels.push(panel);
-        return { panel, pageId: doc.pageId };
+        // Made while the window is on the empty page: it turns to where the widget is.
+        if (!a.pinned) delete doc.blank;
+        return { panel };
       }, (result) => result.unchanged);
-      if (result.already) return existing(result.panel, canvas.read());
+      if (result.already) return existing(result.panel);
       createdAt.set(result.panel.id, Date.now());
-      const created = { panelId: result.panel.id, widgetId: widgetIdOf(result.panel), pageId: result.pageId, created: true, createdAt: new Date().toISOString() };
+      const created = { panelId: result.panel.id, widgetId: widgetIdOf(result.panel), created: true, createdAt: new Date().toISOString() };
       // The widget is on the canvas. Saving the document already gives it its live-state row;
       // if that row is somehow missing it is added here, and a failure to do so is reported
       // as a warning on a successful create, never as a failed one.
@@ -506,9 +510,9 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
       const column = Math.min(8, Math.max(1, a.column ?? fit.column));
       const top = Math.min(1, Math.max(0, a.top ?? fit.top));
       const placement = a.pinned ? { kind: 'workspace', column, top }
-        : { kind: 'page', pageId: doc.pageId, column, top,
+        : { kind: 'page', column, top,
           ...(doc.blockId && { blockId: doc.blockId }),
-          ...(a.column === undefined ? require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry()?.sheets) : {}) };
+          ...(a.column === undefined ? require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry()?.pages) : {}) };
       doc.panels.push({ id, widgetId, ...(w && { mountedByRunId: w.runId }), kind: 'widget', config: structuredClone(original.config), placement });
       return { panelId: id, widgetId, created: true };
     }, (found) => !found.created);

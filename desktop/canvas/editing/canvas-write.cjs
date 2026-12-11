@@ -3,13 +3,13 @@ const { registerCanvasSearch } = require('../search/query.cjs');
 // panels, and turn or show pages. They are block- and panel-targeted, so they retry on a
 // revision conflict instead of failing when the user is typing elsewhere.
 const { suggestedPlacement } = require('../layout/panel-layout.cjs');
-const { gatherBlocks } = require('./logical-edit.cjs');
-const { decodeAddress, locateOffset } = require('../layout/chapter-flow.mjs');
 const { randomUUID } = require('node:crypto');
 const { imageSource, svgSource, LIMITS: IMAGE } = require('../blocks/images.cjs');
 const { checkColour, names: colourNames } = require('../blocks/text-colours.cjs');
 const { tableAt, readTable, tablePlain, tableMarkdown } = require('../blocks/tables.cjs');
-const { windowPages, pageOfBlock, pageOfStored } = require('../layout/window-pages.cjs');
+const { windowPages, pageOfBlock, panelOnPage } = require('../layout/window-pages.cjs');
+// A new panel on the text: anchored to the reader's block, or after the last text on the empty page (window-pages.cjs anchorOf).
+const anchoredAt = (doc) => { const id = require('../layout/window-pages.cjs').anchorOf(doc); return id ? { blockId: id } : {}; };
 
 const MAX_LEVEL = 4;   // how deep a list item nests (renderer/lists.mjs)
 
@@ -202,7 +202,9 @@ function markdownToBlocks(markdown, align = 'left') {
 // An image block has no text but is not an empty line; a table's text is its cells.
 const plain = (block) => (block.kind === 'image' ? '[image]' : block.kind === 'table' ? tablePlain(block) : (block.runs ?? []).map((run) => run.text).join(''));
 
-function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = () => null, catalog = () => [] }) {
+// measured(): waits (briefly) until the window has reported the pages of the chapter showing, which
+// a page number needs; just after a chapter opens, its pages are not known yet.
+function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = () => null, catalog = () => [], measured = async () => {} }) {
   const str = { type: 'string' }, int = { type: 'integer' }, num = { type: 'number' };
   // skip(result): the edit changed nothing, so nothing is saved.
   async function change(edit, skip = () => false) {
@@ -218,12 +220,11 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       }
     }
   }
+  // Where a block is in the chapter showing.
   const locate = (doc, blockId) => {
-    for (const page of doc.pages) {
-      const index = page.blocks.findIndex((block) => block.id === blockId);
-      if (index !== -1) return { page, index };
-    }
-    throw Error('Unknown block ' + blockId);
+    const index = doc.blocks.findIndex((block) => block.id === blockId);
+    if (index === -1) throw Error('Unknown block ' + blockId + '. Use page.read or canvas.search for block ids.');
+    return index;
   };
   const emptyBlock = () => ({ id: randomUUID(), kind: 'paragraph', align: 'left', runs: [] });
   function roomiest(doc) {
@@ -233,7 +234,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
 
   add(
     'canvas.write',
-    { markdown: { type: 'string', maxLength: LIMITS.markdown }, pageId: str, after: str, before: str, replace: str, align: { type: 'string', enum: ['left', 'center', 'right'] } },
+    { markdown: { type: 'string', maxLength: LIMITS.markdown }, after: str, before: str, replace: str, align: { type: 'string', enum: ['left', 'center', 'right'] } },
     ['markdown'],
     async (a) => {
       const blocks = markdownToBlocks(a.markdown, a.align ?? 'left');
@@ -241,48 +242,45 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       if (blocks.length > LIMITS.blocks) throw Error('Too many blocks in one write');
       if ([a.after, a.before, a.replace].filter(Boolean).length > 1) throw Error('Give at most one of after, before, replace');
       const result = await change((doc) => {
-        let page;
         let index;
         if (a.after || a.before || a.replace) {
-          const [id] = gatherBlocks(doc.pages, [a.after || a.before || a.replace]);
+          const id = a.after || a.before || a.replace;
           const found = locate(doc, id);
-          page = found.page;
           if (a.replace) {
             blocks[0].id = id;
-            page.blocks.splice(found.index, 1);
+            doc.blocks.splice(found, 1);
           }
-          index = a.after ? found.index + 1 : found.index;
+          index = a.after ? found + 1 : found;
         } else {
-          page = doc.pages.find((p) => p.id === (a.pageId ?? doc.pageId));
-          if (!page) throw Error('Unknown page');
-          // With no place named: the end of what the page showing shows. On a page of the window's
-          // that the text goes on after, that is before the block the next page begins with, so
-          // what is written lands where the user is looking and not screens further on.
-          const shown = a.pageId ? null : windowPages(doc, geometry()?.sheets).find((item) => item.current);
-          const next = shown?.next ? page.blocks.findIndex((block) => block.id === shown.next) : -1;
-          // Keep the user's trailing empty line at the end; fill an empty page in place.
-          index = next > 0 ? next : page.blocks.length;
-          if (next < 1) while (index > 0 && !plain(page.blocks[index - 1])) index--;
-          if (index === 0 && page.blocks.every((block) => !plain(block))) page.blocks.splice(0, page.blocks.length, emptyBlock());
+          // With no place named: the end of what the page showing shows. On a page the text goes
+          // on after, that is before the block the next page begins with, so what is written
+          // lands where the user is looking and not screens further on. On the empty page after
+          // the last (New page), the end of the chapter, and the window goes with it.
+          const shown = windowPages(doc, geometry()?.pages).find((item) => item.current);
+          const next = shown?.next ? doc.blocks.findIndex((block) => block.id === shown.next) : -1;
+          // Keep the user's trailing empty line at the end; fill an empty chapter in place.
+          index = next > 0 ? next : doc.blocks.length;
+          if (next < 1) while (index > 0 && !plain(doc.blocks[index - 1])) index--;
+          if (index === 0 && doc.blocks.every((block) => !plain(block))) doc.blocks.splice(0, doc.blocks.length, emptyBlock());
+          if (doc.blank) { delete doc.blank; doc.blockId = blocks[0].id; }
         }
-        page.blocks.splice(index, 0, ...blocks);
-        return { pageId: page.id, blockIds: blocks.map((b) => b.id) };
+        doc.blocks.splice(index, 0, ...blocks);
+        return { blockIds: blocks.map((b) => b.id) };
       });
       effect({ kind: 'block', id: result.blockIds[0] }, 'highlight');
       return result;
     },
-    'Write rich text into the document from Markdown: "# " title, "## " heading, "- " list item (indent an item under the one before to nest it, up to four levels), blank-line separated paragraphs, pipe tables (| a | b | then | --- | ---: | then rows; a table wider than a column spans adjacent columns), with **bold**, *italic*, <u>underline</u>, `code`, [links](https://…) and coloured text as [text]{color=red}; these nest, as in [**warning:** see [the log](https://…)]{color=red}. Text colours: ' + colourNames().join(', ') + ' (an unknown name is an error listing them). An image goes on a line of its own, either as ![description](data:image/…) with an SVG, PNG, JPEG, GIF or WebP data URI, or as a raw <svg>…</svg> element; it is shown inline in the column, scaled to fit, and flows with the text. Maths is typeset with KaTeX: $…$ or \\(…\\) inside a line, and $$…$$ or \\[…\\] on its own line (or fenced over several lines) for a displayed formula. A fenced code block (``` with an optional language, closed by ```) is kept verbatim in a monospaced block. By default it is appended to the current page; give after or before (a block id) to insert there, or replace to swap out one block. Returns the new block ids.',
+    'Write rich text into the document from Markdown: "# " title, "## " heading, "- " list item (indent an item under the one before to nest it, up to four levels), blank-line separated paragraphs, pipe tables (| a | b | then | --- | ---: | then rows; a table wider than a column spans adjacent columns), with **bold**, *italic*, <u>underline</u>, `code`, [links](https://…) and coloured text as [text]{color=red}; these nest, as in [**warning:** see [the log](https://…)]{color=red}. Text colours: ' + colourNames().join(', ') + ' (an unknown name is an error listing them). An image goes on a line of its own, either as ![description](data:image/…) with an SVG, PNG, JPEG, GIF or WebP data URI, or as a raw <svg>…</svg> element; it is shown inline in the column, scaled to fit, and flows with the text. Maths is typeset with KaTeX: $…$ or \\(…\\) inside a line, and $$…$$ or \\[…\\] on its own line (or fenced over several lines) for a displayed formula. A fenced code block (``` with an optional language, closed by ```) is kept verbatim in a monospaced block. By default it goes at the end of what the page showing shows; give after or before (a block id) to insert there, or replace to swap out one block. Returns the new block ids.',
   );
   add('canvas.erase', { blockIds: { type: 'array' } }, ['blockIds'], async (a) => {
     if (!a.blockIds.length || a.blockIds.length > LIMITS.blocks || !a.blockIds.every((id) => typeof id === 'string')) throw Error('Invalid block ids');
     return change((doc) => {
       const removed = [];
-      for (const id of new Set(gatherBlocks(doc.pages, a.blockIds))) {
-        const { page, index } = locate(doc, id);
-        page.blocks.splice(index, 1);
-        if (!page.blocks.length) page.blocks.push(emptyBlock());
+      for (const id of new Set(a.blockIds)) {
+        doc.blocks.splice(locate(doc, id), 1);
         removed.push(id);
       }
+      if (!doc.blocks.length) doc.blocks.push(emptyBlock());
       return { removed };
     });
   }, 'Remove blocks from the document by id. Not the way to change what a block says: canvas.revise changes text where it stands.');
@@ -300,8 +298,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       const revised = [];
       for (const one of a.edits) {
         if (!one || typeof one.blockId !== 'string' || typeof one.with !== 'string') throw Error('Each edit is { blockId, find, with }: find is left out to say the whole block anew');
-        const { page, index } = locate(doc, one.blockId);
-        const block = page.blocks[index];
+        const block = doc.blocks[locate(doc, one.blockId)];
         if (!REVISABLE.has(block.kind)) throw Error('Block ' + one.blockId + ' is a ' + block.kind + ', not text to revise: replace it whole with canvas.write (replace).');
         const now = runsMarkdown(block.runs);
         let next = one.with;
@@ -353,10 +350,12 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
         const column = Math.min(8, Math.max(1, fit.column));
         const top = Math.min(1, Math.max(0, a.top ?? fit.top));
         // A helper's panel is marked as its run's, so that run can close it again (panel.close).
-        doc.panels.push({ id, kind, config, placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', pageId: doc.pageId, ...(doc.blockId ? { blockId: doc.blockId } : {}), column, top,
-          ...(a.column === undefined ? require('../layout/window-pages.cjs').boxAfterText(doc, geometry()?.sheets) : {}) },
+        doc.panels.push({ id, kind, config, placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', ...anchoredAt(doc), column, top,
+          ...(a.column === undefined ? require('../layout/window-pages.cjs').boxAfterText(doc, geometry()?.pages) : {}) },
           ...(principal?.kind === 'worker' && principal.runId ? { openedBy: { runId: principal.runId } } : {}) });
-        return { panelId: id, pageId: doc.pageId };
+        // Opened while the window is on the empty page: it turns to where the panel is.
+        if (!a.pinned) delete doc.blank;
+        return { panelId: id };
       });
       effect({ kind: 'panel', id: result.panelId }, 'show');
       return result;
@@ -383,62 +382,45 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     return doc;
   };
   // A page number is the window's (window-pages.cjs): the pages as the user's window shows them
-  // now, which the footer numbers too. A pageId names a stored page, the text between two page
-  // breaks, which may take several of the window's pages.
-  const pagesOf = (doc) => windowPages(doc, geometry()?.sheets);
-  // The window's page a command names: by number, or the first page of a stored page by id.
+  // now, which the footer numbers too.
+  const pagesOf = (doc) => windowPages(doc, geometry()?.pages);
+  // The window's page a command names by number.
   const sheetOf = (doc, a) => {
     const pages = pagesOf(doc);
-    const number = a.toPage ?? a.number;
-    const sheet = a.pageId ? pageOfStored(pages, a.pageId) : pages[(number ?? 0) - 1];
-    if (!sheet) throw Error('Unknown page ' + (a.pageId ?? number) + '. The chapter showing has ' + pages.length + (pages.length === 1 ? ' page' : ' pages') + '; use page.list.');
+    const number = a.toPage ?? a.number ?? a.page;
+    const sheet = pages[(number ?? 0) - 1];
+    if (!sheet) throw Error('Unknown page ' + number + '. The chapter showing has ' + pages.length + (pages.length === 1 ? ' page' : ' pages') + '; use page.list.');
     return sheet;
   };
-  const numberOf = (doc, pageId, blockId) => { const pages = pagesOf(doc); return ((blockId && pageOfBlock(pages, blockId)) || pageOfStored(pages, pageId))?.number; };
   const titleOf = (page) => plain(page.blocks.find((block) => block.kind.startsWith('heading') && plain(block)) ?? page.blocks.find((block) => plain(block)) ?? { runs: [] }).slice(0, 120);
-  // The whole content of one page, as an agent needs it to work on the text.
-  // page: { id, blocks } with number, current and blockId (the block it begins with) when it is
-  // one of the window's pages.
-  const readPage = (doc, page) => ({ pageId: page.id, number: page.number ?? doc.pages.indexOf(page) + 1, current: page.current ?? page.id === doc.pageId,
-    ...(page.blockId ? { blockId: page.blockId } : {}),
-    blocks: page.blocks.map((block) => ({ id: block.id, kind: block.kind, text: block.kind === 'image' ? (block.alt ?? '') : plain(block), ...(block.lang ? { lang: block.lang } : {}),
-      ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}),
-      ...(block.kind === 'table' ? { markdown: tableMarkdown(block, runsMarkdown) } : !['image', 'math', 'code'].includes(block.kind) && formatted(block.runs) ? { markdown: runsMarkdown(block.runs) } : {}) })),
-    panels: doc.panels.filter((panel) => onPage(panel, page)).map((panel) => ({ id: panel.id, kind: panel.kind, title: panel.config?.title ?? panel.config?.url ?? panel.config?.sourceId })) });
-  // Whether a panel is on a page: on its stored page, and, for one of the window's pages, anchored
-  // to a block of it (a panel with no anchor, or one that is gone, is on the stored page's first).
-  const onPage = (panel, page) => {
-    if (panel.placement.kind !== 'page' || panel.placement.pageId !== page.id) return false;
-    if (page.start === undefined) return true;
-    const anchored = page.page.blocks.some((block) => block.id === panel.placement.blockId);
-    return anchored ? page.blocks.some((block) => block.id === panel.placement.blockId) : page.start === 0;
-  };
-  // One of the window's pages, as readPage and page.list take a page.
-  const asPage = (sheet) => ({ id: sheet.pageId, blocks: sheet.blocks, number: sheet.number, current: sheet.current, blockId: sheet.blockId, start: sheet.start, page: sheet.page });
-  add('page.read', { number: int, pageId: str }, [], (a) => {
+  const describeBlock = (block) => ({ id: block.id, kind: block.kind, text: block.kind === 'image' ? (block.alt ?? '') : plain(block), ...(block.lang ? { lang: block.lang } : {}),
+    ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}),
+    ...(block.kind === 'table' ? { markdown: tableMarkdown(block, runsMarkdown) } : !['image', 'math', 'code'].includes(block.kind) && formatted(block.runs) ? { markdown: runsMarkdown(block.runs) } : {}) });
+  const panelOf = (panel) => ({ id: panel.id, kind: panel.kind, title: panel.config?.title ?? panel.config?.url ?? panel.config?.sourceId });
+  // The whole content of one of the window's pages, as an agent needs it to work on the text.
+  const readPage = (doc, page) => ({ number: page.number, current: page.current, ...(page.blockId ? { blockId: page.blockId } : {}),
+    blocks: page.blocks.map(describeBlock), panels: doc.panels.filter((panel) => panelOnPage(doc, panel, page)).map(panelOf) });
+  add('page.read', { number: int }, [], async (a) => {
+    await measured();
     const doc = readOpen();
-    if (a.pageId) a = { ...a, pageId: canvas.locate?.(a.pageId)?.pageId ?? a.pageId };
-    // A page of another chapter, by id, is read from that chapter.
-    const other = a.pageId && !doc.pages.some((page) => page.id === a.pageId) && !doc.locked && canvas.whole?.().chapters.find((chapter) => chapter.pages.some((page) => page.id === a.pageId));
-    if (other) return { ...readPage({ ...other, panels: other.panels }, other.pages.find((page) => page.id === a.pageId)), chapterId: other.id, chapter: other.number };
     const pages = pagesOf(doc);
-    // By number, or with nothing given: one of the window's pages. By id: the whole stored page.
-    if (a.pageId) { const page = doc.pages.find((item) => item.id === a.pageId); if (!page) sheetOf(doc, a); return { ...readPage(doc, page), number: pageOfStored(pages, a.pageId).number, current: pages.some((item) => item.current && item.pageId === a.pageId), pages: pages.filter((item) => item.pageId === a.pageId).map((item) => item.number) }; }
-    return readPage(doc, asPage(a.number === undefined ? pages.find((item) => item.current) ?? pages[0] : sheetOf(doc, a)));
-  }, 'Read one page in full: every block with its id, kind and whole text (plain), plus markdown when the block has formatting: its inline Markdown as canvas.write takes it, with **bold**, _italic_, <u>underline</u>, `code`, [links](…) and coloured text as [text]{color=name}. A table\'s markdown is the whole pipe table; a nested list item has its level (1 to 4). Also the page\'s panels. Give number (in the chapter showing) or pageId (any chapter); with neither it is the page showing.');
-  add('page.list', {}, [], () => {
+    return readPage(doc, a.number === undefined ? pages.find((item) => item.current) ?? pages[0] : sheetOf(doc, a));
+  }, 'Read one page in full: every block with its id, kind and whole text (plain), plus markdown when the block has formatting: its inline Markdown as canvas.write takes it, with **bold**, _italic_, <u>underline</u>, `code`, [links](…) and coloured text as [text]{color=name}. A table\'s markdown is the whole pipe table; a nested list item has its level (1 to 4). Also the page\'s panels. Give number (in the chapter showing, as the footer numbers it); without it, the page showing. A page of another chapter: canvas.search finds its blocks, chapter.open turns to it.');
+  add('page.list', {}, [], async () => {
+    await measured();
     const doc = readOpen();
-    return pagesOf(doc).map((sheet) => ({ pageId: sheet.pageId, number: sheet.number, blockId: sheet.blockId, current: sheet.current, title: titleOf(sheet),
-      blocks: sheet.blocks.filter((block) => plain(block)).length, panels: doc.panels.filter((panel) => onPage(panel, asPage(sheet))).length }));
-  }, 'List the pages of the chapter showing (chapter.list has the others), as the user\'s window shows them now: number (the one in the footer), whether it is the one showing, its first heading or line, blockId (the block it begins with), and how many blocks and panels it holds. A page number is where something is for the window now and changes with the window\'s size and settings; to keep hold of a place, keep a block id. pageId is the stored page, the text between two page breaks, and several pages may share it.');
-  registerCanvasSearch({ add, canvas, readOpen, pagesOf, titleOf, plain, onPage, asPage });
+    return pagesOf(doc).map((sheet) => ({ number: sheet.number, blockId: sheet.blockId, current: sheet.current, title: titleOf(sheet),
+      blocks: sheet.blocks.filter((block) => plain(block)).length, panels: doc.panels.filter((panel) => panelOnPage(doc, panel, sheet)).length }));
+  }, 'List the pages of the chapter showing (chapter.list has the others), as the user\'s window shows them now: number (the one in the footer), whether it is the one showing, its first heading or line, blockId (the block it begins with), and how many blocks and panels it holds. A page is what the window shows at once, so a page number is where something is for the window now and changes with the window\'s size and settings; to keep hold of a place, keep a block id.');
+  registerCanvasSearch({ add, canvas, readOpen, pagesOf, titleOf, plain });
   add(
     'canvas.move',
-    { blockIds: { type: 'array' }, panelId: str, toPage: int, pageId: str, after: str, before: str, show: { type: 'boolean' } },
+    { blockIds: { type: 'array' }, panelId: str, toPage: int, after: str, before: str, show: { type: 'boolean' } },
     [],
     async (a) => {
       const ids = a.blockIds ?? [];
       if (!ids.length === !a.panelId) throw Error('canvas.move: give either blockIds or a panelId');
+      if (a.toPage !== undefined) await measured();
       if (ids.length > LIMITS.blocks || !ids.every((id) => typeof id === 'string')) throw Error('canvas.move: invalid block ids');
       if (a.after && a.before) throw Error('canvas.move: give at most one of after and before');
       const result = await change((doc) => {
@@ -448,99 +430,86 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
           if (panel.id === 'panel.voice') throw Error('canvas.move: the voice card is not on a page');
           // Onto a page: anchored to the block that page begins with.
           const sheet = sheetOf(doc, a);
-          panel.placement = { ...panel.placement, kind: 'page', pageId: sheet.pageId, ...(sheet.blockId ? { blockId: sheet.blockId } : {}) };
-          delete panel.placement.originPageId;
-          if (a.show) { doc.pageId = sheet.pageId; doc.blockId = sheet.blockId; }
-          return { moved: [panel.id], pageId: sheet.pageId, page: sheet.number };
+          panel.placement = { ...panel.placement, kind: 'page', ...(sheet.blockId ? { blockId: sheet.blockId } : {}) };
+          if (!sheet.blockId) delete panel.placement.blockId;
+          if (a.show) { delete doc.blank; doc.blockId = sheet.blockId; }
+          return { moved: [panel.id], page: sheet.number };
         }
-        // Lift the blocks out in document order, then set them down together.
         const target = a.after || a.before;
-        const roots = gatherBlocks(doc.pages, target ? [...ids, target] : ids);
-        const relative = target && roots.pop();
-        const wanted = new Set(roots);
-        if (wanted.has(relative)) throw Error('canvas.move: the target block is among the blocks being moved');
-        // Found before the blocks are lifted out: the page they go to, when it is named by number or id.
-        const sheet = a.after || a.before ? null : sheetOf(doc, a);
-        const lifted = [];
-        for (const page of doc.pages) {
-          const kept = [];
-          for (const block of page.blocks) (wanted.has(block.id) ? lifted : kept).push(block);
-          page.blocks = kept;
-        }
-        let page;
+        if (target && ids.includes(target)) throw Error('canvas.move: the target block is among the blocks being moved');
+        for (const id of [...ids, ...(target ? [target] : [])]) locate(doc, id);
+        // Found before the blocks are lifted out: the page they go to, when it is named by number.
+        const sheet = target ? null : sheetOf(doc, a);
+        const wanted = new Set(ids);
+        // The block the next page begins with, or the first after it that stays where it is: when
+        // that page begins with a block being moved, the one after it marks the end of this page.
+        const order = doc.blocks.map((block) => block.id);
+        const ending = sheet?.next ? order.slice(order.indexOf(sheet.next)).find((id) => !wanted.has(id)) ?? null : null;
+        // Lift the blocks out in document order, then set them down together.
+        const lifted = doc.blocks.filter((block) => wanted.has(block.id));
+        doc.blocks = doc.blocks.filter((block) => !wanted.has(block.id));
         let index;
-        if (a.after || a.before) {
-          const found = locate(doc, relative);
-          page = found.page;
-          index = a.after ? found.index + 1 : found.index;
-        } else {
+        if (target) index = locate(doc, target) + (a.after ? 1 : 0);
+        else {
           // To the end of what that page shows: before the block the next page begins with, or,
-          // on the last page of its stored page, after the writing (before the empty lines that end it).
-          page = sheet.page;
-          const next = sheet.next && !wanted.has(sheet.next) ? page.blocks.findIndex((block) => block.id === sheet.next) : -1;
-          index = next === -1 ? page.blocks.length : next;
-          if (next === -1) while (index > 0 && !plain(page.blocks[index - 1])) index--;
+          // on the last page, after the writing (before the empty lines that end it).
+          const next = ending ? doc.blocks.findIndex((block) => block.id === ending) : -1;
+          index = next === -1 ? doc.blocks.length : next;
+          if (next === -1) while (index > 0 && !plain(doc.blocks[index - 1])) index--;
         }
-        page.blocks.splice(index, 0, ...lifted);
-        for (const item of doc.pages) if (!item.blocks.length && !decodeAddress(item.id)) item.blocks.push(emptyBlock());
-        if (a.show) { doc.pageId = page.id; doc.blockId = lifted[0].id; }
-        return { moved: lifted.map((block) => block.id), pageId: page.id, page: numberOf(doc, page.id, lifted[0].id) };
+        doc.blocks.splice(index, 0, ...lifted);
+        if (a.show) { delete doc.blank; doc.blockId = lifted[0].id; }
+        return { moved: lifted.map((block) => block.id), page: pageOfBlock(pagesOf(doc), lifted[0].id)?.number };
       });
       if (a.show) effect(a.panelId ? { kind: 'panel', id: a.panelId } : { kind: 'block', id: result.moved[0] }, 'highlight');
       return result;
     },
-    'Move content to another page. blockIds: the blocks to move, kept in their document order; or panelId: one panel. Give the destination as toPage (page number), pageId, or after / before a block id on the destination page. Blocks moved to a page go at the end of its text. show true also turns to that page. Returns what moved and where.',
+    'Move content within the chapter showing. blockIds: the blocks to move, kept in their document order; or panelId: one panel. Give the destination as toPage (a page number, as the footer numbers it), or after / before a block id. Blocks moved to a page go at the end of its text. show true also turns to them. Returns what moved and the page it is on now. To another chapter: page.move.',
   );
-  add('canvas.goto', { pageId: str, page: int, blockId: str, panelId: str, chapterId: str, offset: int }, [], async (a) => {
-    if (!a.pageId && !a.page && !a.blockId && !a.panelId) throw Error('canvas.goto: give a blockId, a panelId, a pageId or a page number');
-    // A block or page in another chapter: that chapter opens first.
-    const elsewhere = (a.blockId || a.pageId) && canvas.locate?.(a.blockId || a.pageId);
-    if (elsewhere?.fragmentId) a = { ...a, ...(a.blockId ? { blockId: elsewhere.fragmentId } : { pageId: elsewhere.pageId }) };
+  add('canvas.goto', { page: int, blockId: str, panelId: str, chapterId: str }, [], async (a) => {
+    if (!a.page && !a.blockId && !a.panelId) throw Error('canvas.goto: give a blockId, a panelId or a page number');
+    // A block or panel in another chapter: that chapter opens first.
+    const elsewhere = (a.blockId || a.panelId) && canvas.locate?.(a.blockId || a.panelId);
     const chapterId = a.chapterId ?? elsewhere?.chapterId;
-    if (chapterId && chapterId !== canvas.read().chapterId) canvas.openChapter({ chapterId });
+    // A page number is one of the chapter showing: another chapter's pages are not measured yet.
+    if (a.page && !a.blockId && !a.panelId && chapterId && chapterId !== canvas.read().chapterId)
+      throw Error('canvas.goto: page numbers are those of the chapter showing; open the chapter first (chapter.open), or go to a blockId in it');
+    const switched = Boolean(chapterId && chapterId !== canvas.read().chapterId);
+    if (switched) canvas.openChapter({ chapterId });
+    if (switched || a.page) await measured();
     const result = await change((doc) => {
-      // A block knows its page, and so does a panel placed on one; a page alone just opens.
-      // The place is a block: the one named, the one a panel is anchored to, or the one the
-      // page begins with. The window shows the page that holds it.
-      let target;
-      let at = null;
-      let fragmentId;
-      if (a.offset !== undefined) {
-        if (!a.blockId || a.offset < 0) throw Error('A passage offset needs a block ID and a nonnegative offset');
-        const hit = locateOffset(doc.pages, a.blockId, a.offset);
-        if (!hit) throw Error('Unknown block ' + a.blockId);
-        target = hit.page;
-        at = fragmentId = hit.block.id;
-      } else if (a.panelId) {
+      // The place is a block: the one named, the one a panel is anchored to, or the one the page
+      // begins with. The window shows the page that holds it.
+      let at;
+      if (a.panelId) {
         const panel = doc.panels.find((item) => item.id === a.panelId);
         if (!panel) throw Error('canvas.goto: unknown panel ' + a.panelId + '. Use canvas.search or canvas.overview for ids.');
-        target = panel.placement.kind === 'page' ? doc.pages.find((page) => page.id === panel.placement.pageId) : doc.pages.find((page) => page.id === doc.pageId);
-        at = panel.placement.kind === 'page' ? panel.placement.blockId ?? target.blocks[0]?.id ?? null : doc.blockId ?? null;
-      } else if (a.blockId) { target = locate(doc, a.blockId).page; at = a.blockId; }
-      else { const sheet = sheetOf(doc, { pageId: a.pageId, number: a.page }); target = sheet.page; at = sheet.blockId; }
+        at = panel.placement.kind === 'page' ? panel.placement.blockId ?? doc.blocks[0]?.id ?? null : doc.blockId ?? null;
+      } else if (a.blockId) { locate(doc, a.blockId); at = a.blockId; }
+      else at = sheetOf(doc, a).blockId;
       const before = pagesOf(doc).find((item) => item.current);
-      doc.pageId = target.id;
+      delete doc.blank;
       doc.blockId = at;
       const now = pagesOf(doc).find((item) => item.current);
-      return { pageId: target.id, page: now?.number, ...(fragmentId && { fragmentId }), ...(a.blockId ? { blockId: a.blockId } : {}), ...(a.panelId ? { panelId: a.panelId } : {}), same: before?.number === now?.number && before?.pageId === now?.pageId };
+      return { page: now?.number, ...(a.blockId ? { blockId: a.blockId } : {}), ...(a.panelId ? { panelId: a.panelId } : {}), same: !switched && !before?.blank && before?.number === now?.number };
     }, (found) => found.same);
-    if (a.blockId || a.panelId) effect(a.panelId ? { kind: 'panel', id: a.panelId } : { kind: 'block', id: result.fragmentId ?? a.blockId }, 'highlight');
+    if (a.blockId || a.panelId) effect(a.panelId ? { kind: 'panel', id: a.panelId } : { kind: 'block', id: a.blockId }, 'highlight');
     const { same, ...view } = result;
     return view;
-  }, 'Go to a place in the book: open a page (pageId, or page number in the chapter showing), or with blockId (or panelId) open that block\'s (or panel\'s) page and scroll to it, highlighting it. A block or page in another chapter opens that chapter. Returns the page now showing.');
+  }, 'Go to a place in the book: open a page (page number in the chapter showing), or with blockId (or panelId) open the page that holds that block (or panel) and scroll to it, highlighting it. A block or panel in another chapter opens that chapter. Returns the page now showing.');
+  // A fresh page is a place in the view, not in the text: the window turns to the empty page
+  // after the chapter's last. Nothing is written; what is typed there goes on at the end of the
+  // chapter, and so shows on the page before when that has room.
   add('page.new', {}, [], () => change((doc) => {
-    const id = randomUUID();
-    doc.pages.push({ id, blocks: [emptyBlock()] });
-    doc.pageId = id;
-    doc.blockId = null;
-    return { pageId: id, number: pagesOf(doc).length };
-  }), 'Turn to a fresh page at the end of the chapter showing: a page break, after which the text begins on a page of its own whatever the window\'s size.');
-  add('page.show', { number: int, pageId: str }, [], (a) => change((doc) => {
-    const sheet = sheetOf(doc, a.pageId ? { ...a, pageId: canvas.locate?.(a.pageId)?.pageId ?? a.pageId } : a);
-    doc.pageId = sheet.pageId;
+    doc.blank = true;
+    return { number: pagesOf(doc).length };
+  }), 'Turn to a fresh, empty page after the last page of the chapter showing. Nothing is written: text written there (canvas.write with no place) goes on at the end of the chapter.');
+  add('page.show', { number: int }, ['number'], async (a) => (await measured(), change((doc) => {
+    const sheet = sheetOf(doc, a);
+    delete doc.blank;
     doc.blockId = sheet.blockId;
-    return { pageId: sheet.pageId, number: sheet.number, ...(sheet.blockId ? { blockId: sheet.blockId } : {}) };
-  }), 'Show a page: by number, as the footer of the user\'s window numbers them now (page.list), or by pageId, the first page of that stored page.');
+    return { number: sheet.number, ...(sheet.blockId ? { blockId: sheet.blockId } : {}) };
+  })), 'Show a page, by number, as the footer of the user\'s window numbers them now (page.list).');
 }
 
 module.exports = { registerCanvasWrite, markdownToBlocks, inlineRuns, runsMarkdown, formatted, cutRuns };

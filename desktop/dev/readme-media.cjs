@@ -156,13 +156,20 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
     console.log('readme-media: ' + name + '.gif ' + taken.length + ' frames, ' + Math.round(fs.statSync(gif).size / 1024) + ' KB');
   }
 
+  // Each scene is a chapter of its own, named by its title, so its text starts on a page of its
+  // own. They are taken away again at the end.
+  const home = (await call('canvas.read', {})).chapterId;
+  const made = [];
   const fresh = async (markdown) => {
-    const page = await call('page.new', {});
-    if (markdown) await call('canvas.write', { markdown, pageId: page.pageId });
-    await call('page.show', { pageId: page.pageId });
+    const title = markdown.match(/^# (.*)$/m)?.[1] ?? 'README scene';
+    const { chapterId } = await call('chapter.create', { title });
+    made.push(chapterId);
+    await call('canvas.write', { markdown });
     await pause(900);
+    await call('page.show', { number: 1 });
+    await pause(400);
     await js('document.activeElement?.blur(), getSelection().removeAllRanges()');
-    return page.pageId;
+    return chapterId;
   };
   const closeAll = async (ids) => { for (const id of ids) await call('widget.close', { panelId: id }).catch(() => call('panel.close', { panelId: id }).catch(() => {})); };
 
@@ -283,7 +290,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
   // what is written for them, and its line carries the voice when it answers.
   if (only.includes('voice')) {
     await look(3);
-    const pageId = await fresh([
+    await fresh([
       '# Thursday release',
       'The 0.2 build is cut from `main` on Thursday morning. Everything the release needs is on this page: the notes, the open questions and the steps that are left.',
       '## Open questions',
@@ -301,7 +308,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
       say({ kind: 'mark', label: 'Helper is working' });
       await pause(700);
       for (const item of ['- Run the full check on both packages', '- Write the release notes from the changes since 0.1.1', '- Tag `v0.2.0` and publish the checksums']) {
-        await call('canvas.write', { markdown: item, pageId });
+        await call('canvas.write', { markdown: item });
         await pause(1100);
       }
       say({ kind: 'mark', label: 'Helper answered · Three steps are on the page.' });
@@ -313,6 +320,8 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
   }
 
   await js('__call.end()');
+  await call('chapter.open', { chapterId: home }).catch(() => {});
+  for (const chapterId of made) await call('chapter.delete', { chapterId }).catch(() => {});
   await call('workspace.configure', { columns: before.columns, fontSize: before.fontSize });
   console.log('PASS readme media in ' + out);
 }

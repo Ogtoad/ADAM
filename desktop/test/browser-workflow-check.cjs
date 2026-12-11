@@ -96,7 +96,7 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     await wait(() => js(`${panel}?.querySelector('.browser-address')?.value === ${JSON.stringify(base + '/login')}`)).catch(async (error) => {
       const doc = await call('canvas.read', {});
       console.error('The browser panel did not show its address:', await js(`JSON.stringify({ exists: !!${panel}, value: ${panel}?.querySelector('.browser-address')?.value, html: ${panel}?.outerHTML?.slice(0, 600) })`),
-        JSON.stringify({ pageId: doc.pageId, placed: doc.panels.find((item) => item.id === panelId)?.placement }));
+        JSON.stringify({ blockId: doc.blockId, placed: doc.panels.find((item) => item.id === panelId)?.placement }));
       throw error;
     });
     const shown = await wait(() => browser.sessions().find((session) => session.url.startsWith(base))).catch(async (error) => {
@@ -118,7 +118,7 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     const fromMenu = async (typed) => {
       const before = new Set((await call('canvas.read', {})).panels.map((item) => item.id));
       await js(`(()=>{const box=document.getElementById('canvas').getBoundingClientRect(); document.getElementById('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.right-40,clientY:box.bottom-40}))})()`);
-      await wait(() => js(`(()=>{const buttons=[...document.querySelectorAll('#context button')]; const submenu=buttons.find(node=>node.firstChild?.textContent==='Insert here'); if(!submenu) return false; submenu.click(); const item=buttons.find(node=>node.firstChild?.textContent==='Browser…'); if(!item) return false; item.click(); return true})()`));
+      await wait(() => js(`(()=>{const buttons=[...document.querySelectorAll('#context button')]; const submenu=buttons.find(node=>node.firstChild?.textContent==='Insert here'); if(!submenu) return false; submenu.click(); const item=buttons.find(node=>node.firstChild?.textContent==='Browser panel…'); if(!item) return false; item.click(); return true})()`));
       await wait(() => js('document.getElementById("dialog").open'));
       await js(`(()=>{const form=document.getElementById('dialog-form'); const input=form.querySelector('input'); input.value=${JSON.stringify(typed)}; form.requestSubmit(); return true})()`);
       const made = await wait(async () => (await call('canvas.read', {})).panels.find((item) => item.kind === 'browser' && !before.has(item.id)), 10000)
@@ -155,11 +155,11 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     async function chapterLayout() {
       const doc = await call('canvas.read', {});
       const chapters = await call('chapter.list', {});
-      const flow = await js(`[...document.querySelectorAll('#pages [data-page-id]')].map(button =>
-        [button.dataset.pageId, button.dataset.start, button.dataset.next])`);
+      const flow = await js(`[...document.querySelectorAll('#pages [data-page]')].map(button =>
+        [button.dataset.page, button.dataset.start, button.dataset.next])`);
       const columns = await js(`[...document.querySelectorAll('#canvas > .column')].map(column =>
         [...column.querySelectorAll(':scope > [data-block-id]')].map(block => [block.dataset.blockId, block.offsetTop, block.offsetHeight]))`);
-      return { chapters, revision: doc.revision, pages: doc.pages, panels: doc.panels, flow, columns };
+      return { chapters, revision: doc.revision, blocks: doc.blocks, panels: doc.panels, flow, columns };
     }
     const beforePlaced = await chapterLayout();
     const placedBrowser = pageOf(shown.sessionId);
@@ -207,6 +207,40 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     assert(!browser.views.has(menuRecording.sessionId), 'the temporary browser closes');
     assert.deepEqual(await chapterLayout(), canvasBefore);
     console.log('PASS recording from the book menu leaves no browser panel or canvas revision');
+
+    // The page menu's Browser…: the browser over the window, recording from the start, with tabs.
+    // A second tab records into the same recording; closing it keeps what it recorded.
+    const overlayBefore = await chapterLayout();
+    await js(`(()=>{const box=document.getElementById('canvas').getBoundingClientRect(); document.getElementById('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.right-40,clientY:box.bottom-40}))})()`);
+    await wait(() => js(`(()=>{const item=[...document.querySelectorAll('#context button')].find(node=>node.firstChild?.textContent==='Browser…'); if(!item) return false; item.click(); return true})()`));
+    await wait(() => js(`document.getElementById('dialog').open`));
+    await js(`(() => { const f = document.getElementById('dialog-form'); f.querySelector('input').value = ${JSON.stringify('127.0.0.1:' + port + '/login')}; f.requestSubmit(); })()`);
+    const browsing = await wait(async () => (await call('browser.recordings', {})).find((item) => item.name.startsWith('Browsing ') && item.status === 'recording'));
+    await wait(() => overlayBounds(browsing.sessionId));
+    const tabs = () => js(`[...${overlay}.querySelectorAll('.browser-tab')].map(tab => ({ sessionId: tab.dataset.sessionId, current: tab.dataset.current === 'true' }))`);
+    assert.deepEqual(await tabs(), [{ sessionId: browsing.sessionId, current: true }]);
+    await js(`${overlay}.querySelector('.browser-tab-new').click()`);
+    await js(`(() => { const f = ${overlay}.querySelector('.browser-controls'); f.querySelector('input').value = ${JSON.stringify('127.0.0.1:' + port + '/login')}; f.requestSubmit(); })()`);
+    const second = await wait(() => browser.sessions().find((item) => item.workflow?.recordingId === browsing.recordingId && item.sessionId !== browsing.sessionId));
+    await wait(() => overlayBounds(second.sessionId));
+    assert.equal(browser.views.get(browsing.sessionId).view.getVisible(), false, 'only the tab showing is drawn');
+    await wait(async () => JSON.stringify(await tabs()) === JSON.stringify([{ sessionId: browsing.sessionId, current: false }, { sessionId: second.sessionId, current: true }]));
+    await signInOn(pageOf(second.sessionId));
+    await js(`${overlay}.querySelector('.browser-tab[data-session-id="${browsing.sessionId}"] .browser-tab-show').click()`);
+    await wait(() => overlayBounds(browsing.sessionId));
+    await js(`${overlay}.querySelector('.browser-tab[data-session-id="${second.sessionId}"] .browser-tab-close').click()`);
+    await wait(() => !browser.views.has(second.sessionId));
+    await wait(async () => (await tabs()).length === 1);
+    await wait(() => overlayBounds(browsing.sessionId));
+    await js(`${stopButton}.click()`);
+    await wait(() => js(`!${overlay}.open`));
+    const browsed = (await call('browser.recordings', {})).find((item) => item.recordingId === browsing.recordingId);
+    assert.equal(browsed.status, 'stopped');
+    assert(browsed.apiCalls >= 3 && browsed.signIns >= 1, 'the closed tab\'s sign-in and API calls are in the recording: ' + JSON.stringify(browsed));
+    clean(fs.readFileSync(browsed.har, 'utf8'), 'the tabbed recording');
+    assert(!browser.views.has(browsing.sessionId), 'the overlay\'s browser closes with it');
+    assert.deepEqual(await chapterLayout(), overlayBefore);
+    console.log('PASS the page menu\'s Browser opens the overlay recording from the start; a second tab records into it and keeps its traffic when closed');
 
     // 2. An agent records a workflow and the user signs in inside the overlay.
     await call('wallet.setOptions', { saveLogins: true });

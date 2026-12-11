@@ -55,7 +55,14 @@ class Browsers {
     this.wallet = null;
     this.notify = () => {};
     this.placeKept = null;
+    // The overlay: the browser a recording is shown in, over the window. It has tabs, each a
+    // session of its own, and every tab's traffic goes into the one recording. activeRecording is
+    // the tab showing; tabs all of them, in order; overlayBounds where the overlay shows a tab.
     this.activeRecording = null;
+    this.tabs = [];
+    this.overlayBounds = null;
+    // The traffic of the tabs closed while their recording runs, by recording.
+    this.closedTabs = new Map();
     this.stopping = null;
     this.recordings = files ? createRecordings({ files: within(files, 'recordings/'), doc: recordings }) : null;
   }
@@ -95,17 +102,43 @@ class Browsers {
     if (record.workflow) this.writeRecording(record);
     return { path: this.files.materialise(sessionId + '.har'), bytes: Buffer.byteLength(text), entries: record.recorder.entries().length };
   }
+  // The sessions recording into one recording: the overlay's tabs, or the one session recorded.
+  tabsOf(item) { return [...this.views.values()].filter((candidate) => candidate.workflow === item); }
+  // A tab's part of a recording: its traffic from when it joined (from) up to `to`.
+  tabArchive(tab, item, to = Infinity) {
+    return tab.recorder.har(this.version, { from: tab.from ?? item.from ?? 0, to, comment: 'Adam workflow recording: ' + item.name });
+  }
+  // The recording's archive as it stands: one session's as it is, several tabs' (open and closed)
+  // in one, in the order the requests were made. `to`: where to stop, for the tab given or (a Map)
+  // for each tab.
   writeRecording(record, to = Infinity) {
     const item = record.workflow;
-    return this.recordings.write(item, record.recorder.har(this.version, { from: item.from ?? 0, to, comment: 'Adam workflow recording: ' + item.name }));
+    const tabs = this.tabsOf(item);
+    const closed = this.closedTabs.get(item) ?? [];
+    const end = (tab) => (to instanceof Map ? to.get(tab) ?? Infinity : tab === record ? to : Infinity);
+    if (tabs.length <= 1 && !closed.length) return this.recordings.write(item, this.tabArchive(record, item, end(record)));
+    const archive = JSON.parse(this.tabArchive(tabs[0] ?? record, item, end(tabs[0] ?? record)));
+    archive.log.entries = [...closed, ...tabs.flatMap((tab) => JSON.parse(this.tabArchive(tab, item, end(tab))).log.entries)]
+      .sort((a, b) => String(a.startedDateTime).localeCompare(String(b.startedDateTime)));
+    return this.recordings.write(item, JSON.stringify(archive, null, 1));
   }
   changed(record) {
+    const tabs = record.workflow && this.tabs.includes(record) ? this.tabs : [];
     const recording = record.workflow && {
       ...this.recordings.describe(record.workflow.id),
+      // The tab showing, and the tabs the overlay has.
+      sessionId: record.sessionId,
       url: record.view.webContents.getURL() || record.workflow.url,
+      ...(tabs.length ? {
+        tabs: tabs.map((tab) => ({ sessionId: tab.sessionId, url: tab.view.webContents.getURL(), title: tab.view.webContents.getTitle(), current: tab === record })),
+        // A tab opened for the recording can be kept on the page when it stops.
+        temporary: tabs.some((tab) => this.temporary(tab)),
+      } : {}),
     };
     this.notify({ type: 'browser.recording.changed', payload: { sessionId: record.sessionId, ...(recording && { recording }) } });
   }
+  // A tab that was opened for its recording, and closes with it unless it is kept.
+  temporary(tab) { return Boolean(tab.tab || (tab.workflow?.temporary && tab === this.tabs[0])); }
 
   // ----- workflow recordings
   // Start recording a workflow: on a browser session that is open (sessionId), or in a browser
@@ -136,6 +169,7 @@ class Browsers {
 
   beginRecording(record, item, from) {
     record.workflow = this.recordings.update(item, { status: 'recording', sessionId: record.sessionId, from });
+    record.from = from;
     try { this.writeRecording(record); }
     catch (error) {
       record.workflow = null;
@@ -143,6 +177,7 @@ class Browsers {
       throw error;
     }
     this.activeRecording = record;
+    this.tabs = [record];
     for (const candidate of this.views.values()) candidate.view.setVisible(false);
     this.changed(record);
   }
@@ -150,6 +185,8 @@ class Browsers {
   releaseRecording(record) {
     if (!record || this.activeRecording !== record) return;
     this.activeRecording = null;
+    this.tabs = [];
+    this.overlayBounds = null;
     if (this.window.isDestroyed()) return;
     for (const candidate of this.views.values()) this.showBounds(candidate, candidate.bounds ?? HIDDEN);
     this.window.webContents.focus();
@@ -169,26 +206,33 @@ class Browsers {
 
   async finishRecording(item, keep) {
     const record = this.activeRecording;
+    // Every tab of the recording, and which of them were opened for it.
+    const tabs = this.tabsOf(item);
+    const opened = new Set(tabs.filter((tab) => tab.tab || (item.temporary && tab.sessionId === item.sessionId)));
     let written = null;
-    if (record?.workflow === item) {
-      const to = record.recorder.sequence;
+    if (tabs.length) {
+      const to = new Map(tabs.map((tab) => [tab, tab.recorder.sequence]));
       await delay(400);                    // response bodies still being fetched
-      if (record.workflow === item) {
-        written = this.writeRecording(record, to);
-        if (item.temporary && (item.kept || keep) && !record.panelId && this.placeKept) {
-          const url = record.view.webContents.getURL() || item.url;
-          try { record.panelId = await this.placeKept({ sessionId: record.sessionId, url }); }
-          catch (error) { this.recordings.update(item, { note: 'The browser could not be placed: ' + error.message }); }
+      const still = tabs.filter((tab) => tab.workflow === item);
+      if (still.length) {
+        written = this.writeRecording(still[0], to);
+        for (const tab of still) {
+          if (opened.has(tab) && (item.kept || keep) && !tab.panelId && this.placeKept) {
+            const url = tab.view.webContents.getURL() || item.url;
+            try { tab.panelId = await this.placeKept({ sessionId: tab.sessionId, url }); }
+            catch (error) { this.recordings.update(item, { note: 'The browser could not be placed: ' + error.message }); }
+          }
         }
-        record.workflow = null;
+        for (const tab of still) tab.workflow = null;
       }
     }
+    this.closedTabs.delete(item);
     if (item.status !== 'stopped')
       this.recordings.update(item, { status: 'stopped', stopped: new Date().toISOString(), ...(keep ? { kept: true } : {}) });
     this.releaseRecording(record);
+    // The tabs opened for the recording close with it, unless they were kept.
     let closed = false;
-    if (item.temporary && !item.kept && record && this.views.has(item.sessionId))
-      closed = this.close(record.owner, item.sessionId);
+    if (!item.kept) for (const tab of opened) if (this.views.has(tab.sessionId) && this.close(tab.owner, tab.sessionId) && tab.sessionId === item.sessionId) closed = true;
     this.changed({ sessionId: item.sessionId });
     return { ...this.recordings.describe(item.id), ...(written ? { bytes: written.bytes } : {}), browserClosed: closed,
       next: 'Study it with browser.recording, then api.workflows { recording: "' + item.name + '" } for the calls behind it, api.saveContract and program.save.' };
@@ -248,7 +292,7 @@ class Browsers {
       sessionId, url: view.webContents.getURL(), title: view.webContents.getTitle(),
       recording: recorder?.recording ?? false, ...(recorder?.stopped ? { note: recorder.stopped } : {}),
       requests: recorder?.entries().length ?? 0, consoleMessages: recorder?.messages.length ?? 0, har: this.harPath(sessionId),
-      ...(workflow ? { workflow: { recordingId: workflow.id, name: workflow.name, requests: [...recorder.requests.values()].filter((entry) => entry.index > (workflow.from ?? 0)).length,
+      ...(workflow ? { workflow: { recordingId: workflow.id, name: workflow.name, requests: [...recorder.requests.values()].filter((entry) => entry.index > (this.views.get(sessionId).from ?? workflow.from ?? 0)).length,
         temporary: workflow.temporary, kept: Boolean(workflow.kept) } } : {}),
     }));
   }
@@ -297,6 +341,7 @@ class Browsers {
     const record = this.activeRecording;
     if (record?.sessionId !== sessionId) return false;
     this.validateBounds(bounds);
+    this.overlayBounds = bounds;
     this.showBounds(record, bounds);
     return true;
   }
@@ -305,6 +350,62 @@ class Browsers {
     const record = this.activeRecording;
     if (record?.sessionId !== sessionId) throw Error('The recording browser is unavailable');
     return this.navigate(record.owner, { sessionId, url }, signal);
+  }
+
+  // ----- the overlay's tabs
+  // A new tab in the overlay, at url, recorded into the overlay's recording from its first request.
+  // It shows at once and loads after.
+  async openTab({ url }, signal) {
+    const lead = this.activeRecording;
+    const item = lead?.workflow;
+    if (!item) throw Error('No browser overlay is open');
+    return this.open(lead.owner, { url }, signal, null, (record) => {
+      if (this.activeRecording?.workflow !== item) throw Error('The browser overlay was closed');
+      record.workflow = item;
+      record.from = 0;
+      record.tab = true;
+      this.tabs.push(record);
+      this.showTab({ sessionId: record.sessionId });
+    });
+  }
+  // Show one of the overlay's tabs.
+  showTab({ sessionId }) {
+    const record = this.tabs.find((tab) => tab.sessionId === sessionId);
+    if (!record) throw Error('The overlay has no tab ' + sessionId);
+    this.activeRecording = record;
+    for (const tab of this.tabs) if (tab !== record) tab.view.setVisible(false);
+    this.showBounds(record, this.overlayBounds ?? HIDDEN);
+    this.changed(record);
+    return { sessionId };
+  }
+  // Close one of the overlay's tabs; its traffic stays in the recording. The last tab stops the
+  // recording, as Stop does.
+  closeTab({ sessionId }) {
+    const record = this.tabs.find((tab) => tab.sessionId === sessionId);
+    if (!record) throw Error('The overlay has no tab ' + sessionId);
+    if (this.tabs.length === 1) return this.stopRecording(record.workflow.id);
+    this.close(record.owner, sessionId);
+    return { closed: sessionId };
+  }
+  // A tab of a recording with others goes: what it recorded is kept, and the tab beside it shows.
+  leaveTabs(record) {
+    const item = record.workflow;
+    const others = this.tabsOf(item).filter((tab) => tab !== record);
+    if (!others.length) return false;
+    const kept = this.closedTabs.get(item) ?? [];
+    try { kept.push(...JSON.parse(this.tabArchive(record, item)).log.entries); } catch {}
+    this.closedTabs.set(item, kept);
+    record.workflow = null;
+    const at = this.tabs.indexOf(record);
+    this.tabs = this.tabs.filter((tab) => tab !== record);
+    if (item.sessionId === record.sessionId) this.recordings.update(item, { sessionId: others[0].sessionId });
+    if (this.activeRecording === record) {
+      this.activeRecording = null;
+      const next = this.tabs[Math.min(Math.max(0, at), this.tabs.length - 1)];
+      if (next) this.showTab({ sessionId: next.sessionId });
+    } else if (this.activeRecording) this.changed(this.activeRecording);
+    try { if (this.tabs[0]) this.writeRecording(this.tabs[0]); } catch {}
+    return true;
   }
 
   validateBounds(bounds) {
@@ -327,7 +428,8 @@ class Browsers {
   }
   // signal: stops the page load when the call that asked for it is cancelled.
   // panelId: the canvas panel the browser is shown in, when it has one.
-  async open(owner, { sessionId, url, bounds, panelId }, signal, workflow) {
+  // attach: called with the session once it is made, before its page loads (an overlay tab).
+  async open(owner, { sessionId, url, bounds, panelId }, signal, workflow, attach) {
     const u = new URL(url);
     if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password)
       throw Error('Enter an HTTP or HTTPS address');
@@ -347,7 +449,12 @@ class Browsers {
           preload: PRELOAD,
         },
       });
-      view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      // A page that opens a window: in the overlay it opens as a tab of its own, elsewhere not at all.
+      view.webContents.setWindowOpenHandler(({ url: wanted }) => {
+        const record = this.views.get(sessionId);
+        if (record && this.tabs.includes(record) && /^https?:/.test(wanted)) this.openTab({ url: wanted }).catch(() => {});
+        return { action: 'deny' };
+      });
       const restrict = (event, details) => {
         if (!/^https?:/.test(typeof details === 'string' ? details : details.url))
           event.preventDefault();
@@ -364,14 +471,17 @@ class Browsers {
         if (event.senderFrame && event.senderFrame !== view.webContents.mainFrame) return;
         this.onSignIn(id, event, data);
       });
+      // An overlay tab's title and address are shown on the tab.
+      const retitle = () => { const record = this.views.get(id); if (record && this.tabs.includes(record) && this.activeRecording) this.changed(this.activeRecording); };
+      for (const name of ['page-title-updated', 'did-navigate', 'did-navigate-in-page']) view.webContents.on(name, retitle);
       view.webContents.on('context-menu', (_event, params) => {
-        if (this.activeRecording?.sessionId !== id)
+        if (!this.tabs.some((tab) => tab.sessionId === id))
           this.notify({ type: 'browser.contextmenu', payload: { sessionId: id, x: params.x, y: params.y, zoom: this.window.webContents.getZoomFactor() || 1 } });
       });
       this.window.contentView.addChildView(view);
       this.showBounds(this.session(id), HIDDEN);
-      if (workflow) {
-        try { this.beginRecording(this.session(id), workflow, 0); }
+      if (workflow || attach) {
+        try { if (workflow) this.beginRecording(this.session(id), workflow, 0); else attach(this.session(id)); }
         catch (error) { this.close(owner, id); throw error; }
       }
     }
@@ -444,7 +554,8 @@ class Browsers {
     // The archive on disk is final once the session closes, and so is a recording running in it.
     clearTimeout(record.harTimer);
     try { this.writeHar(id); } catch {}
-    if (record.workflow) {
+    if (record.workflow && this.leaveTabs(record)) { /* the recording goes on in its other tabs */ }
+    else if (record.workflow) {
       const item = record.workflow;
       record.workflow = null;
       this.recordings.update(item, { status: 'stopped', stopped: new Date().toISOString(), note: 'Stopped when its browser was closed' });
@@ -453,6 +564,7 @@ class Browsers {
     this.window.contentView.removeChildView(view);
     view.webContents.close();
     this.views.delete(id);
+    this.tabs = this.tabs.filter((tab) => tab !== record);
     if (this.activeRecording === record) {
       this.releaseRecording(record);
       this.changed({ sessionId: id });

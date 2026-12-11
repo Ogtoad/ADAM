@@ -46,6 +46,7 @@ const MIGRATIONS = [
       db.exec('ALTER TABLE chapter ADD COLUMN block_id TEXT; UPDATE chapter SET block_id=reading_block');
   } },
   { version: 5, what: 'shared widget resources and independent placements', up: require('../widgets/resources.cjs').migrateResources },
+  { version: 6, what: 'pages go: a chapter is its blocks, a widget is anchored to a block', up: (db) => BookStore.toBlocks(db) },
 ];
 const FORMAT = MIGRATIONS.at(-1).version;
 

@@ -24,12 +24,10 @@ function validate(canvas) {
       throw Error('Invalid or duplicate canvas identity');
     ids.add(value.id);
   };
-  if (!Array.isArray(canvas.pages) || !canvas.pages.length || !Array.isArray(canvas.panels))
+  if (!Array.isArray(canvas.blocks) || !canvas.blocks.length || !Array.isArray(canvas.panels))
     throw Error('Invalid canvas');
-  for (const page of canvas.pages) {
-    identify(page);
-    if (!Array.isArray(page.blocks)) throw Error('Invalid page blocks');
-    for (const block of page.blocks) {
+  {
+    for (const block of canvas.blocks) {
       identify(block);
       if (
         !['paragraph', 'heading1', 'heading2', 'listItem', 'image', 'math', 'code', 'table'].includes(block.kind) ||
@@ -42,18 +40,14 @@ function validate(canvas) {
       // A list item's level: 0 (top) to 4.
       if (block.level !== undefined && (!Number.isInteger(block.level) || block.level < 0 || block.level > 4))
         throw Error('Invalid list level');
-      // The column a block starts in, when it does not follow the text before it: 1 to 8.
-      if (block.column !== undefined && (!Number.isInteger(block.column) || block.column < 1 || block.column > 8))
-        throw Error('Invalid block column');
-      if (block.top !== undefined && (!Number.isFinite(block.top) || block.top < 0 || block.top > 1))
-        throw Error('Invalid block vertical position');
+      // Where a block stands is not kept (chapter-blocks.cjs): a column or height sent by an older
+      // window is dropped when the block is written.
       if (block.span !== undefined && (!Number.isInteger(block.span) || block.span < 1 || block.span > 8))
         throw Error('Invalid block column span');
       if (block.kind === 'table' && !validTable(block, validRuns)) throw Error('Invalid table block');
       if (!validRuns(block.runs)) throw Error('Invalid rich text');
     }
   }
-  if (!canvas.pages.some((page) => page.id === canvas.pageId)) throw Error('Unknown current page');
   // The block the reader is at, when the window has said: any block's id, or none.
   if (canvas.blockId != null && typeof canvas.blockId !== 'string') throw Error('Invalid current block');
   for (const panel of canvas.panels) {
@@ -76,9 +70,10 @@ const title = (value, what) => {
 };
 
 // The canvas: the document of the workspace's book. read() and save() are the surface every caller
-// has used: read() gives the chapter showing as one document (its pages and the panels on them,
-// plus the workspace-pinned panels), and save() writes such a document back as rows, with the same
-// revision check. The rows (book-store.cjs) are in the book's own file, beside everything else the
+// has used: read() gives the chapter showing as one document (its blocks in order, the panels on
+// its text and the workspace-pinned panels), and save() writes such a document back as rows,
+// with the same revision check. There are no pages in it: a page is what the window shows at
+// once (window-pages.cjs). The rows (book-store.cjs) are in the book's own file, beside everything else the
 // book owns (librorum-file.cjs); which book is open, and its password, are the app's (library.cjs).
 class Canvas {
   // file: the book's database (or a file name for one). describe(): the book as the library
@@ -93,13 +88,16 @@ class Canvas {
   }
   open() { return this.store; }
   viewOf(store) {
-    const { book, chapter, pages, panels } = store.view();
+    const { book, chapter, blocks, panels } = store.view();
     const entry = this.describe();
     return {
-      id: 'workspace', revision: book.revision, pageId: pages.some((page) => page.id === chapter.pageId) ? chapter.pageId : pages[0].id, blockId: chapter.blockId ?? null, pages, panels,
-      bookId: entry.id, chapterId: chapter.id,
+      id: 'workspace', revision: book.revision, blockId: blocks.some((block) => block.id === chapter.blockId) ? chapter.blockId : null,
+      // The window is on the empty page after the chapter's last (page.new, New page): a place in
+      // the view, not in the text, so it is kept while the book is open and nowhere else.
+      ...(this.blank === chapter.id ? { blank: true } : {}),
+      blocks, panels, bookId: entry.id, chapterId: chapter.id,
       book: { id: entry.id, title: entry.title, protected: Boolean(entry.protected) },
-      chapters: store.chapters().map(({ id, title, number, pages }) => ({ id, title, number, pages, current: id === chapter.id })),
+      chapters: store.chapters().map(({ id, title, number, blocks: count }) => ({ id, title, number, blocks: count, current: id === chapter.id })),
     };
   }
   read() { return this.viewOf(this.store); }
@@ -109,10 +107,7 @@ class Canvas {
     validate(canvas);
     if (!Number.isSafeInteger(baseRevision) || canvas.id !== 'workspace')
       throw Error('Invalid document revision');
-    const pages = new Set(canvas.pages.map((page) => page.id));
-    if (canvas.panels.some((panel) => panel.placement.kind === 'page' && !pages.has(panel.placement.pageId) && store.pageChapter(panel.placement.pageId)))
-      throw Error('A panel is placed on a page of another chapter');
-    if (Buffer.byteLength(JSON.stringify({ pages: canvas.pages, panels: canvas.panels })) > LIMIT) throw Error('Canvas exceeds document limit');
+    if (Buffer.byteLength(JSON.stringify({ blocks: canvas.blocks, panels: canvas.panels })) > LIMIT) throw Error('Canvas exceeds document limit');
     const result = { ...canvas, revision: baseRevision + 1 };
     return store.transaction(() => {
       const book = store.book();
@@ -148,27 +143,33 @@ class Canvas {
       for (const panel of canvas.panels) {
         if (panel.kind === 'widget' && changes.has(widgetIdOf(panel))) panel.config = changes.get(widgetIdOf(panel));
       }
-      // A panel on the text is anchored to a block (placement.blockId) and is on that block's
-      // page, wherever the block has gone. When its block is gone, it is anchored to the block
-      // that stood before it; with none, it is on its page from the top.
-      const before = store.pages(book.chapterId).flatMap((page) => page.blocks.map((block) => block.id));
-      const home = new Map(canvas.pages.flatMap((page) => page.blocks.map((block) => [block.id, page.id])));
+      // A panel on the text is anchored to a block (placement.blockId) and is on the page that
+      // shows that block, wherever the block has gone. When its block is gone, it is anchored to
+      // the block that stood before it; with none, it is at the chapter's start.
+      const before = store.blocks(book.chapterId).map((block) => block.id);
+      const here = new Set(canvas.blocks.map((block) => block.id));
+      // Where each panel is stored now: a window that saves again before it has read back its last
+      // save still names the block that save took away, which is gone from the stored text as well.
+      const stored = new Map(store.view().panels.map((panel) => [panel.id, panel.placement]));
       for (const panel of canvas.panels) {
         const placement = panel.placement;
-        if (placement.kind !== 'page' || !placement.blockId || !pages.has(placement.pageId)) continue;
-        let anchor = placement.blockId;
-        if (!home.has(anchor)) {
-          let at = before.indexOf(anchor);
-          anchor = undefined;
-          while (at > 0 && !anchor) if (home.has(before[--at])) anchor = before[at];
+        if (placement.kind !== 'page' || !placement.blockId || here.has(placement.blockId)) continue;
+        const kept = stored.get(panel.id);
+        if (!before.includes(placement.blockId) && kept?.kind === 'page' && kept.blockId && here.has(kept.blockId)) {
+          panel.placement = { ...placement, blockId: kept.blockId, ...(kept.flow ? { flow: kept.flow } : {}) };
+          continue;
         }
-        panel.placement = { ...placement, blockId: anchor, pageId: anchor ? home.get(anchor) : placement.pageId };
+        let at = before.indexOf(placement.blockId);
+        let anchor;
+        while (at > 0 && !anchor) if (here.has(before[--at])) anchor = before[at];
+        panel.placement = { ...placement, blockId: anchor };
         if (!anchor) delete panel.placement.blockId;
         // A box in the text (renderer/anchors.mjs) that stood before the block that is gone
         // comes after the one it is anchored to now, which is the same place in the text.
-        else if (anchor !== placement.blockId && placement.flow === 'before') panel.placement.flow = 'after';
+        else if (placement.flow === 'before') panel.placement.flow = 'after';
       }
-      store.writeChapter(book.chapterId, canvas.pages, canvas.pageId, canvas.panels, canvas.blockId ?? null);
+      store.writeChapter(book.chapterId, canvas.blocks, here.has(canvas.blockId) ? canvas.blockId : null, canvas.panels);
+      this.blank = canvas.blank ? book.chapterId : null;
       store.bump(result.revision);
       return result;
     });
@@ -190,14 +191,14 @@ class Canvas {
   chapters() {
     const store = this.open();
     const { chapterId } = store.book();
-    return store.chapters().map((chapter) => ({ chapterId: chapter.id, number: chapter.number, title: chapter.title, pages: chapter.pages, current: chapter.id === chapterId }));
+    return store.chapters().map((chapter) => ({ chapterId: chapter.id, number: chapter.number, title: chapter.title, blocks: chapter.blocks, current: chapter.id === chapterId }));
   }
   createChapter({ title: name, open = true, position } = {}) {
     const text = title(name ?? 'Chapter ' + (this.open().chapters().length + 1), 'chapter');
     return this.change((store) => {
       const created = store.addChapter(text, position === undefined ? undefined : position - 1);
       if (open) store.showChapter(created.id);
-      return { chapterId: created.id, title: text, number: store.chapter(created.id).number, pageId: created.pageId, open };
+      return { chapterId: created.id, title: text, number: store.chapter(created.id).number, open };
     }, 'chapter.create');
   }
   renameChapter({ chapterId, title: name }) {
@@ -221,22 +222,24 @@ class Canvas {
       return { chapterId: chapter.id, title: chapter.title, number };
     }, 'chapter.move');
   }
-  // Delete a chapter, its pages and the widgets on them. The book keeps at least one chapter.
+  // Delete a chapter, its text and the widgets in it. The book keeps at least one chapter.
   deleteChapter({ chapterId, baseRevision }) {
     return this.change((store) => {
       current(store, baseRevision);
       const chapter = store.chapter(chapterId);
-      const { pages, panels } = store.deleteChapter(chapter.id);
-      return { chapterId: chapter.id, title: chapter.title, pages, panels, showing: store.book().chapterId };
+      const { blocks, panels } = store.deleteChapter(chapter.id);
+      return { chapterId: chapter.id, title: chapter.title, blocks, panels, showing: store.book().chapterId };
     }, 'chapter.delete');
   }
-  movePage({ pageId, chapterId, position, show = false, baseRevision }) {
+  // Blocks (with the widgets anchored to them) into another chapter, or to another place in
+  // their own: before a block, or at the end. show: the book turns to them.
+  moveBlocks({ blockIds, chapterId, before = null, show = false, baseRevision }) {
     return this.change((store) => {
       current(store, baseRevision);
-      const moved = store.movePage(pageId, chapterId, position);
+      const moved = store.moveBlocks(blockIds, chapterId, before);
       if (show) {
         store.showChapter(moved.chapterId);
-        store.db.prepare('UPDATE chapter SET page_id = ? WHERE id = ?').run(pageId, moved.chapterId);
+        store.db.prepare('UPDATE chapter SET block_id = ? WHERE id = ?').run(moved.blockIds[0] ?? null, moved.chapterId);
       }
       return { ...moved, chapter: store.chapter(moved.chapterId).number };
     }, 'page.move');

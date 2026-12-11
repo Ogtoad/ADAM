@@ -159,23 +159,20 @@ export function wrapPageBlocks() {
   return blocks;
 }
 
-// Make a page of that text the one shown, and put the widget at placement `at` ({x, y} as
-// fractions of the canvas, or null for its default place on the gutter), with its Show level and
-// expansion. Works on the app's host and on the mock bridge alike.
+// Make that text the whole of the chapter showing, from its first page, and put the widget at
+// placement `at` ({x, y} as fractions of the canvas, or null for its default place on the gutter),
+// with its Show level and expansion. It is called in a chapter of the check's own (voice-eye-check
+// makes one), since the chapter's text is replaced. Works on the app's host and on the mock
+// bridge alike.
 export async function showWrapPage({ at = null, show = 'essential', logExpanded = false, blocks } = {}) {
   // The page saves its own changes too: on a revision conflict, read again and retry.
   for (let attempt = 0; ; attempt++) {
     const doc = await window.adam.call('canvas.read', {});
     const { book, chapters, bookId, chapterId, locked, ...canvas } = doc;
-    // The same full page each time: the app moves text that overflows a page on to the next
-    // one, so what an earlier placement pushed out is gathered back first.
-    const ours = (b) => String(b.id).startsWith('wrapcheck.');
-    canvas.pages = canvas.pages.map((item) => ({ ...item, blocks: item.blocks.filter((b) => !ours(b)) }))
-      .filter((item) => item.blocks.length || item.id === 'page.wrapcheck');
-    let page = canvas.pages.find((item) => item.id === 'page.wrapcheck');
-    if (!page) { page = { id: 'page.wrapcheck', blocks: [] }; canvas.pages.push(page); }
-    page.blocks = structuredClone(blocks);
-    canvas.pageId = page.id;
+    // The same text each time, from the chapter's start: the first page the window shows of it.
+    canvas.blocks = structuredClone(blocks);
+    canvas.blockId = null;
+    delete canvas.blank;
     canvas.panels = canvas.panels.map((panel) => {
       if (panel.kind !== 'voice') return panel;
       const { x, y, ...placement } = panel.placement;

@@ -1,6 +1,6 @@
 const { validateNumericPlacement } = require('./panel-layout.cjs');
 
-const SAVED_FIELDS = ['column', 'columnStart', 'columnSpan', 'top', 'height', 'padding'];
+const SAVED_FIELDS = ['column', 'columnStart', 'columnSpan', 'top', 'padding'];
 const SAVED_ERRORS = {
   column: 'Invalid column selection',
   columnStart: 'Invalid column selection',
@@ -8,12 +8,15 @@ const SAVED_ERRORS = {
   top: 'Invalid panel offset',
 };
 
-function validatePanel(panel, pages, catalog) {
+// A panel on the text is anchored to a block (placement.blockId), or to none (the chapter's
+// start). One whose block is gone is not refused: the save anchors it to the block before
+// (canvas.cjs), as when the text it was anchored to is erased.
+function validatePanel(panel, _blocks, catalog) {
   const { kind, config, placement } = panel;
   if (!config || !placement || !['page', 'workspace'].includes(placement.kind))
     throw Error('Invalid panel placement');
-  if (placement.kind === 'page' && !pages.has(placement.pageId))
-    throw Error('Panel page unavailable');
+  if (placement.kind === 'page' && placement.blockId != null && typeof placement.blockId !== 'string')
+    throw Error('Invalid panel block');
   validateNumericPlacement(placement, SAVED_FIELDS, SAVED_ERRORS);
   if (kind === 'voice') return;
   if (kind === 'widget') {

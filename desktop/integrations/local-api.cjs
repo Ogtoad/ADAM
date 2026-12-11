@@ -310,7 +310,7 @@ class LocalAPI {
           try{return {content:[{type:'text',text:text(await exposure.callTool(id,p.name,args,(name,a,principal)=>this.invoke(principal.id,name,a,principal)))}]}}
           catch(e){if(e.rpcCode===-32001)throw e;return fail(e.message)}
         }
-        if(m.method==='resources/list')return {resources:exposure.resources(id)}
+        if(m.method==='resources/list')return {resources:await exposure.resources(id)}
         if(m.method==='resources/templates/list')return {resourceTemplates:[]}
         if(m.method==='resources/read'){
           if(typeof p.uri!=='string')throw Error('Invalid resource')

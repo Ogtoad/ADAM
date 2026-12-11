@@ -11,7 +11,7 @@ export function indentItems(nodes, step, { model, findBlock, changeBlock, readRu
   for (const node of nodes) {
     const found = findBlock(model, node.dataset.blockId);
     if (!found.block || found.block.kind !== 'listItem') continue;
-    const before = found.index > 0 ? levelOf(found.page.blocks[found.index - 1]) : -1;
+    const before = found.index > 0 ? levelOf(found.list[found.index - 1]) : -1;
     const level = nextLevel(levelOf(found.block), step, before);
     if (level === levelOf(found.block)) continue;
     changeBlock(node, readRuns(node), { level });
@@ -107,7 +107,7 @@ function editTable(ctx, id, change) {
   return ctx.queueOperation(state => {
     const target = ctx.findBlock(state, id);
     if (!target.block || JSON.stringify(target.block) !== JSON.stringify(before)) return false;
-    target.page.blocks[target.index] = structuredClone(after);
+    target.list[target.index] = structuredClone(after);
     return true;
   }, true);
 }

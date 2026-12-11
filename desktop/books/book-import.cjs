@@ -34,29 +34,27 @@ const array = (value, key) => Array.isArray(value?.[key]) ? value[key] : [];
 // A book opened for an import: its rows, documents and kept files.
 function handle(db, vault) { return { db, docs: bookFile.documents(db), files: bookFile.files(db), store: new BookStore(db, { readOnly: true }), vault }; }
 
-// Every id used anywhere in a book's document: pages, blocks, widgets, chapters.
+// Every id used anywhere in a book's document: blocks, widgets, chapters.
 function documentIds(db) {
   const ids = new Set();
   for (const row of db.prepare('SELECT id FROM chapter').all()) ids.add(row.id);
-  for (const row of db.prepare('SELECT id, blocks FROM page').all()) { ids.add(row.id); for (const block of JSON.parse(row.blocks)) ids.add(block.id); }
+  for (const row of db.prepare('SELECT id FROM block').all()) ids.add(row.id);
   for (const row of db.prepare('SELECT id FROM widget').all()) ids.add(row.id);
   return ids;
 }
-// Pages (with their blocks) and the widgets on them, written into a chapter of the destination.
-// Ids taken in the destination are replaced; widgets follow their page.
-function writePages(src, dst, chapterId, pages, widgets, renames, position, currentPageId) {
+// Blocks and the widgets anchored to them, written into a chapter of the destination: the blocks
+// at its end (or as its text, for a new chapter). Ids taken in the destination are replaced; a
+// widget follows its block. at: the block a widget with no block of its own is anchored to.
+function writeBlocks(src, dst, chapterId, blocks, widgets, renames, at = null) {
   const taken = documentIds(dst.db);
   const id = (old) => { if (!taken.has(old)) { taken.add(old); return old; } const next = fresh(); taken.add(next); return next; };
-  const pageIds = new Map();
-  const blockIds = new Map(pages.flatMap(page => page.blocks.map(block => [block.id, id(block.id)])));
-  const insertPage = dst.db.prepare('INSERT INTO page (id, chapter_id, position, blocks) VALUES (?,?,?,?)');
-  let at = position ?? Number(dst.db.prepare('SELECT coalesce(max(position) + 1, 0) AS n FROM page WHERE chapter_id = ?').get(chapterId).n);
-  for (const page of pages) {
-    const pageId = id(page.id);
-    pageIds.set(page.id, pageId);
-    insertPage.run(pageId, chapterId, at++, JSON.stringify(page.blocks.map((block) => ({ ...block, id: blockIds.get(block.id), ...(block.logicalId && {logicalId: blockIds.get(block.logicalId) ?? blockIds.get(block.id)}) }))));
+  const blockIds = new Map(blocks.map((block) => [block.id, id(block.id)]));
+  if (blocks.length) {
+    const store = new BookStore(dst.db);
+    const before = store.blocks(chapterId);
+    require('../canvas/blocks/chapter-blocks.cjs').writeBlocks(dst.db, chapterId, [...before, ...blocks.map((block) => ({ ...block, id: blockIds.get(block.id) }))]);
   }
-  const insertWidget = dst.db.prepare(`INSERT INTO widget (id, kind, page_id, position, placement, definition, settings, state, extra)
+  const insertWidget = dst.db.prepare(`INSERT INTO widget (id, kind, chapter_id, position, placement, definition, settings, state, extra)
     VALUES (?,?,?,?,?,?,?,?,?)`);
   const liveStates = (db) => db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'live_entries'").get()
     ? new Map(db.prepare("SELECT entry_id, entry FROM live_entries WHERE source_id = 'workspace.widgets'").all().map(row => [row.entry_id, row.entry]))
@@ -68,17 +66,11 @@ function writePages(src, dst, chapterId, pages, widgets, renames, position, curr
   const next = Number(dst.db.prepare('SELECT coalesce(max(position) + 1, 0) AS n FROM widget').get().n);
   widgets.forEach((row, index) => {
     const placement = JSON.parse(row.placement);
-    const pageId = row.page_id && (currentPageId ?? pageIds.get(row.page_id) ?? renames.page?.get(row.page_id) ?? row.page_id);
-    if (placement?.kind === 'page') placement.pageId = pageId;
-    if (placement?.blockId) {
-      const target = blockIds.get(placement.blockId);
+    const onText = placement?.kind === 'page';
+    if (onText) {
+      const target = blockIds.get(placement.blockId) ?? at;
       if (target) placement.blockId = target;
       else delete placement.blockId;
-    }
-    if (placement?.passage) {
-      const target = blockIds.get(placement.passage.id);
-      if (target) placement.passage.id = target;
-      else delete placement.passage;
     }
     const settings = rewriteWidget(JSON.parse(row.settings), renames);
     const definition = row.definition && JSON.stringify(rewriteSpec(JSON.parse(row.definition), renames));
@@ -94,9 +86,9 @@ function writePages(src, dst, chapterId, pages, widgets, renames, position, curr
       state = live.get(sourceId) ?? state;
     }
     const stored = storeDefinition(dst.db, { id: panelId, kind: row.kind, definition, settings: JSON.stringify(settings), extra });
-    insertWidget.run(panelId, row.kind, pageId ?? null, next + index, JSON.stringify(placement), stored.definition, stored.settings, state, extra);
+    insertWidget.run(panelId, row.kind, onText ? chapterId : null, next + index, JSON.stringify(placement), stored.definition, stored.settings, state, extra);
   });
-  return [...pageIds.values()];
+  return [...blockIds.values()];
 }
 const rewriteSpec = (spec, renames) => {
   if (!spec || typeof spec !== 'object') return spec;
@@ -112,7 +104,7 @@ function widgetNeeds(row) {
   return [...(typeof spec?.type === 'string' ? [{ kind: 'widget-type', id: spec.type }] : []),
     ...(Array.isArray(spec?.libraries) ? spec.libraries.filter((item) => typeof item === 'string').map((item) => ({ kind: 'widget-library', id: item })) : [])];
 }
-const widgetsOn = (book, pageIds) => book.store.placementRows().filter((row) => row.page_id && pageIds.has(row.page_id));
+const widgetsIn = (book, chapterId) => book.store.placementRows().filter((row) => row.chapter_id === chapterId);
 const uniqueNeeds = (list) => [...new Map(list.map((need) => [need.kind + '\u0000' + need.id, need])).values()];
 
 // An entry of a JSON document that is a list of records (by key), as a kind.
@@ -221,41 +213,24 @@ const KINDS = [
     } },
   { kind: 'widget', label: 'Single widgets',
     list: (book) => book.store.placementRows().filter(row => row.kind === 'widget')
-      .map((row) => ({ id: row.id, label: panelOf(row).config?.title ?? row.id, detail: row.page_id ? 'on a page' : 'pinned', needs: widgetNeeds(row) })),
+      .map((row) => ({ id: row.id, label: panelOf(row).config?.title ?? row.id, detail: row.chapter_id ? 'in the text' : 'pinned', needs: widgetNeeds(row) })),
     exists: (book, id) => book.db.prepare('SELECT 1 FROM widget WHERE id = ?').get(id) ? id : null,
     write(src, dst, id, { mode, target, renames }) {
       const row = src.store.placementRows().find(row => row.id === id);
       if (!row) throw named('The other book has no widget ' + id, 'MISSING_ASSET');
       if (mode === 'replace') dst.db.prepare('DELETE FROM widget WHERE id = ?').run(target);
-      // It goes on the page showing in this book (or stays pinned to the workspace).
+      // It goes where the reader is in this book (or stays pinned to the workspace).
       const view = new BookStore(dst.db).view();
-      const pageId = view.chapter.pageId;
-      const placed = row.page_id ? { ...row, page_id: pageId, placement: JSON.stringify({ ...JSON.parse(row.placement), pageId }) } : row;
+      const placed = { ...row, placement: JSON.stringify({ ...JSON.parse(row.placement), blockId: null }) };
       const before = new Set(dst.db.prepare('SELECT id FROM widget').all().map((item) => item.id));
-      writePages(src, dst, view.chapter.id, [], [placed], renames, undefined, pageId);
+      writeBlocks(src, dst, view.chapter.id, [], [placed], renames, view.chapter.blockId ?? view.blocks[0]?.id ?? null);
       return dst.db.prepare('SELECT id FROM widget').all().map((item) => item.id).find((item) => !before.has(item)) ?? id;
-    } },
-  { kind: 'page', label: 'Pages',
-    list: (book) => book.store.chapters().flatMap((chapter) => book.store.pages(chapter.id).map((page, index) => {
-      const widgets = widgetsOn(book, new Set([page.id]));
-      return { id: page.id, label: 'Page ' + (index + 1) + ' of “' + chapter.title + '”' + (textOf(page.blocks) ? ': ' + textOf(page.blocks) : ''),
-        detail: widgets.length + (widgets.length === 1 ? ' widget' : ' widgets'), needs: uniqueNeeds(widgets.flatMap(widgetNeeds)) };
-    })),
-    exists: (book, id) => book.db.prepare('SELECT 1 FROM page WHERE id = ?').get(id) ? id : null,
-    write(src, dst, id, { mode, target, renames }) {
-      const row = src.db.prepare('SELECT id, blocks FROM page WHERE id = ?').get(id);
-      if (!row) throw named('The other book has no page ' + id, 'MISSING_ASSET');
-      if (mode === 'replace') removePages(dst.db, [target]);
-      // Added at the end of the chapter showing in this book.
-      const store = new BookStore(dst.db);
-      const [pageId] = writePages(src, dst, store.book().chapterId, [{ id: row.id, blocks: JSON.parse(row.blocks) }], widgetsOn(src, new Set([id])), renames);
-      return pageId;
     } },
   { kind: 'chapter', label: 'Chapters',
     list: (book) => book.store.chapters().map((chapter) => {
-      const pages = new Set(book.store.pages(chapter.id).map((page) => page.id));
-      const widgets = widgetsOn(book, pages);
-      return { id: chapter.id, label: chapter.title, detail: chapter.pages + (chapter.pages === 1 ? ' page' : ' pages') + ', ' + widgets.length + (widgets.length === 1 ? ' widget' : ' widgets'), needs: uniqueNeeds(widgets.flatMap(widgetNeeds)) };
+      const widgets = widgetsIn(book, chapter.id);
+      const blocks = book.store.blocks(chapter.id);
+      return { id: chapter.id, label: chapter.title + (textOf(blocks) ? ': ' + textOf(blocks) : ''), detail: chapter.blocks + (chapter.blocks === 1 ? ' block' : ' blocks') + ', ' + widgets.length + (widgets.length === 1 ? ' widget' : ' widgets'), needs: uniqueNeeds(widgets.flatMap(widgetNeeds)) };
     }),
     exists: (book, id) => book.db.prepare('SELECT 1 FROM chapter WHERE id = ?').get(id) ? id : null,
     write(src, dst, id, { mode, target, renames }) {
@@ -263,32 +238,25 @@ const KINDS = [
       if (!chapter) throw named('The other book has no chapter ' + id, 'MISSING_ASSET');
       const store = new BookStore(dst.db);
       if (mode === 'replace' && store.chapters().some((item) => item.id === target)) {
-        removePages(dst.db, store.pages(target).map((page) => page.id));
-        dst.db.prepare('DELETE FROM content_alias WHERE chapter_id = ?').run(target);
+        dst.db.prepare('DELETE FROM widget WHERE chapter_id = ?').run(target);
         dst.db.prepare('DELETE FROM block WHERE chapter_id = ?').run(target);
         dst.db.prepare('DELETE FROM chapter WHERE id = ?').run(target);
       }
       const taken = documentIds(dst.db);
       const chapterId = taken.has(id) ? fresh() : id;
-      const pages = src.store.pages(id);
+      const blocks = src.store.blocks(id);
       const position = store.chapters().length;
-      // Its showing page is set once the pages have their ids here.
-      dst.db.prepare('INSERT INTO chapter (id, position, title, page_id) VALUES (?,?,?,?)').run(chapterId, position, chapter.title, '');
-      const pageIds = writePages(src, dst, chapterId, pages, widgetsOn(src, new Set(pages.map((page) => page.id))), renames, 0);
-      const shown = pages.findIndex((page) => page.id === chapter.pageId);
-      dst.db.prepare('UPDATE chapter SET page_id = ? WHERE id = ?').run(pageIds[Math.max(0, shown)], chapterId);
+      dst.db.prepare('INSERT INTO chapter (id, position, title) VALUES (?,?,?)').run(chapterId, position, chapter.title);
+      const blockIds = writeBlocks(src, dst, chapterId, blocks, widgetsIn(src, id), renames);
+      // The reader's place comes along, at the same block under its id here.
+      const shown = blocks.findIndex((block) => block.id === chapter.blockId);
+      if (shown !== -1) dst.db.prepare('UPDATE chapter SET block_id = ? WHERE id = ?').run(blockIds[shown], chapterId);
       // The chapter that was showing was the one replaced: the book shows its replacement.
       if (!dst.db.prepare('SELECT 1 FROM chapter WHERE id = (SELECT chapter_id FROM book)').get()) store.showChapter(chapterId);
       return chapterId;
     } },
 ];
 const KIND = new Map(KINDS.map((kind) => [kind.kind, kind]));
-
-function removePages(db, ids) {
-  const set = new Set(ids);
-  for (const row of db.prepare('SELECT id, page_id FROM widget').all()) if (row.page_id && set.has(row.page_id)) db.prepare('DELETE FROM widget WHERE id = ?').run(row.id);
-  for (const id of ids) db.prepare('DELETE FROM page WHERE id = ?').run(id);
-}
 
 // What a source book holds, by kind, and what of it the destination already has.
 // provenance: the destination's "imports" document ({ "<book>|<kind>|<id>": { id } }).
@@ -349,8 +317,7 @@ function apply(src, dst, sourceId, chosen) {
       }
     }
     dst.docs.write('imports', provenance);
-    if (done.some((item) => ['chapter', 'page', 'widget'].includes(item.kind) && !item.skipped)) dst.db.prepare('UPDATE book SET revision = revision + 1, modified = ?').run(new Date().toISOString());
-    require('../canvas/blocks/chapter-blocks.cjs').flushProjection(dst.db);
+    if (done.some((item) => ['chapter', 'widget'].includes(item.kind) && !item.skipped)) dst.db.prepare('UPDATE book SET revision = revision + 1, modified = ?').run(new Date().toISOString());
     dst.db.exec('COMMIT');
   } catch (error) { try { dst.db.exec('ROLLBACK'); } catch {} throw error; }
   return { imported: done.filter((item) => !item.skipped), skipped: done.filter((item) => item.skipped), broughtAlong, missing, note: OFF_AGAIN };

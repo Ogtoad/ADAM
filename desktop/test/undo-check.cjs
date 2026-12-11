@@ -8,7 +8,6 @@
 // on the same state.
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
-const { passageAt } = require('../canvas/layout/panel-anchor.mjs');
 const { MOD, MOD_KEY } = require('./mod.cjs');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -43,7 +42,7 @@ async function verifyUndo({ window, call }) {
   const send = (event) => contents.sendInputEvent(event);
   const text = (block) => block.runs.map((run) => run.text).join('');
   const doc = () => call('canvas.read', {});
-  const page = async () => { const d = await doc(); return d.pages.find((item) => item.id === d.pageId); };
+  const page = doc;
   const lines = async () => (await page()).blocks.map(text).filter(Boolean);
   const at = (finder) => js(`(()=>{const node=(${finder})(); if(!node) return null; const r=node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: Math.round(r.top), bottom: Math.round(r.bottom) }})()`);
   const click = (point, { button = 'left', count = 1, modifiers = [] } = {}) => {
@@ -60,7 +59,8 @@ async function verifyUndo({ window, call }) {
   const blockWith = (start) => `() => [...document.querySelectorAll('#canvas .block')].find(node => node.textContent.startsWith(${JSON.stringify(start)}))`;
   const entry = (start) => `[...document.querySelectorAll('#context button')].find(node => node.firstChild?.textContent?.startsWith(${JSON.stringify(start)}))`;
   const menuEntry = (start) => js(`(()=>{ const node=${entry(start)}; return node && !document.getElementById('context').hidden ? { label: node.firstChild.textContent, disabled: node.disabled } : null })()`);
-  const settled = () => wait(async () => (await js('document.querySelector("#canvas").dataset.pageId')) === (await doc()).pageId);
+  // The window has the document's revision on screen: what it shows is what was read.
+  const settled = () => wait(async () => (await call('canvas.geometry', {})).measured === true);
 
   contents.focus();
   const chapter = await call('chapter.create', { title: 'Undo check' });
@@ -138,20 +138,14 @@ async function verifyUndo({ window, call }) {
   const widget = state => state.panels.find(panel => panel.id === created.panelId);
   const initial = await wait(async () => widget(await doc())?.placement);
   const close = `() => document.querySelector('.panel[data-panel-id="${created.panelId}"] .panel-tools button[aria-label="Close panel"]')`;
-  // A new widget can be read before its passage is materialized in a canvas save. Resolve
-  // the expected anchor against this revision's measurements without arranging the widget.
+  // Once the window has measured it, the placement is still the one it was made with.
   const placed = await wait(async () => {
     const current = await doc();
     const geometry = await call('canvas.geometry', {});
     const placement = widget(current)?.placement;
-    if (!placement || !geometry.measured || geometry.revision !== current.revision) return;
-    const passage = placement.passage ?? passageAt(current.pages, placement, geometry);
-    return passage && { ...placement, passage };
+    return placement && geometry.measured && geometry.revision === current.revision && placement;
   });
-  const { passage: originalPassage, ...initialPosition } = initial;
-  const { passage: measuredPassage, ...measuredPosition } = placed;
-  assert.deepEqual(measuredPosition, initialPosition, 'measurement keeps the original placement');
-  if (originalPassage) assert.deepEqual(measuredPassage, originalPassage);
+  assert.deepEqual(placed, initial, 'measurement keeps the original placement');
   const before = await wait(() => at(close));
   click(before);
   await wait(async () => !widget(await doc()));
@@ -169,8 +163,8 @@ async function verifyUndo({ window, call }) {
   assert(Math.abs(after.x - before.x) <= 1 && Math.abs(after.y - before.y) <= 1,
     'undo restores the visible widget position: ' + JSON.stringify({ before, after }));
   console.log('PASS undo: a panel closed from its × comes back with Ctrl+Z, where it was ' +
-    JSON.stringify({ viewport: await js('[innerWidth, innerHeight]'), initiallyAnchored: Boolean(initial.passage),
-      column: restored.column, top: restored.top, passage: restored.passage }));
+    JSON.stringify({ viewport: await js('[innerWidth, innerHeight]'), blockId: restored.blockId ?? null,
+      column: restored.column, top: restored.top }));
 
   // ---------- an agent changes the block the step touched: the undo is refused ----------
   click(await at(blockWith('Hello undo')), { count: 2 });

@@ -1,16 +1,22 @@
-// Holding Ctrl shows the canvas's layout containers: the page area, the columns with the gaps
-// between them, and the panels; and what can be moved by Ctrl-dragging it (blocks, panel headers,
-// page numbers, chapters in the chapter list; drag.mjs, moves.mjs) shows it can be grabbed. Scrolling over one while Ctrl is held adjusts it: the wheel
-// changes the region under the pointer, which is marked: over content it scales it (the page as
-// drawn, from the room beside it; the document's text, over a column; a panel's content
-// region), and over the room around content it changes that room (the page's margin, a column's
-// padding, the gap between two columns, a panel's padding). See ADJUSTERS. Releasing
-// Ctrl hides the outlines and scrolling is normal again. Ctrl+wheel never zooms the page.
+// Two keys show the page's layout, each for its own gesture.
+//
+// The layout key (Ctrl; Cmd on a Mac), held, outlines what can be moved and resized: the page,
+// its columns with the gaps between them, the blocks and the panels. A block or panel is dragged
+// by pressing anywhere on it (drag.mjs, moves.mjs), and made wider or narrower by its sides
+// (edges.mjs); page numbers and chapters show they can be grabbed too.
+//
+// The size key (Alt; Option on a Mac), held, marks the region under the pointer, and the wheel
+// changes it: over content it scales it (the page as drawn, from the room beside it; the
+// document's text, over a column), and over the room around content it changes that room (the
+// page's margin, a column's padding, the gap between two columns, a panel's padding). See
+// ADJUSTERS. Letting go of the key hides the marks and scrolling is normal again.
+//
+// Ctrl with the wheel never zooms the page.
 import { ADJUSTERS, adjust } from '../layout/layout.mjs';
 import { pageRect, scale } from '../layout/scale.mjs';
-import { isLayoutKey, layoutHeld } from '../../ui/keys.mjs';
+import { isLayoutKey, isSizeKey, layoutHeld, sizeHeld } from '../../ui/keys.mjs';
 
-const SHOW_AFTER = 150;   // ms Ctrl is held alone before the outlines show, so Ctrl+C does not flash them
+const SHOW_AFTER = 150;   // ms a key is held alone before what it shows shows, so Ctrl+C does not flash it
 const SAVE_AFTER = 450;   // ms after the last notch before an adjustment is saved
 
 export function installOutlines({ canvas, config, previewConfig, saveConfig, panelOf, previewPanel, savePanel }) {
@@ -27,11 +33,13 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
   let last = null;             // where the pointer last was
   const region = document.createElement('div');
   region.className = 'layout-region';
+  region.dataset.overlay = 'true';
   const readout = document.createElement('div');
   readout.className = 'layout-readout';
   readout.hidden = true;
   const guides = document.createElement('div');
   guides.className = 'layout-guides';
+  guides.dataset.overlay = 'true';
   document.body.append(readout);
 
   const flush = () => {
@@ -55,16 +63,21 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
     }));
     if (!guides.isConnected) canvas.append(guides);
   };
-  const show = () => {
+  // mode: 'move' (the layout key: what can be moved and resized is outlined) or 'size' (the
+  // size key: the region the wheel would change is marked).
+  let mode = null;
+  const show = (next = 'move') => {
     clearTimeout(timer);
     timer = null;
-    if (shown) return;
+    if (shown && mode === next) return;
+    if (shown) hide();
     shown = true;
-    document.body.classList.add('layout-outlines');
+    mode = next;
+    document.body.classList.add(next === 'size' ? 'layout-sizing' : 'layout-outlines');
     drawGuides();
     // The pointer selects by resting on something: what it is over is marked as soon as the
-    // outlines show, before it moves.
-    if (last && !document.body.classList.contains('dragging')) {
+    // marks show, before it moves.
+    if (next === 'size' && last && !document.body.classList.contains('dragging')) {
       const found = regionAt(document.elementFromPoint(last.x, last.y), last.x, last.y);
       mark(found);
       describe(found, last.x, last.y);
@@ -77,11 +90,13 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
     flush();
     if (!shown) return;
     shown = false;
-    document.body.classList.remove('layout-outlines');
+    mode = null;
+    document.body.classList.remove('layout-outlines', 'layout-sizing');
     mark(null);
     guides.remove();
     readout.hidden = true;
   };
+  const held = event => (mode === 'size' ? sizeHeld(event) : layoutHeld(event));
 
   // What is under a point: { kind: page | column | panel, part: size | padding | gap, node,
   // panelId?, band? }. band: the rectangle of the room it is (the screen's pixels), with the
@@ -103,7 +118,8 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
       const r = panel.getBoundingClientRect();
       const wide = Math.max(BAND, (Number(panelOf(found.panelId)?.placement?.padding) || 0) * scale());
       const edge = x - r.left < wide || r.right - x < wide || r.bottom - y < wide;
-      return edge ? { ...found, part: 'padding', band: { rect: r, left: wide, right: wide, bottom: wide, top: 0 } } : { ...found, part: 'size' };
+      // (Inside it, nothing: a panel is as tall as its content.)
+      return edge ? { ...found, part: 'padding', band: { rect: r, left: wide, right: wide, bottom: wide, top: 0 } } : null;
     }
     const columns = [...canvas.querySelectorAll(':scope > .column')];
     const column = element.closest('.column') ?? columns.find(node => within(node.getBoundingClientRect(), x, y));
@@ -124,14 +140,12 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
     const margin = Math.max(BAND, (Number.parseFloat(getComputedStyle(canvas).paddingLeft) || 0) * scale());
     return { kind: 'page', part: 'padding', node: canvas, band: { rect: r, left: margin, right: margin, top: 0, bottom: 0 } };
   };
-  const adjusterFor = found => ADJUSTERS[found.kind][found.part] ?? ADJUSTERS[found.kind].size;
+  const adjusterFor = found => ADJUSTERS[found.kind][found.part] ?? ADJUSTERS[found.kind].size ?? ADJUSTERS[found.kind].padding;
   const currentValue = (found, adjuster) => {
     if (adjuster.store === 'config') return pendingConfig?.[adjuster.key] ?? config()[adjuster.key];
     if (pendingPanel?.panelId === found.panelId && pendingPanel.key === adjuster.key) return pendingPanel.value;
     const stored = panelOf(found.panelId)?.placement?.[adjuster.key];
     if (Number.isFinite(stored)) return stored;
-    // Nothing stored yet: start from what is on screen.
-    if (adjuster.key === 'height') { const body = found.node.querySelector(':scope > .panel-body'); return body ? pageRect(body).height : adjuster.min; }
     return 0;
   };
   // The region the wheel would change is marked: content by its container's outline, the room
@@ -166,35 +180,43 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
   };
 
   window.addEventListener('keydown', event => {
-    if (isLayoutKey(event)) {
-      if (!event.repeat && !shown && !timer) timer = setTimeout(show, SHOW_AFTER);
+    const next = isLayoutKey(event) ? 'move' : isSizeKey(event) ? 'size' : null;
+    if (next) {
+      if (event.repeat || (shown && mode === next)) return;
+      // Alt with the layout key held is the move's own (that block alone), not the size key; and
+      // nothing changes while something is dragged or resized.
+      if (next === 'size' && layoutHeld(event)) return;
+      if (document.body.classList.contains('dragging') || document.body.classList.contains('resizing')) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => show(next), SHOW_AFTER);
       return;
     }
-    // Ctrl is part of a shortcut (Ctrl+C, Ctrl+F, …): no outlines for it.
+    // The key is part of a shortcut (Ctrl+C, Alt+F, …): nothing shows for it.
     if (timer || shown) hide();
   }, true);
-  window.addEventListener('keyup', event => { if (isLayoutKey(event) || !layoutHeld(event)) hide(); }, true);
+  window.addEventListener('keyup', event => { if (isLayoutKey(event) || isSizeKey(event) || (shown && !held(event))) hide(); }, true);
   window.addEventListener('blur', hide);
   document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
   // A keyup that went elsewhere (a dialog, another window) is caught by the next pointer event.
   document.addEventListener('pointermove', event => {
     last = { x: event.clientX, y: event.clientY };
-    if (!layoutHeld(event)) { if (shown || timer) hide(); return; }
-    if (!shown) return;
+    if (shown && !held(event)) { hide(); return; }
+    if (!shown && timer && !layoutHeld(event) && !sizeHeld(event)) { hide(); return; }
+    if (mode !== 'size') return;
     // While something is dragged (drag.mjs) only its drop is shown.
     if (document.body.classList.contains('dragging')) { mark(null); readout.hidden = true; return; }
     const found = regionAt(event.target, event.clientX, event.clientY);
     mark(found);
     describe(found, event.clientX, event.clientY);
   }, true);
-  document.addEventListener('pointerdown', event => { if (!layoutHeld(event) && (shown || timer)) hide(); }, true);
+  document.addEventListener('pointerdown', event => { if ((shown || timer) && !layoutHeld(event) && !sizeHeld(event)) hide(); }, true);
 
   window.addEventListener('wheel', event => {
-    // Ctrl with the wheel never zooms the page, whichever key is the layout key.
-    if (event.ctrlKey && !layoutHeld(event)) { event.preventDefault(); return; }
-    if (!layoutHeld(event)) return;
+    // Ctrl with the wheel never zooms the page, whichever key is the size key.
+    if (event.ctrlKey && !sizeHeld(event)) { event.preventDefault(); return; }
+    if (!sizeHeld(event)) return;
     event.preventDefault();      // no page zoom, and no scrolling while adjusting
-    show();
+    show('size');
     const found = regionAt(event.target, event.clientX, event.clientY);
     // Another region than the last notch was for: what was carried over is not this one's.
     if (found?.node !== target?.node || found?.part !== target?.part) rest = 0;
@@ -221,5 +243,5 @@ export function installOutlines({ canvas, config, previewConfig, saveConfig, pan
     saveSoon();
   }, { passive: false, capture: true });
 
-  return { hide, get shown() { return shown; } };
+  return { hide, get shown() { return shown; }, get mode() { return mode; } };
 }

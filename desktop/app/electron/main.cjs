@@ -206,6 +206,8 @@ async function launch() {
   }
   // A check has no one to press Ok on an error dialog: an uncaught error is printed and fails it.
   if (checking) process.on('uncaughtException', (error) => { console.error('UNCAUGHT ' + (error?.stack ?? error)); process.exit(1); });
+  // A failed check sets process.exitCode and quits; Electron would end with 0 regardless.
+  if (checking) app.on('quit', () => { if (process.exitCode) process.exit(process.exitCode); });
   // The window's spell checker, set from each book's own settings (workspace-config.cjs). With no
   // language chosen it checks in the languages it started with: the system's. Chromium fetches a
   // language's dictionary the first time that language is used.

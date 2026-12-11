@@ -16,19 +16,23 @@ import { pageRect, unscaled } from '../../canvas/layout/scale.mjs';
 
 // The widget's outline as horizontal extents: for a height y (viewport px) the [left, right] it
 // covers there, or null. A circle, joined by the stem when the log has lines.
-// `stretch`: the outline is that many times as tall, about the circle's centre. The page's lines
-// are stretched to the window's height (scale.mjs) and every height in a column with them: the
-// room kept for the widget is too, so the text beside it is the same at every stretch. The
-// caller gives the stretch over its least, so the room is never less than the widget.
+// `stretch`: the head is that many times as tall, about its centre. The page's lines are
+// stretched to the window's height (scale.mjs) and every height in a column with them: the room
+// kept for the head is too, so about the same text sits beside it at every stretch. The caller
+// gives the stretch over its least, so the room is never less than the widget. The stem is not
+// stretched: it can be most of a column tall, and stretched about the head's centre its foot
+// would run a line or more below the log's, shortening lines that do not meet the widget. (What
+// a column holds is the layout's estimate, placeVoice in main.mjs, which stretches on its own.)
 export function outlineOf({ circle, log }, gap, stretch = 1) {
   const R = circle.r + gap;
   const tail = log && { left: log.left - gap, right: log.right + gap, top: log.top - gap, bottom: log.bottom + gap, corner: Math.min(log.corner + gap, (log.right - log.left) / 2 + gap) };
-  const top = circle.cy - R;
-  const bottom = Math.max(circle.cy + R, tail?.bottom ?? -Infinity);
+  const H = R * stretch;   // the head's half height
+  const top = circle.cy - H;
+  const bottom = Math.max(circle.cy + H, tail?.bottom ?? -Infinity);
   const at = (y) => {
     let left = Infinity;
     let right = -Infinity;
-    const dy = y - circle.cy;
+    const dy = (y - circle.cy) / stretch;
     if (Math.abs(dy) <= R) { const half = Math.sqrt(R * R - dy * dy); left = circle.cx - half; right = circle.cx + half; }
     if (tail && y >= tail.top && y <= tail.bottom) {
       // The foot of the log has rounded corners; its sides are straight.
@@ -39,9 +43,7 @@ export function outlineOf({ circle, log }, gap, stretch = 1) {
     }
     return right > left ? [left, right] : null;
   };
-  if (stretch === 1) return { top, bottom, at };
-  const c = circle.cy;
-  return { top: c - (c - top) * stretch, bottom: c + (bottom - c) * stretch, at: y => at(c + (y - c) / stretch) };
+  return { top, bottom, at };
 }
 
 // The float one column needs: which side, where it starts and how tall it is (px from the top of

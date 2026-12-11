@@ -71,7 +71,7 @@ function registerSourceQueries({ add, sources, user, scope, bookSources, adapter
   add('content.read', { ref: obj }, ['ref'], async ({ ref }) => {
     if (ref.kind === 'worker.result') return agents.get(ref.id)?.output;
     // A page or a block of the document can be read by reference too.
-    if (ref.kind === 'page') return call('page.read', ref.pageId ? { pageId: ref.pageId } : ref.number ? { number: ref.number } : {});
+    if (ref.kind === 'page') return call('page.read', ref.number ? { number: ref.number } : {});
     if (['block', 'panel'].includes(ref.kind)) return readBookItem(canvas, ref);
     // Anything else is a reference carried by a source entry. Nothing found is an error with
     // the kinds that can be read, not an empty answer.
@@ -79,9 +79,9 @@ function registerSourceQueries({ add, sources, user, scope, bookSources, adapter
     let reason = 'nothing is stored under it';
     try { found = bookSources.content(ref) ?? await adapters.resolveContent(user, ref); } catch (error) { reason = error.message; }
     if (found === undefined || found === null)
-      throw Error('content.read: cannot read a reference of kind ' + JSON.stringify(ref.kind ?? null) + ' (' + reason + '). Kinds: page { pageId or number }, block { id }, worker.result { id }, and the references a source entry carries (git.diff, mail.body).');
+      throw Error('content.read: cannot read a reference of kind ' + JSON.stringify(ref.kind ?? null) + ' (' + reason + '). Kinds: page { number }, block { id }, worker.result { id }, and the references a source entry carries (git.diff, mail.body).');
     return found;
-  }, 'Read content by reference: a page ({ kind: "page", pageId or number }), a block ({ kind: "block", id }), a worker result, or a reference carried by a source entry such as a diff or a mail body.');
+  }, 'Read content by reference: a page ({ kind: "page", number }, as the footer numbers it), a block ({ kind: "block", id }), a worker result, or a reference carried by a source entry such as a diff or a mail body.');
 }
 
 module.exports = { readBookItem, registerSourceQueries };

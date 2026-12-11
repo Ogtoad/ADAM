@@ -43,7 +43,7 @@ export function rankAmong(siblings, column, y) {
   return ((before.rank ?? 0) + (after.rank ?? 0)) / 2;
 }
 
-// A stored page as the fill goes through it: its blocks in order, each with the boxes anchored
+// The chapter as the fill goes through it: its blocks in order, each with the boxes anchored
 // before and after it. `boxes`: the panels in the text of this page, { id, placement }. A box
 // whose paragraph is not on the page comes first. Every entry has `index`: a block's own, a
 // box's that of the block that follows it (the number of blocks when none does).

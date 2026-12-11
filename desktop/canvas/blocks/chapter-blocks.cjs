@@ -1,8 +1,131 @@
-// SQLite owns the ordered chapter content. The page-shaped editing surface is a
-// connection-local projection shared by the canvas, search, imports and agent tools.
-const { address, decodeAddress, sections } = require('../layout/chapter-flow.mjs');
+// SQLite owns the chapter: one row per block, in order. Nothing else about a chapter's text is
+// stored: a page is what the window shows at once, worked out there (window-pages.cjs), and a
+// panel in the text is anchored to a block (placement.blockId).
+const { decodeAddress } = require('../layout/chapter-flow.mjs');
 
 const schema = `
+  CREATE TABLE IF NOT EXISTS block (
+    chapter_id TEXT NOT NULL REFERENCES chapter(id), position INTEGER NOT NULL,
+    id TEXT NOT NULL, body TEXT NOT NULL, kind TEXT GENERATED ALWAYS AS (json_extract(body,'$.kind')) VIRTUAL,
+    PRIMARY KEY(chapter_id, id), UNIQUE(chapter_id, position)
+  );
+`;
+
+// Nor where a block stands: the layout puts it at the first place it fits in the window it is
+// drawn in. Older books said which column a block started (`column`) and at what height (`top`);
+// those are read past and never written.
+const placeless = ({ column: _column, top: _top, ...block }) => block;
+const readBlocks = (db, chapterId) => db.prepare('SELECT body FROM block WHERE chapter_id=? ORDER BY position')
+  .all(chapterId).map((row) => placeless(JSON.parse(row.body)));
+
+// The chapter's blocks become these, in this order. Only rows that changed are written: a row
+// whose place changes is first moved out of the way (a negative position), as positions are unique.
+function writeBlocks(db, chapterId, blocks) {
+  const next = new Map(blocks.map((block, position) => [block.id, { position, body: JSON.stringify(placeless(block)) }]));
+  if (next.size !== blocks.length) throw Error('Duplicate block id in chapter');
+  const before = new Map(db.prepare('SELECT id,position,body FROM block WHERE chapter_id=?').all(chapterId).map((row) => [row.id, row]));
+  const remove = db.prepare('DELETE FROM block WHERE chapter_id=? AND id=?');
+  const release = db.prepare('UPDATE block SET position=-position-1 WHERE chapter_id=? AND id=?');
+  for (const [id, row] of before) {
+    const target = next.get(id);
+    if (!target) remove.run(chapterId, id);
+    else if (target.position !== row.position) release.run(chapterId, id);
+  }
+  const put = db.prepare(`INSERT INTO block(chapter_id,position,id,body) VALUES(?,?,?,?)
+    ON CONFLICT(chapter_id,id) DO UPDATE SET position=excluded.position,body=excluded.body`);
+  for (const [id, row] of next) {
+    const old = before.get(id);
+    if (!old || old.body !== row.body || old.position !== row.position) put.run(chapterId, row.position, id, row.body);
+  }
+}
+
+// Format 6: pages go. The book kept them as marks in the text (block.anchor: the page a block
+// began, and a row with no body for a page with nothing on it), which every save wrote back from
+// the pages the window had, so a page break was anything that had ever been a page. Now:
+// - the marks and the empty rows go, and so do the rows that only repeated where a widget was;
+// - a widget on a page keeps its chapter (widget.chapter_id) and is anchored to a block: the one
+//   it was anchored to, or else the first block of the page it was on;
+// - the reader's place is a block (chapter.block_id) and nothing else;
+// - the old addresses of text in pages (content_alias, flow:… page ids) go with the pages.
+function toBlocks(db) {
+  const columns = (table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+  if (!columns('block').has('anchor')) return;
+  const rows = db.prepare('SELECT chapter_id, id, anchor, body, kind FROM block ORDER BY chapter_id, position').all();
+  // Each old page: its chapter and the first block of text on it (null: none).
+  const pages = new Map();
+  const homes = new Map();
+  let waiting = [];
+  let chapter = null;
+  let last = null;
+  for (const row of rows) {
+    if (row.chapter_id !== chapter) { waiting = []; chapter = row.chapter_id; last = null; }
+    // A page with no text after it (the empty last page, made with New page) is at the block before it.
+    if (row.anchor) { const page = { chapter, first: null, before: last }; pages.set(row.anchor, page); waiting.push(page); }
+    if (row.body === null || row.kind === 'panelRef') continue;
+    homes.set(row.id, chapter);
+    last = row.id;
+    for (const page of waiting) page.first = row.id;
+    waiting = [];
+  }
+  for (const page of pages.values()) page.first ??= page.before;
+  // The old addresses of text that had moved between pages (content_alias): the block each meant.
+  const aliases = new Map();
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='content_alias'").get())
+    for (const row of db.prepare('SELECT id, chapter_id, block_id FROM content_alias').all()) if (homes.get(row.block_id) === row.chapter_id) aliases.set(row.id, row.block_id);
+  const real = (id) => (id && homes.has(id) ? id : aliases.get(id) ?? (decodeAddress(id ?? '')?.id && homes.has(decodeAddress(id).id) ? decodeAddress(id).id : null));
+  const pageOf = (handle) => {
+    if (!handle) return null;
+    if (pages.has(handle)) return pages.get(handle);
+    const point = decodeAddress(handle);
+    return point && homes.has(point.id) ? { chapter: homes.get(point.id), first: point.id } : null;
+  };
+  const widgetColumns = columns('widget');
+  db.exec('DROP VIEW IF EXISTS placed_widget; DROP INDEX IF EXISTS widget_by_page;');
+  if (!widgetColumns.has('chapter_id')) db.exec('ALTER TABLE widget ADD COLUMN chapter_id TEXT');
+  const place = db.prepare('UPDATE widget SET chapter_id=?, placement=? WHERE id=?');
+  const anchors = widgetColumns.has('anchor_block') ? 'anchor_chapter, anchor_block' : 'NULL AS anchor_chapter, NULL AS anchor_block';
+  for (const widget of db.prepare(`SELECT id, page_id, placement, ${anchors} FROM widget`).all()) {
+    const placement = JSON.parse(widget.placement);
+    if (placement?.kind !== 'page') continue;
+    const page = pageOf(widget.page_id ?? placement.pageId) ?? pageOf(placement.originPageId);
+    const named = real(placement.blockId) ?? real(placement.passage?.id) ?? real(widget.anchor_block);
+    const chapterId = page?.chapter ?? (named ? homes.get(named) : widget.anchor_chapter) ?? null;
+    const own = (id) => { const at = real(id); return at && homes.get(at) === chapterId ? at : null; };
+    const blockId = own(placement.blockId) ?? own(placement.passage?.id) ?? own(widget.anchor_block) ?? page?.first ?? null;
+    delete placement.pageId; delete placement.originPageId; delete placement.passage;
+    if (blockId) placement.blockId = blockId; else delete placement.blockId;
+    place.run(chapterId, JSON.stringify(placement), widget.id);
+  }
+  for (const name of ['page_id', 'anchor_chapter', 'anchor_block', 'anchor_offset']) if (widgetColumns.has(name)) db.exec('ALTER TABLE widget DROP COLUMN ' + name);
+  db.exec(require('../../widgets/resources.cjs').schema);
+  // The reader's place: the block it was at, in its own chapter.
+  const chapterColumns = columns('chapter');
+  if (!chapterColumns.has('block_id')) db.exec('ALTER TABLE chapter ADD COLUMN block_id TEXT');
+  const reading = chapterColumns.has('reading_block') ? 'coalesce(block_id, reading_block)' : 'block_id';
+  for (const row of db.prepare(`SELECT id, ${reading} AS at FROM chapter`).all())
+    db.prepare('UPDATE chapter SET block_id=? WHERE id=?').run(homes.get(real(row.at)) === row.id ? real(row.at) : null, row.id);
+  for (const name of ['page_id', 'reading_block', 'reading_offset']) if (chapterColumns.has(name)) db.exec('ALTER TABLE chapter DROP COLUMN ' + name);
+  // The text: the marks and what only stood for a page or a widget go; positions stay in order.
+  db.exec(`DELETE FROM block WHERE body IS NULL OR kind='panelRef';
+    DROP INDEX IF EXISTS block_anchor;
+    CREATE TABLE block_rows AS SELECT chapter_id, row_number() OVER (PARTITION BY chapter_id ORDER BY position) - 1 AS position, id, body FROM block;
+    DROP TABLE block;
+    ${schema}
+    INSERT INTO block(chapter_id, position, id, body) SELECT chapter_id, position, id, body FROM block_rows;
+    DROP TABLE block_rows;
+    DROP TABLE IF EXISTS content_alias;`);
+  // A chapter keeps a line to write on.
+  const blank = db.prepare('INSERT INTO block(chapter_id, position, id, body) VALUES (?, 0, ?, ?)');
+  for (const { id } of db.prepare('SELECT id FROM chapter WHERE NOT EXISTS (SELECT 1 FROM block WHERE block.chapter_id = chapter.id)').all()) {
+    const block = { id: require('node:crypto').randomUUID(), kind: 'paragraph', align: 'left', runs: [{ text: '', marks: [] }] };
+    blank.run(id, block.id, JSON.stringify(block));
+  }
+}
+
+// ---------- format 4, kept for the books it migrates ----------
+// The ordered rows as format 4 made them, with the page marks (anchor) that format 6 removes.
+const { address, sections } = require('../layout/chapter-flow.mjs');
+const legacySchema = `
   CREATE TABLE IF NOT EXISTS block (
     chapter_id TEXT NOT NULL REFERENCES chapter(id), position INTEGER NOT NULL,
     id TEXT NOT NULL, anchor TEXT, body TEXT, kind TEXT GENERATED ALWAYS AS (json_extract(body,'$.kind')) VIRTUAL, PRIMARY KEY(chapter_id, id),
@@ -88,7 +211,7 @@ function migrate(db) {
     ALTER TABLE widget ADD COLUMN anchor_chapter TEXT;
     ALTER TABLE widget ADD COLUMN anchor_block TEXT;
     ALTER TABLE widget ADD COLUMN anchor_offset INTEGER NOT NULL DEFAULT 0;`);
-  db.exec(schema);
+  db.exec(legacySchema);
   const chapters = db.prepare('SELECT DISTINCT chapter_id FROM main.page').all();
   const read = db.prepare('SELECT id, blocks FROM main.page WHERE chapter_id=? ORDER BY position');
   for (const { chapter_id } of chapters) {
@@ -121,100 +244,4 @@ function migrate(db) {
   db.exec('DROP TABLE main.page');
 }
 
-// A selected passage or a widget can address text that will land on another page
-// after reopening. Seed only those named offsets until the renderer measures again.
-function restoreAnchors(group, references) {
-  const pages = [{ id: group.id, blocks: [] }];
-  for (const block of group.blocks) {
-    const id = block.logicalId ?? block.id;
-    const total = block.runs.reduce((n,r) => n+r.text.length, 0);
-    const cuts = references.filter(r => r.chapter === group.chapter && r.handle !== group.id && r.point.id === id && r.point.offset <= total)
-      .sort((a,b) => a.point.offset - b.point.offset);
-    if (!cuts.length) { pages.at(-1).blocks.push(block); continue; }
-    let start = 0;
-    function slice(end) {
-      let at = 0;
-      const runs = [];
-      for (const run of block.runs) {
-        const text = run.text.slice(Math.max(0,start-at), Math.max(0,end-at));
-        if (text) runs.push({ ...run, text });
-        at += run.text.length;
-      }
-      return { ...block, logicalId: id, id: start ? 'fragment:' + encodeURIComponent(id) + ':' + start : block.id, runs };
-    }
-    for (const ref of cuts) {
-      if (ref.point.offset > start) pages.at(-1).blocks.push(slice(ref.point.offset));
-      pages.push({ id: ref.handle, blocks: [] });
-      start = ref.point.offset;
-    }
-    pages.at(-1).blocks.push(slice(total));
-  }
-  return pages;
-}
-
-function openProjection(db) {
-  if (db.prepare("SELECT 1 FROM sqlite_temp_master WHERE name='page'").get()) return;
-  db.exec(`CREATE TEMP TABLE page(id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL, position INTEGER NOT NULL, blocks TEXT NOT NULL);
-    CREATE INDEX temp.page_by_chapter ON page(chapter_id,position);
-    CREATE TEMP TABLE changed_flow(chapter_id TEXT PRIMARY KEY);`);
-  const put = db.prepare('INSERT INTO temp.page VALUES(?,?,?,?)');
-  const references = db.prepare(`SELECT page_id AS handle, reading_block AS id, reading_offset AS offset, id AS chapter FROM chapter
-    UNION ALL SELECT coalesce(page_id,json_extract(placement,'$.originPageId')),anchor_block,anchor_offset,anchor_chapter FROM widget`).all();
-  const named = new Map();
-  for (const {handle,id,offset,chapter} of references) {
-    const fallback = decodeAddress(handle);
-    if (fallback && !named.has(handle)) named.set(handle, { handle, chapter, point: id ? { id, offset } : fallback });
-  }
-  let group;
-  let position = 0;
-  function flush() {
-    if (!group) return;
-    for (const page of restoreAnchors(group, [...named.values()]))
-      put.run(page.id, group.chapter, position++, JSON.stringify(page.blocks));
-  }
-  for (const row of db.prepare('SELECT * FROM block ORDER BY chapter_id, position').iterate()) {
-    if (row.anchor) {
-      flush();
-      if (group?.chapter !== row.chapter_id) position = 0;
-      group = { id: row.anchor, chapter: row.chapter_id, blocks: [] };
-    }
-    if (row.body) {
-      const block = JSON.parse(row.body);
-      if (block.kind !== 'panelRef') group.blocks.push(block);
-    }
-  }
-  flush();
-  db.exec(`CREATE TEMP TRIGGER page_insert AFTER INSERT ON page BEGIN
-      INSERT INTO changed_flow SELECT new.chapter_id WHERE NOT EXISTS (SELECT 1 FROM changed_flow WHERE chapter_id=new.chapter_id); END;
-    CREATE TEMP TRIGGER page_update AFTER UPDATE ON page BEGIN
-      INSERT INTO changed_flow SELECT old.chapter_id WHERE NOT EXISTS (SELECT 1 FROM changed_flow WHERE chapter_id=old.chapter_id);
-      INSERT INTO changed_flow SELECT new.chapter_id WHERE NOT EXISTS (SELECT 1 FROM changed_flow WHERE chapter_id=new.chapter_id); END;
-    CREATE TEMP TRIGGER chapter_reading AFTER UPDATE OF page_id ON main.chapter
-      WHEN old.page_id<>new.page_id BEGIN
-      INSERT INTO changed_flow SELECT new.id WHERE NOT EXISTS (SELECT 1 FROM changed_flow WHERE chapter_id=new.id); END;
-    CREATE TEMP TRIGGER panel_insert AFTER INSERT ON main.widget BEGIN
-      INSERT INTO changed_flow SELECT chapter_id FROM page WHERE id=new.page_id ON CONFLICT DO NOTHING; END;
-    CREATE TEMP TRIGGER panel_update AFTER UPDATE OF page_id,placement ON main.widget
-      WHEN new.placement<>old.placement BEGIN
-      INSERT INTO changed_flow SELECT chapter_id FROM page WHERE id IN (old.page_id,new.page_id) ON CONFLICT DO NOTHING; END;
-    CREATE TEMP TRIGGER panel_delete AFTER DELETE ON main.widget BEGIN
-      INSERT INTO changed_flow SELECT chapter_id FROM page WHERE id=old.page_id ON CONFLICT DO NOTHING; END;
-    CREATE TEMP TRIGGER page_delete AFTER DELETE ON page BEGIN
-      INSERT INTO changed_flow SELECT old.chapter_id WHERE NOT EXISTS (SELECT 1 FROM changed_flow WHERE chapter_id=old.chapter_id); END;`);
-}
-
-function flushProjection(db) {
-  const read = db.prepare('SELECT id,blocks FROM page WHERE chapter_id=? ORDER BY position');
-  // An authored anchor may move between chapters in the same transaction.
-  const dirty = db.prepare('SELECT chapter_id FROM changed_flow').all();
-  db.exec(`UPDATE block SET anchor=NULL WHERE chapter_id IN (SELECT chapter_id FROM changed_flow)
-    AND EXISTS (SELECT 1 FROM page WHERE page.id=block.anchor AND page.chapter_id<>block.chapter_id)`);
-  for (const { chapter_id } of dirty) {
-    const pages = read.all(chapter_id).map(p => ({ id: p.id, blocks: JSON.parse(p.blocks) }));
-    persist(db, chapter_id, pages);
-    rememberPositions(db, chapter_id, pages);
-  }
-  db.exec('DELETE FROM changed_flow');
-}
-
-module.exports = { schema, migrate, openProjection, flushProjection };
+module.exports = { schema, legacySchema, readBlocks, writeBlocks, toBlocks, migrate };

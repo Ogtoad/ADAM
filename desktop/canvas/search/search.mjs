@@ -81,7 +81,8 @@ export function installSearch({ openSession } = {}) {
       item.setAttribute('role', 'option');
       item.dataset.kind = result.kind;
       const chapter = result.chapter ? result.chapter + '. ' + result.chapterTitle + ' · ' : '';
-      const where = result.label ?? (result.pinned ? 'Pinned' : chapter + 'Page ' + result.page + (result.title ? ' · ' + result.title : ''));
+      // A hit in another chapter has no page number: that chapter is not laid out in the window.
+      const where = result.label ?? (result.pinned ? 'Pinned' : chapter + (result.page ? 'Page ' + result.page + (result.title ? ' · ' + result.title : '') : 'Another chapter'));
       const head = element('span', 'search-where', where);
       if (!result.blockId) head.append(element('span', 'search-kind', result.kind));
       const excerpt = element('span', 'search-excerpt');
@@ -179,8 +180,7 @@ export function installSearch({ openSession } = {}) {
       }
       return;
     }
-    const where = result.blockId ? { blockId: result.logicalId ?? result.blockId, offset: result.offset ?? 0 }
-      : result.panelId ? { panelId: result.panelId } : { pageId: result.pageId };
+    const where = result.blockId ? { blockId: result.blockId } : result.panelId ? { panelId: result.panelId } : { page: result.page };
     if (result.chapterId) where.chapterId = result.chapterId;
     close({ restore: false });
     try { await call('canvas.goto', where); }

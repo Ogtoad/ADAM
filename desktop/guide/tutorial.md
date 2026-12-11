@@ -46,7 +46,7 @@ A panel appears with a checkbox per item and a button. Tick a few boxes. Press *
 
 *(`widget.create { title, spec: { elements: [ { kind: "checklist", key: "items", items: [...] }, { kind: "actions", buttons: [ { id: "done", label: "Done", primary: true } ] } ] } }`. Your ticks are the widget's live values; the button press reaches the assistant as a response with those values.)*
 
-Move the pointer over the panel to see its controls. Hold Ctrl and drag its header to another column; with Ctrl held, drag its edge to make it wider.
+Move the pointer over the panel to see its controls. Hold Ctrl and drag it to another place: the page shows where it will land before you let go. With Ctrl held, drag its side to make it wider.
 
 ## 4. Run a command, and approve it
 
@@ -98,5 +98,5 @@ The same menu has **Save a copy…**, to keep a backup of the book as one file, 
 - "Go and do this in the background and tell me when it's done." (`dispatch`)
 - "Switch to the 1930s theme." (`themes`)
 - "Export this chapter as a PDF." (`export`)
-- Right-click empty space and choose *Insert here › Browser…*. Press Ctrl+Shift+P to inspect Activity.
+- Right-click empty space and choose *Browser…* for the browser over the window, or *Insert here › Browser panel…* for one on the page. Press Ctrl+Shift+P to inspect Activity.
 - Ask the assistant how to do anything else. It can read this guide; the list of topics is in `index`.

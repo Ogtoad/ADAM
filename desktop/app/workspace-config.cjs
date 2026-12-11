@@ -83,9 +83,11 @@ const DEFAULTS = Object.freeze({
   spellLanguages: [],
   // Key bindings the user changed, by action; an action not named keeps its default, one with an
   // empty list has no key. layoutKey is the key held to move and resize: auto is Cmd on macOS
-  // and Ctrl elsewhere.
+  // and Ctrl elsewhere. sizeKey is the key held with the wheel to change sizes: auto is Alt
+  // (Option on macOS), or the layout key's auto when the layout key is Alt. They differ.
   keys: Object.freeze({}),
   layoutKey: 'auto',
+  sizeKey: 'auto',
   // How the window behaves: whether the wheel over the page turns it, and whether the microphone
   // in a voice call is open, or on only while the talk key is held (hold to talk).
   wheelTurnsPages: true,
@@ -156,6 +158,7 @@ const RULES = {
     return result;
   },
   layoutKey: choice(LAYOUT_KEYS),
+  sizeKey: choice(LAYOUT_KEYS),
   wheelTurnsPages: flag,
   voiceInput: choice(VOICE_INPUTS),
   globalTalk: choice(GLOBAL_TALKS),
@@ -170,8 +173,15 @@ function sanitize(input) {
     try { result[key] = rule(input[key], key); } catch {}
   }
   try { result.keys = settleKeys(result.keys); } catch { result.keys = {}; }
+  if (sameHeldKey(result.layoutKey, result.sizeKey)) result.sizeKey = 'auto';
   return result;
 }
+
+// The key a choice of layoutKey or sizeKey is on this platform (ui/keys.mjs layoutKeyOf, sizeKeyOf).
+const MAC = process.platform === 'darwin';
+const layoutHeldKey = (choice) => (choice === 'auto' ? (MAC ? 'meta' : 'ctrl') : choice);
+const sizeHeldKey = (choice, layout) => (choice === 'auto' ? (layoutHeldKey(layout) === 'alt' ? (MAC ? 'meta' : 'ctrl') : 'alt') : choice);
+const sameHeldKey = (layout, size) => layoutHeldKey(layout) === sizeHeldKey(size, layout);
 
 function merge(current, patch) {
   const next = { ...current };
@@ -181,6 +191,7 @@ function merge(current, patch) {
   }
   // keys names the actions to change: the others keep what they had.
   if (patch.keys !== undefined) next.keys = settleKeys({ ...current.keys, ...next.keys });
+  if (sameHeldKey(next.layoutKey, next.sizeKey)) throw Error('layoutKey and sizeKey must be different keys');
   return next;
 }
 
@@ -224,7 +235,7 @@ function createWorkspaceConfig({ stateDir, doc, notify = () => {}, themes = null
     globalTalkStatus: () => (globalTalk ? globalTalk.status() : null),
     // The look goes back to the defaults; the user's keys and how the window behaves are not
     // part of the look and stay.
-    reset: () => write({ ...DEFAULTS, spellcheck: current.spellcheck, spellLanguages: current.spellLanguages, ctrlScrollAdjusts: current.ctrlScrollAdjusts, keys: current.keys, layoutKey: current.layoutKey, wheelTurnsPages: current.wheelTurnsPages, voiceInput: current.voiceInput, globalTalk: current.globalTalk }),
+    reset: () => write({ ...DEFAULTS, spellcheck: current.spellcheck, spellLanguages: current.spellLanguages, ctrlScrollAdjusts: current.ctrlScrollAdjusts, keys: current.keys, layoutKey: current.layoutKey, sizeKey: current.sizeKey, wheelTurnsPages: current.wheelTurnsPages, voiceInput: current.voiceInput, globalTalk: current.globalTalk }),
   };
 }
 
@@ -234,14 +245,14 @@ function registerWorkspaceConfig({ add, config, themes = null }) {
   const bool = { type: 'boolean' };
   const font = { type: 'string', enum: FONTS };
   add('workspace.config', {}, [], () => ({ ...config.read(), choices: { fonts: [...FONTS], densities: [...DENSITIES], scrollAdjusts: [...SCROLL_ADJUSTS], maxSpellLanguages: MAX_LANGUAGES }, ...(themes ? { themes: themes.list().map((theme) => theme.name) } : {}), ...(config.globalTalkStatus() ? { globalTalkStatus: config.globalTalkStatus() } : {}), ...(config.spellLanguagesAvailable() ? { spellLanguagesAvailable: config.spellLanguagesAvailable() } : {}) }),
-    'Read how the workspace is set up for reading and writing: number of columns, body and heading typeface, font size in pixels, line height, paragraph spacing, heading scale, justification and hyphenation, the layout containers (page width, page margin, column gap, column padding, what the wheel with the layout key held adjusts), the theme and the density, and spelling (spellcheck on or off, spellLanguages: the languages checked while the user writes; empty means the system language), and the keys (keys: the bindings the user changed, by action; layoutKey: the key held to move and resize things) and how the window behaves (wheelTurnsPages: whether the wheel over the page turns it; voiceInput: open, or hold when the microphone in a call is on only while the talk key is held; globalTalk: off, hold or toggle, whether the talk key also works while another program has the keyboard, with globalTalkStatus saying which keys the system gave). themes lists the theme names that can be chosen, spellLanguagesAvailable the language codes that can, choices the values the fixed lists take.');
+    'Read how the workspace is set up for reading and writing: number of columns, body and heading typeface, font size in pixels, line height, paragraph spacing, heading scale, justification and hyphenation, the layout containers (page width, page margin, column gap, column padding), the theme and the density, and spelling (spellcheck on or off, spellLanguages: the languages checked while the user writes; empty means the system language), and the keys (keys: the bindings the user changed, by action; layoutKey: the key held to move and resize things; sizeKey: the key held with the wheel to change sizes) and how the window behaves (wheelTurnsPages: whether the wheel over the page turns it; voiceInput: open, or hold when the microphone in a call is on only while the talk key is held; globalTalk: off, hold or toggle, whether the talk key also works while another program has the keyboard, with globalTalkStatus saying which keys the system gave). themes lists the theme names that can be chosen, spellLanguagesAvailable the language codes that can, choices the values the fixed lists take.');
   add(
     'workspace.configure',
     { columns: int, font, headingFont: font, fontSize: num, lineHeight: num, paragraphSpacing: num, headingScale: num,
       justify: bool, hyphenate: bool, pageWidth: num, pageMargin: num, columnGap: num, columnPadding: num,
       autoColumns: bool, stretchLines: bool, ctrlScrollAdjusts: { type: 'string', enum: SCROLL_ADJUSTS }, theme: { type: 'string' }, density: { type: 'string', enum: DENSITIES },
       spellcheck: bool, spellLanguages: { type: 'array', items: { type: 'string' } },
-      keys: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } }, layoutKey: { type: 'string', enum: LAYOUT_KEYS },
+      keys: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } }, layoutKey: { type: 'string', enum: LAYOUT_KEYS }, sizeKey: { type: 'string', enum: LAYOUT_KEYS },
       wheelTurnsPages: bool, voiceInput: { type: 'string', enum: VOICE_INPUTS }, globalTalk: { type: 'string', enum: GLOBAL_TALKS }, reset: bool },
     [],
     ({ reset, ...patch }) => {
@@ -250,7 +261,7 @@ function registerWorkspaceConfig({ add, config, themes = null }) {
       if (patch.columns !== undefined && patch.autoColumns === undefined) patch.autoColumns = false;
       return Object.keys(patch).length || !reset ? config.set(patch) : config.read();
     },
-    'Change how the workspace looks, live. Give only what should change: columns (1 to 6), font and headingFont (serif, sans or mono), fontSize in pixels (11 to 28), lineHeight (1.1 to 2.2), paragraphSpacing in em (0 to 2.5), headingScale (0.7 to 1.6, 1 is normal), justify, hyphenate; pageWidth in percent of the window (40 to 100), pageMargin and columnGap as multiples of the normal spacing (0 to 4, 1 is normal), columnPadding in pixels (0 to 80), autoColumns (true: the window shows as many pages side by side as show the page largest, two columns to a page, whatever columns says; giving columns turns it off) and stretchLines (true: the line spacing is stretched or tightened by up to about a tenth so a page fills the window\'s height; what is on a page stays the same), ctrlScrollAdjusts (size or padding: whether the wheel over a container, with the layout key held, changes its size or its padding; that key is Ctrl unless layoutKey says otherwise); theme (a theme name from workspace.config themes, such as dark or 1930s: the whole look, applied to the page and to widgets); density (regular or compact: the spacing and control height of the interface). spellcheck (true or false: mark misspelled words while the user writes) and spellLanguages (up to 5 codes from workspace.config spellLanguagesAvailable, such as ["en-GB", "sv"], checked together; [] for the system language). keys (the user\'s key bindings by action: ' + KEY_ACTIONS.join(', ') + '; give the actions to change, each with its whole list of up to 3 such as ["Mod+Shift+P"], where Mod is Cmd on macOS and Ctrl elsewhere; an action left out keeps what it has, [] leaves one without a key, a key needs Ctrl, Alt or Mod or is a function key, and no key may run two actions; change them only when the user asks) and layoutKey (auto, ctrl, alt or meta: the key held to move and resize things; auto is Cmd on macOS and Ctrl elsewhere), and how the window behaves: wheelTurnsPages (true or false: whether the wheel over the page turns it) and voiceInput (open: the microphone is on through a call; hold: only while the talk key is held) and globalTalk (off, hold or toggle: whether the talk key also works outside Adam\'s window, which takes that key from other programs; set it only when the user asks). reset: true restores the defaults of the look first (the keys stay). Returns the settings now in effect.',
+    'Change how the workspace looks, live. Give only what should change: columns (1 to 6), font and headingFont (serif, sans or mono), fontSize in pixels (11 to 28), lineHeight (1.1 to 2.2), paragraphSpacing in em (0 to 2.5), headingScale (0.7 to 1.6, 1 is normal), justify, hyphenate; pageWidth in percent of the window (40 to 100), pageMargin and columnGap as multiples of the normal spacing (0 to 4, 1 is normal), columnPadding in pixels (0 to 80), autoColumns (true: the window shows as many pages side by side as show the page largest, two columns to a page, whatever columns says; giving columns turns it off) and stretchLines (true: the line spacing is stretched or tightened by up to about a tenth so a page fills the window\'s height; what is on a page stays the same), ctrlScrollAdjusts (no longer used); theme (a theme name from workspace.config themes, such as dark or 1930s: the whole look, applied to the page and to widgets); density (regular or compact: the spacing and control height of the interface). spellcheck (true or false: mark misspelled words while the user writes) and spellLanguages (up to 5 codes from workspace.config spellLanguagesAvailable, such as ["en-GB", "sv"], checked together; [] for the system language). keys (the user\'s key bindings by action: ' + KEY_ACTIONS.join(', ') + '; give the actions to change, each with its whole list of up to 3 such as ["Mod+Shift+P"], where Mod is Cmd on macOS and Ctrl elsewhere; an action left out keeps what it has, [] leaves one without a key, a key needs Ctrl, Alt or Mod or is a function key, and no key may run two actions; change them only when the user asks) and layoutKey (auto, ctrl, alt or meta: the key held to move things and resize them by their edges; auto is Cmd on macOS and Ctrl elsewhere) and sizeKey (auto, ctrl, alt or meta: the key held with the wheel to change the size of what is under the pointer or the room around it; auto is Alt, Option on macOS; it must differ from layoutKey), and how the window behaves: wheelTurnsPages (true or false: whether the wheel over the page turns it) and voiceInput (open: the microphone is on through a call; hold: only while the talk key is held) and globalTalk (off, hold or toggle: whether the talk key also works outside Adam\'s window, which takes that key from other programs; set it only when the user asks). reset: true restores the defaults of the look first (the keys stay). Returns the settings now in effect.',
   );
 }
 

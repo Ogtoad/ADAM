@@ -105,6 +105,9 @@ test('key bindings are kept by action, and refused when unknown, malformed, type
   assert.throws(() => config.set({ keys: { undo: ['Mod+ Z'] } }), /keys must give/);
   assert.throws(() => config.set({ keys: { undo: ['F1', 'F2', 'F3', 'F4'] } }), /keys must give/);
   assert.throws(() => config.set({ layoutKey: 'hyper' }), /layoutKey must be one of/);
+  assert.throws(() => config.set({ sizeKey: 'alt' }), /must be different keys/, 'the size key is not the layout key');
+  assert.equal(config.set({ sizeKey: 'meta' }).sizeKey, 'meta');
+  assert.equal(config.set({ sizeKey: 'auto' }).sizeKey, 'auto');
   assert.deepEqual(config.read().keys, set.keys, 'a refused change changes nothing');
   assert.deepEqual(config.set({ wheelTurnsPages: false, voiceInput: 'hold' }).voiceInput, 'hold');
   assert.throws(() => config.set({ voiceInput: 'shout' }), /voiceInput must be one of/);

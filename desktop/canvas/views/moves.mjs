@@ -1,7 +1,8 @@
 // What can be dragged, and where to (drag.mjs is the mechanism):
 //
-//   block     Ctrl-drag a block of text: to another place in the text, in any column (it goes
-//             between the blocks it is dropped between; below the end of the text, at the end), or
+//   block     Ctrl-drag a block of text, or one that spans the page: to another place in the text,
+//             in any column (it goes between the blocks it is dropped between, a block spanning
+//             the page among them; below the end of the text, at the end), or
 //             onto a page number in the strip (to the end of that page's writing). What comes with
 //             it (move-set.mjs): the other blocks selected with it; under a heading, its part of
 //             the text; under a list item, the items nested in it. Alt held: that block alone.
@@ -23,7 +24,6 @@ import { layoutHeld } from '../../ui/keys.mjs';
 import { call, get, notice } from '../../ui/ui.mjs';
 import { newBlock } from '../blocks/document.mjs';
 import { moveSet, relocate, staysPut } from './move-set.mjs';
-import { startColumn } from '../layout/columns.mjs';
 import { unscaled } from '../layout/scale.mjs';
 import { baseRevision, openChapterList } from '../../books/chapters.mjs';
 
@@ -43,44 +43,28 @@ export function installMoves(app) {
   };
 
   // A page number in the footer strip, other than the one showing (where the thing is). A number
-  // is a sheet: a screenful of a stored page (main.mjs). start: the block it begins with; next:
-  // the block after its last (none: it ends its stored page).
+  // is a page: what the canvas shows at once (main.mjs). start: the block it begins with; next:
+  // the block after its last (none: it is the last).
   const pageNumber = move => ({
     accept: (source, point) => {
-      const node = under(point)?.closest?.('#pages ol button[data-page-id]');
-      if (!node || node === source.node || node.getAttribute('aria-current') === 'page') return null;
-      return { onto: node, pageId: node.dataset.pageId, start: node.dataset.start ?? null, next: node.dataset.next ?? null };
+      const node = under(point)?.closest?.('#pages ol button[data-page]');
+      if (!node || node === source.node || node.getAttribute('aria-current') === 'page' || node.dataset.blank) return null;
+      return { onto: node, start: node.dataset.start ?? null, next: node.dataset.next ?? null };
     },
     drop: (source, drop) => move(source, drop),
   });
 
   // ---------- blocks ----------
-  // ids: the blocks that move together, in page order (move-set.mjs), all of one page.
-  // column: the column the blocks start where they land (move-set.mjs relocate), 0 for none.
-  // The blocks go into the stored page of the block they are put before; with no such block
-  // (the end), into the page named.
-  const moveBlocks = (ids, pageId, before, column = 0) => app.queueOperation(state => {
-    const from = state.pages.find(page => page.blocks.some(block => block.id === ids[0]));
-    const into = (before && before !== 'end' && !ids.includes(before) && state.pages.find(page => page.blocks.some(block => block.id === before))) || state.pages.find(page => page.id === pageId);
-    if (!from || !into || !relocate(from.blocks, into.blocks, ids, before, { column })) return false;
-    if (!from.blocks.length) from.blocks.push(newBlock());
+  // ids: the blocks that move together, in the order of the text (move-set.mjs).
+  // before: the block they go before (null: the very end of the chapter; 'end': the end of its
+  // writing, before the empty lines that close it, as canvas.move puts them on the last page).
+  const moveBlocks = (ids, before) => app.queueOperation(state => {
+    if (!relocate(state.blocks, state.blocks, ids, before)) return false;
+    if (!state.blocks.length) state.blocks.push(newBlock());
     return true;
   }, true);
-  // The blocks become a page of their own after the chapter's last (a drop in a column of the
-  // view that no page has reached), starting the column they were dropped in.
-  const moveToNewPage = (ids, column = 0) => {
-    const id = crypto.randomUUID();
-    return app.queueOperation(state => {
-      const from = state.pages.find(page => page.blocks.some(block => block.id === ids[0]));
-      const page = { id, blocks: [] };
-      if (!from || !relocate(from.blocks, page.blocks, ids, null, { column })) return false;
-      if (!from.blocks.length) from.blocks.push(newBlock());
-      state.pages.push(page);
-      return true;
-    }, true);
-  };
-  // The blocks of the stored page a block is on (the view may show pages of several).
-  const pageBlocks = id => app.model().pages.find(item => item.blocks.some(block => block.id === id))?.blocks ?? [];
+  // The chapter's blocks.
+  const pageBlocks = () => app.model().blocks;
   const nodeOf = id => canvas.querySelector('.block[data-block-id="' + CSS.escape(id) + '"]');
   // What would move with the block under a press or the pointer: Alt takes that block alone.
   const setFor = (node, event) => moveSet(pageBlocks(node.dataset.blockId), node.dataset.blockId, { selected: app.selectedBlockIds?.() ?? [], alone: event.altKey === true });
@@ -105,45 +89,50 @@ export function installMoves(app) {
   canvas.addEventListener('pointerleave', () => showWith([]));
   window.addEventListener('keyup', () => showWith([]), true);
   window.addEventListener('blur', () => showWith([]));
-  // Between which blocks of the page a point is, for the blocks `ids` being dragged: the block to
-  // go before (null: the end), the column they would start there (0: none; see relocate), and
-  // where to draw the line.
-  const textPlace = (point, ids) => {
+  // Between which blocks of the page a point is: the block to go before (null: the end) and
+  // where to draw the line. A block that spans the page is laid over the columns, and has its
+  // place in each of them as a slot: a drop above or below the slot is a drop before or after it.
+  // skip: the blocks being moved (laid out where they would land, they are no place to drop).
+  const textPlace = (point, skip = new Set()) => {
     const column = columnAt(point);
     if (!column) return null;
-    // The page in view that owns the column, the stored page that page is of, and the column's
-    // number on its page (which is what a block's column mark counts in).
     const viewColumn = columns().indexOf(column) + 1;
     const sheet = app.sheetAt(viewColumn);
     const number = app.pageColumn(viewColumn);
-    // A column of the view past the chapter's last page: what is dropped there begins a new page
-    // after the last, in that column of it.
-    if (!sheet) return { newPage: true, column: number > 1 ? number : 0, mark: { node: column, at: 2, axis: 'y' } };
-    const page = app.model().pages.find(item => item.id === sheet.pageId);
-    const order = page.blocks.map(block => block.id);
-    const filled = columns().filter(item => item.querySelector(':scope > .block'));
-    if (!filled.length) return null;
-    const blocksOf = node => [...node.querySelectorAll(':scope > .block')];
+    // A column of the canvas the text has not reached: it is part of the page showing, and what
+    // is dropped there goes after the page's text.
+    if (!sheet) {
+      let last = null;
+      for (let at = viewColumn - 1; at >= 1 && !last; at--) last = app.sheetAt(at);
+      return last ? { before: last.next ?? null, mark: { node: column, at: 2, axis: 'y' } } : null;
+    }
+    const order = app.model().blocks.map(block => block.id);
+    const known = new Set(order);
+    // The blocks of a column, and the slots of the blocks laid over it, top to bottom.
+    const itemsOf = node => [...node.querySelectorAll(':scope > .block, :scope > .panel-space')]
+      .map(item => ({ node: item, id: item.dataset.blockId ?? item.dataset.spaceFor }))
+      .filter(item => known.has(item.id) && !skip.has(item.id));
+    const filled = columns().map(itemsOf).find(list => list.some(item => item.node.classList.contains('block')));
+    if (!filled) return null;
     // (A line is drawn in the column, in the page's own pixels; the pointer and the boxes are the screen's.)
     const lineAt = (node, y) => ({ node, at: unscaled(y - box(node).top) + node.scrollTop, axis: 'y' });
-    const gap = parseFloat(getComputedStyle(blocksOf(filled[0])[0]).marginBottom) || 0;
-    let here = blocksOf(column);
+    const first = filled.find(item => item.node.classList.contains('block')).node;
+    const gap = parseFloat(getComputedStyle(first).marginBottom) || 0;
+    const here = itemsOf(column);
     if (!here.length) {
-      // A column the text has not reached: what is dropped starts it, before the text of the
-      // columns after it. The line is drawn at the top of that column.
-      const later = columns().slice(viewColumn, viewColumn + (2 - number)).flatMap(blocksOf)[0];
-      return { before: later?.dataset.blockId ?? sheet.next ?? null, pageId: sheet.pageId, column: number, mark: { node: column, at: 2, axis: 'y' } };
+      // A column the text has not reached: what is dropped there goes after the text before it.
+      const later = columns().slice(viewColumn, viewColumn + (2 - number)).flatMap(itemsOf)[0];
+      return { before: later?.id ?? sheet.next ?? null, mark: { node: column, at: 2, axis: 'y' } };
     }
-    const rects = here.map(box);
+    const rects = here.map(item => box(item.node));
     const index = insertionIndex(rects, point, 'y');
-    // At the top of a column that a block starts (nothing above the place but what is being
-    // dragged): what is dropped starts the column, and that block follows it.
-    const starts = startColumn(page.blocks.find(block => block.id === here[0].dataset.blockId)) === number &&
-      here.slice(0, index).every(node => ids.includes(node.dataset.blockId)) ? number : 0;
-    if (index < here.length) return { before: here[index].dataset.blockId, pageId: sheet.pageId, column: starts, mark: lineAt(column, rects[index].top - gap / 2) };
-    const after = order.indexOf(here.at(-1).dataset.blockId);
-    return { before: order[after + 1] ?? null, pageId: sheet.pageId, column: starts, mark: lineAt(column, rects.at(-1).bottom + gap / 2) };
+    if (index < here.length) return { before: here[index].id, mark: lineAt(column, rects[index].top - gap / 2) };
+    let after = order.indexOf(here.at(-1).id) + 1;
+    while (after < order.length && skip.has(order[after])) after++;
+    return { before: order[after] ?? null, mark: lineAt(column, rects.at(-1).bottom + gap / 2) };
   };
+  // Over what is being moved, as the page shows it where it would land: the drop stays as it is.
+  const overMoved = (nodes, point) => nodes.some(node => node?.isConnected && inside(box(node), point));
   const block = {
     name: 'block',
     grab: event => {
@@ -158,19 +147,28 @@ export function installMoves(app) {
     end: source => { for (const id of source.ids) delete nodeOf(id)?.dataset.dragging; },
     targets: [
       // To the end of what that page shows.
-      pageNumber((source, drop) => moveBlocks(source.ids, drop.pageId, drop.next ?? 'end')),
+      pageNumber((source, drop) => moveBlocks(source.ids, drop.next ?? 'end')),
       {
         accept: (source, point) => {
-          const place = textPlace(point, source.ids);
+          if (source.last && overMoved(movedNodes(source), point)) return source.last;
+          const place = textPlace(point, new Set(source.ids));
           if (!place) return null;
           // Dropped where it already is: nothing to show or do.
-          if (!place.newPage && staysPut(pageBlocks(source.id), source.ids, place.before, place.column)) return { mark: null, stay: true };
-          return place;
+          source.last = staysPut(pageBlocks(), source.ids, place.before) ? { mark: null, stay: true } : place;
+          return source.last;
         },
-        drop: (source, drop) => { if (drop.newPage) moveToNewPage(source.ids, drop.column); else if (!drop.stay) moveBlocks(source.ids, drop.pageId ?? app.renderedPage(), drop.before, drop.column); },
+        drop: (source, drop) => { if (!drop.stay) moveBlocks(source.ids, drop.before); },
       },
     ],
+    // The page as it would be: the blocks where they would land.
+    preview: (source, drop) => app.previewLayout(!drop || drop.stay || drop.onto ? null : {
+      key: 'block:' + source.ids.join(',') + '>' + drop.before,
+      ids: source.ids,
+      blocks: list => { relocate(list, list, source.ids, drop.before); return list; },
+    }),
   };
+  // The nodes of what moves: a block, and the slots of one laid over the columns.
+  const movedNodes = source => source.ids.flatMap(id => [nodeOf(id), ...canvas.querySelectorAll('.panel-space[data-space-for="' + CSS.escape(id) + '"]')]);
 
   // ---------- panels ----------
   const panelTarget = {
@@ -183,68 +181,82 @@ export function installMoves(app) {
       const offset = Math.max(0, Math.min(height, unscaled(point.y - rect.top) + column.scrollTop));
       // On a page the panel becomes a box in the text: the line is where it will come, under
       // the paragraph it is anchored to. A pinned panel stays at the height it is dropped at.
-      const pinned = app.panelById(source.panelId)?.placement.kind === 'workspace';
+      const panel = app.panelById(source.panelId);
+      if (!panel) return null;
+      if (source.last && overMoved([source.node, ...canvas.querySelectorAll('.panel-space[data-space-for="' + CSS.escape(source.panelId) + '"]')], point)) return source.last;
+      const pinned = panel.placement.kind === 'workspace';
       const place = pinned ? null : app.boxPlace(columns().indexOf(column) + 1, point.y, source.panelId);
-      return { column, top: Math.min(.95, offset / height), y: point.y, mark: place?.mark ?? { node: column, at: offset, axis: 'y' } };
+      const drop = { column, top: Math.min(.95, offset / height), y: point.y, mark: place?.mark ?? { node: column, at: offset, axis: 'y' } };
+      // Where it lands is worked out here, on the page as it is shown, and kept for the drop.
+      drop.placement = app.droppedPlacement(panel, drop);
+      if (!drop.placement) return null;
+      source.last = drop;
+      return drop;
     },
-    drop: (source, drop) => { const panel = app.panelById(source.panelId); if (panel) app.dropPanel(panel, drop); },
+    drop: (source, drop) => app.changePanel(source.panelId, item => ({ ...item, placement: drop.placement })),
   };
   const panel = {
     name: 'panel',
     grab: event => {
       if (app.isNarrow()) return null;
-      const head = layoutHeld(event) && event.target.closest?.('.panel-head');
-      if (!head || event.target.closest('input, textarea, select')) return null;
-      const node = head.closest('.panel');
+      // Anywhere on it but its sides (those resize it, edges.mjs); its content takes no press
+      // while the layout key is held (layout.css).
+      const node = layoutHeld(event) && !event.target.closest?.('.edge-grip') ? event.target.closest?.('#canvas .panel') : null;
+      if (!node || event.target.closest('input, textarea, select')) return null;
       if (!node || node.classList.contains('voice') || !app.panelById(node.dataset.panelId)) return null;
       return { node, panelId: node.dataset.panelId };
+    },
+    preview: (source, drop) => {
+      if (!drop?.placement) { app.previewLayout(null); return; }
+      const { placement } = drop;
+      app.previewLayout({
+        key: 'panel:' + source.panelId + '>' + JSON.stringify(placement),
+        ids: [source.panelId],
+        panels: list => list.map(item => item.id === source.panelId ? { ...item, placement } : item),
+      });
     },
     targets: [
       pageNumber((source, drop) =>
         // To another page, at the same place on it; the view stays where it is.
-        app.changePanel(source.panelId, item => ({ ...item, placement: { ...item.placement, kind: 'page', pageId: drop.pageId, blockId: drop.start ?? undefined, originPageId: undefined } }), { show: false })),
+        app.changePanel(source.panelId, item => ({ ...item, placement: { ...item.placement, kind: 'page', blockId: drop.start ?? undefined } }), { show: false })),
       panelTarget,
     ],
   };
 
   // ---------- pages in the strip ----------
+  // A page is what the canvas shows at once; dragged between two others, its text goes there.
   const strip = () => get('pages').querySelector('ol');
-  const pageButtons = () => [...strip().querySelectorAll('button[data-page-id]')];
-  const reorderPage = (pageId, to) => app.queueOperation(state => {
-    const from = state.pages.findIndex(page => page.id === pageId);
-    if (from === -1 || to < 0 || to >= state.pages.length) return false;
-    const [page] = state.pages.splice(from, 1);
-    state.pages.splice(to, 0, page);
-    return true;
-  }, true);
+  const pageButtons = () => [...strip().querySelectorAll('button[data-page]:not([data-blank])')];
+  const blocksOfPage = node => {
+    const all = app.model().blocks.map(block => block.id);
+    const from = all.indexOf(node.dataset.start);
+    const to = node.dataset.next ? all.indexOf(node.dataset.next) : all.length;
+    return from === -1 ? [] : all.slice(from, to === -1 ? all.length : to);
+  };
   const page = {
     name: 'page',
     grab: event => {
       if (!layoutHeld(event)) return null;
-      const node = event.target.closest?.('#pages ol button[data-page-id]');
-      return node ? { node, pageId: node.dataset.pageId } : null;
+      const node = event.target.closest?.('#pages ol button[data-page]:not([data-blank])');
+      const ids = node ? blocksOfPage(node) : [];
+      return ids.length ? { node, page: Number(node.dataset.page), ids } : null;
     },
     targets: [
       {
-        // Between the page numbers.
+        // Between the page numbers: before the page that follows the gap (none: the end).
         accept: (source, point) => {
           const list = strip();
           if (!inside(box(list), point, 8)) return null;
           const buttons = pageButtons();
           const rects = buttons.map(box);
           const before = insertionIndex(rects, point, 'x');
-          // By its page, not its node: the strip is drawn again while a drag is under way. A
-          // stored page with several sheets moves as one: a drop among its sheets is after it.
-          const stored = [...new Set(buttons.map(node => node.dataset.pageId))];
-          const lead = before < buttons.length && buttons[before - 1]?.dataset.pageId !== buttons[before].dataset.pageId;
-          const beforePage = before >= buttons.length ? stored.length : stored.indexOf(buttons[before].dataset.pageId) + (lead ? 0 : 1);
-          const to = moveIndex(stored.indexOf(source.pageId), beforePage);
-          if (to === -1) return { stay: true };
+          const at = source.page - 1;
+          if (before === at || before === at + 1) return { stay: true };
           const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
           const x = before < rects.length ? rects[before].left - gap / 2 : rects.at(-1).right + gap / 2;
-          return { to, mark: { node: list, at: x - box(list).left, axis: 'x' } };
+          return { before: buttons[before]?.dataset.start ?? 'end', mark: { node: list, at: x - box(list).left, axis: 'x' } };
         },
-        drop: (source, drop) => { if (!drop.stay) reorderPage(source.pageId, drop.to); },
+        drop: (source, drop) => { if (!drop.stay) moveBlocks(source.ids, drop.before); },
       },
       {
         // Resting on the chapter selector opens the chapter list.
@@ -265,8 +277,8 @@ export function installMoves(app) {
         drop: async (source, drop) => {
           const chapter = app.model().chapters.find(item => item.id === drop.chapterId);
           app.closeMenu();
-          const moved = await call('page.move', { pageId: source.pageId, chapterId: drop.chapterId, ...baseRevision() });
-          notice('Moved the page to “' + (chapter?.title ?? 'the chapter') + '”, page ' + moved.number);
+          await call('page.move', { blockIds: source.ids, chapterId: drop.chapterId, ...baseRevision() });
+          notice('Moved the page to the end of “' + (chapter?.title ?? 'the chapter') + '”');
         },
       },
     ],

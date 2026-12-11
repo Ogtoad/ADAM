@@ -33,11 +33,13 @@ function createSessionNotes({ voice, readCanvas = () => null, dispatchOf = () =>
     if (!held || !voice.active()) return;
     let doc = null;
     try { doc = readCanvas(); } catch {}
-    const blocks = new Map((doc?.pages ?? []).flatMap((at) => (at.blocks ?? []).map((block) => [block.id, { block, pageId: at.id }])));
+    const blocks = new Map((doc?.blocks ?? []).map((block) => [block.id, { block }]));
     const panels = new Map((doc?.panels ?? []).map((panel) => [panel.id, panel]));
     // Only what is still there, and worth pointing at: an empty paragraph is not.
-    const addedBlocks = [...held.blocks].map((id) => blocks.get(id)).filter((found) => found && (found.block.kind !== 'paragraph' || String(found.block.text ?? '').trim()))
-      .map(({ block, pageId }) => ({ id: block.id, kind: block.kind, ...(block.text ? { text: clip(block.text, L.text) } : {}), ...(pageId ? { pageId } : {}) }));
+    // A block's text is in its runs (a block of the canvas has no text of its own).
+    const textOf = (block) => String(Array.isArray(block.runs) ? block.runs.map((run) => run.text ?? '').join('') : block.text ?? '');
+    const addedBlocks = [...held.blocks].map((id) => blocks.get(id)).filter((found) => found && (found.block.kind !== 'paragraph' || textOf(found.block).trim()))
+      .map(({ block }) => ({ id: block.id, kind: block.kind, ...(textOf(block) ? { text: clip(textOf(block), L.text) } : {}) }));
     const addedPanels = [...held.panels].map((id) => panels.get(id)).filter(Boolean)
       .map((panel) => ({ id: panel.id, kind: panel.kind, ...(panel.config?.title ? { title: clip(panel.config.title, L.text) } : {}) }));
     if (!addedBlocks.length && !addedPanels.length) return;

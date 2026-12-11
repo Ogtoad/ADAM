@@ -14,7 +14,7 @@ const block = (kind, runs, extra = {}) => ({ id: Math.random().toString(36).slic
 function book() {
   const canvas = new Canvas(new DatabaseSync(':memory:'), { title: 'Field notes' });
   const doc = canvas.read();
-  doc.pages[0].blocks = [
+  doc.blocks = [
     block('heading1', [run('Results')]),
     block('paragraph', [run('Plain, '), run('bold', ['bold']), run(', '), run(' italic ', ['italic']), run(', '), run('under', ['underline']), run(', '), run('a`b', ['code']), run(' and '), run('E=mc^2', ['math']), run(' with a '), run('link', [], { link: 'https://example.com/a b' }), run('. Not *markdown* <b>html</b> # x')]),
     block('listItem', [run('first')]), block('listItem', [run('second')]),
@@ -23,12 +23,12 @@ function book() {
     block('code', [run('const s = "```";\nif (a < b) {}\n')], { lang: 'js' }),
     block('image', [], { src: PNG, alt: 'a dot' }),
     block('heading2', [run('<script>alert(1)</script>')]),
+    block('paragraph', [run('Second page')], { id: 'page-two' }),
   ];
-  doc.pages.push({ id: 'page-two', blocks: [block('paragraph', [run('Second page')])] });
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   canvas.createChapter({ title: 'Appendix' });
   const appendix = canvas.read();
-  appendix.pages[0].blocks = [block('paragraph', [run('In the appendix')])];
+  appendix.blocks = [block('paragraph', [run('In the appendix')])];
   canvas.save({ baseRevision: appendix.revision, canvas: appendix });
   canvas.openChapter({ number: 1 });
   return canvas;
@@ -36,7 +36,8 @@ function book() {
 
 test('Markdown keeps every block kind and mark, escapes what would read as syntax', async () => {
   const canvas = book();
-  const { bytes } = await build(canvas, { format: 'markdown', what: 'page', page: 1 });
+  // The window reports that its second page begins with the last block.
+  const { bytes } = await build(canvas, { format: 'markdown', what: 'page', page: 1 }, { pages: [{ first: 'page-two' }] });
   const md = bytes.toString('utf8');
   assert.match(md, /^# Results\n\n/);
   assert.ok(md.includes('Plain, **bold**,  *italic* , <u>under</u>, ``a`b`` and $E=mc^2$ with a [link](https://example.com/a%20b)'), md);
@@ -62,23 +63,25 @@ test('standalone HTML: MathML maths, escaped code, inline images, nothing to loa
   assert.ok(html.includes('<ul><li>first</li>\n<li>second</li>\n</ul>'));
   assert.ok(html.includes('<p style="text-align:center">'));
   assert.ok(html.includes('<a href="https://example.com/a%20b">link</a>'));
-  assert.ok(html.includes('Second page') && !html.includes('In the appendix'), 'the chapter showing, both its pages');
+  assert.ok(html.includes('Second page') && !html.includes('In the appendix'), 'the chapter showing, all of it');
   assert.ok(!/\b(src|href)="(?!data:|https:)/.test(html), 'nothing is loaded from elsewhere');
 });
 
 test('scopes: a page, a chapter by number, the whole book with chapter titles', async () => {
   const canvas = book();
-  assert.equal(collect(canvas, { what: 'page', pageId: 'page-two' }).chapters[0].pages.length, 1);
+  const reported = [{ first: 'page-two' }];
+  assert.deepEqual(collect(canvas, { what: 'page', page: 2 }, reported).chapters[0].blocks.map((item) => item.id), ['page-two']);
+  assert.equal(collect(canvas, { what: 'page' }).chapters[0].blocks.length, 10, 'with no window the chapter is one page');
   assert.equal(collect(canvas, { what: 'chapter', chapter: 2 }).title, 'Appendix');
   const whole = collect(canvas, { what: 'book' });
   assert.equal(whole.title, 'Field notes');
-  assert.deepEqual(whole.chapters.map((chapter) => chapter.pages.length), [2, 1]);
+  assert.deepEqual(whole.chapters.map((chapter) => chapter.blocks.length), [10, 1]);
   const md = (await build(canvas, { format: 'markdown', what: 'book' })).bytes.toString('utf8');
   assert.ok(md.includes('# Chapter 1\n\n# Results') && md.includes('---\n\n# Appendix\n\nIn the appendix'));
   const html = (await build(canvas, { format: 'html', what: 'book' })).bytes.toString('utf8');
   assert.ok(html.includes('<h1 class="chapter">Appendix</h1>'));
   assert.throws(() => collect(canvas, { what: 'chapter', chapter: 3 }), /Unknown chapter 3/);
-  assert.throws(() => collect(canvas, { what: 'page', page: 7 }), /Unknown page 7/);
+  assert.throws(() => collect(canvas, { what: 'page', page: 7 }, reported), /Unknown page 7/);
   await assert.rejects(build(canvas, { format: 'docx' }), /Unknown export format docx/);
   await assert.rejects(build(canvas, { format: 'pdf' }), /needs the desktop app/);
 });
@@ -95,7 +98,7 @@ test('document.export writes only where the user chose, and says so when they ca
   const call = (args) => cmds.call('document.export', args, { id: 't', grants: new Set(['document.export']) });
   const saved = await call({ format: 'html', what: 'book' });
   assert.equal(saved.saved, answer);
-  assert.equal(saved.pages, 3);
+  assert.equal(saved.chapters, 2);
   assert.deepEqual(asked[0], { title: 'Field notes', extension: 'html', label: 'HTML document' });
   assert.ok(fs.readFileSync(answer, 'utf8').includes('In the appendix'));
   answer = path.join(dir, 'picked.pdf');
@@ -109,15 +112,11 @@ test('document.export writes only where the user chose, and says so when they ca
   assert.deepEqual(Object.keys(FORMATS), ['markdown', 'html', 'pdf']);
 });
 
-test('selection export clips logical UTF-16 ranges across pagination and preserves rich blocks', async () => {
-  const { address } = require('../layout/chapter-flow.mjs');
-  const first = block('paragraph', [run('discard '), run('A😀', ['bold'])], { id: 'first' });
-  const reply = block('paragraph', [run(' linked', [], { link: 'https://example.com' })],
-    { id: 'continued', logicalId: 'first' });
+test('selection export clips UTF-16 ranges across blocks and preserves rich blocks', async () => {
+  const first = block('paragraph', [run('discard '), run('A😀', ['bold']), run(' linked', [], { link: 'https://example.com' })], { id: 'first' });
   const image = block('image', [], { src: PNG, alt: 'between' });
   const last = block('paragraph', [run('Finish hidden')], { id: 'last' });
-  const pages = [{ id: 'page', blocks: [first] }, { id: address('first', 11), blocks: [reply, image, last] }];
-  const doc = { bookId: 'book', revision: 3, chapterId: 'chapter', pages };
+  const doc = { bookId: 'book', revision: 3, chapterId: 'chapter', blocks: [first, image, last] };
   const canvas = { read: () => doc };
   const selection = { bookId: 'book', revision: 3, start: { blockId: first.id, offset: 8 }, end: { blockId: last.id, offset: 6 } };
   const args = { what: 'selection', selection };
@@ -143,7 +142,7 @@ test('selection export clips logical UTF-16 ranges across pagination and preserv
   assert.throws(() => collect(canvas, { ...args, selection: { ...selection, end: { blockId: 'elsewhere', offset: 0 } } }), /outside the chosen chapter/);
 
   const formula = block('paragraph', [run('Use '), run('x^2', ['math']), run(' here')], { id: 'formula' });
-  const formulaCanvas = { read: () => ({ ...doc, pages: [{ id: 'page', blocks: [formula] }] }) };
+  const formulaCanvas = { read: () => ({ ...doc, blocks: [formula] }) };
   assert.throws(() => collect(formulaCanvas, { ...args, selection: { ...selection,
     start: { blockId: 'formula', offset: 5 }, end: { blockId: 'formula', offset: 7 } } }), /formula must be selected whole/);
 });
@@ -151,7 +150,7 @@ test('selection export clips logical UTF-16 ranges across pagination and preserv
 test('selection export cancels the file write if the book closes while the save dialog is open', async t => {
   const canvas = book();
   const doc = canvas.read();
-  const heading = doc.pages[0].blocks[0];
+  const heading = doc.blocks[0];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-export-cancel-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const target = path.join(dir, 'selected.md');

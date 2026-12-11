@@ -119,7 +119,7 @@ function createContextLinks({ db, root = null, now = () => new Date() }) {
     assignment() {
       const all = rows().map(view);
       if (!all.length) return '';
-      return '\n\nContext linked to the conversation this assignment came from (paths, not contents; read the ones that matter with your own file tools; a MISSING one was moved or deleted):\n' +
+      return '\n\nContext linked to the conversation this assignment came from (paths, not contents; read with your own file tools only the ones the assignment needs; a MISSING one was moved or deleted):\n' +
         all.slice(-LIMITS.briefingLinks).map(line).join('\n');
     },
   };

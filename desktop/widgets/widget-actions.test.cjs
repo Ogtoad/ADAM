@@ -30,21 +30,25 @@ function workspace(t) {
   const afterSave = [];
   const effects = [];
   const save = async (args) => sources.transaction(() => {
-    const pages = new Set(args.canvas.pages.map((page) => page.id));
-    for (const panel of args.canvas.panels) validatePanel(panel, pages, sources.list(user, scope));
+    const blocks = new Set((args.canvas.blocks ?? []).map((block) => block.id));
+    for (const panel of args.canvas.panels) validatePanel(panel, blocks, sources.list(user, scope));
     const saved = canvas.save(args);
     for (const hook of afterSave) hook();
     return saved;
   });
   const asked = [];
   const types = new Map();
-  const widgets = registerWidgetCommands({ add, canvas, save, voice: { note: async () => true, active: () => false }, send: () => {}, sources, scope, host: { id: 'node-host', kind: 'host' }, user, types,
+  // The pages the window reports, as the block each begins with; none reported: one page.
+  const report = [];
+  const geometry = () => ({ pages: report });
+  const widgets = registerWidgetCommands({ add, canvas, save, geometry, voice: { note: async () => true, active: () => false }, send: () => {}, sources, scope, host: { id: 'node-host', kind: 'host' }, user, types,
     grantsFor: () => new Set(CALLS),
     runAction: (name, args, panel) => { asked.push([name, args, panel.id]); return commands.call(name, args, { id: 'widget:' + panel.id, kind: 'widget', grants: new Set(CALLS) }); } });
   afterSave.push(() => widgets.reconcile());
-  registerCanvasWrite({ add, canvas, save, effect: (element, action) => effects.push([element, action]) });
+  registerCanvasWrite({ add, canvas, save, geometry, effect: (element, action) => effects.push([element, action]) });
   owner.grants = new Set(commands.handlers.keys());
-  return { call, canvas, effects, asked, types };
+  const showing = async () => (await call('page.list')).find((page) => page.current)?.number;
+  return { call, canvas, effects, asked, types, report, showing };
 }
 
 test('an index widget opens pages and jumps to headings by itself, through bound methods and built-in actions', async (t) => {
@@ -53,15 +57,16 @@ test('an index widget opens pages and jumps to headings by itself, through bound
   await w.call('page.new');
   const written = await w.call('canvas.write', { markdown: '# Parking lot\n\n## Later\n\nSecond page text.' });
   const doc = w.canvas.read();
-  const [first, second] = doc.pages;
-  const laterId = second.blocks.find((block) => block.kind === 'heading2').id;
+  const laterId = doc.blocks.find((block) => block.kind === 'heading2').id;
   assert(written.blockIds.includes(laterId));
+  // The window shows the chapter on two pages: the second begins with "Parking lot".
+  w.report.push({ first: doc.blocks[0].id }, { first: written.blockIds[0] });
   const made = await w.call('widget.create', { title: 'Index', pinned: true, panelId: 'panel.widget.index', spec: {
-    methods: { go: [{ call: 'canvas.goto', args: { pageId: '$item.data.pageId', blockId: '$item.data.blockId' } }, { set: { status: 'Opened {{item.label}}' } }] },
+    methods: { go: [{ call: 'canvas.goto', args: { page: '$item.data.page', blockId: '$item.data.blockId' } }, { set: { status: 'Opened {{item.label}}' } }] },
     elements: [
       { kind: 'list', label: 'Pages', class: 'h-left', on: { click: 'go' }, items: [
-        { id: 'p1', label: 'Roadmap', data: { pageId: first.id } },
-        { id: 'p2', label: 'Parking lot', data: { pageId: second.id } },
+        { id: 'p1', label: 'Roadmap', data: { page: 1 } },
+        { id: 'p2', label: 'Parking lot', data: { page: 2 } },
         { id: 'p2-later', label: 'Later', indent: 1, class: 'h-quiet', data: { blockId: laterId } }] },
       { kind: 'button', id: 'new', label: 'New page', on: { click: { call: 'page.new' } } },
       { kind: 'button', id: 'tell', label: 'Tell the assistant' },
@@ -69,22 +74,23 @@ test('an index widget opens pages and jumps to headings by itself, through bound
   assert.equal(made.created, true);
 
   // A page title: opens that page.
-  assert.equal(w.canvas.read().pageId, second.id);
+  assert.equal(await w.showing(), 2);
   const opened = await w.call('widget.invoke', { panelId: made.panelId, element: 0, event: 'click', itemId: 'p1' });
   assert.deepEqual(opened, { ran: 2, steps: [{ step: 1, call: 'canvas.goto' }, { step: 2, set: true }] });
-  assert.equal(w.canvas.read().pageId, first.id);
-  assert.deepEqual(w.asked.at(-1), ['canvas.goto', { pageId: first.id }, 'panel.widget.index'], 'an argument the item does not have is left out');
+  assert.equal(await w.showing(), 1);
+  assert.deepEqual(w.asked.at(-1), ['canvas.goto', { page: 1 }, 'panel.widget.index'], 'an argument the item does not have is left out');
   assert.equal((await w.call('widget.read', { panelId: made.panelId })).status, 'Opened Roadmap', 'the method wrote to its own widget state');
 
   // A heading: opens its page and scrolls to the block.
   await w.call('widget.invoke', { panelId: made.panelId, element: 0, event: 'click', itemId: 'p2-later' });
-  assert.equal(w.canvas.read().pageId, second.id);
+  assert.equal(await w.showing(), 2);
   assert.deepEqual(w.effects.at(-1), [{ kind: 'block', id: laterId }, 'highlight']);
 
   // A button bound straight to a built-in action; an unbound one has nothing to invoke.
-  const before = w.canvas.read().pages.length;
+  const before = (await w.call('page.list')).length;
   await w.call('widget.invoke', { panelId: made.panelId, element: 1, event: 'click', itemId: 'new' });
-  assert.equal(w.canvas.read().pages.length, before + 1);
+  assert.equal(w.canvas.read().blank, true, 'the window is on a fresh page');
+  assert.equal(await w.showing(), before + 1);
   await assert.rejects(w.call('widget.invoke', { panelId: made.panelId, element: 1, event: 'click', itemId: 'tell' }), /nothing is bound to click/);
   await assert.rejects(w.call('widget.invoke', { panelId: made.panelId, element: 0, event: 'click', itemId: 'gone' }), /has no item gone/);
 });
@@ -134,7 +140,7 @@ test('a scripted widget calls the workspace with its author\'s tools, and nothin
   const w = workspace(t);
   const made = await w.call('widget.create', { title: 'Scripted', spec: { elements: [{ kind: 'html', html: '<ul id="pages"></ul>', script: 'const pages = await adam.call("page.list"); root.textContent = pages.length;' }] } });
   assert.equal(w.canvas.read().panels[0].config.by, 'owner', 'the author is recorded with the widget');
-  const before = w.canvas.read().pages.length;
+  const before = (await w.call('page.list')).length;
   assert.equal((await w.call('widget.call', { panelId: made.panelId, name: 'page.new', args: {} })).number, before + 1);
   await w.call('widget.call', { panelId: made.panelId, name: 'widget.set', args: { status: 'ready' } });
   assert.equal((await w.call('widget.read', { panelId: made.panelId })).status, 'ready', 'its own state by default');
