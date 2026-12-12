@@ -6,7 +6,10 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { Canvas } = require('../blocks/canvas.cjs');
 const { Commands } = require('../../access/commands.cjs');
-const { build, collect, registerExport, FORMATS } = require('./export.cjs');
+const { build, collect, registerExport } = require('./export.cjs');
+const { MountRegistry } = require('../../extensions/registry.cjs');
+const { port } = require('../../extensions/document-renderer.cjs');
+const { extension: pdf } = require('../../extensions/export-pdf/index.cjs');
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const run = (text, marks = [], extra = {}) => ({ text, marks, ...extra });
@@ -83,14 +86,18 @@ test('scopes: a page, a chapter by number, the whole book with chapter titles', 
   await assert.rejects(build(canvas, { format: 'pdf' }), /needs the desktop app/);
 });
 
-test('document.export writes only where the user chose, and says so when they cancel', async () => {
+test('document.export writes only where the user chose, and says so when they cancel', async t => {
   const canvas = book();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-export-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const cmds = new Commands();
+  const registry = new MountRegistry();
+  t.after(() => registry.close());
   const asked = [];
+  let onDialog;
   let answer = path.join(dir, 'picked.html');
   const printed = [];
-  registerExport({ add: cmds.add.bind(cmds), canvas, choose: async (offer) => { asked.push(offer); return answer; },
+  registerExport({ add: cmds.add.bind(cmds), canvas, registry, choose: async (offer) => { asked.push(offer); onDialog?.(); return answer; },
     printToPDF: async (html) => { printed.push(html); return Buffer.from('%PDF-1.7 fake'); } });
   const call = (args) => cmds.call('document.export', args, { id: 't', grants: new Set(['document.export']) });
   const saved = await call({ format: 'html', what: 'book' });
@@ -106,7 +113,71 @@ test('document.export writes only where the user chose, and says so when they ca
   const cancelled = await call({ format: 'markdown' });
   assert.equal(cancelled.cancelled, true);
   assert.deepEqual(fs.readdirSync(dir).sort(), ['picked.html', 'picked.pdf']);
-  assert.deepEqual(Object.keys(FORMATS), ['markdown', 'html', 'pdf']);
+  const formats = await cmds.call('document.export.formats', {}, { id: 't', grants: new Set(['document.export.formats']) });
+  assert.deepEqual(formats, [
+    { id: 'markdown', label: 'Markdown (.md)' },
+    { id: 'html', label: 'HTML (.html)' },
+    { id: 'pdf', label: 'PDF (.pdf)' },
+  ]);
+  assert.deepEqual(registry.ports(port).map(({ name }) => name), formats.map(({ id }) => id));
+  const extra = registry.mount('test-text-export', {
+    id: 'test-text-export',
+    activate(ctx) {
+      ctx.provide('text', { ...port, value: {
+        mediaType: 'text/plain', extension: 'txt', label: 'Text', menuLabel: 'Text (.txt)',
+        render: doc => Buffer.from(doc.title),
+      } });
+    },
+  });
+  const list = () => cmds.call('document.export.formats', {}, { id: 't', grants: new Set(['document.export.formats']) });
+  assert.deepEqual((await list()).at(-1), { id: 'text', label: 'Text (.txt)' });
+  answer = path.join(dir, 'picked.txt');
+  await call({ format: 'text', what: 'book' });
+  assert.equal(fs.readFileSync(answer, 'utf8'), 'Field notes');
+  const opened = Promise.withResolvers();
+  const choice = Promise.withResolvers();
+  answer = choice.promise;
+  onDialog = opened.resolve;
+  const pending = call({ format: 'text', what: 'book' });
+  await opened.promise;
+  extra.dispose();
+  const latePath = path.join(dir, 'late.txt');
+  choice.resolve(latePath);
+  await assert.rejects(pending, /detached/);
+  assert.equal(fs.existsSync(latePath), false);
+  assert.deepEqual(await list(), formats);
+  await assert.rejects(call({ format: 'text' }));
+});
+
+test('the PDF extension uses the renderer supplied by its HTML dependency', async t => {
+  const registry = new MountRegistry();
+  t.after(() => registry.close());
+  const html = registry.mount('alternate-html', {
+    id: 'test-html',
+    activate(ctx) {
+      ctx.provide('html', { ...port, value: { mediaType: 'text/html', render: doc => Buffer.from('<p>' + doc.title + '</p>') } });
+    },
+  });
+  const plainMount = registry.mount('plain-export', { id: 'plain-export', activate(ctx) {
+    ctx.provide('text', { ...port, value: { mediaType: 'text/plain', render: () => Buffer.from('text') } });
+  } });
+  assert.throws(() => registry.mount('export-pdf', pdf, {
+    htmlRef: { mountId: 'plain-export', name: 'text' },
+  }), /needs an HTML renderer/);
+  plainMount.dispose();
+  const mountedPdf = registry.mount('export-pdf', pdf, {
+    htmlRef: { mountId: html.id, name: 'html' },
+    printToPDF: async markup => {
+      assert.equal(markup, '<p>Captured title</p>');
+      return Buffer.from('%PDF-test');
+    },
+  });
+  assert.throws(() => html.dispose(), /still depends on alternate-html/);
+  const renderer = registry.resolve({ mountId: mountedPdf.id, name: 'pdf' }, port);
+  assert.equal((await renderer.render({ title: 'Captured title' })).toString(), '%PDF-test');
+  mountedPdf.dispose();
+  html.dispose();
+  assert.deepEqual(registry.ports(port), []);
 });
 
 test('selection export clips logical UTF-16 ranges across pagination and preserves rich blocks', async () => {

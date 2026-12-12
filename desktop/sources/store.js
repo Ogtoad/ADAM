@@ -17,6 +17,7 @@
 const { DatabaseSync } = require('node:sqlite');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
+const { detached } = require('../runtime/cancel.cjs');
 
 const RETENTION = Object.freeze({
   eventAgeMs: 14 * 24 * 3600_000,   // recent() (changes.search) and resumed cursors reach this far back
@@ -159,18 +160,19 @@ class LiveSources extends BookSignals {
     const stored = this.db.prepare('SELECT registration FROM live_source_meta WHERE source_id=?').get(sourceId);
     requireThat(same(JSON.parse(stored.registration), registration), 'Source identity or schema changed');
     this.sources.set(sourceId, source);
-    if (fetch) this.poll(source, 0);
+    // Polls belong to the book and its source's abort signal, even when a command connects it.
+    if (fetch) detached(() => this.poll(source, 0));
     if (start) {
       const sink = {
         signal: source.abort.signal,
         replace: (batch) => this.runBatch(source, 'replace', batch),
         publish: (batch) => this.runBatch(source, 'publish', batch),
       };
-      Promise.resolve().then(() => {
+      detached(() => Promise.resolve().then(() => {
         if (!source.abort.signal.aborted) return start(sink);
       }).catch(() => {
         if (!source.abort.signal.aborted) this.setStatus(source, 'stale');
-      });
+      }));
     }
     return () => this.unregisterSource(sourceId, source);
   }
@@ -201,11 +203,15 @@ class LiveSources extends BookSignals {
     return this.runBatch(this.sources.get(sourceId), 'replace', batch);
   }
 
+  clear(sourceId) {
+    return this.runBatch(this.sources.get(sourceId), 'replace', { batchId: randomUUID(), entries: [] }, true, 'unavailable');
+  }
+
   apply(sourceId, batch) {
     return this.runBatch(this.sources.get(sourceId), 'publish', batch);
   }
 
-  runBatch(source, method, batch, observe = false) {
+  runBatch(source, method, batch, observe = false, status = 'ready') {
     this.assertRun(source);
     const data = JSON.parse(encode(batch));
     const { batchId } = data ?? {};
@@ -239,7 +245,7 @@ class LiveSources extends BookSignals {
       }
       const entries = new Map(this.entries(source.id).map((entry) => [entry.id, entry]));
       const changes = method === 'replace' ? this.diff(entries, array) : array;
-      if (observe && changes.length === 0 && this.status(source.id) === 'ready') return this.position();
+      if (observe && changes.length === 0 && this.status(source.id) === status) return this.position();
       const remove = this.db.prepare('DELETE FROM live_entries WHERE source_id=? AND entry_id=?');
       const upsert = this.db.prepare('INSERT OR REPLACE INTO live_entries VALUES (?,?,?)');
       for (const change of changes) {
@@ -256,7 +262,7 @@ class LiveSources extends BookSignals {
           subject: { kind: 'entry', sourceId: source.id, entryId }, payload: change },
         { kind: 'adapter', id: source.id });
       }
-      this.writeStatus(source, 'ready');
+      this.writeStatus(source, status);
       const position = this.position();
       if (!observe) this.db.prepare('INSERT INTO live_batches VALUES (?,?,?,?)').run(source.id, batchId, input, position);
       return position;

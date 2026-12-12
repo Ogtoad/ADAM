@@ -48,11 +48,12 @@ class Commands {
   }
   // recovery(args): what a caller whose call timed out can do instead of retrying it blindly,
   // added to the timeout's error (shell.read: the process is unaffected; read it again).
-  add(name, fields, required, fn, description = name, { timeoutMs, recovery } = {}) {
+  add(name, fields, required, fn, description = name, { timeoutMs, recovery, lifetimeSignal } = {}) {
     this.handlers.set(name, {
       fn,
       timeoutMs,
       recovery,
+      lifetimeSignal,
       descriptor: {
         name,
         description,
@@ -95,6 +96,10 @@ class Commands {
     const inherit = () => controller.abort(outer.reason);
     if (outer?.aborted) inherit();
     else outer?.addEventListener('abort', inherit, { once: true });
+    const lifetime = command.lifetimeSignal;
+    const expire = () => controller.abort(lifetime.reason);
+    if (lifetime?.aborted) expire();
+    else lifetime?.addEventListener('abort', expire, { once: true });
     const origin = principal.kind ? principal : asked.getStore();
     const work = asked.run(origin, () => cancel.within(controller.signal, name, () => Promise.resolve().then(() => {
       cancel.checkpoint();
@@ -113,7 +118,12 @@ class Commands {
       timer.unref?.();
     });
     try { return await Promise.race([work, late]); }
-    finally { clearTimeout(timer); outer?.removeEventListener('abort', inherit); this.running.delete(controller); }
+    finally {
+      clearTimeout(timer);
+      outer?.removeEventListener('abort', inherit);
+      lifetime?.removeEventListener('abort', expire);
+      this.running.delete(controller);
+    }
   }
   // Follow a call that outlived its caller's wait, and remember how it ended.
   track(name, principal, work) {

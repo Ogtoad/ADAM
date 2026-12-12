@@ -12,7 +12,6 @@
 const fs = require('node:fs');
 const { documentOf } = require('../../books/librorum-file.cjs');
 const path = require('node:path');
-const { providers } = require('../../agents/providers/providers.cjs');
 const { createMailbox } = require('./mailbox.cjs');
 // Kept files held in memory, where there is no book to keep mail in (a test of something else).
 const memoryStore = () => {
@@ -21,7 +20,7 @@ const memoryStore = () => {
     read: (name) => { if (!held.has(name)) throw Object.assign(Error('No kept file ' + name), { code: 'ENOENT' }); return held.get(name); } };
 };
 
-const KINDS = ['feed', 'maildir', 'ci', 'command'];
+const KINDS = ['feed', 'git', 'maildir', 'ci', 'command'];
 // A connector that keeps ending is started again after a pause that doubles up to the longest;
 // one that ran for a while before it ended starts again after the shortest.
 const RESTART = { firstMs: 5000, longestMs: 300000, settledMs: 60000 };
@@ -42,6 +41,19 @@ function normalize(input, root = null) {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
       throw Error('Give the feed an HTTP or HTTPS address without credentials');
     return { id, kind: 'feed', url: url.href };
+  }
+  if (input.kind === 'git') {
+    if (typeof input.id !== 'string' || !NAME.test(input.id) || RESERVED.has(input.id))
+      throw Error('Use a distinct short lowercase id for this repository');
+    if (!root || typeof input.path !== 'string' || !input.path)
+      throw Error('Choose a repository folder inside the project');
+    const project = fs.realpathSync(root);
+    const folder = fs.realpathSync(path.resolve(root, input.path));
+    const relative = path.relative(project, folder);
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) ||
+        !fs.existsSync(path.join(folder, '.git')))
+      throw Error('Choose a Git worktree root inside the project; the project itself uses workspace.git');
+    return { kind: 'git', id: input.id, path: relative };
   }
   if (input.kind === 'maildir') {
     if (typeof input.path !== 'string' || !input.path || (!path.isAbsolute(input.path) && !root))
@@ -84,10 +96,11 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
   const attach = (connection) => {
     let sourceId;
     if (connection.kind === 'feed') sourceId = adapters.connectFeed(connection.id, connection.url);
+    else if (connection.kind === 'git') sourceId = adapters.mountGit(connection.id, path.resolve(root, connection.path));
     else if (connection.kind === 'maildir') {
       const { readMail, readMailBody } = createMailbox({ folder: connection.folder ?? null, store: mail ?? memoryStore(), consume: connection.consume === true });
       sourceId = adapters.connectMail(readMail, readMailBody);
-    } else sourceId = adapters.setWorkflow(providers({ workflow: true }).readWorkflow);
+    } else sourceId = adapters.setWorkflow(true);
     return sourceId;
   };
   const detach = (connection) => {
@@ -210,7 +223,7 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
   try { initial = store.read(); } catch {}
   for (const entry of Array.isArray(initial) ? initial : []) {
     if (!KINDS.includes(entry?.kind)) continue;
-    const id = entry.kind === 'feed' ? entry.id ?? 'news' : entry.kind === 'maildir' ? 'inbox' : entry.kind === 'command' ? entry.id : 'ci';
+    const id = entry.kind === 'feed' ? entry.id ?? 'news' : entry.kind === 'maildir' ? 'inbox' : entry.kind === 'ci' ? 'ci' : entry.id;
     if (typeof id !== 'string' || known.has(id)) continue;
     const connection = { ...entry, id, live: entry.live !== false };
     known.set(id, connection);
@@ -224,8 +237,9 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
       const { approved, ...asked } = input ?? {};   // approval is the user's, never part of the request
       const checked = normalize(asked, root);
       const previous = known.get(checked.id);
+      if (previous && previous.kind !== checked.kind)
+        throw Error('connections.connect: ' + checked.id + ' is already a ' + previous.kind + ' connection; use another id');
       if (checked.kind === 'command') {
-        if (previous && previous.kind !== 'command') throw Error('connections.connect: ' + checked.id + ' is already a ' + previous.kind + ' connection; use another id');
         // The same command with the same credentials stays approved; anything else is asked again.
         const same = previous?.approved === true && previous.command === checked.command &&
           JSON.stringify(previous.credentials ?? []) === JSON.stringify(checked.credentials ?? []);
@@ -236,7 +250,6 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
         persist();
         return { ...view(connection), ...(same ? {} : { note: 'It does not run yet: the user approves a connector in Settings, Connections. Tell them it is waiting there.' }) };
       }
-      if (previous?.kind === 'command') throw Error('connections.connect: ' + checked.id + ' is already a command connection; use another id');
       if (previous) detach(previous);
       const connection = { ...checked, live: true };
       try { connection.sourceId = attach(checked); }
@@ -323,7 +336,7 @@ function registerConnections({ add, connections }) {
       command: { type: 'string', maxLength: 4000 }, credentials: { type: 'array' }, every: { type: 'integer' }, source: str },
     ['kind'],
     (args) => connections.connect(args),
-    'Connect an outside feed as a live source, effective at once and again every time Adam starts. kind feed: an RSS or Atom url, with an optional short lowercase id (default news; another id adds another feed). kind maildir: the path of a local Maildir (absolute, or from the project folder); its mail is taken into the book and the inbox is read from the book, so it stays when the folder is gone. consume: true also removes each message from the folder once the book has it (for a folder that a connector writes for Adam alone, never for a mailbox another program uses). kind ci: GitHub Actions runs of this repository, added to the git source. kind command: a connector, for anything that has to be polled or kept open (mail over IMAP, an API): a command with an id, which the book itself runs in the workspace folder, so it does not end with your run or the voice call. It starts when the user has approved it in Settings, Connections (say so to them), starts again whenever Adam does, and is started again if it ends; with every (seconds, 60 or more) it is instead run to its end that often. credentials: wallet credential names, supplied as for shell.run. The command keeps what it fetches in the book with source.put (guide: sources), never in files; source names that source, so the connection reports its sourceId. Its status says whether it is running, when it last ran and why it failed. Connecting an id again replaces it. Returns the sourceId to use in open_panel or a widget bind.',
+    'Connect an outside feed as a live source, effective at once and again every time Adam starts. kind feed: an RSS or Atom url, with an optional short lowercase id (default news; another id adds another feed). kind maildir: the path of a local Maildir (absolute, or from the project folder); its mail is taken into the book and the inbox is read from the book, so it stays when the folder is gone. consume: true also removes each message from the folder once the book has it (for a folder that a connector writes for Adam alone, never for a mailbox another program uses). kind git: another Git worktree inside the project, with its own id and path. kind ci: GitHub Actions runs of this repository, added to the git source. kind command: a connector, for anything that has to be polled or kept open (mail over IMAP, an API): a command with an id, which the book itself runs in the workspace folder, so it does not end with your run or the voice call. It starts when the user has approved it in Settings, Connections (say so to them), starts again whenever Adam does, and is started again if it ends; with every (seconds, 60 or more) it is instead run to its end that often. credentials: wallet credential names, supplied as for shell.run. The command keeps what it fetches in the book with source.put (guide: sources), never in files; source names that source, so the connection reports its sourceId. Its status says whether it is running, when it last ran and why it failed. Connecting an id again replaces it. Returns the sourceId to use in open_panel or a widget bind.',
   );
   add('connections.disconnect', { id: str }, ['id'], (args) => connections.disconnect(args.id),
     'Switch a connection off by its id. It is kept, stays off across restarts, and can be switched on again with connections.reconnect. Panels bound to it stop updating.');

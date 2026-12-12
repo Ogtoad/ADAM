@@ -850,7 +850,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-providers-providers-cjs"></a>
 
-**[providers.cjs](../desktop/agents/providers/providers.cjs)** — Invokes the GitHub CLI to read workflow runs and normalize their statuses for a workspace source.
+**[providers.cjs (now the GitHub Actions extension)](../desktop/extensions/github-actions/index.cjs)** — Invokes the GitHub CLI to read workflow runs and normalize their statuses for a workspace source.
 
 - Uses or references [runtime/processes.cjs](#file-desktop-runtime-processes-cjs) (imports)
 - Referenced by [sources/connectors/connections.cjs](#file-desktop-sources-connectors-connections-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)

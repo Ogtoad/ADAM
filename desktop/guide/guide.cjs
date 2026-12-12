@@ -26,11 +26,4 @@ function createGuide({ dir = GUIDE } = {}) {
   };
 }
 
-function registerGuide({ add, guide = createGuide() }) {
-  add('guide.list', {}, [], () => ({ topics: guide.list() }),
-    'List the topics of Adam\'s guide: how the app works and how to do things in it (books, chapters, pages, widgets and their script API, sources, commands, the wallet, the browser, themes, what only the user can do). Read a topic with guide.read when you are unsure how something works here; "index" lists the topics and "tutorial" walks through a first session.');
-  add('guide.read', { topic: { type: 'string', maxLength: 64 } }, ['topic'], ({ topic }) => guide.read(topic),
-    'Read one topic of Adam\'s guide as Markdown (guide.list names them).');
-}
-
-module.exports = { createGuide, registerGuide, GUIDE };
+module.exports = { createGuide, GUIDE };

@@ -482,7 +482,7 @@ Expose project activity as records that a person or assistant can display and in
 
 **Dependencies.** Project path and native tools → adapters → normalized source entries; the process projector also depends on agent/command lifecycle events.
 
-**Implementation.** [sources/connectors/adapters.js](../desktop/sources/connectors/adapters.js) · [sources/connectors/managed-projector.js](../desktop/sources/connectors/managed-projector.js) · [agents/providers/providers.cjs](../desktop/agents/providers/providers.cjs) · [sources/connectors/connections.cjs](../desktop/sources/connectors/connections.cjs)
+**Implementation.** [sources/connectors/adapters.js](../desktop/sources/connectors/adapters.js) · [sources/connectors/managed-projector.js](../desktop/sources/connectors/managed-projector.js) · [GitHub Actions extension](../desktop/extensions/github-actions/index.cjs) · [sources/connectors/connections.cjs](../desktop/sources/connectors/connections.cjs)
 
 **Product reference.** [guide/sources.md](../desktop/guide/sources.md)
 
