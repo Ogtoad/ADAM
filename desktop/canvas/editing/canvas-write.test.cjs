@@ -672,3 +672,13 @@ test('canvas.edit adds a block only in free room: on the next page when the page
   const beside = last.nodes.find((node) => !before.has(node.id));
   assert.equal(N.clashes([{ id: 'p', ...box }, ...N.nodesOn(last, beside.page).filter((other) => other !== beside)], N.boxOf(beside)).length, 0);
 });
+
+test('canvas.align lines blocks up by their left edges, on the leftmost one\'s', async () => {
+  const f = fixture();
+  const a = (await f.call('canvas.write', { markdown: 'One.', x: -0.4, y: -0.4, width: 0.3 })).nodes[0].id;
+  const b = (await f.call('canvas.write', { markdown: 'Two.', x: -0.1, y: 0.1, width: 0.3 })).nodes[0].id;
+  const aligned = await f.call('canvas.align', { nodeIds: [a, b], side: 'left' });
+  assert.deepEqual(aligned.moved.map((one) => one.id ?? one), [b]);
+  const at = Object.fromEntries(f.doc().nodes.map((node) => [node.id, node.x]));
+  assert.ok(Math.abs(at[a] - at[b]) < 0.002 && Math.abs(at[a] + 0.4) < 0.002, JSON.stringify(at));
+});

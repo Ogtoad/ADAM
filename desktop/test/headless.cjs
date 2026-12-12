@@ -13,14 +13,16 @@ class NoTerminal extends EventEmitter {
   close() {}
 }
 
-async function openWorkspace(t, { template = 'Blank' } = {}) {
+// terminal: true gives it the app's terminal, for what runs commands.
+async function openWorkspace(t, { template = 'Blank', terminal = false } = {}) {
   const bookFile = require('../books/librorum-file.cjs');
   const { createWorkspace } = require('../app/workspace.cjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-headless-'));
   for (const folder of ['project', 'run']) fs.mkdirSync(path.join(dir, folder));
   const db = bookFile.openBook(path.join(dir, 'book.librorum'), { create: true, title: 'Test' });
   const workspace = await createWorkspace({ book: { db, entry: () => ({ id: 'book', title: 'Test' }) }, runtimeDir: path.join(dir, 'run'),
-    settings: { root: path.join(dir, 'project') }, browser: null, send: () => {}, terminal: new NoTerminal() });
+    settings: { root: path.join(dir, 'project') }, browser: null, send: () => {},
+    terminal: terminal ? new (await import('../runtime/terminal.mjs')).TerminalSessions() : new NoTerminal() });
   t.after(async () => { await workspace.close(); try { db.close(); } catch {} fs.rmSync(dir, { recursive: true, force: true }); });
   await workspace.call('template.default', { name: template });
   return workspace;

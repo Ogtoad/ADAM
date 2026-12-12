@@ -1,6 +1,6 @@
 # Adam repository map
 
-Snapshot covering the 468 Git-tracked files, including this map. Installed dependencies, build output and Git internals are outside the inventory.
+Snapshot covering the 469 Git-tracked files, including this map. Installed dependencies, build output and Git internals are outside the inventory.
 
 Use the directory tree to locate a file. Its catalogue entry links to the source, names the features it exposes, and shows relationships in both directions. Each relationship carries its evidence type. A documentation link, test, file generator or license reference has a different role from a production caller. The catalogue indexes direct relative imports and loads, links between checked-in files, static tool calls and shipped guide topics.
 
@@ -328,6 +328,7 @@ harness-workspace/
 │   │   ├── local-api.test.cjs  — Exercises 2 named cases. Examples include “a worker run gets its own MCP attachment with exactly its tools, routed as that run, until…
 │   │   ├── mcp-client.cjs  — Starts the stdio bridge in MCP mode.
 │   │   ├── mcp-servers.cjs  — External MCP servers Adam uses: the user connects them in Settings, MCP.
+│   │   ├── mcp-workspace.test.cjs  — MCP in both directions on the real workspace with no window: an external server used by owner, voice and helper, and an outside client held to its scope.
 │   │   ├── mcp-servers.test.cjs  — Exercises 3 named cases. Examples include “an external stdio MCP server: tools registered under namespaced names, called through the…
 │   │   ├── mcp-settings.mjs  — Settings, MCP: the external MCP servers Adam uses, and Settings, Sharing: what Adam itself shares with outside MCP clients and which…
 │   │   ├── sharing.cjs  — What Adam shares with outside MCP clients (another Adam, Claude, ChatGPT through a tunnel, an inspector), and with whom.
@@ -411,6 +412,7 @@ harness-workspace/
 │   │   │   ├── book-sources.cjs  — Sources kept in the book: records that an agent, or a script an agent or the user runs, hands to Adam to keep (source.put).
 │   │   │   ├── book-sources.test.cjs  — Exercises 4 named cases. Examples include “the first put makes a source in the book; later puts add, update and remove by id” and “wh…
 │   │   │   ├── connections.cjs  — Connections: the outside feeds a workspace is wired to.
+│   │   │   ├── connector-run.test.cjs  — A connector on the real workspace with no window: run once approved, started again when it ends, off once disconnected.
 │   │   │   ├── connections.test.cjs  — Exercises 8 named cases. Examples include “connections become sources at once and are restored at the next start if they were live” a…
 │   │   │   ├── mailbox.cjs  — The inbox of a book.
 │   │   │   ├── mailbox.test.cjs  — Exercises 3 named cases. Examples include “mail found in the folder is taken into the book and read from there” and “a message read e…
@@ -436,7 +438,6 @@ harness-workspace/
 │   │   ├── codex-route-thinking.cjs  — An experiment, not a check: on a call Codex opens, can a model of another provider think?
 │   │   ├── codex-session-update.cjs  — An experiment, not a check: does the session Codex opens for a call accept a session.update from our side of its data channel?
 │   │   ├── command-status-check.cjs  — Real-app check: the user approves a command in its shell widget (the Run button) and whoever started it learns of it without asking.
-│   │   ├── connector-check.cjs  — Real-app check of a connector (a command connection): proposed, it does nothing; approved, the book runs it, what it puts lands in th…
 │   │   ├── context-check.cjs  — Real-app checks for files and folders linked to the conversation's context.
 │   │   ├── editing-check.cjs  — Real-app check of editing across blocks, driven by the window's own keyboard (sendInputEvent) and the clipboard: Ctrl+B over a select…
 │   │   ├── electron-check.cjs  — The parts of the real-app check by name, and the one a started app runs.
@@ -2947,13 +2948,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 **[command-status-check.cjs](../desktop/test/command-status-check.cjs)** — Real-app check: the user approves a command in its shell widget (the Run button) and whoever started it learns of it without asking.
 
 - Uses or references [access/access.cjs](#file-desktop-access-access-cjs) (calls permissions.set) · [agents/helpers/assignments.cjs](#file-desktop-agents-helpers-assignments-cjs) (calls agent.dispatch) · [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls voice.dispatch, calls voice.dispatches) · [agents/helpers/diagnosis.cjs](#file-desktop-agents-helpers-diagnosis-cjs) (calls agent.logs) · [agents/providers/models.cjs](#file-desktop-agents-providers-models-cjs) (calls models.read, calls models.save) · [shell/shell.cjs](#file-desktop-shell-shell-cjs) (calls shell.list, calls shell.run) · [test/shell-text.cjs](#file-desktop-test-shell-text-cjs) (imports)
-- Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
-
-<a id="file-desktop-test-connector-check-cjs"></a>
-
-**[connector-check.cjs](../desktop/test/connector-check.cjs)** — Real-app check of a connector (a command connection): proposed, it does nothing; approved, the book runs it, what it puts lands in the book's source, and when it ends it is run again under the same process.
-
-- Uses or references [shell/shell.cjs](#file-desktop-shell-shell-cjs) (calls shell.read) · [sources/connectors/connections.cjs](#file-desktop-sources-connectors-connections-cjs) (calls connections.approve, calls connections.connect, calls connections.disconnect, calls connections.list, calls connections.remove) · [sources/queries.cjs](#file-desktop-sources-queries-cjs) (calls sources.list, calls sources.snapshot)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-context-check-cjs"></a>

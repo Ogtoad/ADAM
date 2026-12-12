@@ -2,7 +2,7 @@
 // each where it was put, none over another. Written blocks stand at their places in the window;
 // one put over others makes them make way; a write too long for the page goes on to a new page and
 // says what did not fit; a pinned widget takes its room from the page; text typed into a block
-// stays in it; Align lines blocks up; a text block's columns are drawn; the + opens a new page.
+// stays in it; a text block's columns are drawn; the + opens a new page.
 const assert = require('node:assert/strict');
 const { page, wait, pause } = require('./page.cjs');
 const N = require('../canvas/blocks/nodes.mjs');
@@ -73,12 +73,6 @@ async function verifyBlocks({ window, call }) {
     console.log('PASS a pinned widget takes its room from every page, and the blocks under it made way');
     await call('panel.close', { panelId: pinned.panelId }).catch(() => {});
 
-    // Align: their left edges on the leftmost one's.
-    const ids = [firstNode, second.nodes[0].id];
-    const aligned = await call('canvas.align', { nodeIds: ids, side: 'left' });
-    const lined = (await doc()).nodes.filter((node) => ids.includes(node.id)).map((node) => node.x);
-    assert.ok(near(lined[0], lined[1], 0.002) || aligned.moved.length < 2, 'their left edges line up: ' + JSON.stringify(lined));
-    console.log('PASS Align lines blocks up by their left edges (' + JSON.stringify(aligned.moved) + ')');
 
     // A text block's own columns are drawn.
     await call('canvas.place', { nodeId: second.nodes[0].id, columns: 2 });
@@ -176,17 +170,6 @@ async function verifyBlocks({ window, call }) {
     assert.ok(Math.abs(drawnCover.px - 72 * drawnCover.k * 1.6125) < 3 || Math.abs(drawnCover.px - 72 * drawnCover.k) < 1, 'the cover title at its template size: ' + JSON.stringify(drawnCover));
     assert.equal(drawnCover.align, 'center');
     console.log('PASS New page from template ▸ Zine lays out its seven empty text blocks, on two √2:1 sheets, with their hints; one filled in place keeps its size and alignment');
-    // First init: with a default template, a new chapter starts with a page of it as soon as it
-    // shows, and a write fills its first empty block.
-    await call('template.default', { name: 'Article' });
-    await call('chapter.create', { title: 'First init' });
-    const initial = await wait(async () => { const d = await doc(); return d.chapters?.find((item) => item.current)?.title === 'First init' && d.pages.length === 1 && N.nodesOn(d, d.pageId).length === 3 && d; }, 6000)
-      .catch(async (error) => { throw Error(error.message + ' — no Article page in the new chapter: ' + JSON.stringify((await doc()).nodes.length)); });
-    const filled = await call('canvas.write', { markdown: '# Night Market' });
-    assert.equal(filled.filled, 'Title');
-    assert.equal(N.nodesOn(await doc(), initial.pageId).length, 3, 'it filled a block of the page; it made none');
-    await call('template.default', { name: 'Blank' });
-    console.log('PASS first init: a new chapter starts with a page of the default template, and a write fills its first empty block');
   } finally {
     await call('chapter.open', { chapterId: before }).catch(() => {});
     await call('chapter.delete', { chapterId: own }).catch(() => {});
