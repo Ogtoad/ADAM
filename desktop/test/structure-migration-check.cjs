@@ -7,21 +7,23 @@ const { MOD } = require('./mod.cjs');
 
 const GUIDE_TOPICS = [
   'access', 'apis', 'books', 'browser', 'chapters-and-pages', 'commands', 'dispatch', 'export',
-  'index', 'keys-and-gestures', 'mcp-and-sharing', 'memory-and-context', 'models', 'overview',
+  'extensions', 'index', 'keys-and-gestures', 'mcp-and-sharing', 'memory-and-context', 'models', 'overview',
   'panels', 'reading', 'secrets', 'sources', 'themes', 'triggers-and-schedules', 'troubleshooting',
   'tutorial', 'user-only', 'widget-libraries', 'widget-scripts', 'widgets', 'writing',
 ];
+// The topics that mounts bring, each kept in its package's folder (extensions/guide/topics.cjs).
+const MOUNTED_TOPICS = { diagrams: path.join(__dirname, '..', 'extensions', 'dot', 'diagrams.md') };
 
 async function verifyStructureMigration({ window, workspace, call, js, wait }) {
   const { topics } = await call('guide.list', {});
   const guideDirectory = path.join(__dirname, '..', 'guide');
   const filenames = fs.readdirSync(guideDirectory).filter(file => file.endsWith('.md')).sort();
-  assert.deepEqual(topics.map(item => item.topic), GUIDE_TOPICS);
+  assert.deepEqual(topics.map(item => item.topic), [...GUIDE_TOPICS, ...Object.keys(MOUNTED_TOPICS)].sort());
   assert.deepEqual(filenames.map(file => file.slice(0, -3)), GUIDE_TOPICS);
   for (const { topic, title } of topics) {
     const read = await call('guide.read', { topic });
     assert.equal(read.title, title);
-    assert.equal(read.markdown, fs.readFileSync(path.join(guideDirectory, topic + '.md'), 'utf8'));
+    assert.equal(read.markdown, fs.readFileSync(MOUNTED_TOPICS[topic] ?? path.join(guideDirectory, topic + '.md'), 'utf8'));
   }
   const voiceGuide = await workspace.callAsVoice('guide.list', {});
   assert.deepEqual(voiceGuide.topics, topics);

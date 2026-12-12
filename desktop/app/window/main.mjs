@@ -598,6 +598,8 @@ function renderBlock(block, placeholder) {
     if (image.getAttribute('src') !== src) image.src = src;
     image.alt = block.alt ?? '';
     if (block.alt) image.title = block.alt;
+    // (A picture a mount drew, a diagram: a theme may set how it is shown, canvas.css.)
+    if (block.drawn?.by) node.dataset.drawn = block.drawn.by; else delete node.dataset.drawn;
     return node;
   }
   if (!equal(readRuns(node), block.runs.filter(run => run.text))) { writeRuns(node, block.runs); delete node.dataset.painted; }

@@ -1,7 +1,7 @@
 const { checkpoint } = require('../../runtime/cancel.cjs');
 const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { validImage } = require('./images.cjs');
+const { validImage, validDrawn } = require('./images.cjs');
 const { BookStore } = require('../../books/book-store.cjs');
 const { widgetIdOf } = require('../../widgets/widget-identity.cjs');
 const { checkColour } = require('./text-colours.cjs');
@@ -45,6 +45,8 @@ function validate(canvas) {
     const old = GONE.find((key) => block[key] !== undefined);
     if (old) throw Error('Invalid block: ' + old + ' is not kept. A block stands where its node is (x, y, width), and nothing is set in columns');
     if (block.kind === 'image' && !validImage(block)) throw Error('Invalid image block');
+    // A picture a mount drew from a source (extensions/drawing.cjs): which one, the source, its shape.
+    if (block.drawn !== undefined && (block.kind !== 'image' || !validDrawn(block.drawn))) throw Error('Invalid drawn block: drawn is { by, source, ratio } on an image');
     // The scale of its content (Ctrl and the wheel).
     if (block.scale !== undefined && (typeof block.scale !== 'number' || !Number.isFinite(block.scale) || block.scale < 0.2 || block.scale > 4))
       throw Error('Invalid block scale: a number from 0.2 to 4');

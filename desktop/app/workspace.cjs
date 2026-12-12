@@ -32,6 +32,10 @@ const scope = { workspaceId: 'workspace' };
 const host = { id: 'node-host', kind: 'host' },
   user = { id: 'local-owner', kind: 'user' };
 const publicTools = [
+  'extension.list',
+  'extension.mount',
+  'extension.unmount',
+  'diagram.write',
   'source.put',
   'source.info',
   'canvas.read',
@@ -149,6 +153,8 @@ const publicTools = [
 // Tools a dispatched helper may call through its run-bound broker. Ownership and caps are
 // enforced per command.
 const workerTools = [
+  'extension.list',
+  'diagram.write',
   // The book is read with one tool (read): pages, blocks, the outline, a search, the selection
   // and the layout are its options, any number of them in one call.
   'read',
@@ -491,7 +497,16 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   require('../agents/helpers/results.cjs').registerResults({ add, results });
   // The guide: read on request, never placed in a prompt.
   require('../access/mounted-tools.cjs').registerMountedTools({ registry: extensions, cmds });
-  extensions.mount('guide', require('../extensions/guide/index.cjs').extension);
+  // (The guide also has the topics that other mounts bring: extensions/guide/topics.cjs.)
+  extensions.mount('guide', require('../extensions/guide/index.cjs').extension, { extra: require('../extensions/guide/topics.cjs').watchTopics(extensions) });
+  // The mounts this book may have or leave out (book-mounts.cjs): diagrams drawn from DOT.
+  let canvasWrite = null;   // canvas-write.cjs, registered further down
+  const dot = require('../extensions/dot/index.cjs').extension;
+  const bookMounts = require('../extensions/book-mounts.cjs').createBookMounts({ registry: extensions, doc: docOf('extensions'), optional: [
+    { id: 'diagram', title: 'Diagrams (DOT)', summary: 'Automata, flowcharts and other graphs written in DOT and drawn by Graphviz, as blocks on a page.', extension: dot,
+      inputs: () => ({ draw: require('../extensions/drawing.cjs').createDrawing({ by: dot.id, canvas: () => canvasWrite }) }) },
+  ] });
+  require('../extensions/book-mounts.cjs').registerBookMounts({ add, mounts: bookMounts });
   const lookups = ['result.read', 'result.search'];
   // threshold: how much the caller's model should be handed at once.
   const held = (name, value, threshold, owner) => lookups.includes(name) ? value : results.hold(value, { threshold, tool: name, owner });
@@ -1019,7 +1034,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   };
   require('../canvas/layout/canvas-view.cjs').registerCanvasView({ add, canvas, geometry: () => geometry, viewId });
   require('../canvas/layout/panel-layout.cjs').registerPanelLayout({ add, canvas, save: (args) => call('canvas.save', args) });
-  require('../canvas/editing/canvas-write.cjs').registerCanvasWrite({
+  canvasWrite = require('../canvas/editing/canvas-write.cjs').registerCanvasWrite({
     add,
     canvas,
     save: (args) => call('canvas.save', args),

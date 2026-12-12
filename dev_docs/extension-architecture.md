@@ -12,6 +12,9 @@ Each open book owns a [MountRegistry](../desktop/extensions/registry.cjs). The s
 | GitHub Actions | The optional [Actions package](../desktop/extensions/github-actions/index.cjs) binds to one Git mount’s workflow port and contributes CI run rows. Git continues polling when CI detaches. The existing CI connection selects the primary repository. |
 | Product guide | [Guide](../desktop/extensions/guide/index.cjs) provides local list/read ports. The [tool consumer](../desktop/access/mounted-tools.cjs) projects each as a command under its mount name. Voice, helper and client discovery still pass through the app’s explicit grants. |
 | Document rendering | [Markdown](../desktop/extensions/export-markdown/index.cjs), [HTML](../desktop/extensions/export-html/index.cjs) and [PDF](../desktop/extensions/export-pdf/index.cjs) are separate mounts. The [export consumer](../desktop/canvas/export/export.cjs) supplies the available formats to the menu and command schema. PDF binds the supplied HTML renderer and receives the desktop print capability separately. |
+| Diagrams | The [dot package](../desktop/extensions/dot/index.cjs), mounted as `diagram`, provides the command port `write` (the tool `diagram.write`) and a guide topic. Its one input is the host's [drawing capability](../desktop/extensions/drawing.cjs): a picture it drew is written through the same path as `canvas.write`, fitted to its room, and kept as an image block with its source (`block.drawn`). |
+| Guide topics | A mount provides a state port of type `adam.guide-topic/v1`, `{ topic, file }`. The guide mount is given a [watch on those ports](../desktop/extensions/guide/topics.cjs) and lists and reads them while their mounts are there. |
+| Mounts a book may leave out | [Book mounts](../desktop/extensions/book-mounts.cjs) mounts each optional package unless the book says to leave it out, and keeps that in the book (the document `extensions`). `extension.list`, `extension.mount` and `extension.unmount` are its commands; Settings › Extensions has a switch for each. |
 | Session attention | The host exposes a typed wake-event listener. The [attention package](../desktop/extensions/session-attention/index.cjs) binds to it and supplies its waiting/ended predicates and instructions. Disposing this consumer removes its listener and cancels its pending grouped deliveries. |
 
 A small request port, in the same form used by the command consumer:
@@ -36,7 +39,7 @@ mounted.dispose();
 
 A package uses `ctx.bind({mountId, name}, {kind, type})` to acquire a compatible producer during activation. The registry tracks that dependency and prevents premature disposal. `ctx.signal` follows the mount lifetime; `ctx.onDispose(fn)` releases acquired resources. A host consumer uses `registry.watch(contract, {add(ref, value, signal) { … }})` to attach existing and future ports. Each attachment returns one release function. The signal follows that attachment, and the watch itself also has a disposal handle. Failed activation unwinds registrations. Book close releases consumers before their providers. The data journal, command grants, renderer frames and process supervisor retain their existing jobs.
 
-The running contract currently covers trusted bundled modules. Disk installation of user-authored code, package-version migrations, generic persisted binding editing and the proposed editor decision hook remain design work.
+The running contract currently covers trusted bundled modules. A book persists only which optional mounts it leaves out. Disk installation of user-authored code, package-version migrations, generic persisted binding editing and the proposed editor decision hook remain design work.
 
 ## Consolidated architecture and core
 

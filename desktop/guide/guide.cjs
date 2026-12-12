@@ -8,9 +8,13 @@ const path = require('node:path');
 const GUIDE = __dirname;
 const TOPIC = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-function createGuide({ dir = GUIDE } = {}) {
-  const names = () => { try { return fs.readdirSync(dir).filter((file) => file.endsWith('.md')).map((file) => file.slice(0, -3)).filter((name) => TOPIC.test(name)).sort(); } catch { return []; } };
-  const text = (name) => fs.readFileSync(path.join(dir, name + '.md'), 'utf8');
+// extra(): topics kept elsewhere, [{ topic, file }]: those that mounts bring (extensions/guide/
+// topics.cjs). A topic of the guide's own folder comes before one of the same name.
+function createGuide({ dir = GUIDE, extra = () => [] } = {}) {
+  const own = () => { try { return fs.readdirSync(dir).filter((file) => file.endsWith('.md')).map((file) => file.slice(0, -3)).filter((name) => TOPIC.test(name)); } catch { return []; } };
+  const more = () => { try { return extra().filter((item) => TOPIC.test(item?.topic ?? '') && !own().includes(item.topic)); } catch { return []; } };
+  const names = () => [...own(), ...more().map((item) => item.topic)].sort();
+  const text = (name) => fs.readFileSync(own().includes(name) ? path.join(dir, name + '.md') : more().find((item) => item.topic === name).file, 'utf8');
   const head = (body) => {
     const lines = body.split('\n').map((line) => line.trim()).filter(Boolean);
     return { title: (lines[0] ?? '').replace(/^#+\s*/, ''), summary: lines[1] && !lines[1].startsWith('#') ? lines[1] : '' };
