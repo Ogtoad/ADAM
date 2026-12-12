@@ -50,30 +50,23 @@ function createWakeListener({ sources, user, scope, deliver, listeners = [], del
   }
   const stop = sources.subscribe(user, { selector: { scope }, start: { mode: 'live' } }, (frame) => { if (frame.kind === 'event') receive(frame.event); });
   return {
-    listen(listener) { listeners.push(listener); return () => { const at = listeners.indexOf(listener); if (at >= 0) listeners.splice(at, 1); }; },
+    listen(listener) {
+      if (closed) throw Error('Wake listener closed');
+      if (listeners.some(active => active.id === listener.id)) throw Error('Duplicate wake listener: ' + listener.id);
+      listeners.push(listener);
+      return () => {
+        const at = listeners.indexOf(listener);
+        if (at >= 0) listeners.splice(at, 1);
+        for (const [key, batch] of held) {
+          if (batch.listener === listener) { clearTimeout(batch.timer); held.delete(key); }
+        }
+      };
+    },
     listening: () => listeners.map(({ id, name, types }) => ({ id, name, types: [...types] })),
     pending: () => held.size,
     close() { closed = true; stop(); for (const batch of held.values()) clearTimeout(batch.timer); held.clear(); },
   };
 }
 
-// The orchestrator's own listener: sessions it did not start and nobody else answers for (those
-// of a followed host flagged to wake, a rehearsal). A session waiting on the user, and its end.
-const sessionListener = {
-  id: 'sessions', name: 'Sessions that need attention', types: ['session.tool', 'session.ended'],
-  // A call in progress is told of these as ADAM_SESSION notes (session-notes.cjs).
-  inCall: false,
-  accepts: (event) => event.type === 'session.ended' || event.payload.event === 'waiting',
-  from: (event) => (event.payload.host ? 'host ' + event.payload.host : 'sessions'),
-  instruction(events) {
-    const last = events.at(-1);
-    const where = last.payload.host ? 'on the agent host ' + last.payload.host + ', which this book follows' : 'in this book';
-    if (last.type === 'session.ended')
-      return 'A session ' + where + ' ended (' + (last.payload.outcome ?? 'ended') + '). You cannot read its result from here. Leave the user one short note on the page saying which session ended and how, ' +
-        'unless a note about it is already there. Do nothing else on its account.';
-    return 'A session ' + where + ' is waiting for the user to approve a tool call. Only the user can decide it, there. Leave the user one short note on the page saying what waits and where, ' +
-      'unless a note about it is already there. Do not try to approve it or to do its work yourself.';
-  },
-};
-
-module.exports = { createWakeListener, sessionListener, LIMITS };
+const wakeEvents = Object.freeze({ kind: 'event', type: 'adam.wake/v1' });
+module.exports = { createWakeListener, wakeEvents, LIMITS };

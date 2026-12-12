@@ -131,7 +131,12 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'xai-voice') { await require('./xai-voice-check.cjs').verifyXaiVoice({ window, js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'connector') { await require('./connector-check.cjs').verifyConnector({ call, wait }); return; }
+  if (process.env.ADAM_CHECK_ONLY === 'connector') {
+    const { verifyConnector, verifySecondRepository } = require('./connector-check.cjs');
+    await verifySecondRepository({ call, wait, js });
+    await verifyConnector({ call, wait });
+    return;
+  }
   if (process.env.ADAM_CHECK_ONLY === 'terminal') { await require('./terminal-check.cjs').verifyTerminal({ window, call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'browser') { await require('./browser-workflow-check.cjs').verifyBrowserWorkflow({ window, workspace, browser, wait }); return; }
   // A new book's chapter has no page until something is put on it: a block is written first.

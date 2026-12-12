@@ -221,3 +221,24 @@ test('a connector with every is run to its end that often', async (t) => {
   connections.approve('orders', false);
   assert.deepEqual([connections.list()[0].status, due().length], ['unapproved', 0]);
 });
+
+test('additional Git mounts restore their named workspace-relative roots and disabled state', t => {
+  const { dir, adapters, listed, file } = setup(t);
+  const root = path.join(dir, 'root');
+  const repo = path.join(root, 'backend');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const open = () => createConnections({ file, root, adapters });
+  const first = open();
+  first.connect({ kind: 'git', id: 'api', path: repo });
+  assert.equal(first.list()[0].path, 'backend');
+  assert.ok(listed().includes('workspace.api'));
+  adapters.disconnect('api');
+  const restored = open();
+  assert.equal(restored.list()[0].sourceId, 'workspace.api');
+  assert.throws(() => restored.connect({ kind: 'feed', id: 'api', url: 'https://example.test' }), /already a git/);
+  restored.disconnect('api');
+  assert.equal(open().list()[0].status, 'disconnected');
+  assert.ok(!listed().includes('workspace.api'));
+  assert.ok(listed().includes('workspace.git'));
+  assert.throws(() => normalize({ kind: 'git', id: 'outside', path: dir }, root), /inside the project/);
+});
