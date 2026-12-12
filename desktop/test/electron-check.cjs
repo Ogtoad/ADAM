@@ -16,6 +16,16 @@ async function wait(check, ms = 15000) {
   }
   throw Error('Timed out: ' + String(check).slice(0, 180));
 }
+// A book's pages blank (the default template Blank), and the first page it already made of its
+// default template cleared: for the steps written for blank pages.
+async function blankPages(call) {
+  await call('template.default', { name: 'Blank' });
+  await delay(300);
+  const first = await call('canvas.read', {});
+  const made = first.nodes.filter((node) => first.blocks.some((block) => block.node === node.id && block.hint));
+  if (made.length) await call('canvas.erase', { nodeIds: made.map((node) => node.id) });
+}
+
 async function verify({ window, workspace, browser, stateDir, model }) {
   assert(
     process.env.ADAM_STATE_DIR,
@@ -39,13 +49,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // A new book makes its pages from the Article template (first init). The steps below were written
   // for blank pages: the default is set to Blank, and the first page it already made is cleared.
   // (blocks-check.cjs checks templates and first init.)
-  await call('template.default', { name: 'Blank' });
-  await delay(300);
-  {
-    const first = await call('canvas.read', {});
-    const made = first.nodes.filter((node) => first.blocks.some((block) => block.node === node.id && block.hint));
-    if (made.length) await call('canvas.erase', { nodeIds: made.map((node) => node.id) });
-  }
+  await blankPages(call);
   if (process.env.ADAM_CHECK_ONLY === 'action-routing') {
     await require('./action-routing-check.cjs').verifyActionRouting({ window, js, call, wait });
     return;
@@ -800,6 +804,7 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
   await verifyPasswords({ js, call, stateDir, menuEntry, openMenu, home: original.bookId, workspace });
   // A later run on this state starts in an empty book, as the checks before this one expect.
   await call('book.create', { title: 'Verify run' });
+  await blankPages(call);
 }
 
 // A password-protected book: set, locked, unlocked, changed and removed from the footer menu. The
@@ -845,6 +850,7 @@ async function verifyPasswords({ js, call, stateDir, menuEntry, openMenu, home, 
     return;
   }
   const book = await call('book.create', { title: 'Sealed book' });
+  await blankPages(call);
   await call('canvas.write', { markdown: 'Sealed text' });
   await call('widget.create', { title: 'Sealed widget', spec: { elements: [{ kind: 'text', key: 'note', text: 'kept with its page' }] } });
   await call('wallet.save', { name: 'Sealed login', kind: 'login', username: 'reader', secret: 'sealed-login-value', allow: ['browser:https://example.com'], site: 'https://example.com' });
@@ -869,7 +875,10 @@ async function verifyPasswords({ js, call, stateDir, menuEntry, openMenu, home, 
     assert(!fs.existsSync(path.join(runtimeDir, 'book.sqlite')), 'no decrypted file in the runtime folder: ' + runtimeDir);
   } else assert(fs.existsSync(path.join(runtimeDir, 'book.sqlite')), 'while open, its plaintext is in the runtime folder: ' + runtimeDir);
   // Into its voice memory and journal, as a call and the live store record them.
-  await wait(() => shows('Sealed text'), 30000);
+  await wait(() => shows('Sealed text'), 30000).catch(async (error) => {
+    const d = await call('canvas.read', {});
+    throw Error(error.message + ' ' + JSON.stringify({ chapter: d.chapterId, pageId: d.pageId, pages: d.pages.map((p) => p.id), nodes: d.nodes.map((n) => [n.id, n.page]), blocks: d.blocks.map((b) => [b.kind, (b.runs ?? []).map((r) => r.text).join('').slice(0, 30), b.hint ?? '']), shown: await js('document.getElementById("canvas").innerText.slice(0, 300)') }));
+  });
   workspace.voiceMemory.record({ call: 'verify-call', role: 'user', text: SECRET });
   await workspace.callAsVoice('memory.remember', { text: 'Remember: ' + SECRET });
   workspace.sources.publish({ id: 'node-host', kind: 'host' }, { type: 'voice.state', subject: { kind: 'panel', id: 'panel.voice' }, scope: { workspaceId: 'workspace' }, payload: { heard: SECRET } });
@@ -908,6 +917,7 @@ async function verifyPasswords({ js, call, stateDir, menuEntry, openMenu, home, 
   await wait(() => shows('Sealed text'), 30000);
   // Removing a password from the menu, on a book of its own: it is a plain file again.
   const plain = await call('book.create', { title: 'Unsealed again' });
+  await blankPages(call);
   await verifySessionPurge({ call, stateDir, books });
   await wait(() => js('!!document.getElementById("chapter")').catch(() => false));
   await openMenu();
@@ -1057,6 +1067,7 @@ async function verifyWidgetPlacements({ js, call, stateDir }) {
   assert.deepEqual((await read(second.panelId)).values, { tasks: ['done'] });
 
   const importedBook = await call('book.create', { title: 'Widget import destination' });
+  await blankPages(call);
   const result = await call('book.import', { bookId: original, items: [{ kind: 'widget', id: second.panelId }] });
   const importedId = result.imported[0].as;
   assert.deepEqual((await read(importedId)).values, { tasks: ['done'] });

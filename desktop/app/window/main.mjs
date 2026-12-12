@@ -1742,7 +1742,7 @@ const initialised = new Set();
 function initChapter() {
   if (!model || model.locked || !writable() || model.nodes.length || model.pages.length || initialised.has(model.chapterId)) return;
   initialised.add(model.chapterId);
-  call('page.new', {}).catch(() => initialised.delete(model.chapterId));
+  call('page.new', { init: true }).catch(() => initialised.delete(model.chapterId));
 }
 // Turn to the page before or after the one showing (-1, 1).
 function turnSheet(by) {

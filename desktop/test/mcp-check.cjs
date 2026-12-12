@@ -95,8 +95,9 @@ async function verifyMcp({ js, workspace, call, stateDir }) {
   await call('sharing.setScope', { scope: { canvas: true, sessions: true, sources: ['*'], signals: true, tools: ['mcp.checktools.echo'] } });
   const made = await call('sharing.addClient', { name: 'Check Client', scope: { canvas: true, sessions: true, sources: [], tools: ['mcp.checktools.echo'] } });
   const outside = bridge(made.connection, made.token);
-  // (A new book's chapter has no page until something is put on one: a line is written, so it has a page to list.)
-  if (!(await call('page.list', {})).length) await call('canvas.write', { markdown: 'A page for the outside client to read.' });
+  // (A chapter has no kept page until something is put on one (the new page showing is not one): a
+  // line is written, so it has a page to list.)
+  if (!(await call('page.list', {})).some((page) => !page.new)) await call('canvas.write', { markdown: 'A page for the outside client to read.' });
   assert.equal((await outside.request('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'Adam');
   const names = (await outside.request('tools/list')).result.tools.map((tool) => tool.name);
   assert(names.includes('page.list') && names.includes('agent.sessions') && names.includes('mcp.checktools.echo'), names.join(','));

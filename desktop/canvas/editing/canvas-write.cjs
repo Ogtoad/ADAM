@@ -776,8 +776,11 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     keepTemplates({ templates: saved().filter((item) => item.id !== found.id), ...(defaultTemplate() === found.name ? { default: 'Article' } : {}) });
     return { deleted: found.name };
   }, 'Delete a design template the user saved. For the user.');
-  add('page.new', { template: str }, [], async (a) => {
+  add('page.new', { template: str, init: bool }, [], async (a) => {
     const doc = readOpen();
+    // (First init, as the window asks for it: only while the chapter still has nothing on it, for
+    // a write may have laid out its first page already.)
+    if (a.init && doc.nodes.length) return { pageId: doc.pageId, number: N.pageNumber(doc, doc.pageId), already: true };
     const pageId = N.newPageId();
     // (Without one, the book's default template; Blank: an empty page.)
     const name = a.template ?? defaultTemplate();

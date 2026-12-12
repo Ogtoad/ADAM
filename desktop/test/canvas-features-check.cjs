@@ -122,16 +122,19 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
     const c = canvas.getBoundingClientRect(), box = holder.getBoundingClientRect();
     const others = [...canvas.querySelectorAll(':scope > .node')].filter(n => n !== holder).map(n => ({ text: n.textContent.slice(0, 30), r: n.getBoundingClientRect() }));
     return { width: box.width / c.width, type: holder.dataset.type, tables: canvas.querySelectorAll('table').length,
+      order: [...holder.querySelectorAll(':scope > .block')].map(b => b.dataset.kind === 'table' ? 'TABLE' : b.textContent.slice(0, 20)),
       above: others.filter(o => o.r.bottom <= box.top + 1).map(o => o.text),
       below: others.filter(o => o.r.top >= box.bottom - 1).map(o => o.text),
       overlapping: others.filter(o => o.r.bottom > box.top + 1 && o.r.top < box.bottom - 1 && o.r.right > box.left + 1 && o.r.left < box.right - 1).map(o => o.text) };
   })()`));
-  assert.equal(layout.type, 'table', 'the table is a block of the page of its own');
+  // (A table is text: it stands in the text block, between the paragraph before it and what follows.)
+  assert.equal(layout.type, 'text', 'the table is in the text block: ' + JSON.stringify(layout));
   assert(layout.width > 0.85, 'as wide as it was written: ' + JSON.stringify(layout));
   assert.equal(layout.tables, 1, 'one continuous table');
   assert.deepEqual(layout.overlapping, [], 'nothing lies over the table');
-  assert(layout.above.some((line) => line.startsWith('Table check')), 'the paragraph before it is above it: ' + JSON.stringify(layout));
-  assert(layout.below.some((line) => line.startsWith('Following paragraph')), 'the text after it is below it: ' + JSON.stringify(layout));
+  const tableAt = layout.order.indexOf('TABLE');
+  assert(tableAt > 0 && layout.order.slice(0, tableAt).some((line) => line.startsWith('Table check')), 'the paragraph before it is above it: ' + JSON.stringify(layout.order));
+  assert(layout.order.slice(tableAt + 1).some((line) => line.startsWith('Following paragr')), 'the text after it is below it: ' + JSON.stringify(layout.order));
   if (geometryOnly) {
     console.log('TABLE_BOUNDS ' + JSON.stringify(layout));
     const { tallChapter } = await verifyTallBounds();
