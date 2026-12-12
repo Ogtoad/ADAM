@@ -172,9 +172,9 @@ function sanitize(input) {
 }
 
 // The key a choice of layoutKey or sizeKey is on this platform (ui/keys.mjs layoutKeyOf, sizeKeyOf).
-const MAC = process.platform === 'darwin';
-const layoutHeldKey = (choice) => (choice === 'auto' ? (MAC ? 'meta' : 'ctrl') : choice);
-const sizeHeldKey = (choice, layout) => (choice === 'auto' ? (layoutHeldKey(layout) === 'alt' ? (MAC ? 'meta' : 'ctrl') : 'alt') : choice);
+const { modKey } = require('../runtime/platform.cjs').current;
+const layoutHeldKey = (choice) => (choice === 'auto' ? modKey : choice);
+const sizeHeldKey = (choice, layout) => (choice === 'auto' ? (layoutHeldKey(layout) === 'alt' ? modKey : 'alt') : choice);
 const sameHeldKey = (layout, size) => layoutHeldKey(layout) === sizeHeldKey(size, layout);
 
 // The settings that are the person's at this computer, not the book's (createWorkspaceConfig input).

@@ -146,12 +146,14 @@ function typeGuide(type) {
 }
 const estimate = (type, blocks, width, nodeType, columns = 1) => N.estimateHeight(type, blocks, width, nodeType, columns);
 // A node's height after what it holds changed: its measured height, moved by what the estimate
-// says changed (the window measures it again when it next draws it).
+// says changed (the window measures it again when it next draws it). A node no taller than the
+// least it was made to be is a box with room in it: what it holds fills that room first.
 function heightAfter(type, node, before, after, width = node.width, columns = node.columns ?? 1, fontSize = node.fontSize) {
   if (node.type === 'widget') return node.height;
   const was = estimate(N.sizedType(type, node.fontSize), before, node.width, node.type, node.columns ?? 1), now = estimate(N.sizedType(type, fontSize), after, width, node.type, columns);
   // (Never lower than the least it was made to be: a block dragged out, or of a template.)
-  return r(Math.min(1, Math.max(N.LEAST_HEIGHT, node.minHeight ?? 0, node.height + now - was)));
+  const boxed = Number.isFinite(node.minHeight) && node.height <= node.minHeight + N.EPS;
+  return r(Math.min(1, Math.max(N.LEAST_HEIGHT, node.minHeight ?? 0, boxed ? now : node.height + now - was)));
 }
 // How far down from y a box of a width may reach on a page: to the next node under it (less the
 // gap) or the page's foot. push: what stands under it makes way, so only the page's foot and the
@@ -164,13 +166,14 @@ function roomAt(doc, pageId, { x, y, width }, skip = new Set(), { push = false }
 
 // The blocks of a text that fit a height at a width: as many whole blocks as fit, then of the
 // next one (a paragraph, a list item, a heading or code) as much as fits, cut at a word end.
-// Returns { taken, rest } (rest: what did not fit, the cut block's end under a new id).
+// Returns { taken, rest } (rest: what did not fit, the cut block's end under a new id). beside:
+// blocks that stand in the same text block already and take their share of the height.
 const CUTTABLE = new Set(['paragraph', 'listItem', 'heading1', 'heading2', 'code']);
-function fit(type, blocks, width, room, newId, columns = 1) {
+function fit(type, blocks, width, room, newId, columns = 1, beside = []) {
   const taken = [];
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index];
-    if (estimate(type, [...taken, block], width, 'text', columns) <= room + N.EPS) { taken.push(block); continue; }
+    if (estimate(type, [...beside, ...taken, block], width, 'text', columns) <= room + N.EPS) { taken.push(block); continue; }
     const text = (block.runs ?? []).map((run) => run.text).join('');
     if (CUTTABLE.has(block.kind) && text.length > 1) {
       // The ends of words (after a space or a line), and the longest part that fits.
@@ -180,7 +183,7 @@ function fit(type, blocks, width, room, newId, columns = 1) {
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
         const [first] = cutRuns(block.runs, ends[mid]);
-        if (estimate(type, [...taken, { ...block, runs: first }], width, 'text', columns) <= room + N.EPS) { best = mid; lo = mid + 1; } else hi = mid - 1;
+        if (estimate(type, [...beside, ...taken, { ...block, runs: first }], width, 'text', columns) <= room + N.EPS) { best = mid; lo = mid + 1; } else hi = mid - 1;
       }
       if (best >= 0) {
         const [first, after] = cutRuns(block.runs, ends[best]);
@@ -264,8 +267,8 @@ function stripPlacement(placement = {}) {
   return kept;
 }
 // A pinned panel's placement: { kind: 'workspace', x?, y?, width?, height? }, in the page's units.
-// It has a place and a size (with none given: the top right corner, and a widget's estimated
-// height until the window measures it), so that blocks make way for it (makeWayForPinned).
+// It has a place and a size (with none given: the top right corner, and N.PINNED_HEIGHT tall
+// until the window measures it), so that blocks make way for it (makeWayForPinned).
 function pinnedPlacement(tool, placement = {}, asked = {}) {
   const next = { ...stripPlacement(placement), kind: 'workspace' };
   for (const key of ['x', 'y', 'width', 'height']) {
@@ -283,7 +286,7 @@ function pinnedPlacement(tool, placement = {}, asked = {}) {
   }
   if (Number.isFinite(next.x) && Number.isFinite(next.y)) {
     next.width ??= r(Math.max(N.LEAST_WIDTH, Math.min(DEFAULT_WIDTH.widget, 0.5 - next.x)));
-    next.height ??= N.estimateHeight(null, [], next.width, 'widget');
+    next.height ??= N.PINNED_HEIGHT;
     if (!N.onPage({ x0: next.x, y0: next.y, x1: next.x + next.width, y1: next.y + next.height })) throw Error(tool + ': a pinned panel at x ' + next.x + ', y ' + next.y + ', width ' + next.width + ', height ' + next.height + ' reaches past the edge of the page');
   }
   return next;

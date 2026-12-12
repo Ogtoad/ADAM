@@ -5,8 +5,8 @@
 //   named clients: each with its own token and its own scope inside the workspace's, revocable.
 //
 // Data comes in four kinds, each bringing the read tools and resources that show it:
-//   canvas    the pages: page.list, page.read, canvas.read, canvas.overview, canvas.search,
-//             content.read of pages and blocks; resources adam://canvas/pages/<page id> (any
+//   canvas    the pages: page.list, page.read, page.context, canvas.read, canvas.overview,
+//             canvas.search, content.read of pages and blocks; resources adam://canvas/pages/<page id> (any
 //             page; the pages of the chapter showing are listed) and
 //             adam://canvas/chapters/<number>/pages/<number> (a page by its place in the book)
 //   sources   the chosen registered sources: sources.list, sources.snapshot;
@@ -20,10 +20,12 @@
 //             and adam://sessions/<runId>, subscribable; and, over the socket, AHP read-only
 //   tools     any further tool the owner's attachment has (publicTools and the connected
 //             external MCP servers' tools), one by one.
+// Each of the four kinds also brings the book's search, book.search and book.readHit, which
+// answers under the caller's grants (books/book-search.cjs).
 //
 // A new workspace shares nothing with anyone but its owner, whose own attachment is unchanged.
-// Tokens are 32 random bytes, shown once when made; only their SHA-256 is stored, in a 0600
-// file, and a presented token is compared in constant time. Every call is checked against the
+// Tokens are 32 random bytes, shown once when made; only their SHA-256 is stored, in the
+// book's sharing document, and a presented token is compared in constant time. Every call is checked against the
 // client's scope as it stands at that moment, so a change or a revocation applies at once.
 const { documentOf } = require('../books/librorum-file.cjs');
 const { EventEmitter } = require('node:events');
@@ -82,7 +84,7 @@ function createSharing({ file, doc }) {
     return client;
   };
   const mint = () => {
-    const token = 'hws_' + randomBytes(32).toString('base64url');
+    const token = 'adam_' + randomBytes(32).toString('base64url');
     return { token, tokenHash: hash(token).toString('hex') };
   };
   // A client's scope as it applies now: its own, inside the workspace's, with the read tools its
@@ -153,9 +155,10 @@ function createSharing({ file, doc }) {
       return { ...state.http };
     },
     http: () => ({ ...state.http }),
-    // The client a token belongs to, or nothing. Constant-time on the hash.
+    // The client a token belongs to, or nothing. Constant-time on the hash. A token made
+    // before the app was named Adam starts with hws_ and holds until it is revoked.
     authenticate(token) {
-      if (typeof token !== 'string' || !token.startsWith('hws_') || token.length > 200) return undefined;
+      if (typeof token !== 'string' || !/^(adam|hws)_/.test(token) || token.length > 200) return undefined;
       const presented = hash(token);
       return this.authenticateBy((stored) => stored.length === presented.length && timingSafeEqual(stored, presented));
     },

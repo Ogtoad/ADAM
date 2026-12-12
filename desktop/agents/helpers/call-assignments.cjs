@@ -205,7 +205,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     }
     return { started };
   },
-    'Start a session of the call on an assignment, to work beside you. With tasks, start several at once, one per independent task. Model and effort are optional. instruction: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Results return to the coordinator by default. In Mitosis mode results are spoken by default. speakResult overrides the mode default. Give each assignment once.');
+    'Start a session of the call on an assignment, to work beside you. With tasks, start several at once, one per independent task. Model and effort are optional. instruction: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Its result is said to the user when it ends, in either workflow; the orchestrator reads it too, with its next turn. speakResult false keeps it from being said: the orchestrator is then given a turn for it and reports. Give each assignment once.');
   const forkArgs = { ...helperArgs };
   delete forkArgs.continues;
   add('sessions.fork', { ...forkArgs, from: str }, ['from'], async (args, principal) => {
@@ -362,7 +362,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
         ...(entry.output ? { result: brief(entry.output, 600) } : {}), ...(entry.error ? { error: brief(entry.error, 300) } : {}), ...(entry.waiting ? { waiting: entry.waiting } : {}) };
     });
     return { sessions: [...started, ...handed] };
-  }, 'In Orchestrator mode the active list contains running workers. Set includeFinished true to also see their receipts and results. The sessions this call has now, at work or not, however each started: those a turn of the call started (ids turn-1, turn-2 and so on) and those a session started with sessions.dispatch. atWork says whether one is working at this moment; one that is not has ended and is still there, to be read, followed up or deleted. Each has its id, its state (running, or how it ended), what it was given, what it is doing now while it works, and what it did or its result once it ended. you marks yourself. The id is what sessions.read, sessions.steer, sessions.stop and sessions.delete take. Sessions of earlier calls, ones no longer listed, and what the page said before a change are not here: sessions.history searches those.');
+  }, 'In Orchestrator mode the active list contains running workers. Set includeFinished true to also see their receipts and results. The sessions this call has now, at work or not, however each started: those a turn of the call started (ids turn-1, turn-2 and so on) and those a session started with sessions.dispatch. atWork says whether one is working at this moment; one that is not has ended and is still there, to be read, followed up or deleted. Each has its id, its state (running, or how it ended), what it was given, what it is doing now while it works, and what it did or its result once it ended. you marks yourself. The id is what sessions.read, sessions.steer, sessions.stop and sessions.delete take. Sessions of earlier calls, ones no longer listed, and what the page said before a change are not here: read with history searches those.');
   add('sessions.read', { id: sessionId, limit: int, after: int }, ['id'], ({ id, limit = 40, after }, principal) => {
     const reader = principal?.runId && agents.get(principal.runId);
     const branch = reader && dispatches.get(reader.origin)?.branch;
@@ -374,12 +374,13 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     }
     const runId = TURN.test(id) ? turnsOfCall().find((turn) => turn.id === id)?.runId : latestSessionRun(id)?.runId ?? (agents.get(id) ? id : null);
     const run = runId && agents.get(runId);
-    if (!run) throw Error('No session ' + id + ' to read. Sessions: ' + knownSessions() + '. An earlier one is found with sessions.history.');
+    if (!run) throw Error('No session ' + id + ' to read. Sessions: ' + knownSessions() + '. An earlier one is found with read { history }.');
     const count = Math.max(1, Math.min(Number(limit) || 40, 200));
     const entries = after === undefined ? agents.logTail(runId, 'all', count) : agents.logs(runId, { after, limit: count }).entries;
     return { id, state: run.state, ...(callRoles.get(runId) === 'mitosis' && run.state === 'complete' && run.output && after === undefined ? { outcome: run.output } : {}), entries: entries.map((entry) => ({ seq: entry.seq, at: entry.at, text: String(entry.text).slice(0, 800) })),
       ...(entries.length ? {} : { note: 'Nothing is logged for it yet.' }) };
-  }, 'Read what a session of the call has done so far, while it works or after it ended: the end of its log, newest last (each tool call and its result, what it wrote, how it ended). id: the session, as sessions.list names it, or an earlier one as sessions.history names it. limit: how many entries, 40 unless given. Reading changes nothing for that session.');
+  }, 'Read what a session of the call has done so far, while it works or after it ended: the end of its log, newest last (each tool call and its result, what it wrote, how it ended). id: the session, as sessions.list names it, or an earlier one as read with history names it. limit: how many entries, 40 unless given. Reading changes nothing for that session.');
+  // Reached as read { history } (workspace.cjs): no session holds it under its own name.
   // What is no longer in front of anyone: sessions of this and earlier calls, by what they were
   // given, wrote and did (the runs and their logs, kept in the book), and what the page said
   // before a change (page-history.cjs). One tool, because the question is one: what was there.
@@ -387,10 +388,10 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     if (typeof id === 'string' && id) {
       if (/^change-\d+$/.test(id)) {
         const change = pageHistory.get(id);
-        if (!change) throw Error('No change ' + id + '. Search for it: sessions.history with text.');
+        if (!change) throw Error('No change ' + id + '. Search for it: read { history: { text } }.');
         return { ...change, note: 'was is what the change took away and became what it put there, as Markdown. To put text back, write it with canvas.write.' };
       }
-      throw Error('sessions.history reads a change in full by its id (change-12). A session is read with sessions.read.');
+      throw Error('read { history: { id } } reads a change in full by its id (change-12). A session is read with sessions.read.');
     }
     const most = Math.max(1, Math.min(Number(limit) || 8, 30));
     const need = String(text).toLowerCase().split(/\s+/).filter(Boolean);

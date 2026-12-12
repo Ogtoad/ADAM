@@ -894,3 +894,67 @@ test('the filter is asked at the end of the voice\'s turns too: a promise of wor
   assert.equal(requests.length, 2);
   assert.deepEqual(events(requests[1]), ['handoff: Add a row']);
 });
+
+test('a note from Adam goes to the session that has the tools and not to the voice: it starts a helper session, what was put on the page waits for the next, and a result stays the voice\'s', async (t) => {
+  const asked = [];
+  const { server, relay } = await call(t, { assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
+    think: async (turn) => { asked.push(turn); return { text: 'Summarised the failed run on the page.', runId: 'r' + asked.length }; } });
+  const toVoice = () => server.requests.filter((r) => r.method === 'thread/realtime/appendText').map((r) => r.params.text);
+  assert.equal(await relay().note('ADAM_PAGE {"added":{"blocks":[{"id":"b1"}]}}'), true);
+  await settle();
+  assert.equal(asked.length, 0, 'what was put on the page starts nothing');
+  assert.equal(await relay().note('ADAM_TRIGGER {"trigger":"CI failed","instruction":"Summarise it"}'), true);
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.deepEqual(ctx(asked[0]).transcript, ['Note from Adam: ADAM_PAGE {"added":{"blocks":[{"id":"b1"}]}}', 'Note from Adam: ADAM_TRIGGER {"trigger":"CI failed","instruction":"Summarise it"}']);
+  assert.equal(ctx(asked[0]).owed, undefined);
+  assert.deepEqual(toVoice().filter((text) => text.includes('ADAM_')), [], 'the voice is given no note');
+  assert.deepEqual(server.spoken(), [], 'a note makes the voice say nothing');
+  // The end of dispatched work is the voice's to say.
+  await relay().note('ADAM_RESULT {"dispatchId":"d1","error":"It failed."}');
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.deepEqual(toVoice().filter((text) => text.includes('ADAM_')), ['ADAM_RESULT {"dispatchId":"d1","error":"It failed."}']);
+});
+
+test('the coordinator is given a note from Adam as an event and takes a turn for it', async (t) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = require('../helpers/orchestrator.cjs').createOrchestrationStore(db);
+  const requests = [];
+  const { server, relay } = await call(t, { saved: { helperMode: 'orchestrator' },
+    coordinatorInbox: key => store.open(key), assistantRoute: () => ({ provider: 'claude', model: 'haiku' }),
+    think: async (turn) => { requests.push(turn); return { text: 'Decided' }; } });
+  await relay().note('ADAM_PAGE {}');
+  await settle();
+  assert.equal(requests.length, 0);
+  await relay().note('ADAM_SIGNAL {"sourceId":"feed"}');
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.deepEqual(ctx(requests[0]).events.map((event) => event.kind + ': ' + event.text), ['page: ADAM_PAGE {}', 'note: ADAM_SIGNAL {"sourceId":"feed"}']);
+  assert.equal(server.requests.some((r) => r.method === 'thread/realtime/appendText' && r.params.text.includes('ADAM_')), false);
+  assert.deepEqual(server.spoken(), []);
+});
+
+test('where the voice model has the tools itself, a note from Adam goes to it', async (t) => {
+  const { server, relay } = await call(t);
+  await relay().note('ADAM_TRIGGER {"trigger":"CI failed"}');
+  assert.deepEqual(server.requests.filter((r) => r.method === 'thread/realtime/appendText').map((r) => [r.params.role, r.params.text]), [['developer', 'ADAM_TRIGGER {"trigger":"CI failed"}']]);
+});
+
+test('in Mitosis the steps of a session that was handed work start no session of the call: its waiting for the user and its end do', async (t) => {
+  const asked = [];
+  const { relay } = await call(t, { assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }),
+    think: async (turn) => { asked.push(turn); return { text: 'NOTHING', runId: 'r' + asked.length }; } });
+  for (const [seq, type] of [[1, 'started'], [2, 'text'], [3, 'tool.started'], [4, 'tool.finished'], [5, 'progress']]) relay().sessionUpdate({ id: 'worker-A', seq, type, text: 'step' });
+  await settle();
+  assert.equal(asked.length, 0);
+  relay().sessionUpdate({ id: 'worker-A', seq: 6, type: 'tool.waiting', title: 'Run make' });
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.deepEqual(ctx(asked[0]).transcript, ['Subscribed session activity: {"id":"worker-A","seq":6,"type":"tool.waiting","title":"Run make"}'], 'the steps before it are in its log, not in the turn');
+  relay().sessionUpdate({ id: 'worker-A', seq: 7, type: 'completed' });
+  await settle();
+  assert.equal(asked.length, 2);
+});

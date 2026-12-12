@@ -6,9 +6,11 @@
 //   cookies   one site's session cookies, taken from a browser panel or pasted
 //   account   one site's username and password, with which Adam signs in there again
 //   secret    anything else: a value, and if it is to be one, the variable it is given as
-// A value is encrypted at rest, is never returned by a command, and is handed out inside the
-// host only for a use the user allowed for it: a browser origin, an API connection, a program,
-// or shell commands. Anything on its way to an agent, a log or a widget goes through redact().
+// A value is encrypted at rest where the system has a keyring; where it has none it is only
+// obscured, in a file nobody else can read, and the wallet says so (protection, warning). It is
+// never returned by a command, and is handed out inside the host only for a use the user allowed
+// for it: a browser origin, an API connection, a program, or shell commands. Anything on its way
+// to an agent, a log or a widget goes through redact().
 //
 // A login saved from the embedded browser belongs to one site (its origin). It is handed out only
 // for that origin: to fill the sign-in form there, or as the credentials of an API contract whose
@@ -31,6 +33,10 @@ const ORIGIN = /^https?:\/\/[a-z0-9.-]+(:\d+)?$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/;
 const USE = /^(browser:https?:\/\/[a-z0-9.-]+(:\d+)?|api:[a-z0-9][a-z0-9-]{0,40}|program:[a-z0-9][a-z0-9-]{0,40}|shell)$/;
 // Without an OS keyring the value is only obscured; the file's permissions are the protection.
+// UNENCRYPTED is what the user is told then (Settings, Wallet).
+const UNENCRYPTED = 'Secrets are not encrypted on this system. No system keyring was found, so they are only kept in a file nobody else can read: '
+  + 'anything that runs as you, or reads your disk or a backup of it, can read them. To have them encrypted, install and unlock a keyring '
+  + '(on Linux, GNOME Keyring or KWallet), start Adam again, and save each secret again.';
 const PLAIN = { protection: 'file-permissions', encrypt: (text) => Buffer.from(text, 'utf8').toString('base64'),
   decrypt: (data) => Buffer.from(data, 'base64').toString('utf8') };
 
@@ -123,6 +129,7 @@ function createWallet({ file, doc, vault = PLAIN, notify = () => {} }) {
     && item.username.toLowerCase() === username.toLowerCase();
   return {
     protection: vault.protection,
+    warning: vault.protection === 'file-permissions' ? UNENCRYPTED : null,
     list: () => items.map(describe),
     // What an agent may know: which credentials exist and what each may be used for.
     names: () => items.map(({ name, kind, allow, origin, variable, expiresAt }) => ({ name, kind, ...(variable ? { variable } : {}), ...(origin ? { site: origin } : {}),
@@ -312,7 +319,8 @@ function registerWallet({ add, wallet, oauth = null }) {
   }
   add('wallet.keepCookies', { origin: str, cookies: str }, ['origin', 'cookies'], ({ origin, cookies }) => wallet.keepCookies({ origin, cookies }),
     'Keep a site\'s session cookies, given as a Cookie header (name=value; name2=value2). For the user only.');
-  add('wallet.list', {}, [], () => ({ protection: wallet.protection, credentials: wallet.list() }), 'List stored credentials without their values. For the user only.');
+  add('wallet.list', {}, [], () => ({ protection: wallet.protection, ...(wallet.warning ? { warning: wallet.warning } : {}), credentials: wallet.list() }),
+    'List stored credentials without their values, and how they are protected: a warning where they are not encrypted. For the user only.');
   add('wallet.save', { id: str, name: str, kind: { type: 'string', enum: [...KINDS, ...Object.keys(ALIASES)] }, username: str, secret: str, allow: { type: 'array' }, site: str,
     variable: str, service: { type: 'object' }, expiresAt: str, note: str }, ['name', 'kind'],
     (args) => wallet.save(args), 'Add or replace a credential. For the user only.');

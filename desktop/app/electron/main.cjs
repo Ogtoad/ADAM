@@ -16,7 +16,8 @@ const { createPipelineBackend } = require('../../agents/voice/pipeline-backend.c
 const { createVoiceBackend } = require('../../agents/voice/session.cjs');
 app.setName('Adam');
 // macOS, started from Finder or the Dock: the user's shell has the PATH their programs are on.
-if (process.platform === 'darwin' && !process.env.TERM) process.env.PATH = platform.loginPath() ?? process.env.PATH;
+const loginPath = !process.env.TERM && platform.loginPath();
+if (loginPath) process.env.PATH = loginPath;
 // Scripted widget elements run in frames of their own origin, served by the host.
 // corsEnabled: widget libraries that are ES modules are fetched with CORS from those frames.
 protocol.registerSchemesAsPrivileged([{ scheme: widgetFrame.SCHEME, privileges: { standard: true, secure: true, corsEnabled: true } }]);
@@ -33,7 +34,7 @@ if (process.env.ADAM_FAKE_MEDIA === '1') {
 }
 // Global shortcuts under Wayland go through the desktop's portal (app/electron/global-talk.cjs); nothing
 // is asked of it unless the book turns the global talk key on.
-if (process.platform === 'linux')
+if (platform.globalShortcutsPortal)
   app.commandLine.appendSwitch('enable-features', [app.commandLine.getSwitchValue('enable-features'), 'GlobalShortcutsPortal'].filter(Boolean).join(','));
 const page = path.join(__dirname, '../window/index.html');
 const origin = pathToFileURL(page).href;
@@ -58,15 +59,14 @@ app.on('open-file', (event, file) => {
 });
 // Where it is recorded that the user removed Adam's launcher and file type (file-type.cjs ensure).
 const launcherDeclined = () => path.join(app.getPath('userData'), 'launcher-removed');
-if (process.platform === 'win32') app.setAppUserModelId(require('../../packaging/release.json').appUserModelId);
+if (platform.appUserModelId) app.setAppUserModelId(require('../../packaging/release.json').appUserModelId);
 // The real-app check runs on a display of its own where there is one to be had, however it was
 // started (app/electron/check-display.cjs): this process only starts that one and ends with its result.
 const checkDisplay = require('./check-display.cjs');
 checkDisplay.reportExit();
 if (process.argv.includes('--verify-workspace') && checkDisplay.available()) {
   checkDisplay.run(process.execPath, process.argv.slice(1)).then((code) => app.exit(code));
-} else if (process.argv.includes('--verify-workspace') && process.platform === 'linux' &&
-    !process.env.ADAM_CHECK_INSIDE && !process.env.ADAM_CHECK_VISIBLE) {
+} else if (process.argv.includes('--verify-workspace') && checkDisplay.wanted()) {
   console.error('The real-app check needs a private display. Install kwin_wayland or start it inside a dedicated virtual display.');
   app.exit(1);
 } else if (process.argv.includes('--register-file-type') || process.argv.includes('--unregister-file-type')) {
@@ -154,7 +154,7 @@ async function launch() {
     backgroundColor: '#000000',
     show: false,
     title: 'Adam',
-    icon: path.join(appDir, 'packaging', 'icons', process.platform === 'win32' ? 'adam.ico' : 'adam-256.png'),
+    icon: path.join(appDir, 'packaging', 'icons', platform.windowIcon),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       sandbox: true,
@@ -180,7 +180,8 @@ async function launch() {
       permission === 'media' &&
       details.mediaType === 'audio',
   );
-  // Wallet secrets are encrypted with the OS keyring where there is one.
+  // Wallet secrets are encrypted with the OS keyring where there is one. Where there is none they
+  // are only obscured, and the wallet warns of it (wallet.cjs, protection 'file-permissions').
   const keyring = safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
   const vault = safeStorage.isEncryptionAvailable() ? {
     protection: keyring ? 'os-keyring' : 'file-permissions',
@@ -277,7 +278,7 @@ async function launch() {
         // Files or folders for the conversation's context. Only macOS has one picker for both;
         // elsewhere the caller asks for one kind.
         pickPaths: async ({ defaultPath, kind = 'any' }) => {
-          const both = process.platform === 'darwin' ? ['openFile', 'openDirectory'] : ['openFile'];
+          const both = platform.picksFilesAndFoldersTogether ? ['openFile', 'openDirectory'] : ['openFile'];
           const choice = await dialog.showOpenDialog(window, {
             title: 'Add to context', buttonLabel: 'Add to context', defaultPath,
             properties: [...(kind === 'directories' ? ['openDirectory'] : kind === 'files' ? ['openFile'] : both), 'multiSelections', 'showHiddenFiles'],

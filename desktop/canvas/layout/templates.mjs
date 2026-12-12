@@ -106,7 +106,7 @@ export function templateOfPage(doc, pageId, aspect = REFERENCE.width / REFERENCE
 }
 
 // How a template's sheets are said: "2 × √2:1".
-export const paperName = (paper) => (paper.sheets > 1 ? paper.sheets + ' × ' : '') + ratioName(paper.ratio) + (paper.whole ? ' (the screen it was saved on)' : '');
+export const paperName = (paper) => (paper.sheets > 1 ? paper.sheets + ' × ' : '') + ratioName(paper.ratio) + (paper.whole ? ' (the whole page)' : '');
 // The blocks of a page made from a template on a canvas of a shape: for each box a text block (a
 // node) holding one empty block of its kind, alignment and hint. ids: { node(), block() }.
 export function pageFromTemplate(template, pageId, ids, aspect) {

@@ -90,7 +90,7 @@ test('the attachment handshake never sends the token, and the bridge stops at an
     });
   });
   // A named pipe on Windows, where a socket file cannot be listened on.
-  const socket = process.platform === 'win32' ? '\\\\.\\pipe\\adam-test-' + require('node:crypto').randomUUID() : path.join(dir, 'fake.sock');
+  const socket = require('../runtime/platform.cjs').current.windows ? '\\\\.\\pipe\\adam-test-' + require('node:crypto').randomUUID() : path.join(dir, 'fake.sock');
   await new Promise((resolve) => standIn.listen(socket, resolve));
   t.after(() => standIn.close());
   const descriptor = path.join(dir, 'client.json');

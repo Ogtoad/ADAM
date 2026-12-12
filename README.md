@@ -112,7 +112,7 @@ The Windows installer registers `.librorum` book files for you. On Linux Adam re
 | **Linux** | Nothing more for terminals and for the guard that ends every process Adam starts when its owner ends: the package carries a helper for them. Chromium's sandbox needs either unprivileged user namespaces or `chrome-sandbox` made setuid root. |
 | **Windows** | Windows 10 version 1809 or later, or Windows 11. Nothing else: the process helper is in the package. |
 | **Both** | Git, for the Git panel. A microphone and speakers for voice. |
-| **Models** | The `codex` command-line tool on `PATH`, signed in to a ChatGPT account: it carries the voice call and is the default provider for helpers. Optionally the `claude` command-line tool (Claude Code), signed in, or an OpenAI-compatible endpoint with an API key, as the provider for helpers. |
+| **Models** | For the helpers that think and act for a call: the `codex` command-line tool on `PATH`, signed in to a ChatGPT account (the default provider), or the `claude` command-line tool (Claude Code), signed in, or an OpenAI-compatible endpoint with an API key. For the voice itself: a ChatGPT sign-in, which Adam's own call module uses with no `codex` tool (a build without the module needs the tool), or an API key for an OpenAI-compatible endpoint or for xAI's voice API. |
 | **Optional** | The `gh` command-line tool, signed in, to show GitHub Actions runs in the Git panel. On Linux, a systemd user manager: Adam then also puts long-running process trees in a scope, which catches the rare tree that outlives its guard. |
 
 Adam only uses the two command-line tools; it does not sign in for you outside them. If `codex` or `claude` is missing or signed out, Settings › Accounts and Settings › Voice say so by name.
@@ -145,7 +145,7 @@ A new book is created in Adam's own folder, so that is where your data is until 
 |---|---|---|
 | **Books made in Adam** (your data), with the list of books for each project folder | `~/.config/Adam/libraries/` | `%APPDATA%\Adam\libraries\` |
 | A book you saved or opened elsewhere | where you put it | where you put it |
-| App settings that are not personal content: voice device settings, the window's browser profile | `~/.config/Adam` | `%APPDATA%\Adam` |
+| App settings that are not personal content and are the same in every book: key bindings, the microphone and the talk key (`input-settings.json`), voice device settings, the window's browser profile | `~/.config/Adam` | `%APPDATA%\Adam` |
 | The voice sign-in (a Codex profile of Adam's own, with the thread history of voice calls) | `~/.config/Adam Voice/codex-profile` | `%APPDATA%\Adam Voice\codex-profile` |
 | An open book's working folder: a local socket, files written out for tools, a protected book's decrypted copy | `$XDG_RUNTIME_DIR/adam-…` (memory-backed), else `/dev/shm`, else the temporary folder | `%TEMP%\adam-…`; a protected book is held in the app's memory instead |
 
@@ -159,23 +159,24 @@ Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 - **What was sent to a model provider**, which is subject to that provider's terms.
 - **Files in the project folder**, and anything you exported.
 
-## Holding Ctrl or Alt: move, resize and size things
+## Moving, resizing and sizing things
 
-A page is a canvas of blocks: text, pictures, tables, formulas and widgets, each standing where it was put, none over another: what is in the way makes way. Two keys change the page itself rather than what is written on it. **Ctrl** (Cmd on macOS) moves blocks, resizes them by their sides and, with the wheel, scales what they hold. **Alt** (Option on macOS) with the wheel changes a panel's padding. Either can be another key, and so can the shortcuts: Settings, *Keys*. Nothing below needs a settings dialog; you do it where you are looking.
+A page is a canvas of blocks: text, pictures, tables, formulas and widgets, each standing where it was put, none over another: what is in the way makes way. A plain drag moves a block. Two keys are held for the rest of the layout. **Ctrl** (Cmd on macOS) resizes things by their sides, moves a widget from anywhere on it and, with the wheel, scales what a block holds. **Alt** (Option on macOS) with the wheel changes a panel's padding. Either can be another key, and so can the shortcuts: Settings, *Input*. Nothing below needs a settings dialog; you do it where you are looking.
 
-**Hold Ctrl and the layout shows itself.** After a moment, every block and panel shows as a box that fits around its content. The one under the pointer is outlined, with grips on its two sides. Release Ctrl and they are gone; without it nothing can be moved or resized by accident.
+**Hold Ctrl and the layout shows itself.** After a moment, every block and panel shows as a box that fits around its content. The one under the pointer is outlined, with grips on its two sides and at its bottom-right corner. Release Ctrl and they are gone. A block you clicked to select shows the same grips with no key held; a widget pinned to the view shows them with Ctrl held.
 
-**Hold Ctrl and drag to move things:**
+**Drag to move things:**
 
 | Drag | To |
 |---|---|
-| A block or a panel, from anywhere on it | Another place on the page, or onto a page number in the footer to send it to that page |
-| A page number in the footer | Another position, to reorder the pages |
-| A chapter in the chapter list | Another position, to reorder the chapters |
+| A block from anywhere on it, a widget by its title bar | Another place on the page, or onto a page number in the footer to send it to that page |
+| With Ctrl held: the block being written in, or a widget from anywhere on it | The same |
+| With Ctrl held: a page number in the footer | Another position, to reorder the pages |
+| With Ctrl held: a chapter in the chapter list | Another position, to reorder the chapters |
 
-While you drag a block or a panel, the place it would land is outlined, and it is drawn to the page's edges and middle and to the edges of the other blocks. Let it go anywhere on the page: the blocks in its way move to the nearest room, on the same page or the next. Press Esc or release Ctrl to cancel, and the page goes back. Every one of these is a single step for Ctrl+Z.
+While you drag a block or a panel, the place it would land is outlined, and it is drawn to the page's edges and middle and to the edges of the other blocks. Let it go anywhere on the page: the blocks in its way move to the nearest room, on the same page or the next. Press Esc (or release Ctrl, if you held it) to cancel, and the page goes back. Every one of these is a single step for Ctrl+Z.
 
-**Hold Ctrl and drag a side to resize.** Only the width is dragged: a block's height is its content's, so a narrower block of text is taller, and what it grows over makes way.
+**Select a block (or hold Ctrl) and drag a side to resize.** Only the width is dragged: a block's height is its content's, so a narrower block of text is taller, and what it grows over makes way. **Drag the corner grip to scale it** with what it holds.
 
 **Hold Ctrl and turn the wheel over a block to scale what it holds:** a paragraph, a table, a picture, a widget. Its place and width stay as they are, and a readout says by how much.
 
@@ -204,7 +205,7 @@ You can move a widget, resize it, or close it like any panel. To change what it 
 
 Many services you use have no feed and no public API you could plug in, only a web app. Adam can turn what that web app does into a connection of your own:
 
-1. **You do the task once, by hand.** Open the embedded browser (*Record a workflow…* in the page menu), sign in and do what you normally do: open your inbox, list your orders, search for something. Adam records the requests the page makes while you work.
+1. **You do the task once, by hand.** Open the embedded browser (*Record a workflow…* in the book menu), sign in and do what you normally do: open your inbox, list your orders, search for something. Adam records the requests the page makes while you work.
 2. **Secrets are taken out first.** Passwords, cookies and tokens are removed from the recording before any agent can read it. If you allow it in Settings › Wallet, the login you typed is saved to the Secrets Wallet under a name, tied to that site.
 3. **The assistant reads the recording** and works out which calls the web app made and what they mean: "list messages", "open one", "search". It writes this down as a **contract**: the service's address, its calls, and the *name* of the saved login to use. Never the login itself.
 4. **You approve the contract** in Settings › Web apps and connections. Nothing can call the service before that.
@@ -219,10 +220,10 @@ This works for services that answer the same calls outside the browser. It is yo
 
 Adam is a local application that acts with your user account. Read this before pointing it at anything you care about.
 
-- **Commands.** The assistant and its helpers can run commands on your machine in the project folder. By default **the voice assistant asks**: each command waits in its widget on the page until you click *Run* or *Decline*. **Dispatched helpers are allowed** to run commands without asking, because they work unattended. Both settings are yours to change in Settings › System (*Ask me for each command*, *Allow*, *Off*). Helpers that run on Codex or Claude Code also use those tools' own file and command access, under those tools' own sandbox and permission rules. **Adam adds no sandbox of its own.**
+- **Commands.** The assistant and its helpers can run commands on your machine in the project folder. By default **Adam asks**: each command waits in its widget on the page until you click *Run* or *Decline*. One setting covers the sessions that work for a call and the helpers they start, and it is yours to change in Settings › System (*Ask me for each command*, *Allow*, *Off*). Helpers that run on Codex or Claude Code also use those tools' own file access, and with *Allow* their own shell, under those tools' own sandbox and permission rules. **Adam adds no sandbox of its own.**
 - **Processes.** Every process Adam starts belongs to the command, helper run, voice call or book that started it and is ended with it, with everything it started, also when Adam crashes. A process an agent started outlives its run only if you click *Keep running* in its widget.
 - **What only you can do.** No agent has a tool to open, create, delete, lock or unlock a book, to set or remove a password, to read a secret's value, to approve its own command, a widget library, a theme or an API utility, to change permissions or model settings, or to share the workspace. These are in the menus and in Settings.
-- **Secrets.** The Secrets Wallet stores credentials encrypted with the operating system's keyring where there is one. Agents see names, never values; a secret is supplied at the moment of use, only for the site, connection, utility or shell use you allowed, and is masked in output. Traffic recorded from the embedded browser has credentials, cookies and tokens redacted before an agent can read it. The voice assistant and dispatched helpers can read what an open browser panel shows (its page, console and network traffic); only the voice assistant, at your request, can sign in or record.
+- **Secrets.** The Secrets Wallet stores credentials encrypted with the operating system's keyring where there is one. On a system without a keyring (a Linux desktop with neither GNOME Keyring nor KWallet) they are not encrypted, only kept in a file nobody else can read, and the Wallet tab in Settings shows a warning. Agents see names, never values; a secret is supplied at the moment of use, only for the site, connection, utility or shell use you allowed, and is masked in output. Traffic recorded from the embedded browser has credentials, cookies and tokens redacted before an agent can read it. The voice assistant and dispatched helpers can read what an open browser panel shows (its page, console and network traffic); only the voice assistant, at your request, can sign in or record.
 - **Protected books.** A password encrypts the whole book file; what it does not cover is listed under [Your data is the book](#your-data-is-the-book).
 - **Other programs.** Nothing is shared until you turn it on in Settings › Sharing; each client then gets its own token and its own scope, revocable at once. The local endpoint is a private socket (a named pipe on Windows) and, if you enable it, an HTTP port on `127.0.0.1` only. External MCP servers you add in Settings › Extensions run with your account and can be switched on or off per kind of agent.
 - **Widgets.** A scripted widget runs in a sandboxed frame with no network and no storage, and reaches the workspace only through the tools of whoever wrote it. Libraries it loads are ones you approved, checked against their hash.
@@ -232,7 +233,7 @@ Adam is a local application that acts with your user account. Read this before p
 - The Windows package has passed automated checks but has had little use on real Windows machines. [desktop/WINDOWS-CHECK.md](desktop/WINDOWS-CHECK.md) is the check to run if you want to help.
 - No automatic updates. To update, run a newer installer (or unpack a newer release) over the old one; your books are not in the program folder. On Linux there is no installer: Adam is a folder you unpack, and it adds its own entry to the application menu the first time it starts.
 - Linux and Windows are x64 only. **macOS is a preview**: a package for Apple Silicon is built from source (`npm run build:mac`) and its contents are checked, and CI starts it on a Mac, where the process guard's tests pass. Its self-check does not pass there yet (it stops at the third step, the page text around the voice card), nobody has used it on a Mac, the app is not notarized, and no release carries it. [desktop/RELEASE.md](desktop/RELEASE.md#macos) says what is done and what is left.
-- Voice needs the `codex` tool, a ChatGPT sign-in and a network connection. Without them the pages, panels and terminal still work.
+- Voice needs a network connection and a ChatGPT sign-in or an API key, and a provider for its helpers (the `codex` or `claude` tool, or an endpoint). Without them the pages, panels and terminal still work.
 - Remote access is not provided. Sharing is local; reaching it from another machine needs a tunnel of your own.
 - Keep an open book out of folders that a sync client (OneDrive, Dropbox) is watching; copy it there when it is closed.
 
@@ -271,7 +272,9 @@ The packages contain third-party software under its own licences:
 | Electron, with Chromium and Node.js | MIT (Electron); Chromium's and Node's own licences are in the package as `LICENSE` and `LICENSES.chromium.html` |
 | KaTeX (maths typesetting, with its fonts) | MIT |
 | xterm.js (`@xterm/xterm`, the terminal) | MIT |
+| Viz.js (`@viz-js/viz`, Graphviz as WebAssembly, for diagrams) | MIT |
 | highlight.js (`@highlightjs/cdn-assets`, code colouring) | BSD 3-Clause |
 | Liberation Mono, a subset embedded in the 1930s theme as "Adam Title Mono" | SIL Open Font License 1.1 ([text](desktop/ui/themes/OFL-1930s.txt)) |
 | Caladea, embedded in the 1930s theme | SIL Open Font License 1.1 ([text](desktop/ui/themes/OFL-Caladea.txt)) |
+| Noto Sans Mono, a subset embedded in the spool theme as "Adam Console Mono" | SIL Open Font License 1.1 ([text](desktop/ui/themes/OFL-NotoSansMono.txt)) |
 | D3 and uPlot, used only as test fixtures (`desktop/test/fixtures/widget-libraries/`) | ISC (D3), MIT (uPlot) |

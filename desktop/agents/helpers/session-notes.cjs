@@ -16,6 +16,8 @@
 //     Only sessions that concern the call: one the voice dispatched (it has a dispatch), or one on
 //     a followed host.
 //
+// Who of the call is given a note is the call's own matter (codex-backend.cjs helperNote: the
+// sessions that act for it, or the voice model where that has the tools).
 // A note is news only while the call is there: nothing is kept for a later call. The same state
 // of the same session is told once.
 const LIMITS = { blocks: 6, panels: 4, text: 100, title: 120, settleMs: 1500, sessionSettleMs: 300 };

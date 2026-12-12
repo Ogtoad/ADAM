@@ -15,6 +15,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { current: platform } = require('../../runtime/platform.cjs');
 
 // The file the command inside leaves its exit code in (KWin ends with its own).
 const EXIT_FILE = 'ADAM_CHECK_EXIT';
@@ -24,8 +25,10 @@ const INSIDE = 'ADAM_CHECK_INSIDE';
 let has;
 // Whether this run should get a display of its own: not when it is inside one already, and not
 // when the user asked to see it (ADAM_CHECK_VISIBLE=1, for looking at a step).
+const wanted = (env = process.env) => platform.checkDisplay && !env[INSIDE] && !env.ADAM_CHECK_VISIBLE;
+// Whether it can have one: KWin is installed.
 function available(env = process.env) {
-  if (process.platform !== 'linux' || env[INSIDE] || env.ADAM_CHECK_VISIBLE) return false;
+  if (!wanted(env)) return false;
   has ??= spawnSync('kwin_wayland', ['--version'], { stdio: 'ignore' }).status === 0;
   return has;
 }
@@ -68,4 +71,4 @@ function reportExit(env = process.env) {
   process.on('exit', (code) => { try { fs.writeFileSync(env[EXIT_FILE], String(code || process.exitCode || 0)); } catch {} });
 }
 
-module.exports = { available, run, reportExit };
+module.exports = { wanted, available, run, reportExit };

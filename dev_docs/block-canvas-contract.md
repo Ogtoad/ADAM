@@ -65,7 +65,16 @@ What the host, the window and the tools agree on. The audit behind it is
   - **Pinned widgets** (`placement.kind: 'workspace'`, with `x, y, width, height` in page units;
     the window writes the height back like a node's) are **obstacles**. They take their area
     away from every page. One the window has not measured yet is `nodes.mjs PINNED_HEIGHT` tall,
-    for the window and the host alike. With the layout key held a pinned widget has a block's
+    for the window and the host alike. One with no place kept (a pin of a book written before
+    format 10) is drawn at the top right, 0.3 wide, and the window writes that place back with
+    its height (`main.mjs measurePage`), so it is an obstacle from then on. The user drags one
+    no further than the page's edges, by its width and height (`moves.mjs`), as the tools
+    refuse a place past them.
+  - **A chapter's blocks make way for the pinned widgets when it opens (decided 2026-12-12).**
+    A widget pinned, moved or sized makes the blocks of the chapter showing make way; the other
+    chapters' blocks do so when their chapter is next opened in the window (`main.mjs
+    openChapter`), once as it opens, as a layout step that is not on the undo list. An agent
+    writing while a chapter shows goes by the obstacles on the host. With the layout key held a pinned widget has a block's
     grips (a side sets `placement.width`, the corner scales width, height and `placement.scale`);
     a resize is never refused: the blocks make way.
   - **With no position given,** a new block still goes in free room (`freeSpot`, which avoids
@@ -78,11 +87,19 @@ What the host, the window and the tools agree on. The audit behind it is
   - **A paste or a write still puts in only what fits on a page.** A block may grow down to the
     page's foot, pushing what is under it away, but never past the foot. Past that, the rest
     does not go in: the user is told, and an agent gets
-    `notWritten: { markdown, chars, room }` (the same from a write that fills a template's block).
+    `notWritten: { markdown, chars, room }` (the same from a write that fills a template's block,
+    and from `canvas.write { replace }`, decided 2026-12-12: the block said anew grows to the
+    foot and the rest is cut).
 - **Align:** with several blocks of a page selected, the context menu has *Align* (left edges,
   right edges, tops, bottoms, centres across, middles down), and agents have `canvas.align`.
   Their sides line up as close as each can get without lying over another block
   (`nodes.mjs alignNodes`); nothing else moves.
+- **Several blocks selected (decided 2026-12-12):** the layout key's wheel, *Font size* and
+  *Columns* change every selected block, as one step to undo. The wheel scales what each holds by
+  as much as the one under the pointer (`main.mjs scaleContents`); *Font size* and *Columns* skip
+  blocks that are not text (`setOfText`). Each changed block keeps its place in turn and what is
+  in its way makes way, another of them too (`makeRoomEach`); if one would pass the page's foot,
+  none is changed.
 - **Resizing:** a side grip sets the width (text set anew at it; height follows). The corner grip
   scales the block about its top left with what it holds: width and height by the factor, a text
   block's `fontSize`, a formula's or table's block `scale`, a widget's `placement.scale`; a picture by

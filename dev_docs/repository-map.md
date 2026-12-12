@@ -1,6 +1,6 @@
 # Adam repository map
 
-Working-tree snapshot covering 441 files, including this map. The inventory includes Git-tracked files and non-ignored untracked files. Installed dependencies, build output and Git internals are outside the inventory.
+Snapshot covering the 463 Git-tracked files, including this map. Installed dependencies, build output and Git internals are outside the inventory.
 
 Use the directory tree to locate a file. Its catalogue entry links to the source, names the features it exposes, and shows relationships in both directions. Each relationship carries its evidence type. A documentation link, test, file generator or license reference has a different role from a production caller. The catalogue indexes direct relative imports and loads, links between checked-in files, static tool calls and shipped guide topics.
 
@@ -39,6 +39,8 @@ harness-workspace/
 │   │   │   ├── agents.test.cjs  — Exercises 9 named cases. Examples include “scoped AHP snapshot, pending approval, reconnect and cancellation of a turn, a handoff and…
 │   │   │   ├── assignments.cjs  — Registers the public helper assignment tools and attaches their caller context.
 │   │   │   ├── call-assignments.cjs  — Routes voice-started helper assignments and cancellations through the workspace.
+│   │   │   ├── call-roles.cjs  — What the sessions that act for a voice call are told, by role, and what each of their turns is given.
+│   │   │   ├── call-roles.test.cjs  — Exercises 3 named cases. Examples include “a scope names tools a session can have, and keeps only those of the task”.
 │   │   │   ├── coordinate.cjs  — Dispatches an assignment to managed agents, waits for its result and propagates cancellation.
 │   │   │   ├── coordinate.test.cjs  — Exercises 4 named cases. Examples include “pre-aborted coordination admits no run” and “an abort racing the worker registration ackno…
 │   │   │   ├── diagnosis.cjs  — Builds helper diagnostics from the run record, tool calls and failure details.
@@ -51,7 +53,8 @@ harness-workspace/
 │   │   │   ├── session-notes.cjs  — What the journal says reaches the voice call without the assistant's asking, as developer notes, for two things it could not otherwis…
 │   │   │   ├── session-notes.test.cjs  — Exercises 3 named cases. Examples include “what a helper puts on the page is told to the call once, with ids to point at” and “a disp…
 │   │   │   ├── session-view.cjs  — Live visibility of agent sessions for whoever orchestrates them: the session tree (who asked, parent and children), what each is doin…
-│   │   │   └── session-view.test.cjs  — Exercises 2 named cases. Examples include “AHP: an orchestrator sees the session tree, tool calls, streamed output and completion liv…
+│   │   │   ├── session-view.test.cjs  — Exercises 2 named cases. Examples include “AHP: an orchestrator sees the session tree, tool calls, streamed output and completion liv…
+│   │   │   └── tool-feedback.cjs  — What every tool call answers an agent with: how it went, before anything else.
 │   │   ├── memory/
 │   │   │   ├── context-links.cjs  — Files and folders linked into the voice conversation's context.
 │   │   │   ├── context-links.mjs  — Menu entries for the files and folders linked to the voice conversation's context: adding them through the host's picker, and seeing…
@@ -90,6 +93,13 @@ harness-workspace/
 │   │       ├── pipeline-backend.cjs  — A call with no realtime session at all: hearing, thinking and speaking are three separate services, and the loop between them is Adam…
 │   │       ├── pointing.mjs  — Pointing: what the voice assistant (or a helper) is pointing out on the page, kept marked for as long as it is being talked about.
 │   │       ├── pointing.test.mjs  — Exercises 5 named cases. Examples include “pointed at with nothing said, a thing is held for a while and then let go” and “it is held…
+│   │       ├── port/
+│   │       │   ├── auth.cjs  — How Adam proves who it is to a voice service, from the service's description (providers.cjs).
+│   │       │   ├── connection.cjs  — One call to a realtime voice service, whichever it is and however it is reached: the voice port.
+│   │       │   ├── dialect-openai.cjs  — The OpenAI realtime protocol, and the services that speak it with small differences (xAI).
+│   │       │   ├── port-server.cjs  — A call on any service of the voice port, answering as the Codex app-server does.
+│   │       │   ├── port.test.cjs  — Exercises 8 named cases. Examples include “a service is a description: the built-in ones, and one made of values that needs no code”.
+│   │       │   └── providers.cjs  — What a realtime voice service is, as values: where it is, how Adam proves who it is there, how the audio travels and what it can do.
 │   │       ├── scope.mjs  — Draws and animates the voice widget’s audio line and listening eye.
 │   │       ├── session.cjs  — Selects the active voice backend and forwards IPC calls to the selected adapter.
 │   │       ├── settings.cjs  — Defines voice-mode defaults, validates preferences and selects session, thread and recent-history options.
@@ -123,12 +133,15 @@ harness-workspace/
 │   │   │   ├── global-talk.cjs  — The talk key outside the window: optional (workspace-config.cjs globalTalk), for speaking to the voice assistant while another progra…
 │   │   │   ├── global-talk.test.cjs  — Exercises 4 named cases. Examples include “a binding is named the way Electron names a global key” and “off registers nothing; toggle…
 │   │   │   ├── main.cjs  — Electron main process. Opens the window and book, wires workspace, voice and subscription IPC, and launches packaged verification mod…
-│   │   │   └── preload.cjs  — Exposes the sandboxed renderer’s workspace, window, voice and spelling APIs and transfers subscription ports.
+│   │   │   ├── preload.cjs  — Exposes the sandboxed renderer’s workspace, window, voice and spelling APIs and transfers subscription ports.
+│   │   │   └── quit-recovery.cjs  — Saves the book before the app quits: asks to retry when the save fails, or to save an encrypted copy of an unsealed protected book.
 │   │   ├── settings.cjs  — Resolves and validates the workspace folder from launch options, environment and saved settings.
 │   │   ├── settings.test.cjs  — Exercises 1 named cases. Examples include “the workspace folder comes from the argument, the settings file, or a private default”.
 │   │   ├── window/
 │   │   │   ├── activity.mjs  — Displays a live view of local processes and agent runs without placing a canvas panel.
 │   │   │   ├── effects.cjs  — Routes addressed UI effects to their current canvas objects and reports delivery.
+│   │   │   ├── goto.mjs  — Go to: a quick way round the book (the `goto` key, Mod+P), by chapter, page, heading or words in the text.
+│   │   │   ├── goto.test.mjs  — Exercises 1 named cases. Examples include “what is typed narrows the places: every word, in any order, the best first”.
 │   │   │   ├── index.html  — Defines the Electron window’s document shell, canvas, footer, dialogs, stylesheets and script entry points.
 │   │   │   ├── main.mjs  — Boots the editor, renders the chapter, handles input and layout, and coordinates host events with saves and redraws.
 │   │   │   ├── recording.mjs  — Coordinates the canvas-independent recording overlay and restores the underlying browser view.
@@ -185,7 +198,9 @@ harness-workspace/
 │   │   │   ├── runs.mjs  — runs.mjs
 │   │   │   ├── tables.cjs  — Tables in the document: a block { kind: 'table', align, runs: [], rows, aligns }.
 │   │   │   ├── text-colours.cjs  — The text colours of the document, read from the design tokens (renderer/tokens.css): every "--hue-<name>" there is one colour a run o…
-│   │   │   └── text-colours.test.cjs  — Exercises 6 named cases. Examples include “the palette is read from tokens.css and every colour is readable on black and on the white…
+│   │   │   ├── text-colours.test.cjs  — Exercises 6 named cases. Examples include “the palette is read from tokens.css and every colour is readable on black and on the white…
+│   │   │   ├── text-styles.mjs  — The size and the font a run of text can carry, beside its marks, its link and its colour.
+│   │   │   └── text-styles.test.cjs  — Exercises 4 named cases. Examples include “size and font are written and read as Markdown, alone, together and with a colour”.
 │   │   ├── editing/
 │   │   │   ├── canvas-diff.cjs  — What a save changed in the canvas, for the `canvas.updated` signal: the blocks and panels that are new, the ones whose content change…
 │   │   │   ├── canvas-diff.test.cjs  — Exercises 5 named cases. Examples include “a save that changes nothing has an empty diff” and “new, rewritten and removed blocks and…
@@ -255,8 +270,11 @@ harness-workspace/
 │   │   ├── measure-prompt-cache.cjs  — Measures provider-side prompt caching through a tool-loop task on an OpenAI-compatible endpoint.
 │   │   ├── measure-startup-cache.cjs  — Measures prompt reuse at voice and helper startup on the signed-in Codex route: a cold start, a quick reconnect, a restart after a ca…
 │   │   ├── readme-media.cjs  — Records the animations in the README from the running app: the voice card through a call, widgets and live panels arriving on a page,…
-│   │   └── structure-baseline.cjs  — Captures and compares command descriptors, callers, guide topics and saved-book fixtures.
+│   │   ├── spool-paint.py  — Paints the backdrop of the spool theme (ui/themes/spool.css): a sun-bleached oil painting.
+│   │   ├── structure-baseline.cjs  — Captures and compares command descriptors, callers, guide topics and saved-book fixtures.
+│   │   └── xai-voice-try.cjs  — A live try of xAI's realtime voice API, as voice/port/dialect-openai.cjs speaks it.
 │   ├── docs/
+│   │   ├── canvas-mechanics-review.md  — Superseded note on the canvas before the block canvas (format 9).
 │   │   ├── helper-branching-evidence/
 │   │   │   ├── adam.cjs  — Exercise the main checkout's provider adapter with a stable synthetic MCP server.
 │   │   │   ├── adam.jsonl  — adam.jsonl
@@ -334,6 +352,7 @@ harness-workspace/
 │   │   ├── archive.cjs  — Zip and tar.gz with Node's own zlib, so the build needs no archiver package or system zip tool.
 │   │   ├── build.cjs  — Assembles Linux, Windows and macOS Electron distributions, produces platform archives and writes checksums.
 │   │   ├── check-adam.ps1  — Runs the Adam release self-check with the package's own executable (no Node needed).
+│   │   ├── check-installed-voice.cjs  — Checks an installed Adam's voice backend: the native call module lists voices when present, else the missing Codex CLI is reported.
 │   │   ├── file-type.cjs  — Registers (or removes) the .librorum file type for the current user, so a double-click on a book file opens it in this Adam: `adam --…
 │   │   ├── icons/
 │   │   │   ├── adam-1024.png  — 1024 px raster application icon for packaging.
@@ -348,6 +367,7 @@ harness-workspace/
 │   │   ├── mac.cjs  — What makes Electron's macOS distribution Adam.app: the bundle's names, its Info.plist, its icon, and its signature.
 │   │   ├── packaging.test.cjs  — Exercises 16 named cases. Examples include “zip: written archives read back, are byte-identical across runs, and keep Unix modes when…
 │   │   ├── plist.cjs  — Apple's XML property lists, as far as an app bundle's Info.plist uses them: dict, array, string, true, false, integer and real.
+│   │   ├── regression-groups.cjs  — The names of the real-app check's scenarios, each run with a book and profile of its own.
 │   │   ├── release.json  — Shared product identity, platform executable names and release packaging metadata.
 │   │   └── self-check.cjs  — The release self-check: runs a packaged Adam's --verify-workspace check on throwaway state and says PASS or FAIL.
 │   ├── runtime/
@@ -449,7 +469,8 @@ harness-workspace/
 │   │   ├── theme-acceptance.cjs  — The theme acceptance check (renderer/DESIGN.md, "Theme contract"), run on the real app by electron-check.cjs and on the Vite preview…
 │   │   ├── undo-check.cjs  — Verifies undo and redo across editor actions through real window input.
 │   │   ├── voice-eye-check.cjs  — The voice widget in the running app: the listening eye through its states, and the page text wrapping around the keyhole at several p…
-│   │   └── voice-session-check.cjs  — Exercises a pipeline voice call through the real application using fixture speech and model services.
+│   │   ├── voice-session-check.cjs  — Exercises a pipeline voice call through the real application using fixture speech and model services.
+│   │   └── xai-voice-check.cjs  — Real-app check of a call on xAI's realtime voice API, against a WebSocket server made up for it.
 │   ├── ui/
 │   │   ├── DESIGN.md  — Adam design system.
 │   │   ├── action-routing.mjs  — Resolves context menu targets and action applicability from the pointer and selection.
@@ -470,14 +491,17 @@ harness-workspace/
 │   │   │   ├── 1930s.css  — Theme "1930s": a printed book of the 1930s, in the dark (DESIGN.md, "Theme contract").
 │   │   │   ├── OFL-1930s.txt  — Font attribution and SIL Open Font License terms for the bundled typeface.
 │   │   │   ├── OFL-Caladea.txt  — Font attribution and SIL Open Font License terms for the bundled typeface.
+│   │   │   ├── OFL-NotoSansMono.txt  — SIL Open Font License 1.1 text for Noto Sans Mono, embedded in the spool theme.
 │   │   │   ├── dark.css  — Theme "dark": the default look of Adam.
-│   │   │   └── plain.css  — Theme "plain": a deliberately different, plain test theme (DESIGN.md, "Theme contract"):
+│   │   │   ├── plain.css  — Theme "plain": a deliberately different, plain test theme (DESIGN.md, "Theme contract"):
+│   │   │   └── spool.css  — The spool theme: token values and role-class styles, with Noto Sans Mono embedded as "Adam Console Mono".
 │   │   ├── themes.cjs  — Themes: one stylesheet that restyles Adam through its tokens, role classes and states (renderer/DESIGN.md, "Theme contract").
 │   │   ├── themes.test.cjs  — Exercises 7 named cases. Examples include “the built-in themes are the files in renderer/themes, the default first, and each keeps to…
 │   │   ├── tokens.css  — Defines shared design tokens for colour, typography, spacing and motion.
 │   │   └── ui.mjs  — Provides shared DOM controls, forms, notices, clipboard helpers and the renderer’s workspace call function.
 │   ├── value-template.cjs  — Expands declared value references and interpolated arguments for widgets and API programs.
 │   ├── wallet/
+│   │   ├── oauth.cjs  — OAuth sign-ins kept in the Secrets Wallet (kind oauth): the user signs in once in the browser, and Adam keeps and renews the tokens.
 │   │   ├── wallet.cjs  — The Secrets Wallet: named credentials (API keys, tokens, logins) kept in one place.
 │   │   └── wallet.test.cjs  — Exercises 2 named cases. Examples include “a secret is stored encrypted, never listed, and handed out only for an allowed use” and “c…
 │   └── widgets/
@@ -496,8 +520,11 @@ harness-workspace/
 │       └── widgets.test.cjs  — Exercises 12 named cases. Examples include “validateWidget accepts a full spec and rejects bad ones” and “cleanValues keeps only valu…
 ├── dev_docs/
 │   ├── architecture-audit.md  — Audited the working tree based on `85743fc`, including local changes and untracked chapter-flow modules. The [structure plan](project…
+│   ├── block-canvas-audit.md  — Audit: what the block canvas replaces and removes.
+│   ├── block-canvas-contract.md  — Block canvas: the contract the host, the window and the tools agree on.
 │   ├── feature-lifecycles.md  — This inventory describes what someone can do with an open book and what has to happen for it to work. A book includes its settings, c…
 │   ├── issues.md  — Reviewed against the December 2026 structure migration. The original issue review used commit `85743fc`.
+│   ├── plan-voice-workspace.md  — Adam voice and workspace backlog.
 │   ├── project-structure-plan.md  — Implementation and verification record for the desktop application. Code is organized around the **feature that owns a change**. A de…
 │   └── repository-map.md  — Annotated directory tree and file catalogue, with links between direct repository consumers.
 ├── docs/
@@ -1207,6 +1234,12 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 **[preload.cjs](../desktop/app/electron/preload.cjs)** — Exposes the sandboxed renderer’s workspace, window, voice and spelling APIs and transfers subscription ports.
 
 - Referenced by [app/electron/main.cjs](#file-desktop-app-electron-main-cjs) (resolves) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
+
+<a id="file-desktop-app-electron-quit-recovery-cjs"></a>
+
+**[quit-recovery.cjs](../desktop/app/electron/quit-recovery.cjs)** — Saves the book before the app quits: asks to retry when the save fails, or to save an encrypted copy of an unsealed protected book.
+
+- Referenced by [app/electron/main.cjs](#file-desktop-app-electron-main-cjs) (imports) · [books/library.test.cjs](#file-desktop-books-library-test-cjs) (imports)
 
 ### desktop/app/window
 
@@ -2430,6 +2463,13 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 - Referenced by [packaging/build.cjs](#file-desktop-packaging-build-cjs) (resolves)
 
+<a id="file-desktop-packaging-check-installed-voice-cjs"></a>
+
+**[check-installed-voice.cjs](../desktop/packaging/check-installed-voice.cjs)** — Checks an installed Adam's voice backend, run with its own executable: the native call module lists voices when present, else the missing Codex CLI is reported.
+
+- Uses or references [agents/voice/codex-backend.cjs](#file-desktop-agents-voice-codex-backend-cjs) (resolves)
+- Referenced by [.github/workflows/build.yml](#file-github-workflows-build-yml) (runs)
+
 <a id="file-desktop-packaging-file-type-cjs"></a>
 
 **[file-type.cjs](../desktop/packaging/file-type.cjs)** — Registers (or removes) the .librorum file type for the current user, so a double-click on a book file opens it in this Adam: `adam --register-file-type`, `Adam.exe --register-file-type` (and --unregister-file-type).
@@ -2462,6 +2502,12 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 **[plist.cjs](../desktop/packaging/plist.cjs)** — Apple's XML property lists, as far as an app bundle's Info.plist uses them: dict, array, string, true, false, integer and real.
 
 - Referenced by [RELEASE.md](#file-desktop-release-md) (links) · [packaging/mac.cjs](#file-desktop-packaging-mac-cjs) (imports) · [packaging/packaging.test.cjs](#file-desktop-packaging-packaging-test-cjs) (imports)
+
+<a id="file-desktop-packaging-regression-groups-cjs"></a>
+
+**[regression-groups.cjs](../desktop/packaging/regression-groups.cjs)** — The names of the real-app check's scenarios, each run with a book and profile of its own.
+
+- Referenced by [dev/check.cjs](../desktop/dev/check.cjs) (imports) · [packaging/self-check.cjs](#file-desktop-packaging-self-check-cjs) (imports)
 
 <a id="file-desktop-packaging-release-json"></a>
 
@@ -3264,6 +3310,13 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 
 ### desktop/wallet
+
+<a id="file-desktop-wallet-oauth-cjs"></a>
+
+**[oauth.cjs](../desktop/wallet/oauth.cjs)** — OAuth sign-ins kept in the Secrets Wallet (kind oauth): the user signs in once in the browser, and Adam keeps the tokens in the entry and renews them before they run out.
+
+- Uses or references [agents/voice/port/auth.cjs](../desktop/agents/voice/port/auth.cjs) (imports)
+- Referenced by [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports)
 
 <a id="file-desktop-wallet-wallet-cjs"></a>
 

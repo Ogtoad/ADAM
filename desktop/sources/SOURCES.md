@@ -141,12 +141,12 @@ What the page shows as happening (something arrived, a block is being rewritten,
 `Scheduler` (`../schedules.js`) is given the store and a `dispatch` function. A schedule has an id, a scope, exactly one rule and optionally a command:
 
 - `cron`: five fields in UTC (minute, hour, day of month, month, day of week), with `*`, lists, ranges and `/step`;
-- `everyMs`: an interval in milliseconds, aligned to multiples of the interval;
+- `everyMs`: an interval in milliseconds, aligned to multiples of the interval (`schedule.add` takes one minute at least);
 - `dueAt`: one time.
 
 Each time a rule comes due it makes an *occurrence*, whose id is a hash of the scope, the schedule id and the due time, so the same occurrence is never claimed twice. An occurrence is recorded as `schedule.due`, then `schedule.started` when its command is dispatched, then `schedule.finished` with an outcome: `succeeded`, `failed`, `cancelled`, `timed-out`, or `missed` when it could not start before its deadline (one minute after it was due, by default). At most four occurrences run at once, and never two of the same schedule. An occurrence that was queued or running when the app stopped is finished at the next start as `missed` or `uncertain`; it is not run again.
 
-In the host a command is either a prompt, dispatched as a helper run, or a utility to run. The tools are `schedule.add { id, cron | everyMs | dueAt, prompt? }` and `schedule.list`; schedules are kept in the book.
+In the host a command is either a prompt, dispatched as a helper run, or a utility to run. The tools are `schedule.add { id, cron | everyMs | dueAt, prompt? }`, `schedule.list` and `schedule.remove { id }`; schedules are kept in the book.
 
 ## Panels on a source
 

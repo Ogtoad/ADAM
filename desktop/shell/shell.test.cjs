@@ -43,7 +43,7 @@ function setup(t, modes) {
 }
 
 test('an allowed command runs at once in a shell widget, streams output, takes input and reports its exit', async (t) => {
-  const { terminal, panels, tracked, voice } = setup(t, { voice: 'allow' });
+  const { terminal, panels, tracked, voice } = setup(t, { worker: 'allow' });
   const started = await voice('shell.run', { command: ' npm test ', title: 'Tests' });
   assert.equal(started.state, 'running');
   assert.equal(started.interactive, true);
@@ -93,10 +93,10 @@ test('with ask the command waits for the user in its widget; declining and appro
 });
 
 test('permission off refuses by name, a new book asks before a session runs a command, one set to allow runs them without approval, and a worker only reaches its own processes', async (t) => {
-  const { voice, worker, permissions, panels } = setup(t, { voice: 'off' });
+  const { voice, worker, permissions, panels } = setup(t, { worker: 'off' });
   await assert.rejects(voice('shell.run', { command: 'ls' }), /No permission for shell\.run: local commands are turned off for the voice assistant/);
   assert.equal(panels.length, 0);
-  assert.equal(permissions.read().commands.worker, 'ask', 'a session asks by default: it works unattended');
+  await assert.rejects(worker('run-0')('shell.run', { command: 'ls' }), /turned off for dispatched helpers/);
   permissions.set({ worker: 'allow' });
   assert.throws(() => permissions.set({ worker: 'sometimes' }), /worker must be one of: allow, ask, off/);
   const mine = await worker('run-1')('shell.run', { command: 'make' });
@@ -110,7 +110,7 @@ test('permission off refuses by name, a new book asks before a session runs a co
   const { owner } = setup(t);
   assert.deepEqual(await owner('shell.view', { processId: 'shell.old' }), { processId: 'shell.old', state: 'gone', reason: 'This process ended with an earlier session' });
   assert.deepEqual(await owner('shell.resize', { processId: 'shell.old', cols: 80, rows: 24 }), {});
-  assert.deepEqual(createPermissions({ file: path.join(os.tmpdir(), 'missing-permissions.json') }).read().commands, { voice: 'ask', worker: 'ask' });
+  assert.deepEqual(createPermissions({ file: path.join(os.tmpdir(), 'missing-permissions.json') }).read().commands, { worker: 'ask' });
 });
 
 test('the voice helper\'s own commands are mirrored into one read-only widget', async (t) => {
@@ -142,7 +142,7 @@ test('a run\'s and a call\'s shell processes die with them, grandchildren includ
   const live = new Set(['run-1', 'run-2']);
   let call = true;
   const permissions = createPermissions({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'adam-shell-')), 'p.json') });
-  permissions.set({ voice: 'allow' });
+  permissions.set({ worker: 'allow' });
   const shell = registerShell({ add: (...args) => commands.add(...args), terminal, permissions, root: os.tmpdir(), placePanel: async () => 'panel.x',
     runLive: (runId) => live.has(runId), voiceActive: () => call });
   const grants = new Set(commands.handlers.keys());
@@ -179,4 +179,22 @@ test('a run\'s and a call\'s shell processes die with them, grandchildren includ
   // The book closing ends the rest.
   await terminal.close();
   assert.ok(await gone(keptOne.pids), 'the kept one ends with the book');
+});
+
+test('there is one command setting, Ask by default, which a voice model with tools follows too; a stored voice mode is ignored and gone with the next save', async (t) => {
+  const { voice, permissions } = setup(t);
+  assert.deepEqual(permissions.read(), { commands: { worker: 'ask' }, options: { worker: ['allow', 'ask', 'off'] } });
+  assert.equal((await voice('shell.run', { command: 'ls' })).state, 'awaiting-approval');
+  permissions.set({ worker: 'allow' });
+  assert.equal((await voice('shell.run', { command: 'ls' })).state, 'running');
+  assert.throws(() => permissions.set({ voice: 'allow' }), /there is one setting, worker/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-shell-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'permissions.json');
+  fs.writeFileSync(file, JSON.stringify({ commands: { voice: 'allow', worker: 'off' } }));
+  const old = createPermissions({ file });
+  assert.deepEqual(old.read().commands, { worker: 'off' });
+  assert.equal(old.mode(), 'off');
+  old.set({ worker: 'ask' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).commands, { worker: 'ask' });
 });

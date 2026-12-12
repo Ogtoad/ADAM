@@ -84,8 +84,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
   // sessions.read, sessions.steer, sessions.stop, sessions.delete) or pass (call.pass). A session
   // that cannot be told more while it works is stopped and started again knowing the change
   // (steerTurn, begin).
-  // A turn of the helper begins with what the user said, what the voice handed over, or a
-  // worker ending. The user's own words start one, not only the handoff: the voice does not
+  // A turn of the helper begins with what the user said, what the voice handed over, a note
+  // from Adam (helperNote), or a worker ending or waiting for the user. The user's own words start one, not only the handoff: the voice does not
   // hand over everything it should, and the handoff carries nothing the transcript has not.
   // That holds from the first thing said on the call: a greeting is a turn too, which the
   // session passes (call.pass). Waiting for a first handoff left a first request the voice
@@ -171,6 +171,28 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
       feed(session)
     })
   }
+  // A note from Adam (ADAM_TRIGGER, ADAM_SIGNAL, ADAM_COMMAND, ADAM_SESSION, ADAM_CONTEXT, ADAM_PAGE,
+  // what the user did in a widget) is for whoever has the tools to act on it. Where the call's
+  // sessions do the work that is them: the note is in the call's inbox and starts a session (the
+  // coordinator's next turn), which acts on it and reports what the user should hear (call.report).
+  // The voice is not given it and says nothing because of it. What was put on the page (ADAM_PAGE)
+  // starts nothing: it is read by the next session. The end of dispatched work (ADAM_RESULT) is
+  // the voice's to say, and the inbox has it as the worker's end (finished).
+  // Where the voice model has the tools itself (the Codex program's own thread thinks), and where
+  // nothing thinks for the call, every note goes to the voice model.
+  const forHelper = (session, text) => Boolean(session.outside) && !String(text).startsWith('ADAM_RESULT')
+  function helperNote(session, text) {
+    const clean = String(text).slice(0, 12000)
+    const page = clean.startsWith('ADAM_PAGE')
+    notify({ kind: 'mark', label: 'Note to helper · ' + clean.split(' — ').at(-1).slice(0, 90), callKey: session.key })
+    keep(session, 'adam', 'note to helper', clean.slice(0, 200))
+    enqueue(session, page ? 'page' : 'note', clean)
+    if (!page) saidOnCall(session)
+    return Promise.resolve(true)
+  }
+  // What a session the call's sessions subscribed to did that starts a session of a Mitosis call:
+  // it waits for the user, or it is over. Its other steps are in its log (sessions.read).
+  const SESSION_WAKES = new Set(['tool.waiting', 'completed', 'failed', 'cancelled'])
   function coordinatorEvent(session, kind, value, source) {
     if (!session.orchestrator || !value) return
     // One request reaches the coordinator once: the user's words and the handoff that carries
@@ -196,8 +218,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
       const entries = session.inbox.claim('turn-' + ((session.outsideTurns ?? 0) + 1))
       if (!entries) break
       const heard = entries.map(({ seq, kind, text, source }) => ({
-        by: kind === 'session' || kind === 'worker' ? 'worker' : kind === 'handoff' || kind === 'promised' ? 'voice' : kind,
-        kind: kind === 'worker' ? 'result' : kind === 'session' || kind === 'handoff' ? kind : 'said',
+        by: kind === 'session' || kind === 'worker' ? 'worker' : kind === 'handoff' || kind === 'promised' ? 'voice' : kind === 'note' || kind === 'page' ? 'adam' : kind,
+        kind: kind === 'worker' ? 'result' : kind === 'session' || kind === 'handoff' ? kind : kind === 'note' || kind === 'page' ? 'note' : 'said',
         text: Buffer.byteLength(text) > 12000 ? text.slice(0, 12000) + '… [cut: the rest is in the session it came from, sessions.read]' : text,
         ...(kind === 'user' && source?.startsWith('turn:') ? {turnId: source.slice(5, source.lastIndexOf('/'))} : {}),
       }))
@@ -1025,6 +1047,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
         },
         sessionUpdate: update => {
           if (call !== session) return
+          if (!session.orchestrator && !SESSION_WAKES.has(update.type)) return
           enqueue(session, 'session', JSON.stringify(update), 'ahp-' + update.seq)
           // Coalesce bursts. feed selects a free slot, or drains after the busy turn ends.
           if (!session.updateTimer) session.updateTimer = setTimeout(() => {
@@ -1045,7 +1068,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
         },
         tell: ({ text, speak, runId }) => { notify({ kind: 'mark', label: (speak ? 'Helper tells you · ' : 'Helper tells the voice · ') + String(text).replace(/\s+/g, ' ').slice(0, 80), callKey: key }); return tell(session, text, speak === true, runId) },
         append: (role, text) => server.request('thread/realtime/appendText', { threadId: session.thread, role, text: String(text).slice(0, 12000) }),
-        note: text => { notify({ kind: 'mark', label: 'Note to voice · ' + String(text).split(' — ').at(-1).slice(0, 90), callKey: key }); return server.request('thread/realtime/appendText', { threadId: session.thread, role: 'developer', text: String(text).slice(0, 12000) }) },
+        note: text => { if (forHelper(session, text)) return helperNote(session, text); notify({ kind: 'mark', label: 'Note to voice · ' + String(text).split(' — ').at(-1).slice(0, 90), callKey: key }); return server.request('thread/realtime/appendText', { threadId: session.thread, role: 'developer', text: String(text).slice(0, 12000) }) },
       })
       session.helperQueueReady = true
       feed(session)

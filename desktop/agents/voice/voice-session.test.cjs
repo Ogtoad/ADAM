@@ -120,7 +120,7 @@ test('separate hearing and speaking: a recorded turn is transcribed, thought abo
   const heardBy = requests.find((request) => request.url.endsWith('/audio/transcriptions'));
   assert.equal(heardBy.init.body.get('model'), 'whisper-1');
   assert.equal(heardBy.init.headers.authorization, 'Bearer sk-test');
-  assert.match(thought[0].record[0], /This is a voice call[\s\S]*Earlier: the user is Ada\./);
+  assert.match(thought[0].record[0], /This is a voice call[\s\S]*"Note from Adam:" is not something they said[\s\S]*Acting on it is your job[\s\S]*Earlier: the user is Ada\./);
   assert.equal(thought[0].request, 'Put the plan on the page.');
   assert.equal(thought[0].continues, undefined);
   assert.equal(JSON.parse(requests.find((request) => request.url.endsWith('/audio/speech')).init.body).voice, 'nova');

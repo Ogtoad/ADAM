@@ -149,9 +149,9 @@ function settled(doc) {
 
 // Widgets pinned to the view stand over every page: blocks make way for them, and nothing is put
 // or grows where they are. Their boxes, from placement { x, y, width, height } (nodes.mjs units).
+const pinnedPlaced = placement => ['x', 'y', 'width'].every(key => Number.isFinite(placement[key]));
 function pinnedBoxes(state = model) {
-  return (state?.panels ?? []).filter(panel => panel.placement.kind === 'workspace' && panel.id !== voiceId &&
-    ['x', 'y', 'width'].every(key => Number.isFinite(panel.placement[key])))
+  return (state?.panels ?? []).filter(panel => panel.placement.kind === 'workspace' && panel.id !== voiceId && pinnedPlaced(panel.placement))
     .map(panel => ({ id: '', x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: Number.isFinite(panel.placement.height) ? panel.placement.height : PINNED_HEIGHT }));
 }
 // What stands on a page, for finding room on it: its blocks and the pinned widgets.
@@ -161,9 +161,29 @@ function makeRoom(state, pageId, fixed = []) {
   ensurePage(state, pageId);
   return makeWay(state, pageId, { fixed, obstacles: pinnedBoxes(state) });
 }
-// Every page's blocks make way for the widgets pinned over them.
+// Several blocks changed at once (a selection made larger, blocks grown): each keeps its place in
+// turn, in reading order, and what is in its way makes way, another of them too, so that no two of
+// them are left lying over each other.
+function makeRoomEach(state, ids) {
+  const changed = readingOrder(ids.map(id => nodeById(id, state)).filter(Boolean));
+  for (const { id } of changed) { const node = nodeById(id, state); if (node) makeRoom(state, node.page, [id]); }
+}
+// Every page's blocks make way for the widgets pinned over them. Returns whether any moved.
 function makeRoomEverywhere(state) {
-  for (const page of [...state.pages]) makeWay(state, page.id, { obstacles: pinnedBoxes(state) });
+  let moved = false;
+  for (const page of [...state.pages]) moved = makeWay(state, page.id, { obstacles: pinnedBoxes(state) }).moved.length > 0 || moved;
+  return moved;
+}
+// A chapter opened: its blocks make way for the widgets pinned over every page, which may have
+// been pinned, moved or sized while another chapter showed. Once as it opens, and a step of the
+// layout, not one of the user's to undo.
+let chapterOpened = null;
+function openChapter() {
+  if (!writable()) return;
+  const key = model.bookId + '/' + model.chapterId;
+  if (key === chapterOpened) return;
+  chapterOpened = key;
+  queueOperation(makeRoomEverywhere, true, 'layout');
 }
 
 // record: the change is the user's and can be undone (history.mjs); false for what the app does
@@ -1735,9 +1755,8 @@ function showPage(pageId) {
   const chapterId = model.chapterId;
   if (!queueOperation(state => { if (state.chapterId !== chapterId) return false; state.pageId = pageId; return true; }, true, false)) { model.pageId = pageId; render(); }
 }
-// New page: an empty page after the one showing. Nothing is kept of it until something is put on it.
-// (Made by the host, from the book's default template: page.new; Blank: an empty page, kept once
-// something is put on it.)
+// New page: a page after the one showing, made by the host from the book's default template
+// (page.new). With the Blank template it is an empty page, kept once something is put on it.
 function newPage() {
   if (!model || model.locked) return;
   const current = model.pageId;
@@ -1861,7 +1880,7 @@ function renderPages() {
   }
   const more = button('+', () => newPage());
   more.setAttribute('aria-label', 'New page');
-  more.title = 'New page: an empty page after this one';
+  more.title = 'New page: a page of the default template after this one';
   pages.append(listItem(more));
 }
 
@@ -2157,10 +2176,13 @@ function nodeEntries(id) {
   const ids = groupOf(id);
   const now = turnOf('block', node);
   const mark = (on, label) => (on ? '✓ ' : ' ') + label;
+  const texts = ids.map(each => nodeById(each)).filter(item => item?.type === 'text');
+  const all = test => texts.every(test);
   return [
-    ...(node.type === 'text' ? [{ label: 'Font size', submenu: [null, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64].map(size => ({
-      label: mark((node.fontSize ?? null) === size, size ? size + ' px' : 'The book’s (' + config.fontSize + ' px)'), current: (node.fontSize ?? null) === size, run: () => setFontSize(id, size) })) }] : []),
-    ...(node.type === 'text' ? [{ label: 'Columns', submenu: [1, 2, 3, 4].map(count => ({ label: mark((node.columns ?? 1) === count, String(count)), current: (node.columns ?? 1) === count, run: () => setColumns(id, count) })) }] : []),
+    // (Font size and Columns are for every block of text selected with it; the others are skipped.)
+    ...(texts.length ? [{ label: 'Font size', submenu: [null, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64].map(size => ({
+      label: mark(all(item => (item.fontSize ?? null) === size), size ? size + ' px' : 'The book’s (' + config.fontSize + ' px)'), current: all(item => (item.fontSize ?? null) === size), run: () => setFontSize(ids, size) })) }] : []),
+    ...(texts.length ? [{ label: 'Columns', submenu: [1, 2, 3, 4].map(count => ({ label: mark(all(item => (item.columns ?? 1) === count), String(count)), current: all(item => (item.columns ?? 1) === count), run: () => setColumns(ids, count) })) }] : []),
     { label: 'Rotate', submenu: [
       { label: 'Quarter turn right', run: () => setTurn(ids, { by: 90 }) },
       { label: 'Quarter turn left', run: () => setTurn(ids, { by: -90 }) },
@@ -2187,6 +2209,70 @@ function setBlockScale(id, value) {
     state.blocks[found.index] = { ...found.block, scale: value };
     return true;
   }, true);
+}
+// The layout key's wheel over one of several blocks selected: what each of them holds is scaled by
+// as much as the one under the pointer (a block of text's paragraphs, a formula, a table: their
+// scale; a picture: its width; a widget: its content's scale), within each one's bounds. Their
+// places and (but a picture's) widths stay; what is in their way makes way. None may pass the
+// page's edge or foot (then none is changed). One step to undo.
+const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
+function contentScaled(ids, factor) {
+  const changes = [];
+  for (const id of ids) {
+    const node = nodeById(id);
+    if (!node) continue;
+    if (node.type === 'widget') {
+      const scale = Math.round(clamp(scaleOfPanel(id) * factor, PANEL_SCALE.least, PANEL_SCALE.most) * 100) / 100;
+      if (scale !== scaleOfPanel(id)) changes.push({ id, panel: scale });
+    } else if (node.type === 'image') {
+      const width = round(clamp(node.width * factor, 0.05, Math.min(1, 0.5 - node.x)));
+      if (width !== node.width) changes.push({ id, width, height: probeHeight(node, { width }) ?? node.height });
+    } else {
+      const held = blocksOf(model, id);
+      const next = held.map(block => ({ ...block, scale: Math.round(clamp((block.scale ?? 1) * factor, BLOCK_SCALE.least, BLOCK_SCALE.most) * 100) / 100 }));
+      if (next.every((block, index) => block.scale === (held[index].scale ?? 1))) continue;
+      changes.push({ id, scales: new Map(next.map(block => [block.id, block.scale])), height: probeHeight(node, { blocks: next }) ?? node.height });
+    }
+  }
+  return changes;
+}
+function scaleContents(ids, factor) {
+  const changes = contentScaled(ids, factor);
+  if (!changes.length) { render(); return; }
+  for (const change of changes) {
+    const node = nodeById(change.id);
+    if (change.height === undefined || (change.height <= node.height + EPS && !change.width)) continue;
+    if (!fitsHeight(node, change.height, change.width ? { width: change.width } : {})) { noRoom('No room for them at that size: a block would run past the edge or the foot of the page.'); render(); return; }
+  }
+  intend({ label: 'size' });
+  queueOperation(state => {
+    const done = [];
+    for (const change of changes) {
+      const at = state.nodes.findIndex(item => item.id === change.id);
+      if (at === -1) continue;
+      if (change.panel !== undefined) {
+        const index = state.panels.findIndex(panel => panel.id === change.id);
+        if (index === -1) continue;
+        state.panels[index] = { ...state.panels[index], placement: { ...state.panels[index].placement, scale: change.panel } };
+      } else {
+        if (change.scales) state.blocks = state.blocks.map(block => (change.scales.has(block.id) ? { ...block, scale: change.scales.get(block.id) } : block));
+        state.nodes[at] = { ...state.nodes[at], ...(change.width ? { width: change.width } : {}), height: round(Math.max(LEAST_HEIGHT, change.height)) };
+      }
+      done.push(change.id);
+    }
+    makeRoomEach(state, done);
+    return done.length > 0;
+  }, true);
+}
+// The selected blocks drawn as the wheel would leave them, until it is saved (the one under the
+// pointer is drawn by outlines.mjs).
+function previewContents(ids, factor, but) {
+  for (const change of contentScaled(ids, factor)) {
+    const el = nodeEls.get(change.id);
+    if (!el || change.id === but) continue;
+    if (change.width) el.style.width = change.width * 100 + '%';
+    for (const [blockId, scale] of change.scales ?? []) blocks.get(blockId)?.style.setProperty('--block-scale', String(scale));
+  }
 }
 // ---------- scaled by the corner (edges.mjs) ----------
 // A block scaled by a factor about its top left: its box and what it holds together, so its text
@@ -2235,7 +2321,7 @@ function previewScale(ids, factor) {
   if (!factor) { previewLayout(null); return true; }
   if (pinnedBox(ids[0])) return previewPinned(ids[0], scaledPinned(ids[0], factor));
   const ok = scaleFits(ids, factor);
-  previewLayout({ key: 'scale:' + ids.join(',') + '@' + factor, ids, invalid: !ok, fixed: ids,
+  previewLayout({ key: 'scale:' + ids.join(',') + '@' + factor, ids, invalid: !ok, fixed: ids, each: true,
     nodes: list => list.map(node => (ids.includes(node.id) ? scaledNode(node, factor) : node)),
     blocks: scaledBlocks(ids, factor), panels: scaledPanels(ids, factor) });
   return ok;
@@ -2251,7 +2337,7 @@ function keepScale(ids, factor, fits = true) {
     state.nodes = state.nodes.map(node => (here.includes(node.id) ? scaledNode(node, factor) : node));
     state.blocks = scaledBlocks(here, factor)(state.blocks);
     state.panels = scaledPanels(here, factor)(state.panels);
-    makeRoom(state, model.pageId, here);
+    makeRoomEach(state, here);
     return true;
   }, true);
 }
@@ -2285,7 +2371,7 @@ function keepWidths(next, fits = true) {
       state.nodes[at] = { ...node, x: item.x, width: item.width, height: round(heights.get(item.id) ?? node.height) };
       changed = true;
     }
-    if (changed) makeRoom(state, model.pageId, next.map(item => item.id));
+    if (changed) makeRoomEach(state, next.map(item => item.id));
     return changed;
   }, true);
 }
@@ -2347,7 +2433,8 @@ function deleteNodes(ids, { quiet = false } = {}) {
 // they are, marked. The drop applies the same rule to the same document, so what was shown is
 // what is kept. Nothing is stored until it is let go; let go elsewhere, or Esc, and the page is
 // drawn as it is. preview: { key, nodes?(nodes) → nodes, panels?(panels) → panels, ids?: what
-// moves or changes, fixed?: the blocks that keep their place, invalid? }. key: what the preview
+// moves or changes, fixed?: the blocks that keep their place (each: sized together, each in turn
+// as makeRoomEach has it), invalid? }. key: what the preview
 // is, so the same one is not drawn twice.
 let layoutPreview = null;
 // What the preview showed making way: { moving: ids that move on the page, leaving: the blocks
@@ -2381,7 +2468,8 @@ function drawn() {
   if (!layoutPreview.invalid && (layoutPreview.fixed || layoutPreview.panels)) {
     const fixed = layoutPreview.fixed ?? [];
     ensurePage(state, state.pageId);
-    makeWay(state, state.pageId, { fixed, obstacles: pinnedBoxes(state) });
+    if (layoutPreview.each) makeRoomEach(state, fixed);
+    else makeWay(state, state.pageId, { fixed, obstacles: pinnedBoxes(state) });
     for (const node of state.nodes) {
       const was = nodeById(node.id);
       if (!was || fixed.includes(node.id) || was.page !== state.pageId) continue;
@@ -2398,6 +2486,7 @@ function render(...args) {
   if (model && model.pageId !== shownPage) { shownPage = model.pageId; turnedAt = Math.max(revision ?? 0, newestRevision); }
   const drawnNow = renderNow(...args);
   queueMicrotask(initChapter);
+  queueMicrotask(openChapter);
   return drawnNow;
 }
 
@@ -2425,39 +2514,41 @@ function paintFontSize(el, fontSize) {
   const size = Number.isFinite(fontSize) ? 'calc(var(--type-scale, 1) * ' + fontSize + 'px)' : '';
   if (el.style.getPropertyValue('--text-size') !== size) { if (size) el.style.setProperty('--text-size', size); else el.style.removeProperty('--text-size'); }
 }
-// A block of text set in a size of its own (null: the book's): it is as tall as that makes it, and
-// what is under it makes way; it does not pass the page's foot. One step to undo.
-function setFontSize(id, size) {
-  const node = nodeById(id);
-  if (!node || node.type !== 'text' || (node.fontSize ?? null) === size) return;
-  const height = probeHeight(node, { fontSize: size ?? undefined }) ?? node.height;
-  if (!fitsHeight(node, height)) { noRoom('Not at that size: the block would run past the foot of the page.'); return; }
-  intend({ label: 'font size' });
-  queueOperation(state => {
-    const at = state.nodes.findIndex(item => item.id === id);
-    if (at === -1) return false;
-    const { fontSize: _fontSize, ...rest } = state.nodes[at];
-    state.nodes[at] = { ...rest, ...(size ? { fontSize: size } : {}), height: round(Math.max(LEAST_HEIGHT, height)) };
-    makeRoom(state, state.nodes[at].page, [id]);
-    return true;
-  }, true);
+// Blocks of text set in a size of their own (null: the book's): each is as tall as that makes it,
+// and what is under it makes way; none passes the page's foot (then none is changed). Blocks that
+// are not text are skipped. One step to undo, however many blocks.
+function setFontSize(ids, size) {
+  setOfText(ids, 'fontSize', size ?? undefined, node => (node.fontSize ?? null) === size, 'font size',
+    'Not at that size: a block would run past the foot of the page.');
 }
-// A block of text set in another number of columns (1: none of its own): it is as tall as that
-// makes it, and what is under it makes way; it does not pass the page's foot. Not a change of what
-// it holds, but one step to undo.
-function setColumns(id, count) {
-  const node = nodeById(id);
-  if (!node || node.type !== 'text' || (node.columns ?? 1) === count) return;
-  const height = probeHeight(node, { columns: count }) ?? node.height;
-  if (!fitsHeight(node, height)) { noRoom('Not in ' + count + (count === 1 ? ' column' : ' columns') + ': the block would run past the foot of the page.'); return; }
-  intend({ label: 'columns' });
+// Blocks of text set in another number of columns (1: none of their own), the same way. Not a
+// change of what they hold, but one step to undo.
+function setColumns(ids, count) {
+  setOfText(ids, 'columns', count > 1 ? count : undefined, node => (node.columns ?? 1) === count, 'columns',
+    'Not in ' + count + (count === 1 ? ' column' : ' columns') + ': a block would run past the foot of the page.');
+}
+function setOfText(ids, key, value, same, label, refusal) {
+  const changes = [];
+  for (const id of [].concat(ids)) {
+    const node = nodeById(id);
+    if (!node || node.type !== 'text' || same(node)) continue;
+    const height = probeHeight(node, { [key]: value }) ?? node.height;
+    if (!fitsHeight(node, height)) { noRoom(refusal); return; }
+    changes.push({ id, height: round(Math.max(LEAST_HEIGHT, height)) });
+  }
+  if (!changes.length) return;
+  intend({ label });
   queueOperation(state => {
-    const at = state.nodes.findIndex(item => item.id === id);
-    if (at === -1) return false;
-    const { columns: _columns, ...rest } = state.nodes[at];
-    state.nodes[at] = { ...rest, ...(count > 1 ? { columns: count } : {}), height: round(Math.max(LEAST_HEIGHT, height)) };
-    makeRoom(state, state.nodes[at].page, [id]);
-    return true;
+    const done = [];
+    for (const { id, height } of changes) {
+      const at = state.nodes.findIndex(item => item.id === id);
+      if (at === -1) continue;
+      const { [key]: _old, ...rest } = state.nodes[at];
+      state.nodes[at] = { ...rest, ...(value === undefined ? {} : { [key]: value }), height };
+      done.push(id);
+    }
+    makeRoomEach(state, done);
+    return done.length > 0;
   }, true);
 }
 // A block of the page: an element where it stands (scale.mjs cssPlace), turned as it is, and in it
@@ -2633,7 +2724,8 @@ function scheduleMeasure() {
 // content is not as tall as its stored height has its height written back (not a step of the
 // user's), and what is under a block that grew makes way (nodes.mjs makeWay); one that would run
 // past the page's foot in this window's shape is drawn clipped, and marked, and nothing of it is
-// moved or rewritten. A pinned widget's height is written back too. The host is told (canvas.measure).
+// moved or rewritten. A pinned widget's height is written back too, with the place it is drawn at
+// when none was kept with it (pinnedPlace). The host is told (canvas.measure).
 let lastReport = '';
 // (A block that grew pushes others: the page is drawn again to show where they went.)
 const grownRender = writes => writes.some(write => write[2]);
@@ -2675,7 +2767,7 @@ function measurePage() {
     const el = mounted.get(panel.id)?.node;
     if (!el?.isConnected) continue;
     const height = round(Math.max(LEAST_HEIGHT, Math.min(1, el.offsetHeight / high)));
-    if (!Number.isFinite(panel.placement.height) || Math.abs(height - panel.placement.height) > 0.0015) pinnedWrites.push([panel.id, height]);
+    if (!pinnedPlaced(panel.placement) || !Number.isFinite(panel.placement.height) || Math.abs(height - panel.placement.height) > 0.0015) pinnedWrites.push([panel.id, height]);
   }
   if ((writes.length || pinnedWrites.length) && !busy && writable()) {
     queueOperation(doc => {
@@ -2689,11 +2781,12 @@ function measurePage() {
       for (const [id, height] of pinnedWrites) {
         const panel = doc.panels.find(item => item.id === id);
         if (!panel || panel.placement.kind !== 'workspace') continue;
-        pinned ||= !(panel.placement.height >= height);
-        panel.placement = { ...panel.placement, height };
+        const placed = pinnedPlaced(panel.placement);
+        pinned ||= !placed || !(panel.placement.height >= height);
+        panel.placement = { ...panel.placement, ...(placed ? {} : pinnedPlace(panel.placement)), height };
         changed = true;
       }
-      if (grown.length) makeRoom(doc, doc.pageId, grown);
+      if (grown.length) makeRoomEach(doc, grown);
       if (pinned) makeRoomEverywhere(doc);
       return changed;
     }, grownRender(writes), false);
@@ -3174,7 +3267,7 @@ async function boot() {
       if (pinnedBox(next[0]?.id)) return previewPinned(next[0].id, { x: next[0].x, width: next[0].width });
       const { ok, heights } = widthsFit(next);
       const by = new Map(next.map(item => [item.id, item]));
-      previewLayout({ key: 'width:' + next.map(item => item.id + '@' + item.x + '+' + item.width).join(';'), ids: [...by.keys()], invalid: !ok, fixed: [...by.keys()],
+      previewLayout({ key: 'width:' + next.map(item => item.id + '@' + item.x + '+' + item.width).join(';'), ids: [...by.keys()], invalid: !ok, fixed: [...by.keys()], each: true,
         nodes: list => list.map(node => (by.has(node.id) ? { ...node, x: by.get(node.id).x, width: by.get(node.id).width, height: round(heights.get(node.id) ?? node.height) } : node)) });
       return ok;
     },
@@ -3183,10 +3276,26 @@ async function boot() {
   installOutlines({
     canvas, panelOf: panelById,
     previewPanel: (id, node, key, value) => { const panel = panelById(id); if (panel) paintPanelSize(node, { ...panel.placement, [key]: value }); },
-    savePanel: (id, key, value) => changePanel(id, item => ({ ...item, placement: { ...item.placement, [key]: value } }), { show: false }),
+    // (The wheel over one of several blocks selected scales what each of them holds: scaleContents.)
+    savePanel: (id, key, value) => {
+      const group = key === 'scale' && nodeById(id) ? groupOf(id) : [];
+      if (group.length > 1) { scaleContents(group, value / scaleOfPanel(id)); return; }
+      changePanel(id, item => ({ ...item, placement: { ...item.placement, [key]: value } }), { show: false });
+    },
     blockValue: (id, key) => findBlock(model, id).block?.[key],
-    previewBlock: (id, node, key, value) => { if (key === 'scale') node.style.setProperty('--block-scale', String(value)); },
-    saveBlock: (id, key, value) => { if (key === 'scale') setBlockScale(id, value); },
+    previewBlock: (id, node, key, value) => {
+      if (key !== 'scale') return;
+      node.style.setProperty('--block-scale', String(value));
+      const block = findBlock(model, id).block;
+      const group = block ? groupOf(block.node) : [];
+      if (group.length > 1) previewContents(group, value / (block.scale ?? 1), null);
+    },
+    saveBlock: (id, key, value) => {
+      if (key !== 'scale') return;
+      const block = findBlock(model, id).block;
+      const group = block ? groupOf(block.node) : [];
+      if (group.length > 1) scaleContents(group, value / (block.scale ?? 1)); else setBlockScale(id, value);
+    },
     // The layout key and Shift with the wheel over a block of the page turns it, and what is
     // selected with it, a step a notch.
     turn: {
@@ -3198,10 +3307,15 @@ async function boot() {
     // A picture is as wide as its block: the wheel makes the block wider or narrower.
     widen: {
       of: id => nodeById(id)?.width,
-      preview: (id, width) => { const node = nodeEls.get(id); if (node) node.style.width = width * 100 + '%'; },
+      preview: (id, width) => {
+        const node = nodeEls.get(id);
+        if (node) node.style.width = width * 100 + '%';
+        if (groupOf(id).length > 1 && nodeById(id)) previewContents(groupOf(id), width / nodeById(id).width, id);
+      },
       save: (id, width) => {
         const node = nodeById(id);
         if (!node) return;
+        if (groupOf(id).length > 1) { scaleContents(groupOf(id), width / node.width); return; }
         const wide = Math.min(width, 0.5 - node.x);
         if (Math.abs(wide - node.width) < 0.0001) { render(); return; }
         keepWidths([{ id, x: node.x, width: round(wide) }]);

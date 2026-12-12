@@ -126,7 +126,7 @@ export function installMoves(app) {
       accept: (source, point) => {
         const view = viewportOf(canvas);
         const x = Math.max(-0.5, Math.min(0.5 - source.node.offsetWidth / view.width, (point.x - source.grabX - view.left) / view.width - 0.5));
-        const y = Math.max(-0.5, Math.min(0.45, (point.y - source.grabY - view.top) / view.height - 0.5));
+        const y = Math.max(-0.5, Math.min(0.5 - source.node.offsetHeight / view.height, (point.y - source.grabY - view.top) / view.height - 0.5));
         return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000, mark: null };
       },
       drop: (source, drop) => app.movePinned(source.id, { x: drop.x, y: drop.y }),

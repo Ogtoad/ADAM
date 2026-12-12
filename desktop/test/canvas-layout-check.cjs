@@ -5,7 +5,10 @@
 // on the page's and other blocks' lines; a side dragged sets the width only; Columns ▸ 2 sets a
 // text block's text in two; a block turned and mirrored; Align lines selected blocks up; blocks
 // selected with a rectangle and Shift are deleted together and come back with Ctrl+Z; the + opens a
-// new page that is kept once something is typed on it. Places are in page units (nodes.mjs): the
+// new page that is kept once something is typed on it; Font size, Columns and the layout key's wheel
+// change every block selected, in one step to undo; a removal undone puts the block back where it
+// was and what stands there makes way; writing at the end of a full page, and a block dropped on
+// its number, go on to the page after it. Places are in page units (nodes.mjs): the
 // origin is the middle of the page, which runs from -0.5 to 0.5 on both axes.
 const assert = require('node:assert/strict');
 const { MOD, MOD_KEY } = require('./mod.cjs');
@@ -33,6 +36,7 @@ async function verifyCanvasLayout({ window, call }) {
   const own = (await call('chapter.create', { title: 'Canvas layout check' })).chapterId;
   await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Canvas layout check');
 
+  let pages = null;   // a second chapter of the check's own (a full page, an undone removal)
   const doc = () => call('canvas.read', {});
   const nodeOf = async (id) => (await doc()).nodes.find((node) => node.id === id);
   const sel = (id) => '#canvas .node[data-node-id="' + id + '"]';
@@ -341,6 +345,171 @@ async function verifyCanvasLayout({ window, call }) {
       await stopWriting();
       console.log('PASS the + opens a new page, kept once something is typed on it (New ▸ Text, where it was right-clicked)');
     }
+
+    // ---------- a chapter of its own for: several blocks changed together, an undone removal,
+    // and a full page ----------
+    {
+      await stopWriting();
+      pages = (await call('chapter.create', { title: 'Canvas pages check' })).chapterId;
+      await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Canvas pages check');
+      const N = await import('../canvas/blocks/nodes.mjs');
+      const lines = 'Blocks changed together stay clear of each other. '.repeat(3);
+      const t1 = (await call('canvas.write', { markdown: 'Upper. ' + lines, x: -0.45, y: -0.45, width: 0.3 })).nodes[0].id;
+      await wait(() => drawn(t1));
+      await settled();
+      // (The lower one right under the upper: the upper, grown, has to push it away.)
+      const upper = await nodeOf(t1);
+      const t2 = (await call('canvas.write', { markdown: 'Lower. ' + lines, x: -0.45, y: N.round(upper.y + upper.height + 0.02), width: 0.3 })).nodes[0].id;
+      const shape = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500"><rect width="800" height="500" fill="#888"/></svg>';
+      const pic = (await call('canvas.write', { markdown: shape, x: 0.1, y: -0.45, width: 0.2 })).nodes[0].id;
+      for (const id of [t2, pic]) await wait(() => drawn(id));
+      await settled();
+      const clear = async (what) => { const d = await doc(); for (const page of d.pages) assert.equal(N.pageRefusal(d.nodes.filter((node) => node.page === page.id)), '', what + ': nothing lies over anything on page ' + N.pageNumber(d, page.id)); return d; };
+      const scalesOf = async (id) => (await doc()).blocks.filter((block) => block.node === id).map((block) => block.scale ?? 1);
+      const selectAll = async (ids) => {
+        if ((await selectedNow()).length) { escape(); await wait(async () => (await selectedNow()).length === 0); }
+        for (const id of ids) await shiftClick(id);
+        await wait(async () => { const now = await selectedNow(); return now.length === ids.length && ids.every((id) => now.includes(id)); })
+          .catch(async (error) => { throw Error(error.message + ' selected: ' + JSON.stringify(await selectedNow())); });
+      };
+      const was = { t1: await nodeOf(t1), t2: await nodeOf(t2), pic: await nodeOf(pic) };
+
+      // Font size, from the menu of one of three blocks selected: both blocks of text, not the picture.
+      await selectAll([t1, t2, pic]);
+      await openMenu(await wait(() => pointOn(t1, .3)));
+      await choose('Font size', '32 px');
+      await wait(async () => (await nodeOf(t1)).fontSize === 32 && (await nodeOf(t2)).fontSize === 32)
+        .catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify([await nodeOf(t1), await nodeOf(t2), await js(`document.getElementById('message')?.textContent`)])); });
+      if (await menuOpen()) escape();
+      await settled();
+      const large = await clear('a font size for two blocks');
+      const grown = large.nodes.find((node) => node.id === t1);
+      assert.ok(grown.height > was.t1.height * 1.5 && near(grown.x, was.t1.x, 0.001) && near(grown.y, was.t1.y, 0.001), 'the upper block grew where it stands: ' + JSON.stringify([was.t1, grown]));
+      assert.equal(large.nodes.find((node) => node.id === pic).fontSize, undefined, 'the picture is skipped');
+      undo();
+      await wait(async () => (await nodeOf(t1)).fontSize === undefined && (await nodeOf(t2)).fontSize === undefined)
+        .catch(async (error) => { throw Error(error.message + ' one Ctrl+Z takes the size off both: ' + JSON.stringify([await nodeOf(t1), await nodeOf(t2)])); });
+      const back = await nodeOf(t2);
+      assert.ok(near(back.x, was.t2.x, 0.001) && near(back.y, was.t2.y, 0.001), 'and the lower block is back where it stood: ' + JSON.stringify([was.t2, back]));
+      console.log('PASS Font size from the menu of three blocks selected sets both blocks of text (the picture skipped), what is in their way makes way, and one Ctrl+Z takes it back');
+
+      // Columns, the same way.
+      await selectAll([t1, t2, pic]);
+      await openMenu(await wait(() => pointOn(t2, .3)));
+      await choose('Columns', '2');
+      await wait(async () => (await nodeOf(t1)).columns === 2 && (await nodeOf(t2)).columns === 2);
+      if (await menuOpen()) escape();
+      await settled();
+      assert.equal((await clear('columns for two blocks')).nodes.find((node) => node.id === pic).columns, undefined, 'the picture is skipped');
+      undo();
+      await wait(async () => (await nodeOf(t1)).columns === undefined && (await nodeOf(t2)).columns === undefined)
+        .catch(async (error) => { throw Error(error.message + ' one Ctrl+Z takes the columns off both: ' + JSON.stringify([await nodeOf(t1), await nodeOf(t2)])); });
+      console.log('PASS Columns from the menu of three blocks selected sets both blocks of text in two, and one Ctrl+Z takes it back');
+
+      // The layout key with the wheel over one of them: what each holds is scaled by as much.
+      await settled();
+      await selectAll([t1, t2, pic]);
+      const over = await js(`(() => { const r = document.querySelector(${JSON.stringify(sel(t1) + ' .block')}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(14, r.height / 2)) }; })()`);
+      await hold();
+      send({ type: 'mouseMove', x: over.x, y: over.y, modifiers: [MOD] });
+      for (let i = 0; i < 2; i++) send({ type: 'mouseWheel', x: over.x, y: over.y, deltaX: 0, deltaY: 120, wheelTicksY: 1, canScroll: true, modifiers: [MOD] });
+      await pause(200);
+      release();
+      await wait(async () => [...await scalesOf(t1), ...await scalesOf(t2)].every((scale) => Math.abs(scale - 1.2) < 0.01) && near((await nodeOf(pic)).width, was.pic.width * 1.2, 0.002))
+        .catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify([await scalesOf(t1), await scalesOf(t2), await nodeOf(pic), await js(`document.getElementById('message')?.textContent`)])); });
+      await settled();
+      await clear('the wheel over one of three blocks selected');
+      undo();
+      await wait(async () => [...await scalesOf(t1), ...await scalesOf(t2)].every((scale) => scale === 1) && near((await nodeOf(pic)).width, was.pic.width, 0.001))
+        .catch(async (error) => { throw Error(error.message + ' one Ctrl+Z takes the scale off all three: ' + JSON.stringify([await scalesOf(t1), await scalesOf(t2), await nodeOf(pic)])); });
+      console.log('PASS the layout key with the wheel over one of three blocks selected scales what each holds (text by 120%, the picture as much wider), and one Ctrl+Z takes it back');
+
+      // ---------- a removal undone after something else took the place ----------
+      escape();
+      await wait(async () => (await selectedNow()).length === 0);
+      await settled();
+      const stood = await nodeOf(t2);
+      const on = await wait(() => pointOn(t2));
+      send({ type: 'mouseMove', x: on.x, y: on.y });
+      send({ type: 'mouseDown', x: on.x, y: on.y, button: 'left', clickCount: 1 });
+      send({ type: 'mouseUp', x: on.x, y: on.y, button: 'left', clickCount: 1 });
+      await wait(async () => { const now = await selectedNow(); return now.length === 1 && now[0] === t2; });
+      key('Delete');
+      await wait(async () => !(await nodeOf(t2)));
+      const taker = (await call('canvas.write', { markdown: 'An agent wrote this where the block stood. ' + lines, x: stood.x, y: stood.y, width: stood.width })).nodes[0].id;
+      await wait(() => drawn(taker));
+      await settled();
+      const took = await nodeOf(taker);
+      assert.ok(near(took.x, stood.x, 0.001) && near(took.y, stood.y, 0.001), 'the agent\'s block stands in its place: ' + JSON.stringify([stood, took]));
+      undo();
+      const returned = await wait(async () => await nodeOf(t2), 6000)
+        .catch(async (error) => { throw Error(error.message + ' the block did not come back: ' + JSON.stringify(await js(`document.getElementById('message')?.textContent`))); });
+      assert.ok(near(returned.x, stood.x, 0.001) && near(returned.y, stood.y, 0.001) && returned.page === stood.page, 'it is back where it was: ' + JSON.stringify([stood, returned]));
+      await wait(async () => { const now = await nodeOf(taker); return now && (!near(now.x, took.x, 0.001) || !near(now.y, took.y, 0.001) || now.page !== took.page); })
+        .catch(async (error) => { throw Error(error.message + ' what stood there did not make way: ' + JSON.stringify([returned, await nodeOf(taker)])); });
+      await settled();
+      await clear('a removal undone');
+      console.log('PASS a removal undone after an agent wrote in its place: the block is back where it was and the agent\'s made way (' + JSON.stringify((({ page, x, y }) => ({ page, x, y }))(await nodeOf(taker))) + ')');
+
+      // ---------- a full page: writing at its end, and blocks moved to it, go on to the next ----------
+      await call('page.new', { template: 'Blank' });
+      const sheet = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000"><rect width="1600" height="1000" fill="#999"/></svg>';
+      const full = (await call('canvas.write', { markdown: sheet, x: -0.49, y: -0.49, width: 0.98 })).nodes[0].id;
+      await wait(() => drawn(full));
+      const fullNode = await wait(async () => { const node = await nodeOf(full); return node && node.height > 0.95 && node; })
+        .catch(async (error) => { throw Error(error.message + ' a picture as large as the page: ' + JSON.stringify(await nodeOf(full))); });
+      await settled();
+      const fullPage = fullNode.page;
+      const had = await doc();
+      assert.equal(had.pages.at(-1).id, fullPage, 'the full page is the last: ' + JSON.stringify(had.pages));
+      const textNode = async (words) => { const now = await doc(); const block = now.blocks.find((item) => (item.runs ?? []).map((run) => run.text).join('') === words); return block ? now.nodes.find((node) => node.id === block.node) : null; };
+      // Text below, from the picture's menu: no room on its page, and no page after it.
+      await openMenu(await wait(() => pointOn(full)));
+      await choose('Text below');
+      await wait(editingNow, 4000).catch(async (error) => { throw Error(error.message + ' Text below starts writing: ' + JSON.stringify(await js(`document.getElementById('message')?.textContent`))); });
+      for (const letter of 'below') { send({ type: 'char', keyCode: letter }); await pause(40); }
+      const below = await wait(() => textNode('below'), 6000);
+      const after = await doc();
+      assert.equal(after.pages.length, had.pages.length + 1, 'a page was made for it');
+      assert.equal(after.pages.at(-1).id, below.page, 'the page after the full one');
+      assert.equal(after.pageId, below.page, 'and that page shows');
+      assert.deepEqual(N.nodesOn(after, fullPage).map((node) => node.id), [full], 'nothing was put on the full page');
+      await stopWriting();
+      // Enter while reading the full page: on the page after it, which has room now.
+      await call('page.show', { pageId: fullPage });
+      await wait(() => drawn(full));
+      await js(`document.getElementById('canvas').focus(); true`);
+      key('Enter');
+      await wait(editingNow, 4000).catch(async (error) => { throw Error(error.message + ' Enter while reading starts writing: ' + JSON.stringify(await js(`[document.activeElement?.id, document.getElementById('message')?.textContent]`))); });
+      for (const letter of 'entered') { send({ type: 'char', keyCode: letter }); await pause(40); }
+      const entered = await wait(() => textNode('entered'), 6000);
+      const then = await doc();
+      assert.equal(entered.page, below.page, 'on the page after the full one');
+      assert.equal(then.pages.length, after.pages.length, 'no page was made: the next had room');
+      assert.equal(then.pageId, below.page, 'and that page shows');
+      assert.deepEqual(N.nodesOn(then, fullPage).map((node) => node.id), [full]);
+      await stopWriting();
+      await settled();
+      await clear('writing at the end of a full page');
+      console.log('PASS writing at the end of a full page (Text below, and Enter while reading) goes on the page after it, made when there is none, and that page shows');
+
+      // A block dropped on the full page's number: no room there, so a new page after it.
+      const number = N.pageNumber(then, fullPage);
+      const from = await wait(() => pointOn(entered.id));
+      const target = await js(`(() => { const b = document.querySelector('#pages ol button[data-page="${number}"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+      assert(target, 'the full page has its number in the footer');
+      await drag(from, target);
+      const moved = await wait(async () => { const node = await nodeOf(entered.id); return node && node.page !== below.page && node; }, 6000)
+        .catch(async (error) => { throw Error(error.message + ' the block did not leave its page: ' + JSON.stringify([await nodeOf(entered.id), await js(`document.getElementById('message')?.textContent`)])); });
+      const last = await doc();
+      assert.equal(last.pages.length, then.pages.length + 1, 'a page was made for it');
+      assert.equal(last.pages[number]?.id, moved.page, 'right after the full page: ' + JSON.stringify([last.pages, moved.page]));
+      assert.equal(last.pages[number + 1]?.id, below.page, 'before the page it came from');
+      assert.deepEqual(N.nodesOn(last, fullPage).map((node) => node.id), [full], 'nothing was put on the full page');
+      await settled();
+      await clear('a block moved to a full page');
+      console.log('PASS a block dropped on the number of a full page goes on a new page right after it');
+    }
   } finally {
     if (await menuOpen().catch(() => false)) escape();
     await js(`getSelection().removeAllRanges(); true`).catch(() => {});
@@ -348,6 +517,7 @@ async function verifyCanvasLayout({ window, call }) {
     release();
     await call('chapter.open', { chapterId: before }).catch(() => {});
     await call('chapter.delete', { chapterId: own }).catch(() => {});
+    if (pages) await call('chapter.delete', { chapterId: pages }).catch(() => {});
   }
 }
 

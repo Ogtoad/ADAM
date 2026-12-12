@@ -34,3 +34,14 @@ test('the browser worker is for connections and API interface programs: traffic 
   assert.deepEqual(scopedTools(['api.observed', 'canvas.write', 'widget.create'], 'browser'), ['api.observed']);
   assert.match(SCOPES.browser.brief, /You do not browse for the user[\s\S]*api\.observed[\s\S]*api\.saveContract[\s\S]*Only the user approves[\s\S]*program\.save/);
 });
+
+test('each loop is told what a note from Adam is and that acting on it is its job, what is said when a turn ends without a report, and that taking work back is its job', () => {
+  for (const role of [roles.MITOSIS, roles.ORCHESTRATOR]) {
+    assert.ok(role.includes(roles.NOTES));
+    assert.match(role, /stopping its work is your job[\s\S]*sessions\.stop/);
+  }
+  assert.match(roles.NOTES, /ADAM_TRIGGER[\s\S]*acting on it is your job[\s\S]*a note alone is no reason to speak/);
+  assert.match(roles.MITOSIS, /ends with no report, your final message is said instead/);
+  assert.doesNotMatch(roles.ORCHESTRATOR, /your final message is said instead/);
+  assert.match(roles.ORCHESTRATOR, /Your final message is never said/);
+});

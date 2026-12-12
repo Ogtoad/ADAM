@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createWallet, browserUse } = require('./wallet.cjs');
+const { createWallet, registerWallet, browserUse } = require('./wallet.cjs');
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-wallet-'));
@@ -29,6 +29,22 @@ test('a secret is stored encrypted, never listed, and handed out only for an all
   assert.throws(() => wallet.use('Nope', 'shell'), /Unknown credential Nope/);
   assert.equal(wallet.redact('Authorization: Bearer ghp_supersecretvalue!'), 'Authorization: Bearer ********************!');
   assert.equal(createWallet({ file, vault }).use('GitHub token', 'api:github').secret, 'ghp_supersecretvalue', 'survives a restart');
+});
+
+test('without a keyring a secret is only obscured, and the wallet warns that it is not encrypted and what gives encryption', (t) => {
+  const { file, vault } = setup(t);
+  const commands = (wallet) => { const added = {}; registerWallet({ add: (name, _schema, _required, run) => { added[name] = run; }, wallet }); return added; };
+  const plain = createWallet({ file });
+  plain.save({ name: 'Token', kind: 'variable', secret: 'plain-secret-value', allow: ['shell'] });
+  assert(fs.readFileSync(file, 'utf8').includes(Buffer.from('plain-secret-value').toString('base64')), 'the value is in the file as base64, which anyone who reads the file can undo');
+  const listed = commands(plain)['wallet.list']();
+  assert.equal(listed.protection, 'file-permissions');
+  assert.match(listed.warning, /not encrypted/);
+  assert.match(listed.warning, /GNOME Keyring or KWallet/);
+  assert(!JSON.stringify(listed).includes('plain-secret-value'));
+  // With a keyring there is nothing to warn of.
+  const kept = commands(createWallet({ file: file + '.keyring', vault: { ...vault, protection: 'os-keyring' } }))['wallet.list']();
+  assert.deepEqual([kept.protection, 'warning' in kept], ['os-keyring', false]);
 });
 
 test('credentials are replaced and removed in one place, and bad input is refused', (t) => {

@@ -9,6 +9,12 @@ implementation behind one interface. Code asks it (`require('../../runtime/platf
 testing `process.platform` or writing `/tmp`, `/bin/sh`, a socket path or a file mode. Tests build
 a fake platform with `platformFor({ platform: 'win32', env, fs })`.
 
+`process.platform` is tested only in that layer (`desktop/runtime/platform.cjs`,
+`desktop/runtime/platform/`). Exempt are the build, packaging and check scripts, which run outside
+the app and may test the platform directly: `desktop/packaging/**`, any `build.cjs`,
+`desktop/dev/**` and `desktop/test/**`. A unit test (`desktop/runtime/platform.test.cjs`) fails on
+any other use under `desktop/`.
+
 How sure each item is:
 
 - **Linux, verified**: `npm test` and the real-app check (`--verify-workspace`), fresh and again
@@ -60,10 +66,12 @@ How sure each item is:
 read-only bit), so they stay where they are. They are not routed through the layer, which would only
 churn files. What protects files on Windows:
 
-- the wallet document, settings, models, sharing and descriptors: they live inside the user
+- the wallet, settings, models and sharing documents: they are documents in the book file. A book
+  made in Adam, the input settings (`input-settings.json`) and the descriptors live inside the user
   profile (`%APPDATA%`, `%TEMP%`), whose ACL grants the user, SYSTEM and Administrators only;
 - the wallet's secrets: `safeStorage`, which on Windows is DPAPI (bound to the user's login), so
-  `protection` reports `os-keyring`;
+  `protection` reports `os-keyring`. On a Linux system without a keyring they are not encrypted:
+  `protection` reports `file-permissions`, and the Wallet tab in Settings shows the wallet's warning;
 - sealed books: AES-256-GCM, whatever the folder's ACL. A book file saved outside the profile gets
   that folder's ACL.
 

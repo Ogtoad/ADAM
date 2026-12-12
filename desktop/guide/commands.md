@@ -3,10 +3,10 @@ An agent runs a local command with `shell.run`; it appears in a shell widget on 
 
 ## The permission
 
-Whether an agent may run commands is the user's setting, per kind of agent, in Settings › System:
+Whether an agent may run commands is one setting of the user's, for every agent, in Settings › System:
 
-- **Ask me for each command**: the command waits in its widget until the user clicks *Run* or *Decline*. This is the default for the voice assistant.
-- **Allow**: the command starts at once. This is the default for dispatched helpers.
+- **Ask me for each command**: the command waits in its widget until the user clicks *Run* or *Decline*. This is the default.
+- **Allow**: the command starts at once.
 - **Off**: `shell.run` is refused.
 
 `access.report` tells you which applies to you. No agent can change it or approve its own command.
@@ -36,7 +36,7 @@ States: `awaiting-approval`, `running`, `exited` (with an exit code), `failed` (
 
 **Never run a command again to find out what happened.** If a read or wait fails or times out, read the same process again, or ask `operation.status` with the operation id from the error.
 
-The voice assistant is also told without asking: a note beginning `ADAM_COMMAND` arrives whenever a command it started, or one a helper it dispatched is waiting on, changes state.
+A voice call is also told without asking: a note beginning `ADAM_COMMAND` arrives whenever a command that a helper the call dispatched is waiting on changes state. It goes to the helper that acts for the call, which tells the user what waits for them (`triggers-and-schedules`, *Notes during a call*).
 
 ## Interact and stop
 

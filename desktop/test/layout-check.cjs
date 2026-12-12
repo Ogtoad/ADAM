@@ -3,7 +3,8 @@
 // width, kept when let go, Esc keeping nothing), the layout key's outlines, Ctrl+wheel scaling
 // the block under the pointer and never zooming, and the size key with the wheel at a panel's edge
 // (its padding), and a widget pinned to the view made wider by its side (the blocks under it
-// making way, one step to undo, Esc keeping nothing). Driven with real input events, in a chapter
+// making way, one step to undo, Esc keeping nothing), dragged no further than the page's foot,
+// made way for by a chapter as it opens, and given its place when it has none. Driven with real input events, in a chapter
 // of its own.
 const assert = require('node:assert/strict');
 const { MOD, MOD_KEY } = require('./mod.cjs');
@@ -40,6 +41,7 @@ async function verifyLayout({ window, call }) {
   const SIZE_KEY = 'Alt';
   const doc = () => call('canvas.read', {});
   const nodeNow = async (id) => (await doc()).nodes.find((node) => node.id === id);
+  let other = null;
   try {
     // A new chapter has no page: a block of text is written first, then a panel beside it.
     const sized = await call('canvas.write', { markdown: 'The wheel sizes this text. '.repeat(10), x: -0.45, y: -0.45, width: 0.4 });
@@ -255,10 +257,64 @@ async function verifyLayout({ window, call }) {
     assert.ok(Math.abs(scaled.width - pinWide.width * scaled.scale) < 0.005 && scaled.x === pinWide.x && scaled.y === pinWide.y, 'scaled about its top left: ' + JSON.stringify([pinWide, scaled]));
     await wait(async () => !under(await pinNow(), await nodeNow(beside)));
     console.log('PASS a pinned widget\'s corner dragged scales it about its top left, its content with it (' + scaled.scale + ')');
+
+    // Dragged with the layout key held to below the page: it stops with its foot on the page's foot.
+    await focus();
+    const head = await js(`(()=>{ const r=document.querySelector(${pinSel} + ' .panel-head').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`);
+    const floor = (await js('innerHeight')) - 2;
+    send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+    send({ type: 'mouseMove', x: head.x, y: head.y, modifiers: [MOD] });
+    send({ type: 'mouseDown', x: head.x, y: head.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+    for (let at = head.y; at < floor; at += 30) { send({ type: 'mouseMove', x: head.x, y: at, button: 'left', modifiers: ['leftButtonDown', MOD] }); await pause(15); }
+    send({ type: 'mouseMove', x: head.x, y: floor, button: 'left', modifiers: ['leftButtonDown', MOD] });
+    await pause(100);
+    send({ type: 'mouseUp', x: head.x, y: floor, button: 'left', clickCount: 1, modifiers: [MOD] });
+    send({ type: 'keyUp', keyCode: MOD_KEY });
+    const low = await wait(async () => { const placement = await pinNow(); return placement.y > scaled.y + 0.05 && placement; });
+    await pause(400);
+    const lowNow = await pinNow();
+    assert.ok(lowNow.y + lowNow.height <= 0.5 + 0.002, 'its foot is on the page: ' + JSON.stringify([low, lowNow]));
+    console.log('PASS a pinned widget dragged below the page stops with its foot on the page\'s foot (y ' + lowNow.y + ', ' + lowNow.height + ' tall)');
     await call('panel.close', { panelId: pin.panelId });
+
+    // A chapter's blocks make way for the pinned widgets when it opens: a block written in
+    // another chapter, a widget pinned over its place while this chapter shows, and that chapter
+    // opened again. The step is the layout's: Ctrl+Z does not take it back.
+    other = (await call('chapter.create', { title: 'Layout check, other' })).chapterId;
+    await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Layout check, other');
+    const lying = (await call('canvas.write', { markdown: 'A block of another chapter.', x: -0.45, y: -0.45, width: 0.3 })).nodes[0].id;
+    await wait(() => js(`!!document.querySelector('#canvas .node[data-node-id="${lying}"]')`));
+    await pause(400);
+    await call('chapter.open', { chapterId: own });
+    await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Layout check');
+    const over = await call('widget.create', { title: 'Pinned over', spec: { elements: [{ kind: 'text', text: 'pinned while another chapter shows' }] }, pinned: true, place: { x: -0.45, y: -0.45, width: 0.3 } });
+    const overNow = async () => (await doc()).panels.find((panel) => panel.id === over.panelId)?.placement;
+    await wait(async () => (await doc()).revision && js(`!!document.querySelector('#canvas > .panel[data-pinned="true"][data-panel-id="${over.panelId}"]')`));
+    await pause(400);
+    await call('chapter.open', { chapterId: other });
+    await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Layout check, other');
+    const clear = async () => { const [box, node] = [await overNow(), await nodeNow(lying)]; return box && node && !under(box, node); };
+    await wait(clear).catch(async () => { throw Error('the block of the chapter opened is under the pinned widget: ' + JSON.stringify([await overNow(), await nodeNow(lying)])); });
+    await pause(400);
+    send({ type: 'keyDown', keyCode: 'z', modifiers: [MOD] }); send({ type: 'keyUp', keyCode: 'z', modifiers: [MOD] });
+    await pause(500);
+    assert.ok(await clear(), 'undo does not put it back under the widget: ' + JSON.stringify([await overNow(), await nodeNow(lying)]));
+    console.log('PASS a chapter\'s blocks make way for a widget pinned while another chapter showed, when it opens, and not as a step to undo');
+
+    // A pinned widget with no place kept (a book written before format 10) is drawn at the top
+    // right, and the window writes that place back with its height.
+    const stored = await doc();
+    const { book: _book, chapters: _chapters, bookId: _bookId, locked: _locked, ...canvas } = stored;
+    canvas.panels = canvas.panels.map((panel) => (panel.id === over.panelId ? { ...panel, placement: { kind: 'workspace' } } : panel));
+    await call('canvas.save', { baseRevision: stored.revision, canvas });
+    const placed = await wait(async () => { const placement = await overNow(); return ['x', 'y', 'width', 'height'].every((key) => Number.isFinite(placement?.[key])) && placement; });
+    assert.ok(Math.abs(placed.width - 0.3) < 0.002 && Math.abs(placed.x - 0.188) < 0.002 && Math.abs(placed.y + 0.488) < 0.002, 'the place it is drawn at: ' + JSON.stringify(placed));
+    console.log('PASS a pinned widget with no place kept gets the place it is drawn at written back: ' + JSON.stringify(placed));
+    await call('panel.close', { panelId: over.panelId });
   } finally {
     await call('chapter.open', { chapterId: before }).catch(() => {});
     await call('chapter.delete', { chapterId: own }).catch(() => {});
+    if (other) await call('chapter.delete', { chapterId: other }).catch(() => {});
   }
 }
 

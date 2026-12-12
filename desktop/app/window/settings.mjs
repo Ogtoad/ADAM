@@ -555,7 +555,9 @@ async function voicePane(context, part = 'call') {
   const fillerField = labelled('Filler line while the thinking model works', filler);
   speakingPair.append(voiceField, signInModelField, fillerField, ownVoiceField, ownModelField, partsVoiceField, partsModelField);
   const speaking = element('section', 'settings-group');
-  speaking.append(element('h3', '', 'Speaking'), speakingPair, labelled('What the speaking model is told about itself', prompt), greeting.label);
+  // Who is told it: the model that speaks, or, with separate hearing and speaking, the model that thinks (it writes what is read aloud).
+  const promptField = labelled('What the speaking model is told about itself', prompt);
+  speaking.append(element('h3', '', 'Speaking'), speakingPair, promptField, greeting.label);
 
   // ----- the call itself, and memory
   const autoStart = checkbox('Start voice when Adam opens', saved.autoStart !== false);
@@ -576,6 +578,7 @@ async function voicePane(context, part = 'call') {
   const briefingTurns = amount('briefingTurns');
   const briefingChars = amount('briefingChars');
   const replay = element('div', 'settings-pair');
+  // Given to the speaking model of every realtime session; separate hearing and speaking has none.
   replay.append(labelled('Spoken turns replayed to the voice', historyItems, range('historyItems') + '. What the speaking model hears of earlier calls.'),
     labelled('Characters per replayed turn', historyChars, range('historyChars') + '. The replay stops at about 8,000 tokens in all.'));
   const brief = element('div', 'settings-pair');
@@ -611,7 +614,13 @@ async function voicePane(context, part = 'call') {
     xaiGroup.hidden = !onXai();
     hearingOwn.hidden = !mine && !onXai();
     transcriptionField.hidden = onXai();
-    replay.hidden = !codexOpens;
+    replay.hidden = split;
+    promptField.firstChild.textContent = split ? 'What the thinking model is told about itself' : 'What the speaking model is told about itself';
+    // xAI has one way of hearing a pause: the service's judging that you have finished is not offered there.
+    for (const option of turnDetection.options) if (option.value === 'semantic') option.hidden = option.disabled = onXai();
+    // The choice comes back with a service that has it.
+    if (onXai() && turnDetection.value === 'semantic') { turnDetection.value = 'server'; turnDetection.dataset.was = 'semantic'; }
+    else if (!onXai() && turnDetection.dataset.was) { if (turnDetection.value === 'server') turnDetection.value = turnDetection.dataset.was; delete turnDetection.dataset.was; }
     voiceField.hidden = !codexOpens;
     programOnly.hidden = !codexOpens || read.codexEmbeddedAvailable === true;
     signInModelField.hidden = !codexOpens;
@@ -850,7 +859,7 @@ async function secretsPane(context = {}) {
     return [where, credential.username, state, when, credential.note].filter(Boolean).join(' · ');
   };
   async function load() {
-    const [{ protection, credentials }, options] = await Promise.all([call('wallet.list'), call('wallet.options')]);
+    const [{ protection, warning, credentials }, options] = await Promise.all([call('wallet.list'), call('wallet.options')]);
     const list = element('ul', 'rows');
     for (const credential of credentials) {
       const line = element('li', 'row wallet-row');
@@ -867,8 +876,10 @@ async function secretsPane(context = {}) {
     }
     const group = element('section', 'settings-group');
     group.append(element('h3', '', 'Secrets Wallet'),
-      element('p', 'quiet settings-note', 'Environment variables, sign-ins, site sessions and accounts, and any other secret. Agents see names only; values are kept out of chat, logs and widgets. '
-        + (protection === 'os-keyring' ? 'Values are encrypted with your system keyring.' : 'No system keyring was found, so values are protected only by the file’s permissions.')),
+      element('p', 'quiet settings-note', 'Environment variables, sign-ins, site sessions and accounts, and any other secret. Agents see names only; values are kept out of chat, logs and widgets.'
+        + (protection === 'os-keyring' ? ' Values are encrypted with your system keyring.' : '')),
+      // No keyring: the values are not encrypted, and the wallet says what to do about it (wallet.cjs).
+      ...(warning ? [Object.assign(element('p', 'h-notice h-warn wallet-warning', warning), { role: 'alert' })] : []),
       credentials.length ? list : element('p', 'quiet', 'Nothing kept yet.'),
       commandList('settings-actions', button('Add', async () => node.replaceChildren(await editor(null, () => load().catch(notice)), status))),
       await fromPanel(), saveLogins(options));

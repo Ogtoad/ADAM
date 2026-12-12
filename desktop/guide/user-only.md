@@ -22,7 +22,7 @@ These rules are fixed. They do not depend on settings, and no agent, widget scri
 | Add, change, connect, disconnect or remove an external MCP server, and choose which agents may use it | Settings › Extensions |
 | Decide what the workspace shares, add and revoke clients, turn the local HTTP endpoint on or off | Settings › Sharing |
 | Choose model providers and models, sign in, set an API key | Settings › Coordination (which model does what), Settings › Accounts (sign-in, keys) |
-| See everything the assistant has stored and clear its notes or history | Settings › Voice |
+| See everything the assistant has stored and clear its notes or history | Settings › Coordination |
 | Restart an existing interactive terminal | *Start again* on its panel after the shell ends |
 | Pick files or folders in a file dialog to link to the conversation | Right-click the page, *Add file or directory to context* |
 

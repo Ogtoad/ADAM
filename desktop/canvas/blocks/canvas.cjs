@@ -270,8 +270,8 @@ class Canvas {
     return this.change((store) => {
       current(store, baseRevision);
       // (Widgets pinned over the page take their room on every page.)
-      const pinned = store.allPanels().filter((panel) => panel.placement?.kind === 'workspace' && [panel.placement.x, panel.placement.y, panel.placement.width, panel.placement.height].every(Number.isFinite))
-        .map((panel) => ({ id: panel.id, x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: panel.placement.height }));
+      const pinned = store.allPanels().filter((panel) => panel.placement?.kind === 'workspace' && panel.kind !== 'voice' && [panel.placement.x, panel.placement.y, panel.placement.width].every(Number.isFinite))
+        .map((panel) => ({ id: panel.id, x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: Number.isFinite(panel.placement.height) ? panel.placement.height : N.PINNED_HEIGHT }));
       const moved = store.moveNodes(nodeIds, chapterId, { pageId, place: (here, node) => N.freeSpot([...pinned, ...here], node) });
       if (show) { store.showChapter(moved.chapterId); store.showPage(moved.chapterId, moved.pageIds[0] ?? null); this.pending = null; }
       return { ...moved, chapter: store.chapter(moved.chapterId).number };

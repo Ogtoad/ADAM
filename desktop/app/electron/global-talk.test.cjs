@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createGlobalTalk, accelerator } = require('./global-talk.cjs');
+const { platformFor } = require('../../runtime/platform.cjs');
 
 function setup({ refuse = [] } = {}) {
   const registered = new Map(), sent = [];
@@ -9,7 +10,7 @@ function setup({ refuse = [] } = {}) {
     register(key, run) { if (refuse.includes(key)) return false; registered.set(key, run); return true; },
     unregister(key) { registered.delete(key); },
   };
-  const talk = createGlobalTalk({ globalShortcut, focused: () => focused, send: (event) => sent.push(event), platform: 'linux' });
+  const talk = createGlobalTalk({ globalShortcut, focused: () => focused, send: (event) => sent.push(event), platform: platformFor({ platform: 'linux' }) });
   return { talk, registered, sent, focus(value) { focused = value; talk.focusChanged(); } };
 }
 
@@ -17,8 +18,8 @@ test('a binding is named the way Electron names a global key', () => {
   assert.equal(accelerator('F9'), 'F9');
   assert.equal(accelerator('Mod+Shift+P'), 'CommandOrControl+Shift+P');
   assert.equal(accelerator('Ctrl+Alt+Space'), 'Control+Alt+Space');
-  assert.equal(accelerator('Meta+ArrowUp', 'linux'), 'Super+Up');
-  assert.equal(accelerator('Meta+T', 'darwin'), 'Command+T');
+  assert.equal(accelerator('Meta+ArrowUp', platformFor({ platform: 'linux' })), 'Super+Up');
+  assert.equal(accelerator('Meta+T', platformFor({ platform: 'darwin' })), 'Command+T');
   assert.equal(accelerator('Mod++'), 'CommandOrControl+Plus');
   assert.equal(accelerator('Mod+,'), 'CommandOrControl+,');
   assert.equal(accelerator(''), null);

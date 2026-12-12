@@ -8,7 +8,7 @@ const { folderFiles } = require('../../books/librorum-file.cjs');
 
 // The mark before a message's flags, as mail programs write it on this system: a colon cannot be
 // in a Windows file name.
-const INFO = process.platform === 'win32' ? ';2,' : ':2,';
+const INFO = require('../../runtime/platform.cjs').current.windows ? ';2,' : ':2,';
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-mailbox-'));

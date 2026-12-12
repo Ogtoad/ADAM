@@ -2,10 +2,14 @@
 // fixed end until its decision succeeds, including when more speech arrives during a retry.
 // The most events one turn is given: the queue whole, within what a turn can hold.
 const QUEUE = 200;
-// What starts a turn of the coordinator: something asked of it (the user, a handoff) or a
-// worker's end, or the voice having promised something nobody has (promised). What the voice said, a worker's progress and what the user said that asks for
-// nothing (heard: the request filter's NO) wait in the queue and are read with the next.
-const WAKES = new Set(['user', 'handoff', 'worker', 'promised']);
+// What starts a turn of the coordinator: something asked of it (the user, a handoff), a
+// worker's end, the voice having promised something nobody has (promised), or a note from Adam
+// (note: an ADAM_ note, call-roles.cjs NOTES). What the voice said, a worker's progress, what the
+// user said that asks for nothing (heard: the request filter's NO) and what was put on the page
+// (page: an ADAM_PAGE note) wait in the queue and are read with the next.
+const WAKES = new Set(['user', 'handoff', 'worker', 'promised', 'note']);
+// What starts no session of a Mitosis call and is read by the next one.
+const WAITS = ['voice', 'page'];
 function createOrchestrationStore(db, redact = text => text) {
   db.exec(`CREATE TABLE IF NOT EXISTS orchestration_calls (
       id TEXT PRIMARY KEY, temporary INTEGER NOT NULL DEFAULT 0, acknowledged INTEGER NOT NULL DEFAULT 0, pending INTEGER, decision TEXT);
@@ -71,7 +75,7 @@ function createOrchestrationStore(db, redact = text => text) {
         db.exec('SAVEPOINT helper_claim');
         try {
           const { acknowledged } = state(id);
-          const wake = db.prepare("SELECT 1 FROM orchestration_events WHERE call=? AND seq>? AND kind!='voice' LIMIT 1").get(id, acknowledged);
+          const wake = db.prepare('SELECT 1 FROM orchestration_events WHERE call=? AND seq>? AND kind NOT IN (' + WAITS.map(() => '?').join() + ') LIMIT 1').get(id, acknowledged, ...WAITS);
           if (!wake) { db.exec('RELEASE helper_claim'); return null; }
           const rows = db.prepare('SELECT seq,kind,text,source FROM orchestration_events WHERE call=? AND seq>? ORDER BY seq LIMIT 9').all(id, acknowledged);
           let bytes = 0;

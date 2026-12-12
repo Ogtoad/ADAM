@@ -9,6 +9,7 @@ const { DatabaseSync } = require('node:sqlite');
 const bookFile = require('./librorum-file.cjs');
 const sealing = require('./book-crypto.cjs');
 const { Library } = require('./library.cjs');
+const { windows } = require('../runtime/platform.cjs').current;
 const { Runtime, runtimeRoot } = require('./book-session.cjs');
 const { BooksHost } = require('./books-host.cjs');
 const { Canvas } = require('../canvas/blocks/canvas.cjs');
@@ -114,7 +115,7 @@ test('a seal is a consistent snapshot of the live database, not a copy of its WA
 
 // The crash is acted out by never closing the database, which this same process then still holds:
 // on Windows a held file cannot be deleted (after a real crash nothing holds it), so it is checked on POSIX.
-test('a crash while a protected book is open leaves no plaintext on disk; the next start wipes the leftover runtime folder and the book opens as of its last seal', { skip: process.platform === 'win32' && 'acts out a crash by leaving the database open, which Windows will not delete' }, async () => {
+test('a crash while a protected book is open leaves no plaintext on disk; the next start wipes the leftover runtime folder and the book opens as of its last seal', { skip: windows && 'acts out a crash by leaving the database open, which Windows will not delete' }, async () => {
   const { library, runtime, dir } = setup({ delayMs: 60_000 });
   const entry = library.create({ title: 'Crash' });
   bookFile.closeBook(bookFile.openBook(entry.file));
@@ -181,7 +182,7 @@ test('sealing a book of tens of megabytes keeps the event loop free (measured)',
   // (no memory-backed folder: Windows) the snapshot is one call, and stalls for as long as it takes.
   // The bound is for a machine of one's own; a shared build runner (CI) is given more, since its
   // stalls are other tenants' as much as this code's.
-  assert.ok(worst < (session.inMemory || process.platform === 'win32' || process.env.CI ? 5000 : 400), 'the longest stall was ' + worst.toFixed(0) + ' ms');
+  assert.ok(worst < (session.inMemory || windows || process.env.CI ? 5000 : 400), 'the longest stall was ' + worst.toFixed(0) + ' ms');
   bookFile.closeBook(db);
   const closing = performance.now();
   await session.close();

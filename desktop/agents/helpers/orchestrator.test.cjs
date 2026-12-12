@@ -75,6 +75,19 @@ test('the coordinator is given a turn for a request or a worker\'s end that need
   assert.deepEqual(batch.entries.map((entry) => entry.kind), ['voice', 'session', 'user', 'done']);
   assert.equal(inbox.acknowledge(batch.end, 'started'), true);
   assert.equal(inbox.promote('u1', 'user'), false, 'already given to a turn');
-  for (const kind of ['handoff', 'worker', 'promised']) { inbox.append(kind, 'x', 'k-' + kind); const next = inbox.next(); assert.ok(next, kind + ' starts a turn'); inbox.acknowledge(next.end, 'ok'); }
+  inbox.append('page', 'ADAM_PAGE {}', 'p1');
+  assert.equal(inbox.next(), null, 'what was put on the page starts no turn');
+  for (const kind of ['handoff', 'worker', 'promised', 'note']) { inbox.append(kind, 'x', 'k-' + kind); const next = inbox.next(); assert.ok(next, kind + ' starts a turn'); inbox.acknowledge(next.end, 'ok'); }
+  db.close();
+});
+
+test('a note from Adam starts a session of a Mitosis call; what the voice said and what was put on the page wait for the next', () => {
+  const db = new DatabaseSync(':memory:');
+  const q = createOrchestrationStore(db).open('a');
+  q.append('voice', 'Mm-hmm.');
+  q.append('page', 'ADAM_PAGE {}');
+  assert.equal(q.claim('turn-1'), null);
+  q.append('note', 'ADAM_TRIGGER {}');
+  assert.deepEqual(q.claim('turn-1').map(e => e.kind), ['voice', 'page', 'note']);
   db.close();
 });

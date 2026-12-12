@@ -63,8 +63,8 @@ test('pages: a new one is kept after the page it was turned from, and the page a
 });
 
 test('a pinned panel has a place and a size at once, so the blocks under it make way on every page', () => {
-  assert.deepEqual(P.pinnedPlacement('t', { kind: 'page', column: 2 }), { kind: 'workspace', width: 0.482, x: 0.006, y: -0.488, height: 0.25 });
-  assert.deepEqual(P.pinnedPlacement('t', {}, { x: 0.3, y: 0 }), { kind: 'workspace', x: 0.3, y: 0, width: 0.2, height: 0.25 });
+  assert.deepEqual(P.pinnedPlacement('t', { kind: 'page', column: 2 }), { kind: 'workspace', width: 0.482, x: 0.006, y: -0.488, height: N.PINNED_HEIGHT });
+  assert.deepEqual(P.pinnedPlacement('t', {}, { x: 0.3, y: 0 }), { kind: 'workspace', x: 0.3, y: 0, width: 0.2, height: N.PINNED_HEIGHT });
   assert.throws(() => P.pinnedPlacement('t', {}, { x: 0, y: 0.4, width: 0.3, height: 0.3 }), /past the edge/);
   const d = doc([node('a', 0.1, -0.45, 0.3, 0.1), node('b', 0.1, -0.45, 0.3, 0.1, 'p2')], [{ id: 'pin', kind: 'widget', config: {}, placement: P.pinnedPlacement('t', {}, { x: 0, y: -0.5, width: 0.5, height: 0.3 }) }]);
   d.pages.push({ id: 'p2' });
@@ -89,4 +89,15 @@ test('a pinned panel the window has not measured yet stands as tall as the windo
   assert.deepEqual(P.obstaclesOf(doc([], [pinned({ x: 0, y: 0, width: 0.3 })])), [{ id: 'w', x: 0, y: 0, width: 0.3, height: N.PINNED_HEIGHT }]);
   assert.deepEqual(P.obstaclesOf(doc([], [pinned({ x: 0, y: 0, width: 0.3, height: 0.1 })])).map((box) => box.height), [0.1]);
   assert.deepEqual(P.obstaclesOf(doc([], [pinned({})])), [], 'one with no place yet is no obstacle');
+});
+
+test('a block no taller than the least it was made to be is filled before it grows', () => {
+  const type = N.typeAt({});
+  const box = { id: 'n', type: 'text', page: 'p', x: -0.4, y: -0.3, width: 0.8, height: 0.6, minHeight: 0.6 };
+  const words = (count) => [{ id: 'b', kind: 'paragraph', runs: [{ text: 'word '.repeat(count) }] }];
+  assert.equal(P.heightAfter(type, box, [], words(40)), 0.6, 'text that fits its box leaves it as tall as it was');
+  const full = P.heightAfter(type, box, [], words(4000));
+  assert.ok(full > 0.6, 'text taller than the box makes it taller');
+  const grown = { ...box, height: 0.8 };
+  assert.ok(P.heightAfter(type, grown, words(40), words(80)) > 0.8, 'a block already taller than its box grows by what was added');
 });

@@ -8,7 +8,9 @@ documentation named; versions matter, so check again before changing a choice.
 ## The layer
 
 `runtime/platform/index.cjs` is the one place that picks the system's implementation; nothing else asks
-which system it runs on for processes or terminals. Two interfaces (described in that file):
+which system it runs on for processes or terminals. App and feature code never tests `process.platform`:
+it asks this layer or `runtime/platform.cjs`. Build, packaging and check scripts (`desktop/packaging/**`,
+any `build.cjs`, `desktop/dev/**`, `desktop/test/**`) are exempt and may test it directly. Two interfaces (described in that file):
 
 - `trees`: start a process tree with an owner and end all of it (`prepare`, `prepareExec`, `endTree`,
   `alive`, `descendants`, `sweep`). `runtime/processes.cjs` builds `launch`, `execFile`, `killTree` and

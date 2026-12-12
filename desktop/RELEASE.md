@@ -160,7 +160,7 @@ Out of scope, and not nearly free. On Windows it would mean either Squirrel.Wind
 
 ## Proving a build
 
-The packaged app's `--verify-workspace` check is the release self-check. [packaging/self-check.cjs](packaging/self-check.cjs) runs it on throwaway state in the system temporary folder and prints `SELF-CHECK PASSED` or `FAILED`. Either Node or the package's own executable can run it:
+The packaged app's `--verify-workspace` check is the release self-check. [packaging/self-check.cjs](packaging/self-check.cjs) runs it on throwaway state in the system temporary folder and prints `SELF-CHECK PASSED` or `FAILED`. On Linux the app runs `--verify-workspace` on a display of its own that is on no screen (`kwin_wayland`, [app/electron/check-display.cjs](app/electron/check-display.cjs)) and exits 1 where that is missing, unless `ADAM_CHECK_INSIDE=1` says it is in a virtual display already (CI's `xvfb-run`); from a checkout, `npm run check` runs the same check. Either Node or the package's own executable can run it:
 
 ```sh
 ELECTRON_RUN_AS_NODE=1 work/dist/adam-<version>-linux-x64/adam \

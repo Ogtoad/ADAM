@@ -18,7 +18,7 @@ The earlier kinds are still accepted: `api-key` and `token` are a `variable`, `l
 - `program:<program>`: a particular utility;
 - `shell`: commands.
 
-A secret's value is encrypted at rest, with the operating system's keyring where there is one. Where there is none, the value is only obscured, not protected by a key: the book file's permissions are then the only protection, and Settings says so. It is never returned by any tool, shown in the interface after saving, or written to a log.
+A secret's value is encrypted at rest only where the operating system has a keyring (Windows and macOS always do; Linux does with GNOME Keyring or KWallet). Where there is none, the value is not encrypted, only obscured: the book file's permissions are then the only protection, and the Wallet tab in Settings shows a warning that says so and what to install. It is never returned by any tool, shown in the interface after saving, or written to a log.
 
 ## What an agent can do
 

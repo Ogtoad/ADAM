@@ -86,7 +86,7 @@ async function setup(t) {
 test('a new workspace shares nothing; a client gets only its scope inside the workspace\'s, checked on every call', async (t) => {
   const { dir, sharing, attach, tool } = await setup(t);
   const { client, token } = sharing.addClient({ name: 'Claude Desktop', scope: { canvas: true, sources: ['*'], tools: ['canvas.write', 'shell.run'] } });
-  assert.match(token, /^hws_[A-Za-z0-9_-]{43}$/);
+  assert.match(token, /^adam_[A-Za-z0-9_-]{43}$/);
   // Only a hash is stored, in a private file.
   const stored = fs.readFileSync(path.join(dir, 'sharing.json'), 'utf8');
   assert.equal(stored.includes(token), false);
@@ -201,4 +201,18 @@ test('the loopback HTTP endpoint: bearer tokens, no web pages, subscriptions, an
   sharing.revoke(sharing.read().clients[0].id);
   await assert.rejects(commands.call('mcp.home.page.list', {}, me), /HTTP 401|ended the session|not running|Disconnected/);
   await api.stopHttp();
+});
+
+test('a token made under the old prefix holds until it is revoked', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-share-old-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'sharing.json');
+  const { client } = createSharing({ file }).addClient({ name: 'Old client', scope: { canvas: true } });
+  const old = 'hws_' + 'a'.repeat(43);
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stored.clients.find((item) => item.id === client.id).tokenHash = require('node:crypto').createHash('sha256').update(old).digest('hex');
+  fs.writeFileSync(file, JSON.stringify(stored));
+  const sharing = createSharing({ file });
+  assert.equal(sharing.authenticate(old)?.id, client.id);
+  assert.equal(sharing.authenticate('other_' + 'a'.repeat(43)), undefined);
 });

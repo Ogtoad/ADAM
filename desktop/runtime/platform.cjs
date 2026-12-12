@@ -1,8 +1,10 @@
 // The host's platform layer: every question whose answer depends on the operating system, answered
 // in one place, one implementation per platform behind one interface. Code elsewhere asks this
 // module instead of testing process.platform or writing /tmp, /bin/sh, a socket path or a file
-// mode itself. The process and terminal layer (runtime/, runtime/processes.cjs) has its own platform
-// notes in runtime/PLATFORMS.md; what is decided here, and why, is in PLATFORMS.md beside this file.
+// mode itself; only build, packaging and check scripts (packaging/, any build.cjs, dev/, test/)
+// may test process.platform directly, and platform.test.cjs fails on any other use. The process
+// and terminal layer (runtime/platform/, runtime/processes.cjs) has its own platform notes in
+// runtime/PLATFORMS.md; what is decided here, and why, is in app/electron/PLATFORMS.md.
 //
 //   const platform = require('./platform.cjs').current      the platform Adam runs on
 //   const fake = require('./platform.cjs').platformFor({ platform: 'win32', env, fs })   tests
@@ -258,7 +260,28 @@ function platformFor({ platform = process.platform, env = process.env, fs = node
     }
   }
 
-  return { name: windows ? 'win32' : platform, windows, path, getEnv, resolveCommand, lookedFor, missingProgram, shell, baseEnv, loginPath,
+  // What the app's own shell does differently (app/electron/main.cjs, global-talk.cjs,
+  // check-display.cjs, app/workspace-config.cjs):
+  const mac = platform === 'darwin';
+  const linux = platform === 'linux';
+  const desktop = {
+    // The key 'Mod' and an automatic layout key stand for (ui/keys.mjs): Command on a Mac, else Ctrl.
+    modKey: mac ? 'meta' : 'ctrl',
+    // What Electron calls the Meta key in a global shortcut.
+    metaAccelerator: mac ? 'Command' : 'Super',
+    // The window's icon, in packaging/icons: Windows takes an .ico.
+    windowIcon: windows ? 'adam.ico' : 'adam-256.png',
+    // Only macOS has one open dialog that picks files and folders together.
+    picksFilesAndFoldersTogether: mac,
+    // Windows groups an app's windows and notifications by its app user model id.
+    appUserModelId: windows,
+    // Global shortcuts under Wayland go through the desktop's portal, a Chromium feature to turn on.
+    globalShortcutsPortal: linux,
+    // The real-app check can be given a display of its own, on no screen (KWin's virtual one).
+    checkDisplay: linux,
+  };
+
+  return { name: windows ? 'win32' : platform, windows, ...desktop, path, getEnv, resolveCommand, lookedFor, missingProgram, shell, baseEnv, loginPath,
     runtimeBases, ipcEndpoint, ipcPrepare, ipcProtect, ...privacy, pathKey, samePath, realFolder, keptFileTarget, expandHome, replaceRename, claudeHome,
     portableFileName };
 }

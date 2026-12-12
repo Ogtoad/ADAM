@@ -203,7 +203,7 @@ class BooksHost {
       book: { id: entry.id, title: entry.title, protected: Boolean(entry.protected) }, chapters: [], locked: { bookId: entry.id, title: entry.title, ...(!entry.protected && this.current.failed ? { error: this.current.failed } : {}) },
     };
     if (this.current.failed) throw named('The book "' + entry.title + '" could not be opened: ' + this.current.failed, 'OPEN_FAILED');
-    throw named(name + ': the book "' + entry.title + '" is locked; the user unlocks it with its password from the chapter button in the footer.', 'LOCKED');
+    throw named(name + ': the book "' + entry.title + '" is locked; the user unlocks it with its password from the book menu (the book\'s title in the footer).', 'LOCKED');
   }
   subscribe(request, send) { return this.workspace ? this.workspace.subscribe(request, send) : () => {}; }
 
@@ -234,7 +234,7 @@ class BooksHost {
         library.usable(entry);
         if (entry.id === this.entry?.id && !this.current.failed) return { bookId: entry.id, title: entry.title, ...(this.current.session ? {} : { locked: true }) };
         await this.switchTo(entry);
-        return { bookId: entry.id, title: entry.title, ...(entry.protected ? { locked: true, note: 'The book is protected by a password; it shows locked until it is unlocked from the chapter button in the footer.' } : {}) };
+        return { bookId: entry.id, title: entry.title, ...(entry.protected ? { locked: true, note: 'The book is protected by a password; it shows locked until it is unlocked from the book menu (the book\'s title in the footer).' } : {}) };
       }
       case 'book.openFile': {
         if (typeof args.file !== 'string') throw Error('book.openFile: give the book file');

@@ -123,7 +123,7 @@ button:disabled { cursor: default; opacity: .55; }
 #canvas[data-editing="false"]:focus-visible { box-shadow: inset 0 0 0 1px var(--dim); }
 #canvas[data-editing="false"] .block:empty { cursor: text; }
 /* An empty page says how to begin. */
-#canvas[data-empty="true"]:not([data-editing="true"])::before { content: 'Double-click anywhere to write'; position: absolute; left: 50%; top: 45%; transform: translateX(-50%); color: var(--dim); font-style: italic; pointer-events: none; }
+#canvas[data-empty="true"]:not([data-editing="true"])::before { content: 'Right-click and choose New ▸ Text, or press Enter, to write'; position: absolute; left: 50%; top: 45%; transform: translateX(-50%); color: var(--dim); font-style: italic; pointer-events: none; }
 /* A block of the page: as wide as it was made, as tall as what it holds (its height is measured
    and kept, main.mjs measurePage). One that would pass the page's foot in this window's shape is
    drawn clipped at its height, with a mark at its foot. */

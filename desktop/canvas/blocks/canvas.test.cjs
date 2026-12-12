@@ -121,6 +121,12 @@ test('blocks of the page move to another chapter with their widgets, each where 
   assert.deepEqual([doc.chapterId, doc.pageId, doc.pages.map((item) => item.id)], [one, page, [page, 'p1']]);
   assert.equal(canvas.chapters()[1].pages, 0);
   assert.throws(() => canvas.moveNodes({ nodeIds: ['nowhere'], chapterId: one }), /Unknown block nowhere/);
+  // A pinned widget the window has not measured yet is an obstacle too, N.PINNED_HEIGHT tall.
+  doc.panels.push({ id: 'panel.pin', kind: 'browser', config: { url: 'https://example.com/' }, placement: { kind: 'workspace', x: -0.5, y: -0.5, width: 1 } });
+  canvas.save({ baseRevision: doc.revision, canvas: doc });
+  canvas.moveNodes({ nodeIds: ['n1'], chapterId: two.chapterId });
+  canvas.openChapter({ chapterId: two.chapterId });
+  assert.ok(canvas.read().nodes.find((node) => node.id === 'n1').y >= -0.5 + N.PINNED_HEIGHT, 'the block went under it');
   assert.throws(() => canvas.openChapter({ number: 5 }), /Unknown chapter 5/);
   assert.deepEqual(canvas.locate('s-0'), { chapterId: one });
   assert.deepEqual(canvas.locate('s'), { chapterId: one });

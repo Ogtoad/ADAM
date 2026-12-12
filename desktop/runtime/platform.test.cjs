@@ -187,3 +187,28 @@ test('a socket path that fits is the book folder\'s own; one too long for the sy
   fs.chmodSync(path.join(base, 'private'), 0o755);
   assert.throws(() => platformFor({ platform: 'darwin', fs: { ...fakeFs, mkdirSync: () => { throw Object.assign(Error('exists'), { code: 'EEXIST' }); } } }).ipcPrepare(short), /not a private folder/);
 });
+
+test('what the app\'s shell does differently is named here, per platform', () => {
+  const facts = (platform) => { const p = platformFor({ platform }); return [p.modKey, p.metaAccelerator, p.windowIcon, p.picksFilesAndFoldersTogether, p.appUserModelId, p.globalShortcutsPortal, p.checkDisplay]; };
+  assert.deepEqual(facts('linux'), ['ctrl', 'Super', 'adam-256.png', false, false, true, true]);
+  assert.deepEqual(facts('darwin'), ['meta', 'Command', 'adam-256.png', true, false, false, false]);
+  assert.deepEqual(facts('win32'), ['ctrl', 'Super', 'adam.ico', false, true, false, false]);
+});
+
+// The rule (app/electron/PLATFORMS.md): app and feature code asks this module, and only the
+// platform layer itself and the build, packaging and check scripts test process.platform.
+test('process.platform is tested only in the platform layer and in build, packaging and check scripts', () => {
+  const desktop = path.join(__dirname, '..');
+  const exempt = (file) => /^(packaging|dev|test)\//.test(file) || /(^|\/)build\.cjs$/.test(file) || /^runtime\/platform(\/|\.)/.test(file);
+  const hits = [];
+  (function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const file = path.relative(desktop, full).split(path.sep).join('/');
+      if (entry.isDirectory()) { if (!['node_modules', 'native', 'dist', 'out'].includes(entry.name) && !entry.name.startsWith('.')) walk(full); continue; }
+      if (!/\.(c|m)?js$|\.html$/.test(entry.name) || exempt(file)) continue;
+      fs.readFileSync(full, 'utf8').split('\n').forEach((line, at) => { if (/process\s*\.\s*platform\b/.test(line)) hits.push(file + ':' + (at + 1)); });
+    }
+  })(desktop);
+  assert.deepEqual(hits, [], 'ask runtime/platform.cjs instead of testing process.platform');
+});

@@ -454,7 +454,7 @@ test('panels are blocks of the page: opened where there is room or at a place, p
   assert.deepEqual(pin, { kind: 'workspace', x: 0.2, y: -0.4, width: 0.3 });
   assert.ok(!f.doc().nodes.some((item) => item.id === pinned.panelId), 'a pinned panel is on no page');
   // canvas.place sizes a pinned panel's place, and moves one on a page as any block.
-  assert.deepEqual((await f.call('canvas.place', { panelId: pinned.panelId, width: 0.25 })).placement, { kind: 'workspace', x: 0.2, y: -0.4, width: 0.25, height: 0.25 });
+  assert.deepEqual((await f.call('canvas.place', { panelId: pinned.panelId, width: 0.25 })).placement, { kind: 'workspace', x: 0.2, y: -0.4, width: 0.25, height: N.PINNED_HEIGHT });
   await f.call('canvas.place', { panelId: at.panelId, x: -0.2 });
   assert.equal(f.doc().nodes.find((item) => item.id === at.panelId).x, -0.2);
   // canvas.move puts a pinned panel on a page.
@@ -600,6 +600,30 @@ test('first init: a chapter starts from the default template, and what is writte
   await f.call('template.default', { name: 'Blank' });
   const blank = await f.call('page.new', {});
   assert.equal(blank.template, undefined, 'Blank: an empty page');
+});
+
+test('replace writes what fits in the block, which grows to the page\'s foot, and gives back the rest as notWritten', async () => {
+  const f = fixture();
+  const first = await f.call('canvas.write', { markdown: 'Alpha\n\nBeta', x: -0.45, y: 0.2, width: 0.3 });
+  const under = await f.call('canvas.write', { markdown: 'Under', x: -0.45, y: 0.4, width: 0.3 });
+  const [alpha, beta] = first.blockIds;
+  const source = LONG(12);
+  const done = await f.call('canvas.write', { markdown: source, replace: beta });
+  const node = f.nodeOf(beta);
+  assert.equal(node.id, first.nodes[0].id, 'in the same block of the page');
+  assert.ok(node.height > first.nodes[0].height && node.y + node.height <= 0.5 + N.EPS, 'grown, and no further than the foot: ' + JSON.stringify(node));
+  assert.equal(done.blockIds[0], beta, 'the block keeps its id');
+  assert.ok(done.madeWay.some((item) => item.id === under.nodes[0].id), 'what stood under it made way');
+  const { notWritten } = done;
+  assert.ok(notWritten.chars > 0 && Array.isArray(notWritten.room.freeRoom) && notWritten.room.pageId === node.page);
+  const held = N.blocksOf(f.doc(), node.id);
+  assert.equal(held[0].id, alpha, 'the others of the block stay');
+  const words = (text) => text.split(/\s+/).filter(Boolean);
+  assert.deepEqual(words([...held.slice(1).map(f.text), ...markdownToBlocks(notWritten.markdown).map(f.text)].join(' ')), words(source.replace(/\n\n/g, ' ')), 'cut at a word end, nothing lost');
+  // What fits is written whole, with no notWritten; with room for not a line, it is refused.
+  assert.equal((await f.call('canvas.write', { markdown: 'Short again', replace: beta })).notWritten, undefined);
+  const low = await f.call('canvas.write', { markdown: 'Low', x: 0.1, y: 0.45, width: 0.3 });
+  await assert.rejects(f.call('canvas.write', { markdown: '# ' + LONG(1), replace: low.blockIds[0] }), /room for less than a line/);
 });
 
 test('what does not fit a template\'s block comes back as notWritten with the room, as from any write', async () => {

@@ -11,16 +11,17 @@
 // While Adam's own window has the keyboard, hold leaves the key to the window, which sees the
 // key come up and so ends exactly (keys.mjs holdAction). The registered key claims that key
 // from every other program for as long as it is registered.
+const { current } = require('../../runtime/platform.cjs');
 const MODES = ['off', 'hold', 'toggle'];
 const DEFAULT_TALK = ['F9'];   // ui/keys.mjs DEFAULT_KEYS.talk
 const NAMES = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', '+': 'Plus', ' ': 'Space', Escape: 'Esc' };
 
 // 'Mod+Shift+P' (keys.mjs) as Electron names it: 'CommandOrControl+Shift+P'. null for no binding.
-function accelerator(binding, platform = process.platform) {
+// platform: the platform layer's answer (runtime/platform.cjs), for what Meta is called.
+function accelerator(binding, platform = current) {
   const found = /^((?:(?:Mod|Ctrl|Meta|Alt|Shift)\+)*)(.+)$/.exec(String(binding ?? ''));
   if (!found) return null;
-  const mac = platform === 'darwin';
-  const held = found[1].split('+').filter(Boolean).map((name) => ({ Mod: 'CommandOrControl', Ctrl: 'Control', Meta: mac ? 'Command' : 'Super', Alt: 'Alt', Shift: 'Shift' })[name]);
+  const held = found[1].split('+').filter(Boolean).map((name) => ({ Mod: 'CommandOrControl', Ctrl: 'Control', Meta: platform.metaAccelerator, Alt: 'Alt', Shift: 'Shift' })[name]);
   const key = NAMES[found[2]] ?? found[2];
   if (!/^(.|[A-Za-z][A-Za-z0-9]{1,15})$/.test(key)) return null;
   return [...new Set(held), key].join('+');
@@ -28,7 +29,7 @@ function accelerator(binding, platform = process.platform) {
 
 // globalShortcut: Electron's. focused(): whether Adam's window has the keyboard. send(event):
 // to the window.
-function createGlobalTalk({ globalShortcut, focused = () => false, send, platform = process.platform }) {
+function createGlobalTalk({ globalShortcut, focused = () => false, send, platform = current }) {
   let mode = 'off';
   let wanted = [];             // accelerators
   let held = [];               // those registered now

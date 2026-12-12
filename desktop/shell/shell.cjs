@@ -1,7 +1,7 @@
 // Subprocesses that agents launch, each shown in a shell widget on the canvas.
 //  - A process started with shell.run runs on the host in a PTY: its output streams to the widget,
 //    the user can type into it and stop it. Whether an agent may start one is the workspace's
-//    permission: off, ask (the user approves each command in the widget) or allow.
+//    permission, one for every agent: off, ask (the user approves each command in the widget) or allow.
 //  - The voice helper's own sandboxed commands are mirrored into one read-only widget.
 //
 // Each process has an owner (the process law, processes.cjs), shown in its widget: the helper run
@@ -24,9 +24,11 @@
 const { documentOf } = require('../books/librorum-file.cjs');
 const { randomUUID } = require('node:crypto');
 
-const MODES = { voice: ['ask', 'allow', 'off'], worker: ['allow', 'ask', 'off'] };
+// One setting for every agent's commands: a call's sessions and dispatched helpers run as worker,
+// and a voice model that has tools of its own follows the same mode.
+const MODES = { worker: ['allow', 'ask', 'off'] };
 // A session works unattended, so a new book asks the user for each command it runs.
-const DEFAULTS = { voice: 'ask', worker: 'ask' };
+const DEFAULTS = { worker: 'ask' };
 const LIMITS = { command: 4000, title: 120, text: 24000, input: 16 * 1024, live: 12, waitMs: 50000, mirror: 64 * 1024, mirrorCommands: 40 };
 const WHO = { voice: 'the voice assistant', worker: 'dispatched helpers' };
 const MIRROR_ID = 'shell.voice';
@@ -41,11 +43,12 @@ function createPermissions({ file, doc, notify = () => {} }) {
   } catch {}
   return {
     read: () => ({ commands: { ...current }, options: MODES }),
-    mode: (who) => current[who] ?? 'off',
+    mode: () => current.worker,
     set(commands) {
       const next = { ...current };
       for (const [who, mode] of Object.entries(commands ?? {})) {
-        if (!MODES[who]?.includes(mode)) throw Error('permissions.set: ' + who + ' must be one of: ' + (MODES[who] ?? []).join(', '));
+        if (!MODES[who]) throw Error('permissions.set: there is one setting, worker');
+        if (!MODES[who].includes(mode)) throw Error('permissions.set: ' + who + ' must be one of: ' + MODES[who].join(', '));
         next[who] = mode;
       }
       store.write({ commands: next });
@@ -149,7 +152,7 @@ function registerShell({ add, terminal, permissions, root, placePanel, removePan
       const agent = agentOf(principal);
       const text = command.trim();
       if (!text) throw Error('shell.run: the command is empty');
-      const mode = agent === 'owner' ? 'allow' : permissions.mode(agent);
+      const mode = agent === 'owner' ? 'allow' : permissions.mode();
       if (mode === 'off')
         throw Error('No permission for shell.run: local commands are turned off for ' + WHO[agent] + ' in this workspace (Settings, System)');
       if ([...processes.values()].filter((process) => process.kind === 'pty' && !ended(process)).length >= LIMITS.live)

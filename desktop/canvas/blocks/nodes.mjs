@@ -1,6 +1,8 @@
 // A page is a canvas of nodes, called blocks: a text block (paragraphs, headings, list items and
-// code), an image, a table, a formula, a widget. Each stands where it was put and none overlaps
-// another. Nothing flows: there are no columns, and a block never runs on to the next page.
+// code, with tables and displayed formulas among them), an image, a widget, and in books written
+// before format 10 a table or a formula of its own. Each stands where it was put and none overlaps
+// another. Nothing flows: the page has no columns (a text block may set its own text in 2 to 4),
+// and a block never runs on to the next page.
 //
 // Coordinates are JSON Canvas's (jsoncanvas.org): a node is { id, type, x, y, width, height },
 // x and y its top-left corner, y growing downwards. The origin (0, 0) is the centre of the page,

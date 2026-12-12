@@ -21,7 +21,7 @@ Adding, changing, connecting, disconnecting and removing a server, and choosing 
 
 Nothing is shared until the user chooses, in Settings › Sharing:
 
-- **what the workspace shares at most**: canvas pages, chosen sources, changes, agent sessions, and extra tools. Among the extra tools the user can grant are the three that change the book's design templates, `template.save`, `template.default` and `template.delete`: they are the user's own otherwise, and a client has them only when the user has given them to it;
+- **what the workspace shares at most**: canvas pages, chosen sources, changes, agent sessions, and extra tools. Each of the four kinds of data also brings the book's search, `book.search` and `book.readHit`, which finds only what the client may read, and canvas pages bring `page.context`. Among the extra tools the user can grant are the three that change the book's design templates, `template.save`, `template.default` and `template.delete`: they are the user's own otherwise, and a client has them only when the user has given them to it;
 - **clients**: each named client gets its own token, shown once, and its own scope inside the workspace's. A client is revocable at once and its token can be replaced.
 
 A client connects in one of two ways:

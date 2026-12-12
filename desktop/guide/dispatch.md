@@ -7,7 +7,7 @@ Answer questions and make small changes yourself. Dispatch when the work takes m
 
 ## From a voice call
 
-`voice.dispatch { assignment, speakResult?, continues? }` returns at once with a `dispatchId`. It is `dispatch_work` to a voice model that has workspace tools of its own, which is only a call the Codex program's own thread answers. On every other call the voice has one tool, `handover`, and the helper that works for it starts further work with `sessions.dispatch`.
+`voice.dispatch { assignment, speakResult?, continues? }` returns at once with a `dispatchId`. It is `dispatch_work` to a voice model that has workspace tools of its own, which is only a call the Codex program's own thread answers. On a call Adam opens with an API key or on xAI's voice API the voice has one tool, `handover`. The voice of the ChatGPT sign-in takes no tools: it hands over by the service's own delegation. A call with separate hearing and speaking has no voice model. On each of these the helper that works for the call starts further work with `sessions.dispatch`.
 
 - `assignment` is the whole instruction. The helper does not hear the conversation: say what is wanted, where, and what "done" looks like. Files linked to the conversation are passed along (`memory-and-context`).
 - `speakResult: true` has Adam read the finished result aloud. With `false` the result arrives as a note beginning `ADAM_RESULT`.
@@ -24,7 +24,7 @@ Tell the assistant what you need. Open Activity to follow the run.
 - One run per assignment, with a deadline of at most ten minutes.
 - It runs on the provider chosen in Settings › Coordination. On Codex or Claude Code it works in the project folder with that tool's own file and command access; on an OpenAI-compatible endpoint it has the workspace tools only.
 - It has its own set of workspace tools; one started in a scope has the tools of that kind of work only. Do not assume: a helper should call `access.report` first when unsure.
-- By default its commands run without asking (`commands`). If the user set helpers to *ask*, the helper's command waits in its shell widget and the helper waits with it.
+- By default each of its commands waits in its shell widget until the user approves it, and the helper waits with it (`commands`). If the user set commands to *Allow*, they run without asking.
 - Every tool call it makes is checked and written to its log.
 
 ## Follow a run

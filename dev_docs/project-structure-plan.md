@@ -2,7 +2,7 @@
 
 Implementation and verification record for the desktop application. Code is organized around the **feature that owns a change**. A developer following “tick a checkbox,” “read page 3,” or “run this utility every morning” should be able to find the operation, its stored state, and its tests together. Keep the route from the window or agent tool to that operation short enough to follow by reading imports.
 
-A book is the workspace and the lifetime for its services. Its canvas, sources, credentials, settings, conversations and scheduled work can exist independently. The [48 feature lifecycles](feature-lifecycles.md) describe today's entry points, consumers and dependencies. The directory tree and ownership assignments below describe the migrated application. Workflow 14 remains a product proposal.
+A book is the workspace and the lifetime for its services. Its canvas, sources, credentials, settings, conversations and scheduled work can exist independently. The [48 feature lifecycles](feature-lifecycles.md) describe today's entry points, consumers and dependencies. The directory tree and ownership assignments below describe the migrated application.
 
 See the [current-code architecture audit](architecture-audit.md) for reproduced defects, lifecycle ownership, and the migration checks run on the working tree.
 
@@ -42,6 +42,7 @@ desktop/
 ├── integrations/          External MCP clients, inbound sharing and AHP adapters
 ├── ui/                    Common controls, action routing, key bindings and theme
 ├── runtime/               OS process trees, native helpers and pseudoterminals
+├── native/                The call module (adam-realtime, Rust) and its build
 ├── guide/                 Product guide consumed by people and agents
 ├── test/                  Multi-feature, Electron and packaged-app checks
 ├── dev/                   Developer tools and experiments
@@ -64,7 +65,7 @@ Numbers refer to the [lifecycle inventory](feature-lifecycles.md#desired-feature
 | 06–10 chapters, rich blocks, flow, placement and undo | canvas | Editing commits logical changes. Layout computes fragments. Widget, terminal and browser owners supply the referenced content. |
 | 11 interactions and 16 preferences | ui | Window assembles settings. Each feature validates its settings. Books persist book preferences. OS shortcut registration belongs to Electron. |
 | 12–13 canvas search and page reads, 15 export | canvas | Search, page references and exporters consume the same block identity and passage offsets. Export selects its own paper and typography settings. |
-| 14 book-wide retrieval (proposed) | open-book query assembled in app | Delegate to permitted canvas, history, source and journal queries. Each owner returns an excerpt and a destination. |
+| 14 book-wide retrieval | books (`book-search.cjs`), registered in app | Delegates to the permitted canvas, history, source and journal queries under the caller's grants. Each hit carries an excerpt and a typed reference for `book.readHit`. |
 | 17 source panels | canvas/views | Sources owns snapshots and subscriptions. Canvas owns mounting and releasing the panel frame. |
 | 18–20 compose, operate and script widgets | widgets | Canvas places the block. Sources supplies live values. Approved operations execute under the applicable grants. |
 | 21 pointer and voice card | agents/voice | Canvas resolves the pointed passage. The window mounts the card for the call. |
@@ -111,7 +112,7 @@ Numbers refer to the [lifecycle inventory](feature-lifecycles.md#desired-feature
 
 ### Query scope
 
-A search across the book can draw on several features. Canvas search finds placed content, agent history finds conversations and runs, and the change journal finds events. Each feature owns its queries and applies caller permissions. A future unified search can ask those features for matches and return a destination for each. A helper failure can open its run log even when nobody placed that run on a page. Configuration can expose settings the caller may inspect, the journal can expose permitted signals, and the wallet can expose authorized credential names and allowed uses. Credential values stay inside the wallet’s authorized use path and are excluded from search indexes and results.
+A search across the book can draw on several features. Canvas search finds placed content, agent history finds conversations and runs, and the change journal finds events. Each feature owns its queries and applies caller permissions. The book search (`book.search`, [book-search.cjs](../desktop/books/book-search.cjs)) asks those features for matches and returns a typed reference for each. A helper failure can open its run log even when nobody placed that run on a page. Configuration can expose settings the caller may inspect, the journal can expose permitted signals, and the wallet can expose authorized credential names and allowed uses. Credential values stay inside the wallet’s authorized use path and are excluded from search indexes and results.
 
 ## One item on the page, one block
 
