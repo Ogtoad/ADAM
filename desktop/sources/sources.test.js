@@ -107,6 +107,23 @@ test('two subscribers share polling, stale state preserves rows and reconnect re
   }
 });
 
+test('a push source runs under its registration lifetime', async t => {
+  const cancel = require('../runtime/cancel.cjs');
+  const live = new LiveSources(':memory:', config);
+  t.after(() => live.close());
+  const started = Promise.withResolvers();
+  const stop = await cancel.within(new AbortController().signal, 'connect', () =>
+    live.registerSource({ ...definition, start(sink) {
+      started.resolve({ sink, commandScope: cancel.current() });
+    } }));
+  const { sink, commandScope } = await started.promise;
+  assert.equal(commandScope, undefined);
+  assert.equal(sink.signal.aborted, false);
+  stop();
+  assert.equal(sink.signal.aborted, true);
+  assert.throws(() => sink.replace({ batchId: 'late', entries: [] }), /unavailable/);
+});
+
 test('access revocation stops delivery and effect acknowledgement stays live-only', async () => {
   let allowed = true;
   const live = new LiveSources(':memory:', {
@@ -183,6 +200,165 @@ test('workspace contracts index a real Git tree, retain diff content and merge p
     live.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+});
+
+test('mounted Git worktrees project independently, authorize their diff refs and clear rows on rebind', async (t) => {
+  const { mkdirSync } = require('node:fs');
+  const { MountRegistry } = require('../extensions/registry.cjs');
+  const root = mkdtempSync(join(tmpdir(), 'adam-git-mounts-'));
+  const extensions = new MountRegistry();
+  const live = new LiveSources(':memory:', {
+    authorize: (actor, op, resource) => op !== 'content.read' ||
+      actor.id !== 'legacy-only' || resource.sourceId === 'test.git',
+  });
+  const workspace = installWorkspaceSources(live, { workspaceId: 'test', root, extensions });
+  t.after(() => {
+    workspace.close();
+    extensions.close();
+    live.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args]);
+  const init = (dir) => {
+    git(dir, 'init', '-q', '-b', 'main');
+    writeFileSync(join(dir, 'file.txt'), 'original\n');
+    git(dir, 'add', 'file.txt');
+    git(dir, '-c', 'user.name=Adam Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+    writeFileSync(join(dir, 'file.txt'), 'changed\n');
+  };
+  init(root);
+  const second = join(root, 'second');
+  mkdirSync(second);
+  init(second);
+  const cancel = require('../runtime/cancel.cjs');
+  cancel.install();
+  const secondId = await cancel.within(new AbortController().signal, 'connections.connect',
+    () => workspace.mountGit('second', second));
+  const rejectFresh = extensions.watch({ mountId: 'test.rejected', kind: 'state' }, {
+    add() { throw Error('A source consumer rejected the mount'); },
+  });
+  assert.throws(() => workspace.mountGit('rejected', second), /rejected the mount/);
+  rejectFresh();
+  assert.equal(live.db.prepare('SELECT source_id FROM live_source_meta WHERE source_id=?').get('test.rejected'), undefined);
+  assert.equal(secondId, 'test.second');
+  assert.deepEqual(extensions.ports({ kind: 'state', type: 'adam.source/v1' }).map(port => port.mountId),
+    ['test.git', 'test.second']);
+  await until(() => live.status('test.git') === 'ready' && live.status(secondId) === 'ready');
+  const diff = (id) => live.entries(id).find(row => row.kind === 'changedFile' && row.diff).diff;
+  const legacyDiff = diff('test.git');
+  const secondDiff = diff(secondId);
+  assert.equal(secondDiff.id, secondId + ':' + legacyDiff.id, 'identical patches have mount-specific references');
+  assert.equal(await workspace.resolveContent(actor, secondDiff), await workspace.resolveContent(actor, legacyDiff));
+  await assert.rejects(workspace.resolveContent({ ...actor, id: 'legacy-only' }, secondDiff), /unauthorized/);
+  assert.equal(await workspace.resolveContent(actor, { ...secondDiff, revision: legacyDiff.id }), undefined);
+
+  const frames = [];
+  live.subscribe(actor, {
+    selector: { scope, sourceIds: [secondId] }, projectionSourceIds: [secondId], start: { mode: 'snapshot' },
+  }, (frame) => frames.push(frame));
+  assert(workspace.disconnect('second'));
+  assert.equal(frames.at(-1).kind, 'revoked');
+  assert.equal(await workspace.resolveContent(actor, secondDiff), undefined);
+
+  const unrelated = join(root, 'plain-subdirectory');
+  mkdirSync(unrelated);
+  const rejectMount = extensions.watch({ mountId: secondId, kind: 'state' }, {
+    add() { throw Error('A source consumer rejected the mount'); },
+  });
+  assert.throws(() => workspace.mountGit('second', unrelated), /rejected the mount/);
+  rejectMount();
+  workspace.mountGit('second', second);
+  assert.equal(diff(secondId).id, secondDiff.id, 'failed activation leaves the prior worktree projection intact');
+  assert.match(await workspace.resolveContent(actor, secondDiff), /\+changed/);
+  workspace.disconnect('second');
+
+  workspace.mountGit('second', unrelated);
+  assert.deepEqual(live.entries(secondId), [], 'rebind removes the previous worktree projection synchronously');
+  assert(live.recent(actor, { selector: { scope, sourceIds: [secondId], types: ['source.entry.changed'] } })
+    .some(event => event.payload.op === 'remove' && event.payload.entryId === 'worktree:file.txt'));
+  live.subscribe(actor, {
+    selector: { scope, sourceIds: [secondId] }, projectionSourceIds: [secondId], start: { mode: 'snapshot' },
+  }, (frame) => frames.push(frame))();
+  assert.deepEqual(frames.at(-1).projections[secondId], []);
+  assert.equal(await workspace.resolveContent(actor, secondDiff), undefined, 'old worktree content remains inaccessible');
+  await until(() => live.list(actor, scope).find(source => source.id === secondId)?.error);
+  assert.equal(live.status(secondId), 'unavailable', 'a subdirectory cannot silently select its parent Git worktree');
+  assert.equal(live.status('test.git'), 'ready');
+
+  // A different package can use the same source consumer, without knowing about Git.
+  const projected = extensions.mount('test.another-package', {
+    id: 'test.source-package',
+    activate(ctx) { ctx.provide('items', { kind: 'state', type: 'adam.source/v1', value: definition }); },
+  });
+  assert(live.list(actor, scope).some(source => source.id === definition.id));
+  projected.dispose();
+  assert(!live.list(actor, scope).some(source => source.id === definition.id));
+});
+
+test('a scoped CI mount preserves Git on failure and fences late rows on detach', async (t) => {
+  const { mkdirSync } = require('node:fs');
+  const { MountRegistry } = require('../extensions/registry.cjs');
+  const { extension: githubActions } = require('../extensions/github-actions/index.cjs');
+  const root = mkdtempSync(join(tmpdir(), 'adam-ci-mounts-'));
+  const other = join(root, 'other');
+  mkdirSync(other);
+  for (const dir of [root, other]) execFileSync('git', ['-C', dir, 'init', '-q', '-b', 'main']);
+  const extensions = new MountRegistry();
+  const live = new LiveSources(':memory:', config);
+  t.after(() => {
+    extensions.close();
+    live.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  // Exercise cleanup after CI has bound, before the rest of the adapter setup succeeds.
+  const conflicting = live.registerSource({ ...definition, id: 'test.processes' });
+  assert.throws(() => installWorkspaceSources(live, {
+    workspaceId: 'test', root, extensions, readWorkflow: () => [],
+  }), /Invalid source registration/);
+  assert.deepEqual(extensions.ports(), []);
+  conflicting();
+  // Use a clean store because source definitions are permanent even after source removal.
+  const book = new LiveSources(':memory:', config);
+  const workspace = installWorkspaceSources(book, {
+    workspaceId: 'test', root, extensions, intervalMs: 20,
+    readWorkflow: async () => { throw Error('Fixture CI outage'); },
+  });
+  t.after(() => { workspace.close(); book.close(); });
+  const otherId = workspace.mountGit('other', other);
+  const entries = (sourceId) => book.entries(sourceId);
+  const workflows = (sourceId) => entries(sourceId).filter(({ kind }) => kind === 'workflow');
+  await until(() => book.status('test.git') === 'ready' && book.status(otherId) === 'ready');
+  assert.match(workspace.warnings()['test.git'], /Fixture CI outage/);
+  assert.equal(workspace.setWorkflow(null), 'test.git');
+  assert.deepEqual(workspace.warnings(), {});
+
+  const row = { id: 'fixture', name: 'CI', branch: 'main', head: 'hash', status: 'failed' };
+  const attached = extensions.mount('test.other-ci', githubActions, {
+    repository: otherId, readRuns: async ({ root: repo }) => { assert.equal(repo, other); return [row]; },
+  });
+  await until(() => workflows(otherId).length === 1);
+  assert.deepEqual(workflows('test.git'), []);
+  assert.throws(() => workspace.disconnect('other'), /depends on/);
+  attached.dispose();
+  await until(() => workflows(otherId).length === 0);
+
+  let signal;
+  const late = Promise.withResolvers();
+  const pending = extensions.mount('test.other-ci', githubActions, {
+    repository: otherId, readRuns(context) { signal = context.signal; return late.promise; },
+  });
+  await until(() => signal);
+  pending.dispose();
+  assert(signal.aborted);
+  writeFileSync(join(other, 'after-ci.txt'), 'Git keeps polling');
+  await until(() => entries(otherId).some(({ path }) => path === 'after-ci.txt'));
+  late.resolve([row]);
+  await delay(50);
+  assert.deepEqual(workflows(otherId), []);
+
+  extensions.close();
+  assert.doesNotThrow(() => workspace.close());
 });
 
 test('RSS and Atom feed parsing uses upstream identities and rejects incomplete XML', () => {

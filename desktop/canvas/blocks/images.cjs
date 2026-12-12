@@ -43,4 +43,13 @@ function imageSource(raw) {
 const validImage = (block) => typeof block.src === 'string' && block.src.length <= LIMITS.src && DATA.test(block.src) &&
   (block.alt === undefined || (typeof block.alt === 'string' && block.alt.length <= LIMITS.alt));
 
-module.exports = { LIMITS, imageSource, svgSource, validImage };
+// What a picture drawn by an extension keeps beside the picture: by (the extension's name), source
+// (what it was drawn from, as written) and ratio (the drawing's height over its width).
+const DRAWN = { source: 64 * 1024 };
+const validDrawn = (drawn) => drawn !== null && typeof drawn === 'object' && !Array.isArray(drawn) &&
+  typeof drawn.by === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(drawn.by) &&
+  typeof drawn.source === 'string' && drawn.source.length <= DRAWN.source &&
+  typeof drawn.ratio === 'number' && Number.isFinite(drawn.ratio) && drawn.ratio > 0 && drawn.ratio <= 100 &&
+  Object.keys(drawn).every((key) => ['by', 'source', 'ratio'].includes(key));
+
+module.exports = { LIMITS, DRAWN, imageSource, svgSource, validImage, validDrawn };

@@ -6,7 +6,10 @@ const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { LiveSources } = require('../../sources/store.js');
 const { createTriggers } = require('./triggers.cjs');
-const { createWakeListener, sessionListener } = require('./wake-listener.cjs');
+const { createWakeListener, wakeEvents } = require('./wake-listener.cjs');
+
+const { MountRegistry } = require('../../extensions/registry.cjs');
+const { extension } = require('../../extensions/session-attention/index.cjs');
 
 const scope = { workspaceId: 'workspace' };
 const user = { id: 'local-owner', kind: 'user' };
@@ -22,10 +25,15 @@ function setup(t) {
   const triggers = createTriggers({ file: path.join(dir, 'triggers.json'), sources, user, scope, approved: () => [], delayMs: 5,
     startTurn: (prompt, id) => new Promise((resolve) => { turns.push({ prompt, id }); finish.push(resolve); }),
     voice: { active: () => voiceActive, note: (text) => notes.push(text) } });
-  const listener = createWakeListener({ sources, user, scope, listeners: [sessionListener], delayMs: 10, deliver: (signal, options) => triggers.signal(signal, options) });
-  t.after(() => { listener.close(); triggers.close(); });
+  const listener = createWakeListener({ sources, user, scope, delayMs: 10, deliver: (signal, options) => triggers.signal(signal, options) });
+  const registry = new MountRegistry();
+  registry.mount('book', { id: 'book', activate(ctx) {
+    ctx.provide('wake', { ...wakeEvents, value: listener.listen });
+  } });
+  const mount = registry.mount('session-attention', extension, { from: { mountId: 'book', name: 'wake' } });
+  t.after(() => { registry.close(); listener.close(); triggers.close(); });
   const say = (type, payload) => sources.publish(host, { type, scope, subject: { kind: 'run', id: payload.runId }, payload });
-  return { sources, triggers, listener, turns, notes, say, done: () => finish.shift()({ output: 'Noted.' }), setVoice: (value) => { voiceActive = value; } };
+  return { mount, sources, triggers, listener, turns, notes, say, done: () => finish.shift()({ output: 'Noted.' }), setVoice: (value) => { voiceActive = value; } };
 }
 
 test('a flagged signal wakes the orchestrator through its listener; an unflagged one, or one it does not listen for, wakes nobody', async (t) => {
@@ -81,4 +89,15 @@ test('another subscriber brings its own rule, and the same event wakes once', as
   assert.deepEqual(triggers.signal({ id: 'starts', name: 'Sessions starting', from: 'x', instruction: 'Greet it.', events: [{ eventId: event.eventId, type: event.type }] }), { delivered: false });
   stop();
   assert.deepEqual(listener.listening().map((item) => item.id), ['sessions']);
+});
+
+test('removing the session attention mount cancels a buffered wake', async t => {
+  const { say, listener, mount, turns } = setup(t);
+  say('session.ended', { runId: 'remote:1', host: 'remote', wake: true });
+  assert.equal(listener.pending(), 1);
+  mount.dispose();
+  assert.equal(listener.pending(), 0);
+  say('session.ended', { runId: 'remote:2', host: 'remote', wake: true });
+  await sleep(30);
+  assert.deepEqual(turns, []);
 });

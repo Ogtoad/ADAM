@@ -84,6 +84,26 @@ async function verifyBlocks({ window, call }) {
     assert.ok(Math.abs(ownSize.px - 32 * ownSize.k) < 0.6, 'drawn at its own size: ' + JSON.stringify(ownSize));
     console.log('PASS a text block of its own font size is drawn at that size (' + ownSize.px + 'px)');
 
+    // A diagram (the dot extension): DOT drawn by Graphviz, a picture that keeps its DOT, in the
+    // shape Graphviz gave it, and still that after the window has measured and saved the page.
+    const dot = 'digraph { rankdir=LR; node [shape=circle]; q0 -> q1 [label="a"]; q1 -> q0 [label="b"]; q1 [shape=doublecircle] }';
+    const diagram = await call('diagram.write', { dot, alt: 'Two states' });
+    const diagramNode = diagram.nodes[0].id;
+    const shown = await wait(() => js(`(() => { const b = document.querySelector('#canvas .node[data-node-id="${diagramNode}"] .block'); const i = b?.querySelector('img');
+      return i?.naturalWidth ? { by: b.dataset.drawn, ratio: i.naturalHeight / i.naturalWidth, filter: getComputedStyle(i).filter } : null; })()`));
+    assert.equal(shown.by, 'dot');
+    const kept = async () => { const d = await doc(); return { node: d.nodes.find((node) => node.id === diagramNode), block: d.blocks.find((block) => block.id === diagram.blockIds[0]) }; };
+    assert.ok(Math.abs(shown.ratio - (await kept()).block.drawn.ratio) < 0.02, 'drawn in the shape it says: ' + JSON.stringify(shown));
+    const diagramBox = await wait(async () => { const at = await drawn(diagramNode); return at && near(at.height, (await kept()).node.height, 0.01) ? at : null; });
+    assert.ok(near(diagramBox.width, diagram.nodes[0].width), 'as wide as it was written');
+    await call('canvas.place', { nodeId: diagramNode, width: N.round(diagram.nodes[0].width * 1.5) });
+    await wait(async () => near((await drawn(diagramNode))?.width, diagram.nodes[0].width * 1.5));
+    assert.deepEqual((await kept()).block.drawn, { by: 'dot', source: dot, ratio: (await kept()).block.drawn.ratio }, 'it keeps its DOT when it is sized');
+    const redrawn = await call('diagram.write', { dot: dot.replace('q1 -> q0 [label="b"];', 'q1 -> q2 [label="b"];'), replace: diagram.blockIds[0] });
+    assert.deepEqual(redrawn.blockIds, diagram.blockIds);
+    await wait(() => js(`decodeURIComponent(document.querySelector('#canvas .node[data-node-id="${diagramNode}"] img')?.src ?? '').includes('q2')`));
+    await call('canvas.erase', { nodeIds: [diagramNode] });
+    console.log('PASS a diagram written in DOT is drawn in its own shape (' + shown.ratio.toFixed(2) + ', filter ' + shown.filter + '), keeps its DOT when sized, and is drawn anew in place');
     // The + opens a new page, kept only once something is put on it.
     const count = (await doc()).pages.length;
     await js(`[...document.querySelectorAll('footer button, #pages button')].find((b) => b.textContent.trim() === '+')?.click()`);

@@ -188,6 +188,9 @@ button:disabled { cursor: default; opacity: .55; }
 /* a picture: as wide as its block, which its sides and the wheel size; as tall as that makes it */
 .block[data-kind="image"] { min-height: 0; line-height: 0; white-space: normal; user-select: none; margin: 0; }
 .block[data-kind="image"] img { display: block; width: 100%; height: auto; object-fit: contain; }
+/* A picture an extension drew (a diagram: dark lines on no background) is shown as the theme has
+   it (--drawing-filter, tokens.css), so that its lines read on the theme's paper. */
+.block[data-kind="image"][data-drawn] img { filter: var(--drawing-filter); }
 .block:is([data-kind="math"], [data-kind="table"]) { margin-bottom: 0; }
 /* Any other block, and a panel's content, scaled as a whole (the layout key and the wheel): its
    text, its maths, its table; as wide as its block of the page all the same. */

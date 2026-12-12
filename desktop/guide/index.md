@@ -22,6 +22,7 @@ The book and its pages:
 | `reading` | Reading the canvas: overview, pages, selection, search, content references. |
 | `writing` | Writing rich text from Markdown as blocks that fit the page; revising, erasing, placing and moving them. |
 | `export` | Exporting a page, a chapter or the book as Markdown, HTML or PDF. |
+| `extensions` | Extensions a book mounts: what there is, mounting and unmounting, the blocks they draw (diagrams from DOT: the topic `diagrams` while `diagram` is mounted). |
 
 What sits on a page:
 

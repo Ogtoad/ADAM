@@ -1,22 +1,14 @@
 const { isDeepStrictEqual } = require('node:util');
-const { createHash, randomUUID } = require('node:crypto');
-// git runs under the process law (runtime/processes.cjs): its signal and timeout end its whole tree,
-// and the kernel ends it if Adam dies.
-const { execFile } = require('../../runtime/processes.cjs');
+const { randomUUID } = require('node:crypto');
+const { MountRegistry } = require('../../extensions/registry.cjs');
+const { extension: git, gitDiffMountId } = require('../../extensions/git/index.cjs');
+const { extension: githubActions } = require('../../extensions/github-actions/index.cjs');
+const { gitCommand } = require('../../extensions/git/command.cjs');
+const { realpathSync } = require('node:fs');
 const { lstat, readdir } = require('node:fs/promises');
 const path = require('node:path');
-const { promisify } = require('node:util');
-const { id, record, requireThat } = require('../validation.js');
-const execute = promisify(execFile);
-const digest = (value) => createHash('sha256').update(value).digest('hex');
-const oneOf = (...values) => (value) => values.includes(value);
-const string = (value) => typeof value === 'string';
-const bool = (value) => typeof value === 'boolean';
-const count = (value) => Number.isSafeInteger(value) && value >= 0;
-const utc = (value) => string(value) && value.endsWith('Z') && Number.isFinite(Date.parse(value));
-const ref = (value) => record(value) && id(value.kind) && id(value.id) &&
-  (!Object.hasOwn(value, 'revision') || id(value.revision)) &&
-  Object.keys(value).every((key) => ['kind', 'id', 'revision'].includes(key));
+const { id, requireThat } = require('../validation.js');
+const { schema, oneOf, string, bool, count, utc, ref } = require('../entry-schema.cjs');
 
 const schemas = {
   files: {
@@ -29,56 +21,8 @@ const schemas = {
     process: [{ label: id, runState: oneOf('queued', 'running', 'exited', 'failed', 'cancelled') },
       { cleanup: oneOf('pending', 'succeeded', 'failed'), taskId: id, result: ref, parentRunId: id, detail: string, activity: string }],
   },
-  git: {
-    status: [{ dirty: bool }, { branch: id, head: id }],
-    changedFile: [{ path: id, area: oneOf('index', 'worktree'),
-      change: oneOf('added', 'modified', 'deleted', 'renamed', 'untracked', 'conflict') },
-    { previousPath: id, diff: ref }],
-    branch: [{ name: id, tip: id }, { upstream: id, ahead: count, behind: count }],
-    workflow: [{ name: id, branch: id, head: id,
-      status: oneOf('queued', 'running', 'succeeded', 'failed', 'cancelled') }, { details: ref }],
-  },
 };
 schemas.processes.subagent = schemas.processes.process;
-
-function schema(domain) {
-  const variants = schemas[domain];
-  return {
-    fields: Object.fromEntries(Object.entries(variants).map(([kind, [required, optional = {}]]) =>
-      [kind, { required: Object.keys(required), optional: Object.keys(optional) }])),
-    validateEntry(entry) {
-      if (!record(entry) || !id(entry.id) || !Object.hasOwn(variants, entry.kind)) return false;
-      const [required, optional = {}] = variants[entry.kind];
-      return Object.entries(required).every(([key, check]) => Object.hasOwn(entry, key) && check(entry[key])) &&
-        Object.keys(entry).every((key) => ['id', 'kind'].includes(key) ||
-          Object.hasOwn(required, key) || (Object.hasOwn(optional, key) && optional[key](entry[key])));
-    },
-  };
-}
-
-function gitCommand(root, signal) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
-  const launch = (args) => execute('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false',
-    '-c', 'core.untrackedCache=false', '-C', root, ...args], {
-    signal, maxBuffer: 8 * 1024 * 1024, timeout: 15_000,
-    env: { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: args[0] === 'check-ignore' ? '0' : '1' },
-  });
-  const git = async (...args) => (await launch(args)).stdout;
-  git.ignoredDirectories = async (candidates) => {
-    if (!candidates.length) return new Set();
-    const checking = launch(['check-ignore', '--no-index', '-z', '--stdin']);
-    checking.child.stdin.on('error', () => {});
-    checking.child.stdin.end(candidates.map((candidate) => './' + candidate + '/\0').join(''));
-    try {
-      const { stdout } = await checking;
-      return new Set(stdout.split('\0').filter(Boolean).map((folder) => folder.slice(2, -1)));
-    } catch (error) {
-      if (error.code === 1) return new Set();
-      throw error;
-    }
-  };
-  return git;
-}
 
 async function indexedStat(root, relative) {
   try {
@@ -298,72 +242,28 @@ async function fetchFeed(url, { signal }) {
   return parseFeed(Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, ''));
 }
 
-function workflowEntries(entries) {
-  return entries.map(({ id: workflowId, name, branch, head, status, details }) => ({
-    id: `workflow:${workflowId}`, kind: 'workflow', name, branch, head, status, ...(details ? { details } : {}),
-  }));
-}
-
-async function gitSnapshot(root, { signal }, includeDiff, readWorkflow) {
-  const git = gitCommand(root, signal);
-  const statusArgs = ['status', '--porcelain=v1', '-z', '--untracked-files=normal'];
-  const revisions = ['for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(upstream:short)%00%(upstream:track)', 'refs/heads/'];
-  const [status, refs, branch, head] = await Promise.all([
-    git(...statusArgs), git(...revisions),
-    git('symbolic-ref', '--quiet', '--short', 'HEAD').then((value) => value.trim(), (error) => {
-      if (error.code !== 1) throw error;
-    }),
-    git('rev-parse', '--verify', 'HEAD').then((value) => value.trim(), (error) => {
-      if (error.code !== 128) throw error;
-    }),
-  ]);
-  const entries = [{ id: 'status', kind: 'status', dirty: Boolean(status), ...(branch ? { branch } : {}),
-    ...(head ? { head } : {}) }];
-  const tokens = status.split('\0');
-  const codes = { A: 'added', M: 'modified', T: 'modified', D: 'deleted', R: 'renamed', C: 'added', U: 'conflict', '?': 'untracked' };
-  const conflicts = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
-  for (let index = 0; index < tokens.length - 1; index += 1) {
-    const token = tokens[index];
-    const state = token.slice(0, 2);
-    const filename = token.slice(3);
-    const previousPath = /[RC]/.test(state) ? tokens[++index] : undefined;
-    for (const [area, code] of [['index', state[0]], ['worktree', state[1]]]) {
-      if (!codes[code] || (code === '?' && area === 'index')) continue;
-      const entry = { id: `${area}:${filename}`, kind: 'changedFile', path: filename, area,
-        change: conflicts.has(state) ? 'conflict' : codes[code], ...(previousPath ? { previousPath } : {}) };
-      const patchPaths = previousPath ? [filename, previousPath] : [filename];
-      if (includeDiff && entry.change !== 'untracked') {
-        const args = ['diff', '--no-ext-diff', '--no-textconv', ...(area === 'index' ? ['--cached'] : []), '--', ...patchPaths];
-        const patch = await git(...args).catch((error) => {
-          if (error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
-          return '';
-        });
-        if (patch) entry.diff = includeDiff(patch);
-      }
-      entries.push(entry);
-    }
+// A saved source identity can be rebound to a different worktree. Retire its old projection
+// and diff bodies before the new mount can serve queries, even if its first observation fails.
+function reconcileRepository(sources, workspaceId, sourceId, root) {
+  const { db } = sources;
+  db.exec('CREATE TABLE IF NOT EXISTS git_mount_repositories (source_id TEXT PRIMARY KEY, root TEXT NOT NULL)');
+  const previous = db.prepare('SELECT root FROM git_mount_repositories WHERE source_id=?').get(sourceId);
+  if (previous?.root === root) return;
+  if (previous) {
+    sources.clear(sourceId);
+    const prefix = sourceId + ':';
+    db.prepare('DELETE FROM live_content WHERE workspace_id=? AND kind=? AND substr(ref_id,1,?)=?')
+      .run(workspaceId, 'git.diff', prefix.length, prefix);
   }
-  for (const line of refs.trimEnd().split('\n').filter(Boolean)) {
-    const [name, tip, upstream, divergence] = line.split('\0');
-    const entry = { id: `branch:${name}`, kind: 'branch', name, tip };
-    if (upstream) entry.upstream = upstream;
-    if (upstream && divergence !== '[gone]') {
-      entry.ahead = Number(/ahead (\d+)/.exec(divergence)?.[1] ?? 0);
-      entry.behind = Number(/behind (\d+)/.exec(divergence)?.[1] ?? 0);
-    }
-    entries.push(entry);
-  }
-  if (readWorkflow) entries.push(...workflowEntries(await readWorkflow({ signal, root })));
-  requireThat(await git(...statusArgs) === status, 'Git status changed during observation');
-  return entries;
+  db.prepare('INSERT OR REPLACE INTO git_mount_repositories VALUES (?,?)').run(sourceId, root);
 }
 
 function installWorkspaceSources(sources, options) {
   const { workspaceId, root, feedUrl,
     intervalMs = 5000, providerIntervalMs = 60_000, maxDirectoryEntries = 50_000,
     directoryIgnore = ['.git', 'node_modules', '.venv', '__pycache__'] } = options;
-  // Mail and workflow readers can be swapped while running: connections come and go.
-  let { readMail, readMailBody, readWorkflow } = options;
+  const { extensions = new MountRegistry(), readWorkflow } = options;
+  let { readMail, readMailBody } = options;
   requireThat(id(workspaceId) && id(root), 'Invalid workspace source settings');
   const feedAddress = (value) => {
     const parsed = new URL(value);
@@ -372,18 +272,46 @@ function installWorkspaceSources(sources, options) {
   };
   const parsedFeed = feedUrl ? feedAddress(feedUrl) : undefined;
   const connected = new Map();   // domain -> unregister, for sources connected after startup
-  let workflowProblem;
   const scope = { workspaceId };
   const ids = {};
   const close = [];
-  // Diffs are kept in the store's live_content table (index.js), which prunes what nothing refers to.
-  const storeDiff = (patch) => {
-    const id = digest(patch);
-    sources.db.prepare('INSERT OR IGNORE INTO live_content VALUES (?,?,?,?)').run(workspaceId, 'git.diff', id, patch);
-    return { kind: 'git.diff', id, revision: id };
+  const mountRepository = (domain, repository, legacy = false) => {
+    const sourceId = `${workspaceId}.${domain}`;
+    const repositoryRoot = legacy ? repository : realpathSync(repository);
+    const storeContent = sources.db.prepare('INSERT OR IGNORE INTO live_content VALUES (?,?,?,?)');
+    const readContent = sources.db.prepare('SELECT content FROM live_content WHERE workspace_id=? AND kind=? AND ref_id=?');
+    const ownsDiff = (refId) => gitDiffMountId(refId, legacy ? sourceId : undefined) === sourceId;
+    const activate = () => extensions.mount(sourceId, git, {
+      scope, root: repositoryRoot, intervalMs, legacy,
+      storeContent(refId, patch) {
+        requireThat(ownsDiff(refId), 'Git diff is outside the mounted source');
+        storeContent.run(workspaceId, 'git.diff', refId, patch);
+      },
+      readContent: (refId) => ownsDiff(refId) ? readContent.get(workspaceId, 'git.diff', refId)?.content : undefined,
+    });
+    if (legacy) return activate();
+    let mount;
+    try {
+      return sources.transaction(() => {
+        mount = activate();
+        reconcileRepository(sources, workspaceId, sourceId, repositoryRoot);
+        return mount;
+      });
+    } catch (error) {
+      mount?.dispose();
+      throw error;
+    }
+  };
+  let ci;
+  const setWorkflow = (reader) => {
+    ci?.dispose();
+    ci = reader ? extensions.mount(`${workspaceId}.ci`, githubActions, {
+      repository: ids.git, intervalMs: providerIntervalMs, ...(reader !== true && { readRuns: reader }),
+    }) : undefined;
+    return ids.git;
   };
   const register = (domain, shape, fetch, interval) => sources.registerSource({
-    id: `${workspaceId}.${domain}`, scope, schemaId: `${shape}/v1`, ...schema(shape),
+    id: `${workspaceId}.${domain}`, scope, schemaId: `${shape}/v1`, ...schema(schemas[shape]),
     ...(fetch ? { fetch, intervalMs: interval } : {}) });
   const add = (domain, fetch, interval = intervalMs) => {
     ids[domain] = `${workspaceId}.${domain}`;
@@ -391,31 +319,24 @@ function installWorkspaceSources(sources, options) {
   };
   const mailEntries = async (context) => (await readMail(context)).map((message) => ({ ...message, kind: 'message' }));
   try {
+    close.push(extensions.watch({ kind: 'state', type: 'adam.source/v1' }, {
+      add(_port, registration) {
+        requireThat(registration.scope.workspaceId === workspaceId, 'Mounted source belongs to a different workspace');
+        return sources.registerSource(registration);
+      },
+    }));
     add('files', (context) => directory(root, context, {
       maxEntries: maxDirectoryEntries, ignored: new Set(directoryIgnore),
     }));
-    let workflowCache;
-    let workflowExpires = 0;
-    const fetchWorkflow = async (context) => {
-      if (!readWorkflow) { workflowExpires = 0; return []; }
-      if (Date.now() < workflowExpires) return workflowCache;
-      // CI is an extra on the git source: when it cannot be read, git status still updates.
-      try {
-        workflowCache = await readWorkflow(context);
-        workflowProblem = undefined;
-      } catch (error) {
-        if (context.signal?.aborted) throw error;
-        workflowCache = [];
-        workflowProblem = 'CI runs could not be read: ' + String(error?.message ?? error).split('\n')[0].slice(0, 300);
-      }
-      workflowExpires = Date.now() + providerIntervalMs;
-      return workflowCache;
-    };
-    add('git', (context) => gitSnapshot(root, context, storeDiff, fetchWorkflow));
+    const mounted = mountRepository('git', root, true);
+    ids.git = mounted.id;
+    close.push(() => mounted.dispose());
+    if (readWorkflow) setWorkflow(readWorkflow);
     add('processes');
     if (parsedFeed) add('news', (context) => fetchFeed(parsedFeed, context), providerIntervalMs);
     if (readMail) add('inbox', mailEntries, providerIntervalMs);
   } catch (error) {
+    ci?.dispose();
     for (const unregister of close) unregister();
     throw error;
   }
@@ -444,11 +365,15 @@ function installWorkspaceSources(sources, options) {
       return true;
     },
     async resolveContent(actor, reference, { signal } = {}) {
-      requireThat(ref(reference) && sources.authorize(actor, 'content.read', { scope, reference }),
+      requireThat(ref(reference), 'Invalid or unauthorized content reference');
+      const sourceId = reference.kind === 'git.diff' ? gitDiffMountId(reference.id, ids.git) : undefined;
+      requireThat(sources.authorize(actor, 'content.read', { scope, reference, ...(sourceId && { sourceId }) }),
         'Invalid or unauthorized content reference');
-      if (reference.kind === 'git.diff' && (!reference.revision || reference.revision === reference.id)) {
-        return sources.db.prepare('SELECT content FROM live_content WHERE workspace_id=? AND kind=? AND ref_id=?')
-          .get(workspaceId, reference.kind, reference.id)?.content;
+      if (reference.kind === 'git.diff') {
+        if (!sourceId || !extensions.ports({ mountId: sourceId, kind: 'request', type: 'git.diff/v1' }).length) return;
+        signal?.throwIfAborted();
+        const read = extensions.resolve({ mountId: sourceId, name: 'diff' }, { kind: 'request', type: 'git.diff/v1' });
+        return read(reference);
       }
       if (reference.kind === 'mail.body' && readMailBody) return readMailBody(reference, { signal });
     },
@@ -466,10 +391,20 @@ function installWorkspaceSources(sources, options) {
       connected.set('inbox', register('inbox', 'inbox', mailEntries, providerIntervalMs));
       return `${workspaceId}.inbox`;
     },
-    // Workflow runs are entries of the git source; null stops reading them.
-    setWorkflow(reader) { readWorkflow = reader || undefined; if (!reader) workflowProblem = undefined; return ids.git; },
-    // Partial failures that leave a source running: sourceId -> what is missing.
-    warnings() { return workflowProblem ? { [ids.git]: workflowProblem } : {}; },
+    mountGit(domain, repository) {
+      requireThat(id(domain) && !ids[domain] && !connected.has(domain), 'Source name is taken');
+      const mount = mountRepository(domain, repository);
+      connected.set(domain, () => mount.dispose());
+      return mount.id;
+    },
+    // Workflow runs continue to be entries of the original Git source.
+    setWorkflow,
+    warnings() {
+      const { warning } = extensions.resolve({ mountId: ids.git, name: 'workflow' },
+        { kind: 'request', type: 'git.workflow/v1' });
+      const problem = warning();
+      return problem ? { [ids.git]: problem } : {};
+    },
     disconnect(domain) {
       const unregister = connected.get(domain);
       if (!unregister) return false;
@@ -479,6 +414,7 @@ function installWorkspaceSources(sources, options) {
       return true;
     },
     close() {
+      ci?.dispose();
       for (const unregister of close) unregister();
       for (const unregister of connected.values()) unregister();
       connected.clear();

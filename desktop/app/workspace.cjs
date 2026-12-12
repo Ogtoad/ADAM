@@ -32,6 +32,10 @@ const scope = { workspaceId: 'workspace' };
 const host = { id: 'node-host', kind: 'host' },
   user = { id: 'local-owner', kind: 'user' };
 const publicTools = [
+  'extension.list',
+  'extension.mount',
+  'extension.unmount',
+  'diagram.write',
   'source.put',
   'source.info',
   'canvas.read',
@@ -143,11 +147,14 @@ const publicTools = [
   'book.list',
   'book.rename',
   'document.export',
+  'document.export.formats',
   'cache.metrics',
 ];
 // Tools a dispatched helper may call through its run-bound broker. Ownership and caps are
 // enforced per command.
 const workerTools = [
+  'extension.list',
+  'diagram.write',
   // The book is read with one tool (read): pages, blocks, the outline, a search, the selection
   // and the layout are its options, any number of them in one call.
   'read',
@@ -253,6 +260,8 @@ const ofCall = (run) => run?.route === 'assistant' || String(run?.origin ?? '').
 // exporter: { choose, printToPDF } from the app: the save dialog for exports and Electron's PDF printer.
 async function createWorkspace({ book, runtimeDir, settings, browser, send, terminal, codexClient = null, openUrl = null, vault, pickPaths = null, exporter = {}, books = null, spelling = null, globalTalk = null, input = null }) {
   const { db } = book;
+  const { MountRegistry } = require('../extensions/registry.cjs');
+  const extensions = new MountRegistry();
   const docs = documents(db);
   const docOf = (name) => docs.of(name);
   // Prompt-cache measurements of every model route, kept with the book (counts and timings only).
@@ -310,6 +319,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   canvas = new Canvas(db, { describe: () => { const entry = book.entry(); return { id: entry.id, title: entry.title, protected: Boolean(entry.protected) }; },
     title: book.entry().title });
   const adapters = installWorkspaceSources(sources, {
+    extensions,
     root: settings.root,
     ...scope,
     directoryIgnore: [
@@ -486,7 +496,17 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const results = require('../agents/helpers/results.cjs').createResults({ files: within(kept, 'results/'), ownership: docOf('result-owners') });
   require('../agents/helpers/results.cjs').registerResults({ add, results });
   // The guide: read on request, never placed in a prompt.
-  require('../guide/guide.cjs').registerGuide({ add });
+  require('../access/mounted-tools.cjs').registerMountedTools({ registry: extensions, cmds });
+  // (The guide also has the topics that other mounts bring: extensions/guide/topics.cjs.)
+  extensions.mount('guide', require('../extensions/guide/index.cjs').extension, { extra: require('../extensions/guide/topics.cjs').watchTopics(extensions) });
+  // The mounts this book may have or leave out (book-mounts.cjs): diagrams drawn from DOT.
+  let canvasWrite = null;   // canvas-write.cjs, registered further down
+  const dot = require('../extensions/dot/index.cjs').extension;
+  const bookMounts = require('../extensions/book-mounts.cjs').createBookMounts({ registry: extensions, doc: docOf('extensions'), optional: [
+    { id: 'diagram', title: 'Diagrams (DOT)', summary: 'Automata, flowcharts and other graphs written in DOT and drawn by Graphviz, as blocks on a page.', extension: dot,
+      inputs: () => ({ draw: require('../extensions/drawing.cjs').createDrawing({ by: dot.id, canvas: () => canvasWrite }) }) },
+  ] });
+  require('../extensions/book-mounts.cjs').registerBookMounts({ add, mounts: bookMounts });
   const lookups = ['result.read', 'result.search'];
   // threshold: how much the caller's model should be handed at once.
   const held = (name, value, threshold, owner) => lookups.includes(name) ? value : results.hold(value, { threshold, tool: name, owner });
@@ -670,7 +690,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     return stopped;
   };
   const bookCommands = require('../books/books-commands.cjs').registerBookCommands({ add, canvas, books, endProcesses });
-  require('../canvas/export/export.cjs').registerExport({ add, canvas, choose: exporter.choose, printToPDF: exporter.printToPDF });
+  require('../canvas/export/export.cjs').registerExport({ registry: extensions, add, canvas, choose: exporter.choose, printToPDF: exporter.printToPDF });
   const watching = require('../agents/voice/source-watch.cjs').registerSourceWatch({ add, sources, user, scope, voice });
   // Triggers wake the assistant from approved connectors: connections and enabled programs.
   const { createTriggers, registerTriggers } = require('../agents/triggers/triggers.cjs');
@@ -693,7 +713,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // Signals flagged to wake reach whoever listens for them (wake-listener.cjs); the orchestrator
   // listens for sessions that need attention.
   const wakeLib = require('../agents/triggers/wake-listener.cjs');
-  const wakeListener = wakeLib.createWakeListener({ sources, user, scope, listeners: [wakeLib.sessionListener], deliver: (signal, options) => triggers.signal(signal, options) });
+  const wakeListener = wakeLib.createWakeListener({ sources, user, scope, deliver: (signal, options) => triggers.signal(signal, options) });
+  const sessionAttention = require('../extensions/session-attention/index.cjs');
+  extensions.mount('book-events', {
+    id: 'book-events',
+    activate(ctx) { ctx.provide('wake', { ...wakeLib.wakeEvents, value: wakeListener.listen }); },
+  });
+  extensions.mount('session-attention', sessionAttention.extension, { from: { mountId: 'book-events', name: 'wake' } });
   // The voice assistant's memory of this workspace: conversation and notes, in the workspace database.
   const { createVoiceMemory, registerVoiceMemory } = require('../agents/memory/voice-memory.cjs');
   const voiceMemory = createVoiceMemory({ db: sources.db, redact: (text) => wallet.redact(text), helperDoc: docOf('voice-helper-thread') });
@@ -1008,7 +1034,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   };
   require('../canvas/layout/canvas-view.cjs').registerCanvasView({ add, canvas, geometry: () => geometry, viewId });
   require('../canvas/layout/panel-layout.cjs').registerPanelLayout({ add, canvas, save: (args) => call('canvas.save', args) });
-  require('../canvas/editing/canvas-write.cjs').registerCanvasWrite({
+  canvasWrite = require('../canvas/editing/canvas-write.cjs').registerCanvasWrite({
     add,
     canvas,
     save: (args) => call('canvas.save', args),
@@ -1344,9 +1370,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       followedHosts.close();
       sessionNotes?.close();
       gone = true;
-      adapters.close();
-      canvas.close();
-      sources.close();
+      try {
+        extensions.close();
+      } finally {
+        adapters.close();
+        canvas.close();
+        sources.close();
+      }
     },
   };
 }

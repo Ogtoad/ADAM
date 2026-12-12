@@ -1260,6 +1260,7 @@ const PARTS = {
   'xai-voice': (c) => require('./xai-voice-check.cjs').verifyXaiVoice(c),
   'codex-embedded': (c) => require('./codex-embedded-check.cjs').verifyCodexEmbedded(c),
   sessions: (c) => require('./sessions-check.cjs').verifySessions(c),
+  'second-repository': (c) => require('./connector-check.cjs').verifySecondRepository(c),
   hardware: verifyHardware,
   model: verifyModel,
   'codex-session-update': (c) => require('./codex-session-update.cjs').tryCodexSessionUpdate(c),

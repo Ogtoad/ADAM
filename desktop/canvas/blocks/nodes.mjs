@@ -319,7 +319,11 @@ export function estimateHeight(type, blocks, width, nodeType = 'text', columns =
   const t = type?.lineHeight ? type : typeAt(type ?? {});
   const px = (value) => value * (t.unit ?? 1 / REFERENCE.height);
   if (nodeType === 'widget') return 0.25;
-  if (nodeType === 'image') return Math.min(1, width * (t.aspect ?? REFERENCE.width / REFERENCE.height) * 0.62);
+  if (nodeType === 'image') {
+    // A drawing an extension made (block.drawn) says its shape, its height over its width.
+    const ratio = blocks?.[0]?.drawn?.ratio;
+    return Math.min(1, round(width * (t.aspect ?? REFERENCE.width / REFERENCE.height) * (ratio > 0 ? ratio : 0.62)));
+  }
   if (nodeType === 'math') return Math.max(t.lineHeight * 2, px(72));
   const count = Number.isInteger(columns) && columns > 1 ? columns : 1;
   const columnWidth = count > 1 ? width * (1 - COLUMN_GAP * (count - 1)) / count : width;

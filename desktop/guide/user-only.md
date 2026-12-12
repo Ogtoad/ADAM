@@ -20,6 +20,7 @@ These rules are fixed. They do not depend on settings, and no agent, widget scri
 | Switch a trigger on or off; remove a trigger | Settings › Web apps and connections |
 | Remove a connection (a feed, a mailbox, CI) | Settings › Web apps and connections |
 | Add, change, connect, disconnect or remove an external MCP server, and choose which agents may use it | Settings › Extensions |
+| Turn an extension of Adam on or off for the book (see `extensions`) | Settings › Extensions |
 | Decide what the workspace shares, add and revoke clients, turn the local HTTP endpoint on or off | Settings › Sharing |
 | Choose model providers and models, sign in, set an API key | Settings › Coordination (which model does what), Settings › Accounts (sign-in, keys) |
 | See everything the assistant has stored and clear its notes or history | Settings › Coordination |

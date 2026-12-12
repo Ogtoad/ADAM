@@ -5,6 +5,7 @@
   color-scheme: light;
   --paper: #fff;
   --ink: #111;
+  --drawing-filter: none;
   --ink-strong: #000;
   --ink-soft: #222;
   --quiet: #555;

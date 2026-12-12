@@ -4,7 +4,7 @@ const N = require('../blocks/nodes.mjs');
 const { tablePlain } = require('../blocks/tables.cjs');
 
 function blockContent(block) {
-  if (block.kind === 'image') return { blockId: block.id, kind: block.kind, alt: block.alt ?? '' };
+  if (block.kind === 'image') return { blockId: block.id, kind: block.kind, alt: block.alt ?? '', ...(block.drawn ? { drawn: { by: block.drawn.by, source: block.drawn.source } } : {}) };
   if (block.kind === 'table') return { blockId: block.id, kind: block.kind, text: tablePlain(block),
     rows: block.rows.map(row => row.map(cell => cell.map(run => run.text).join(''))) };
   const text = block.runs.map(run => run.text).join('');

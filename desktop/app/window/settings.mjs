@@ -8,6 +8,7 @@ import { attachScrollbar } from '../../ui/scrollbar.mjs';
 import { languageName } from '../../ui/spelling.mjs';
 import { modelsPane } from '../../agents/providers/models.mjs';
 import { librariesPane } from '../../widgets/libraries-pane.mjs';
+import { extensionsPane } from '../../extensions/extensions-pane.mjs';
 import { mcpPane, sharingPane } from '../../integrations/mcp-settings.mjs';
 import { ACTIONS, DEFAULT_KEYS, MAX_BINDINGS, actionFor, bindingOf, isMac, layoutKeyName, refusal, resolveKeys, shown, sizeKeyName } from '../../ui/keys.mjs';
 
@@ -1214,7 +1215,7 @@ const SECTIONS = [
     ['system', 'System', compose(accessPane, context => modelsPane(context, { scopes: ['system'] }))],
   ]],
   ['Outside', [
-    ['extensions', 'Extensions', compose(lead('Extensions add to what Adam can do. For now they are MCP servers: other programs whose tools Adam, its helpers and your clients can use. Other kinds of extension will be listed here.'), mcpPane)],
+    ['extensions', 'Extensions', compose(lead('Extensions add to what Adam can do: parts of Adam that this book has or leaves out, and MCP servers, other programs whose tools Adam, its helpers and your clients can use.'), extensionsPane, mcpPane)],
     ['sharing', 'Sharing', sharingPane],
   ]],
   ['Yours', [

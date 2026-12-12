@@ -8,5 +8,5 @@ module.exports = [
   'effect-and-terminal', 'terminal', 'browser', 'mcp-stdio', 'mcp', 'book-delete', 'books',
   'settings-review', 'action-routing', 'migrated-book', 'structure-migration', 'panel-search',
   'page-reference', 'widget-placements', 'selection-export', 'book-followups',
-  'voice-session', 'xai-voice', 'codex-embedded', 'sessions',
+  'voice-session', 'xai-voice', 'codex-embedded', 'sessions', 'second-repository',
 ];

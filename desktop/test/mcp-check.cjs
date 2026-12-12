@@ -34,6 +34,21 @@ async function verifyMcp({ js, workspace, call, stateDir }) {
   const pane = await js('document.querySelector(".settings-content").innerText');
   assert.match(pane, /Connected/);
   assert.match(pane, /1 tools/);
+  // The extensions a book may leave out are there too, each with a switch: off, its tools and its
+  // guide topic go; on, they are back.
+  assert.match(pane, /Diagrams \(DOT\)/);
+  const flip = () => js('document.querySelector(".settings-content [data-extension=diagram] input[type=checkbox]").click()');
+  const diagram = async () => (await call('extension.list', {})).extensions.find((item) => item.name === 'diagram');
+  const topics = async () => (await call('guide.list', {})).topics.map((item) => item.topic);
+  assert.deepEqual([(await diagram()).mounted, (await diagram()).tools, (await diagram()).guide], [true, ['diagram.write'], ['diagrams']]);
+  await flip();
+  await wait(async () => !(await diagram()).mounted && await js('document.querySelector(".settings-content [data-extension=diagram] .entry-state")?.textContent === "Off"'));
+  await assert.rejects(call('diagram.write', { dot: 'digraph { a -> b }' }), /Unknown operation diagram\.write/);
+  assert.ok(!(await topics()).includes('diagrams'));
+  await flip();
+  await wait(async () => (await diagram()).mounted && await js('document.querySelector(".settings-content [data-extension=diagram] .entry-state")?.textContent === "On"'));
+  assert.ok((await topics()).includes('diagrams'));
+  console.log('PASS Settings, Extensions: the diagram extension is switched off and on, and its tool and guide topic go and come back');
   await js('document.querySelector(".settings-tabs [data-tab=sharing]").click()');
   await wait(() => js('(document.querySelector(".settings-content")?.textContent ?? "").includes("What the workspace shares")'))
     .catch(async (error) => { throw Error(error.message + ' — the pane shows: ' + await js('document.querySelector(".settings-content")?.innerText.slice(-400)')); });

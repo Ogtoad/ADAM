@@ -32,6 +32,8 @@ The Markdown it takes:
 | a fenced block (three backticks, an optional language) | code, kept verbatim |
 | `![description](data:image/…)` on its own line, or a raw `<svg>…</svg>` | an image, scaled to the width of its block |
 
+A diagram (an automaton, a flowchart, any graph) is not drawn by hand as SVG: `diagram.write { dot }` takes it in DOT and lays it out (the topic `diagrams`, of the `diagram` extension; see `extensions`).
+
 Example:
 
 ```

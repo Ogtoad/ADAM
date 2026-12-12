@@ -11,6 +11,9 @@
   /* ---------- colour: ink on paper ---------- */
   --paper: #000;            /* the page, the bar, the voice card */
   --ink: #f4f4f2;           /* primary text, the primary button */
+  /* How a picture an extension drew (a diagram: dark lines, no background) is shown, so that its
+     lines read on this paper: turned light here; a theme with light paper sets none. */
+  --drawing-filter: invert(1) hue-rotate(180deg);
   --ink-strong: #fff;       /* the primary button on hover */
   --ink-soft: #d2d2cf;      /* body text in interface, values */
   --quiet: #9c9c99;         /* secondary text, labels, the focus ring (7.6:1 on paper) */
