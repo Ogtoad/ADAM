@@ -31,7 +31,7 @@ if (process.env.ADAM_FAKE_MEDIA === '1') {
       path.resolve(process.env.ADAM_AUDIO_FIXTURE),
     );
 }
-// Global shortcuts under Wayland go through the desktop's portal (host/global-talk.cjs); nothing
+// Global shortcuts under Wayland go through the desktop's portal (app/electron/global-talk.cjs); nothing
 // is asked of it unless the book turns the global talk key on.
 if (process.platform === 'linux')
   app.commandLine.appendSwitch('enable-features', [app.commandLine.getSwitchValue('enable-features'), 'GlobalShortcutsPortal'].filter(Boolean).join(','));
@@ -116,7 +116,7 @@ function send(channel, event) {
 async function launch() {
   const stateDir = app.getPath('userData');
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  // The process law (host/processes.cjs): every process tree Adam starts is guarded so that it
+  // The process law (runtime/processes.cjs): every process tree Adam starts is guarded so that it
   // dies with its owner, and with Adam itself however it ends. Scopes a crashed run of this
   // Adam could not end are killed now (this state folder has one Adam at a time).
   const processes = require('../../runtime/processes.cjs');
@@ -209,7 +209,7 @@ async function launch() {
   // The window's spell checker, set from each book's own settings (workspace-config.cjs). With no
   // language chosen it checks in the languages it started with: the system's. Chromium fetches a
   // language's dictionary the first time that language is used.
-  // The talk key while another program has the keyboard, when the book asks for it (host/global-talk.cjs).
+  // The talk key while another program has the keyboard, when the book asks for it (app/electron/global-talk.cjs).
   const globalTalk = require('./global-talk.cjs').createGlobalTalk({ globalShortcut: require('electron').globalShortcut,
     focused: () => Boolean(window && !window.isDestroyed() && window.isFocused()), send: (event) => send('workspace:event', event) });
   window.on('focus', () => globalTalk.focusChanged());
@@ -357,7 +357,7 @@ async function launch() {
     }
     return books.call(name, args, { window: true });
   });
-  // The voice's tool names and the operations they call (host/voice-tools.cjs).
+  // The voice's tool names and the operations they call (agents/voice/voice-tools.cjs).
   const voiceCommands = { ...require('../../agents/voice/voice-tools.cjs').VOICE_COMMANDS };
   // The voice's tools are the open workspace's; the list is refilled when a book opens, and a
   // call (which ends when the book closes) takes the list as it is when it starts.
@@ -426,7 +426,7 @@ async function launch() {
         if (book.callContext.has(id)) book.callContext.set(id + '-fresh', book.callContext.get(id));
         return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant', undefined, view);
       });
-      if (coordinator && !run.tools.some(tool => tool.success && ['sessions.subscribe', 'sessions.dispatch', 'sessions.fork', 'sessions.steer', 'sessions.stop', 'sessions.delete', 'call.pass', 'call.report'].includes(tool.toolName)))
+      if (coordinator && !run.tools.some(tool => tool.success && ['sessions.dispatch', 'sessions.fork', 'sessions.steer', 'sessions.stop', 'sessions.delete', 'call.pass', 'call.report'].includes(tool.toolName)))
         throw Error('The coordinator ended without recording a decision. Its inbox is still pending.');
       return { text: run.output, runId: run.runId };
     } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); book.callContext.delete(id + '-fresh'); }

@@ -7,7 +7,7 @@ Answer questions and make small changes yourself. Dispatch when the work takes m
 
 ## From a voice call
 
-`voice.dispatch { assignment, speakResult?, continues? }` (the voice assistant's `dispatch_work`) returns at once with a `dispatchId`.
+`voice.dispatch { assignment, speakResult?, continues? }` returns at once with a `dispatchId`. It is `dispatch_work` to a voice model that has workspace tools of its own, which is only a call the Codex program's own thread answers. On every other call the voice has one tool, `handover`, and the helper that works for it starts further work with `sessions.dispatch`.
 
 - `assignment` is the whole instruction. The helper does not hear the conversation: say what is wanted, where, and what "done" looks like. Files linked to the conversation are passed along (`memory-and-context`).
 - `speakResult: true` has Adam read the finished result aloud. With `false` the result arrives as a note beginning `ADAM_RESULT`.
@@ -22,8 +22,8 @@ Tell the assistant what you need. Open Activity to follow the run.
 ## What a helper is
 
 - One run per assignment, with a deadline of at most ten minutes.
-- It runs on the provider chosen in Settings › Models. On Codex or Claude Code it works in the project folder with that tool's own file and command access; on an OpenAI-compatible endpoint it has the workspace tools only.
-- It has its own set of workspace tools, smaller than the voice assistant's. Do not assume: a helper should call `access.report` first when unsure.
+- It runs on the provider chosen in Settings › Coordination. On Codex or Claude Code it works in the project folder with that tool's own file and command access; on an OpenAI-compatible endpoint it has the workspace tools only.
+- It has its own set of workspace tools; one started in a scope has the tools of that kind of work only. Do not assume: a helper should call `access.report` first when unsure.
 - By default its commands run without asking (`commands`). If the user set helpers to *ask*, the helper's command waits in its shell widget and the helper waits with it.
 - Every tool call it makes is checked and written to its log.
 
@@ -43,7 +43,7 @@ Read these before dispatching the same assignment again: the same assignment oft
 
 ## Stopping
 
-The user stops a run from its panel. In a voice call, saying "never mind" or a correction such as "actually, instead …" cancels the work dispatched from that call. A run that was working when Adam closed is recorded as failed, with what it had written so far.
+The user stops a run from its panel. In a voice call nothing matches words such as "never mind" or "actually, instead …": the model that works for the call judges that the user took a request back and stops its work itself, a helper of the call with `sessions.stop { id? }`, a voice model that has `dispatch_work` with `cancel_dispatch` (`voice.cancel { dispatchId? }`); each stops everything the call has running when no id is given. When the workspace closes, whatever a call dispatched is cancelled. A run that was working when Adam closed is recorded as failed, with what it had written so far.
 
 ## Long results
 

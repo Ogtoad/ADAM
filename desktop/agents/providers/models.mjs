@@ -21,10 +21,10 @@ const PROVIDERS = [
 // Builds a part of a settings section: { node, save }. What it holds:
 //   roles: the routes shown (assistant, worker, wake); scopes: the scopes whose workers' model is
 //   shown; call: the call's workflow, request filter and who handles API-key calls (with
-//   legacyThreadOptions, the Codex program's own thread where it applies); providers: sign-ins
-//   and the endpoint; caching: what the providers reused. `leave` closes the dialog when a
+//   threadEffort, the effort of the Codex program's own thread where that answers); providers:
+//   sign-ins and the endpoint; caching: what the providers reused. `leave` closes the dialog when a
 //   sign-in has to continue in a terminal panel; `show` opens another section (the Wallet).
-export async function modelsPane({ runInTerminal, leave, show = () => {} }, { roles = [], scopes = [], call: forCall = false, providers: withProviders = false, caching = false, legacyThreadOptions = null } = {}) {
+export async function modelsPane({ runInTerminal, leave, show = () => {} }, { roles = [], scopes = [], call: forCall = false, providers: withProviders = false, caching = false, threadEffort = null } = {}) {
   const current = await call('models.read');
   const helpers = roles.some(role => role !== 'wake') || scopes.length > 0 || forCall;
   const voice = forCall ? await window.voice.settings() : null;
@@ -163,7 +163,7 @@ export async function modelsPane({ runInTerminal, leave, show = () => {} }, { ro
   }
   if (forCall) {
     const { saved = {} } = voice;
-    const legacy = legacyThreadOptions && voice.codexEmbeddedAvailable === false ? await legacyThreadOptions(saved, current.routes.assistant) : null;
+    const legacy = threadEffort && voice.codexEmbeddedAvailable === false ? await threadEffort(saved, current.routes.assistant) : null;
     const workflow = element('select', 'h-select');
     workflow.dataset.setting = 'helperMode';
     workflow.append(new Option('Mitosis: each thing said starts a session', 'shadow'), new Option('Orchestrator: one coordinator hands out the work', 'orchestrator'));
@@ -188,7 +188,7 @@ export async function modelsPane({ runInTerminal, leave, show = () => {} }, { ro
     gate.checked = saved.requestGate === true;
     const gateField = element('label', 'setting setting-check');
     gateField.append(gate, element('span', '', 'Request filter (trial)'));
-    const gateHint = element('p', 'quiet settings-note', 'A fast Claude model (Haiku) decides whether what the user said asks for something; only then does a helper start. Needs Claude signed in.');
+    const gateHint = element('p', 'quiet settings-note', 'A small, fast model of the helper model\'s provider decides whether what the user said asks for something; only then does a helper start. Off where that provider cannot answer.');
     const showSteps = () => { if (routeControls.assistant) routeControls.assistant.steps.hidden = workflow.value === 'orchestrator'; };
     workflow.onchange = showSteps;
     showSteps();
@@ -206,7 +206,6 @@ export async function modelsPane({ runInTerminal, leave, show = () => {} }, { ro
       await saveRoutes();
       const stored = (await window.voice.settings()).saved;
       const next = { ...stored };
-      delete next.thinking;   // read by nothing: who handles a call's requests is the helper model
       delete next.backendModel;
       legacy?.apply(next);
       if (workflow.value === 'shadow') delete next.helperMode;

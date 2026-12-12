@@ -11,7 +11,7 @@ function setup({ active = true, dispatches = {} } = {}) {
   const made = createSessionNotes({ voice, readCanvas: () => doc, dispatchOf: (runId) => dispatches[runId] ?? null,
     toolName: (operation) => (operation === 'ui.effect' ? 'show_target' : operation), limits: { settleMs: 20, sessionSettleMs: 10 } });
   const parsed = () => notes.map((text) => [text.split(' ')[0], JSON.parse(text.slice(text.indexOf(' ') + 1))]);
-  return { made, notes, parsed, setActive: (next) => { active = next; } };
+  return { made, notes, parsed, doc, setActive: (next) => { active = next; } };
 }
 
 test('what a helper puts on the page is told to the call once, with ids to point at', async () => {
@@ -31,6 +31,19 @@ test('what a helper puts on the page is told to the call once, with ids to point
   assert.deepEqual(note.added.panels, [{ id: 'panel.w', kind: 'widget', title: 'Retries' }]);
   assert.match(note.note, /show_target with action point/);
   assert.equal(made.pending(), 0);
+});
+
+test('a block that is new on the page as a node only is told as what it holds; one that only moved is not', async () => {
+  const { made, parsed, doc } = setup();
+  doc.blocks.push({ id: 'pic', kind: 'image', node: 'n.pic' }, { id: 'old', kind: 'paragraph', node: 'n.text', runs: [{ text: 'Was there', marks: [] }] }, { id: 'new', kind: 'paragraph', node: 'n.text', runs: [{ text: 'Just written', marks: [] }] });
+  doc.nodes = [{ id: 'n.pic', type: 'image', page: 'p1' }, { id: 'panel.w', type: 'widget', page: 'p1' }, { id: 'n.text', type: 'text', page: 'p1' }, { id: 'n.moved', type: 'text', page: 'p1' }];
+  made.observe({ type: 'canvas.updated', payload: { revision: 2, by: { kind: 'worker', runId: 'r' }, added: { blocks: ['new'], panels: [], nodes: ['n.pic', 'panel.w', 'n.text'] }, moved: { nodes: ['n.moved'] } } });
+  made.observe({ type: 'canvas.updated', payload: { revision: 3, by: { kind: 'worker', runId: 'r' }, moved: { nodes: ['n.moved'] } } });
+  await delay(60);
+  const [[, note]] = parsed();
+  assert.deepEqual(note.added.blocks.map((block) => block.id), ['new', 'pic'], 'the picture by its block; of a node with a named block, only that block');
+  assert.deepEqual(note.added.panels, [{ id: 'panel.w', kind: 'widget', title: 'Retries' }], 'a widget put on the page by its panel');
+  assert.equal(parsed().length, 1);
 });
 
 test('a dispatched helper\'s tool waiting for approval is told, then its answer; its end is not (ADAM_RESULT says that)', async () => {

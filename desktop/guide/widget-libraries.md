@@ -38,11 +38,11 @@ library.request { "name": "d3", "version": "7.9.0",
   "reason": "To draw the dependency graph you asked for" }
 ```
 
-It answers `state: "awaiting-approval"` and nothing is fetched until the user approves it in Settings › Libraries. Tell the user it is waiting there. Once approved it answers `state: "installed"`; then create the widget.
+It answers `state: "awaiting-approval"` and nothing is fetched until the user approves it in Settings › Widgets. Tell the user it is waiting there. Once approved it answers `state: "installed"`; then create the widget.
 
 ## What is the user's
 
-Approving, declining, installing directly and removing a library are the user's alone (Settings › Libraries). Removing a library makes widgets that declare it stop rendering until it is added again.
+Approving, declining, installing directly and removing a library are the user's alone (Settings › Widgets). Removing a library makes widgets that declare it stop rendering until it is added again.
 
 ## Choosing a build
 

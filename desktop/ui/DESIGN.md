@@ -13,7 +13,7 @@ says where each value lives and which piece does which job. `design.test.mjs` en
 | `../canvas/views/canvas.css` | base elements and each surface of the app (bar, canvas, panels, menus, dialogs, settings, search, voice card) | page |
 | `../canvas/layout/layout.css` | containers, resize handle, Ctrl outlines and what Ctrl-drag can grab | page |
 | `frame.css` | the page a widget frame shows (transparent, interface type) | widget frames |
-| `themes/<name>.css` | one theme: token values and role rules (`dark`, `1930s`, `plain`) | page and widget frames, the one in effect |
+| `themes/<name>.css` | one theme: token values and role rules (`dark`, `1930s`, `spool`, `plain`) | page and widget frames, the one in effect |
 | `theme.mjs` | applies the theme and density in effect and tells widget frames | page |
 
 Order on the page: tokens, classes, canvas, layout, then the theme (a `<style id="theme">`).
@@ -132,7 +132,7 @@ hue on the page is always the writer's, and a hue in the chrome is always state.
 | Footer controls | `#book` (the book's title, faint; opens the book menu) · `#chapter` (the chapter showing, with a hairline after it; opens the chapter list) · `#pages ol` page numbers | `chapters.mjs`, `books.mjs` |
 | Naming in place | `.naming` on an `.h-input`: the field that takes a name's place in the strip or a menu (Enter keeps, Escape puts it back) | `naming.mjs`: new and renamed chapters and books |
 | Drag and drop | `[data-dragging]` (the thing dims where it is; a panel follows the pointer), `[data-drop]` + `--drop-at` (the drop line: across a column or a menu, `data-drop="x"` down the page strip), `[data-drop-target]` (what it would be dropped onto: a page number, the chapter selector, a chapter) | `drag.mjs`, `moves.mjs` |
-| Panel chrome | `.panel-head`, `.panel-title`, `.panel-tools` (shown on hover/focus), `.panel-foot`, `.span-handle`, `.span-ghost` | |
+| Panel chrome | `.panel-head`, `.panel-title`, `.panel-tools` (shown on hover/focus), `.panel-foot` | |
 | Scrollbars | one component, `scrollbar.mjs`: a track (`.h-scrollbar`, `role="scrollbar"`) laid over the right edge of each scroll area, of short bars (`.h-scrollbar-segment`, `is-active` for the part in view); click or drag along it to jump, wheel over it, arrows/Page/Home/End when focused; `follow` keeps a live log at its end while the reader is there. `dark` does not display it and keeps the thin native bar (`*` in `classes.css`); a theme that displays it (1930s) gets the segments, the area's native bar is hidden and the area keeps a `--scrollbar-room` gutter (`[data-scrollbar="segmented"]`) | panel bodies, run and process output (plain and terminal emulator), the shell command, browser logs, the expanded voice log, settings, search results, the import list. Menus do not scroll (a scrolling menu would clip its submenus) |
 | Page list | `.block[data-kind="listItem"]` with `--level` (0–4) and its branches (`--stem`, `--rail-1…4`, `lists.mjs`): Tab and Shift+Tab while writing; nested Markdown lists in and out | `main.mjs`, `page-blocks.mjs` |
 | Page table | `.block[data-kind="table"]` > `table.h-table` > `.cell`; a cell is edited by a double click (Enter, Escape, Tab); rows and columns from the page menu; a block of the page of its own; wider than its block, it scrolls sideways in it | `page-blocks.mjs`, `main.mjs` |
@@ -176,14 +176,14 @@ own class. The workspace config names it; switching it changes no element.
   Names are lowercase letters, digits and hyphens. A new book starts in `1930s`
   (`ui/themes.cjs` `DEFAULT`). The sheet of `dark` is empty: it is the look of the base styles.
   - Agents switch it with `workspace.configure { theme }`; `workspace.config` lists the names in
-    `themes`. The user switches it in Settings › Workspace › Theme.
-  - An unknown name is refused. A stored name whose theme is gone falls back to `dark`.
+    `themes`. The user switches it in Settings › Canvas › Theme.
+  - An unknown name is refused. A stored name whose theme is gone falls back to the default theme, `1930s`.
 - **Where themes live:**
   - Built-in themes are the files in `ui/themes/`.
   - A book's own theme is kept in the book, among its kept files under `themes/`. It is offered
     with `theme.save { name, css }`, which checks it against the contract below and keeps it
     apart as *pending* (`themes/pending/`): it is listed but cannot be chosen until the user
-    approves it in Settings › Workspace (`theme.approve`; `theme.decline` discards it). The
+    approves it in Settings › Canvas (`theme.approve`; `theme.decline` discards it). The
     user removes a book theme with `theme.remove`. Approving, declining and removing are the
     user's alone. A stylesheet cannot run code or reach the network here, but it restyles the
     whole application, approval buttons and warnings included, which is why the user decides.
@@ -199,7 +199,7 @@ own class. The workspace config names it; switching it changes no element.
   a `:root.palette-<name> { … }` block, and `palettesOf` (`ui/themes.cjs`) lists the names it
   finds; `theme.list` gives them by theme. The renderer puts `palette-<name>` on `<html>` (and
   on every widget frame's). A palette the theme lacks is refused; choosing another theme without
-  naming a palette goes back to `""`. Settings › Workspace shows a Palette select beside Theme for
+  naming a palette goes back to `""`. Settings › Canvas shows a Palette select beside Theme for
   a theme that has palettes.
   - Why in the sheet: the palettes share the rules and the embedded fonts, so a change to a
     rule is made once, and a colouring costs a few hundred bytes rather than a copy of the sheet.
@@ -208,6 +208,12 @@ own class. The workspace config names it; switching it changes no element.
   `h-compact` is the same inside one widget.
 
 ### What a theme sheet may hold (checked by `ui/themes.cjs` and `design.test.mjs`)
+
+`lintTheme` in `ui/themes.cjs` checks every theme, a book's own offered through `theme.save`
+included: the selectors, that every `url()` is a `data:` URL, and that nothing is imported or
+fetched. `design.test.mjs` checks the built-in themes alone, and only it checks that each token set
+is one `tokens.css` defines and that literal colours appear only in token values. A book's theme
+is not held to those two.
 
 - **Token values** on `:root`, for tokens that `tokens.css` defines. A theme may add only its
   own helpers (`--glass*`, `--glow`, `--branch*`). Literal colours appear only in token values.
@@ -365,7 +371,8 @@ the menu. Enter or Space presses an entry.
 
 ### Acceptance
 
-`test/theme-acceptance.cjs` runs in the real-app check and on the preview with the mock bridge:
+`test/theme-acceptance.cjs` runs in the real-app check (`verifyThemes` in `test/electron-check.cjs`;
+`npm run check -- themes` for it alone):
 - It switches dark → 1930s → plain → spool → spool in its palette olive → dark through
   `workspace.configure`, and checks after each
   switch:
@@ -407,8 +414,8 @@ the menu. Enter or Space presses an entry.
 Choices that could have gone another way, each with where to change it.
 
 - **Cell measure for tables: 16em.** A cell's content may take up to this before it wraps; it
-  decides when a table spans. One constant (`CELL_MEASURE_EM`, `page-blocks.mjs`, and the `.cell`
-  rule in `canvas.css`).
+  decides when a table spans. One place: the `max-width` of the table's `.cell` rule in
+  `canvas.css`.
 - **Table cells are edited one at a time** (double click), and rows and columns from the page
   menu; the whole table is not a text field. Pasting into a cell keeps only the text.
 - **A large drag ghost is shown smaller** (at most 380 × 280px), so the drop line stays visible.
@@ -432,7 +439,7 @@ Choices that could have gone another way, each with where to change it.
 - **The 1930s title face is a renamed Liberation Mono subset.** Its greys and glass values are
   chosen to hold 4.5:1; each is one token in `themes/1930s.css`.
 - **A theme overrides the heading font.** In 1930s, page headings use the theme's title face
-  whatever Settings › Workspace › Headings says. The theme decides titles; the config still
+  whatever Settings › Canvas › Headings says. The theme decides titles; the config still
   decides the body.
 - **The theme is per book.** It is part of `workspace.config`, which lives in the book, so each
   book keeps its own look.

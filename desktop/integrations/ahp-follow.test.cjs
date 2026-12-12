@@ -116,12 +116,32 @@ test('a host set to wake flags a session waiting on the user and its end, and no
   assert.throws(() => hosts.wake({ name: 'nowhere', wake: true }), /No followed host/);
 });
 
-test('a Harness2 repository\'s socket follows from its common Git directory', () => {
+test('a Harness2 repository\'s socket follows from its common Git directory', async () => {
   const { harnessSocket } = require('./ahp-follow.cjs');
-  const socket = harnessSocket('/repo/worktree', { execFileSync: () => '/repo/.git\n', fs: { realpathSync: (p) => p },
+  const asked = [];
+  const socket = await harnessSocket('/repo/worktree', { execFile: async (...args) => { asked.push(args); return { stdout: '/repo/.git\n', stderr: '' }; }, fs: { realpathSync: (p) => p },
     os: { tmpdir: () => '/tmp', userInfo: () => ({ uid: 1000 }) }, path: require('node:path').posix });
   // FNV-1a (64 bit) of "/repo/.git", as Harness2 names it.
   let hash = 14695981039346656037n;
   for (const byte of Buffer.from('/repo/.git')) hash = ((hash ^ BigInt(byte)) * 1099511628211n) % (1n << 64n);
   assert.equal(socket, '/tmp/harness-ahp-1000/' + hash.toString(16).padStart(16, '0') + '.sock');
+  assert.deepEqual(asked.map(([file, args]) => [file, ...args]), [['git', '-C', '/repo/worktree', 'rev-parse', '--path-format=absolute', '--git-common-dir']]);
+});
+
+test('Git is asked through the process layer, and a host added by its worktree is followed at the socket found', async () => {
+  const source = require('node:fs').readFileSync(require.resolve('./ahp-follow.cjs'), 'utf8');
+  assert.doesNotMatch(source, /child_process/, 'no spawn of its own');
+  assert.match(source, /runtime\/processes\.cjs'\)\.execFile/);
+  let kept = [];
+  const followed = [];
+  const hosts = createFollowedHosts({ doc: { read: () => kept, write: (value) => { kept = value; } }, publish: () => {},
+    follow: ({ name, connect }) => { followed.push(name); connect(); return { status: () => ({ state: 'following' }), close() {} }; },
+    connectTo: (socket) => { followed.push(socket); return null; },
+    socketOf: async (worktree) => { if (worktree !== '/repo') throw Error('not a repository'); return '/run/found.sock'; } });
+  assert.deepEqual(await hosts.add({ name: 'harness', worktree: ' /repo ' }), { name: 'harness', following: true, wake: false });
+  assert.deepEqual(kept, [{ name: 'harness', socket: '/run/found.sock' }]);
+  assert.deepEqual(followed, ['harness', '/run/found.sock']);
+  await assert.rejects(hosts.add({ name: 'other', worktree: '/elsewhere' }), /\/elsewhere is not a Git repository Harness2 could host/);
+  assert.throws(() => hosts.add({ name: 'other' }), /Give socket/);
+  hosts.close();
 });

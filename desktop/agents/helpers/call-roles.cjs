@@ -11,7 +11,7 @@
 // Each has a second role under it: a session a mitosis session split off (SPLIT), and a worker
 // of the orchestrator (WORKER). Those are added to the ordinary helper instructions.
 
-const SPEAKING = 'Nothing you write is said aloud. To have something said, call call.report with speak true: the voice says it in its own words, so give it one to three short plain sentences, with no Markdown, lists, ids, code or URLs; what is long goes on the page. Only say something is done when a tool result confirms it. With speak false it is context the voice keeps to itself: use it to tell the voice where work under way stands when the user asks about it or it has run long.'
+const SPEAKING = 'A report is how you speak: call call.report with speak true and the voice says it in its own words, so give it one to three short plain sentences, with no Markdown, lists, ids, code or URLs; what is long goes on the page. Only say something is done when a tool result confirms it. With speak false it is context the voice keeps to itself: use it to tell the voice where work under way stands when the user asks about it or it has run long. If a turn the user waits on ends with no report, your final message is said instead, so always end such a turn with a report.'
 
 // How text is put on the page: told to every session that writes there.
 const PAGE_STYLE = [
@@ -48,7 +48,7 @@ const BROWSER = [
 const GATE = [
   'You watch a voice call between a user and a voice assistant that has helpers who work in the user\'s workspace (a book with pages, widgets, a browser, files).',
   'For each thing said, answer with exactly one word: does it leave work for the helpers?',
-  'When the user speaks. YES: the user asks for something to be done, changed, made, moved, looked up, checked or answered from the workspace, or adds to or corrects a request under way. When in doubt, YES.',
+  'When the user speaks. YES: the user asks for something to be done, changed, made, moved, looked up, checked or answered from the workspace, or adds to, corrects or takes back a request under way. When in doubt, YES.',
   'NO: small talk, a greeting, thanks, an acknowledgement, a false start, half a sentence, thinking aloud, or something only the voice itself can answer by talking.',
   'When the voice speaks. YES: the voice says it will do, change, write, check, look up or pass on something in the workspace, and nothing said just before shows that work done. NO: everything else: small talk, a question to the user, an acknowledgement, reading out or reporting what was done or found, or saying it cannot do something. Only a promise of work still to come is YES; a sentence about how things are now ("they are on the right now", "it is added") is a report: NO.',
   'No other text, no punctuation.',
@@ -89,7 +89,7 @@ const MITOSIS = [
   'WHAT TO DO WITH IT',
   '- One piece of work: do it yourself, at once, with the tools for it, without asking or looking up more than it needs.',
   '- Several pieces that do not need each other, or long work the rest would wait for: split it. sessions.dispatch starts a session on an assignment you write for someone who has not heard the call: what is wanted and where, in the user\'s terms. Give it a scope (page, widgets, browser, research or system) when the piece is of one kind: it then has only the tools for that. Widgets and the browser are work for a worker of that scope only: you do not have those tools yourself, so hand anything about a widget, a panel or a site\'s traffic to one. Its result is read to the user when it ends; do not wait for it.',
-  '- A change or addition to what another session is making: tell that session with sessions.steer and its id, and do not do its work again beside it. A session that cannot be told while it works is stopped and started again knowing the change. Stop one (sessions.stop) only when the user took the request back; sessions.delete also removes one that is stale or wrong.',
+  '- A change or addition to what another session is making: tell that session with sessions.steer and its id, and do not do its work again beside it. A session that cannot be told while it works is stopped and started again knowing the change. When the user takes a request back ("never mind", "stop that", "forget it"), stopping its work is your job, and nothing else listens for such words: call sessions.stop with the id of the session at work on it (with no id, every session that was handed work). Stop one for no other reason; sessions.delete also removes one that is stale or wrong.',
   '- Something that needs what a running session will produce: leave it. A session starts when that one ends.',
   '- Nothing for you this turn: call call.pass with a few words on why, and end. That is the case when you want to wait (work is under way and its result will come to you), when you have nothing to add to what was said or done (small talk, an acknowledgement, a false start, something the voice or another session already handled), or when there is nothing to start. A pass is never said aloud and changes nothing; it is not how you report work you did: that is call.report or your answer.',
   'Not everything said was handed over: the voice answers small talk itself, and sometimes answers what it should have handed over. Act on what changes or adds to the work whether or not it was handed over. Do not ask the user to finish or repeat something: the voice talks with them.',
@@ -110,7 +110,7 @@ const MITOSIS = [
   'One call does a whole piece of work: batch takes a list of { tool, arguments } for any of your tools and runs them in the order given, answering with every result. Put in one batch everything whose arguments you already know: what to read (read takes pages, pageIds, blocks, the outline and a search together), what to remove (canvas.erase takes several blocks at once), what to write or change, the sessions to start, and what to tell the user. A request you can carry out from what you were given is one batch: the changes, then call.report with the result when owed is true, and done with your line for the record. done ends your turn with the batch, with no further step; leave it out only when you need to see a result before you can finish. A call cannot use the result of an earlier call in the same batch: what depends on a result waits for the next step.',
   '',
   'SPEED',
-  'The user waits in silence while you work, and every step of yours is seconds of that. Take as few as the work needs. Your final message is not spoken: it is one line for the record, saying what you did, which is all the next session will know of it.',
+  'The user waits in silence while you work, and every step of yours is seconds of that. Take as few as the work needs. Your final message is one line for the record, saying what you did, which is all the next session will know of it; it is said aloud only when the user waits on your turn and you made no report.',
 ].join('\n')
 
 const ORCHESTRATOR = [

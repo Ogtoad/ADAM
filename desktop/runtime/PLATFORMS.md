@@ -19,7 +19,7 @@ which system it runs on for processes or terminals. Two interfaces (described in
 | | Linux (`posix.cjs`) | Windows (`windows.cjs`, `windows-command.cjs`) |
 |---|---|---|
 | guard | `runtime/posix/adam-posix`, guard mode; `runtime/guard.py` (Python 3) where it is not built | `runtime/win/adam-win.exe`, guard mode |
-| pseudoterminal | `runtime/terminal.py` (`pty`, `termios`) | `adam-win.exe`, pty mode (ConPTY) |
+| pseudoterminal | `adam-posix`, pty mode; `runtime/terminal.py` (`pty`, `termios`, Python 3) where it is not built | `adam-win.exe`, pty mode (ConPTY) |
 | what holds the tree | subreaper: orphans stay below the guard | Job Object, kill-on-close, no breakaway |
 | Adam killed | `PR_SET_PDEATHSIG` + a parent check every 0.25 s | the helper waits on a handle to Adam's process |
 | guard killed | systemd user scope, where one runs | the kernel closes the job, which kills the tree |
@@ -30,7 +30,7 @@ which system it runs on for processes or terminals. Two interfaces (described in
 
 ## macOS
 
-macOS uses the Linux column's programs (`posix.cjs`, `guard.py`, `terminal.py`) with what its kernel lacks left out. Written on 2026-12-02 without a Mac and checked on Linux by making the guard behave as it does there (`ADAM_GUARD_PORTABLE=1`). The workflow has since run the native helper's tests on a Mac (a hosted Apple Silicon runner, two runs): the guard's four pass in both; the terminal's passed once and failed once. Nothing else here has been confirmed on a Mac.
+macOS uses the Linux column's programs (`posix.cjs`, `adam-posix`, else `guard.py` and `terminal.py`) with what its kernel lacks left out. Written on 2026-12-02 without a Mac and checked on Linux by making the guard behave as it does there (`ADAM_GUARD_PORTABLE=1`). The workflow has since run the native helper's tests on a Mac (a hosted Apple Silicon runner, two runs): the guard's four pass in both; the terminal's passed once and failed once. Nothing else here has been confirmed on a Mac.
 
 | | macOS |
 |---|---|
@@ -66,7 +66,7 @@ Candidates considered:
    started detached, in a new console, or as a GUI program, outlives the session, and nothing ends the
    tree if Adam is killed while such a process runs. Adam would need a Job Object helper beside it
    anyway, and then the pseudoconsole is a small addition to that helper.
-2. **A small helper of our own** (chosen for Windows): `runtime/win/adam-win.c`, about 360 lines of C
+2. **A small helper of our own** (chosen for Windows): `runtime/win/adam-win.c`, about 380 lines of C
    against kernel32 only, no C runtime, built into a 12 KB `adam-win.exe`. One program does both
    halves (guard and pty), so a terminal's tree is in a job exactly like any other tree. ConPTY
    (`CreatePseudoConsole`, Windows 10 version 1809 or later) is looked up at run time, so an older
@@ -75,7 +75,7 @@ Candidates considered:
    `guard.py` are verified by the tests here and use only the standard library. Moving Linux to
    node-pty would add a compiler to the Linux build and still need `guard.py`'s subreaper (node-pty
    does not keep orphans in the tree either). Python is not an option on Windows: it is not installed there.
-4. **One helper of our own for Linux and macOS** (chosen): `runtime/posix/adam-posix.c`, about 380
+4. **One helper of our own for Linux and macOS** (chosen): `runtime/posix/adam-posix.c`, about 470
    lines of C against the C library alone, with a guard mode and a pty mode like `adam-win.exe`, and
    the same input frames on stdin as that helper, so the three systems share one terminal protocol.
    What changed the earlier choice is macOS, where Python is not installed: a helper was needed

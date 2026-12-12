@@ -1,4 +1,4 @@
-// The page is the viewport: the canvas element, whatever size the window gives it. What stands on
+// The page is the canvas element: a sheet of one shape, as large as fits the window. What stands on
 // it is placed in shares of it (nodes.mjs: x and width of its width, y and height of its height,
 // from -0.5 to 0.5 on both axes), so nothing here is in the page's own pixels any more: a node's
 // box on the screen is its share of the canvas's box. Type is drawn as much larger than on a page

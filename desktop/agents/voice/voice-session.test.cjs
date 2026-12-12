@@ -61,12 +61,29 @@ test('a session with no adapter of its own is carried by the one coordination: i
 });
 
 test('the session settings are stored only where they differ from the default, and checked', () => {
-  assert.deepEqual(preferences({ session: 'codex', thinking: 'speaker', turnDetection: 'server' }, []), { includeStartupContext: false });
-  assert.deepEqual(preferences({ session: 'realtime', thinking: 'route', turnDetection: 'none', realtimeVoice: 'cedar', realtimeModel: ' gpt-realtime-2.1-mini ', transcriptionModel: 'whisper-1' }, []),
-    { includeStartupContext: false, session: 'realtime', thinking: 'route', turnDetection: 'none', realtimeVoice: 'cedar', realtimeModel: 'gpt-realtime-2.1-mini', transcriptionModel: 'whisper-1' });
+  assert.deepEqual(preferences({ session: 'codex', turnDetection: 'server' }, []), {});
+  assert.deepEqual(preferences({ session: 'realtime', turnDetection: 'none', realtimeVoice: 'cedar', realtimeModel: ' gpt-realtime-2.1-mini ', transcriptionModel: 'whisper-1' }, []),
+    { session: 'realtime', turnDetection: 'none', realtimeVoice: 'cedar', realtimeModel: 'gpt-realtime-2.1-mini', transcriptionModel: 'whisper-1' });
   assert.throws(() => preferences({ session: 'phone' }, []), /Unknown session/);
   assert.throws(() => preferences({ realtimeVoice: 'nobody' }, []), /Select a voice/);
   assert.throws(() => preferences({ realtimeModel: 'two words' }, []), /not a model id/);
+});
+
+test('a settings file with keys nothing reads any more loads, and they are gone with the next save; the thread\'s effort is kept', async (t) => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-voice-old-'));
+  t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+  const file = path.join(userData, 'voice-settings.json');
+  const old = { includeStartupContext: true, thinking: 'somebody', realtimeStartInstructions: 'A role.', realtimeEndInstructions: 'Bye.', codexResponseHandoffMode: 'no such mode',
+    backendReasoningStatus: true, flushTranscriptTailOnSessionEnd: true, backendEffort: 'high', baseInstructions: 'Base.', developerInstructions: 'Dev.' };
+  fs.writeFileSync(file, JSON.stringify({ ...old, memory: false, prompt: 'Speak plainly.' }));
+  const handlers = {};
+  const made = require('./codex-backend.cjs').createCodexBackend({ userData, bind: (name, fn) => { handlers[name] = fn; }, notify() {}, canEmbed: () => false });
+  t.after(() => made.close());
+  const { saved } = await handlers['settings:read']();
+  assert.equal(saved.prompt, 'Speak plainly.');
+  await handlers['settings:save'](saved);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { prompt: 'Speak plainly.', memory: false, backendEffort: 'high' });
+  assert.deepEqual(preferences(old, []), { backendEffort: 'high' });
 });
 
 const { createPipelineBackend } = require('./pipeline-backend.cjs');

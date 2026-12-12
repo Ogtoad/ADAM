@@ -43,7 +43,7 @@ test('PTY handles measured resize, command echo, bounded replay, and explicit st
   }
 });
 
-// The process law (host/processes.cjs) for terminals, checked against /proc.
+// The process law (runtime/processes.cjs) for terminals, checked against /proc.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

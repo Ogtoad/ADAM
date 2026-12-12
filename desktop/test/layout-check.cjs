@@ -2,7 +2,9 @@
 // with the layout key held (the page shown at the new width while dragging, a label with the
 // width, kept when let go, Esc keeping nothing), the layout key's outlines, Ctrl+wheel scaling
 // the block under the pointer and never zooming, and the size key with the wheel at a panel's edge
-// (its padding). Driven with real input events, in a chapter of its own.
+// (its padding), and a widget pinned to the view made wider by its side (the blocks under it
+// making way, one step to undo, Esc keeping nothing). Driven with real input events, in a chapter
+// of its own.
 const assert = require('node:assert/strict');
 const { MOD, MOD_KEY } = require('./mod.cjs');
 
@@ -45,6 +47,7 @@ async function verifyLayout({ window, call }) {
     const textBlock = sized.blockIds[0];
     const { panelId } = await call('panel.open', { sourceId: 'workspace.processes', x: 0.05, y: -0.45, width: 0.25 });
     const selector = JSON.stringify('#canvas .node[data-node-id="' + panelId + '"]');
+    const blockSelector = selector;
     const panelSel = JSON.stringify('.panel[data-panel-id="' + panelId + '"]');
     await wait(() => js(`!!document.querySelector(${selector})?.querySelector(${panelSel})?.isConnected`));
     await pause(400);
@@ -53,7 +56,7 @@ async function verifyLayout({ window, call }) {
 
     // With the layout key held, the block under the pointer shows a grip on each side; pressed,
     // the side is dragged (body.resizing). Retried while the page settles under the pointer.
-    const gripOf = async (side) => {
+    const gripOf = async (side, selector = blockSelector) => {
       for (let attempt = 0; ; attempt++) {
         await focus();
         send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
@@ -188,6 +191,71 @@ async function verifyLayout({ window, call }) {
     assert.equal(contents.getZoomFactor(), 1);
     console.log('PASS the layout key outlines the boxes, and with the wheel scales the block under it; the size key marks a panel\'s padding at its edge and the wheel changes it; shortcuts and blur clear the outlines; nothing zooms');
     await call('panel.close', { panelId });
+
+    // A widget pinned to the view has the same grips with the layout key held. Its right side
+    // dragged over a block beside it: the page shows the block making way while it is dragged,
+    // and nothing is kept; let go, its placement is as wide, and the block has made way.
+    const pin = await call('widget.create', { title: 'Pinned', spec: { elements: [{ kind: 'text', text: 'pinned over every page' }] }, pinned: true, place: { x: -0.45, y: 0.1, width: 0.2 } });
+    const beside = (await call('canvas.write', { markdown: 'A block beside the pinned widget.', x: -0.2, y: 0.1, width: 0.3 })).nodes[0].id;
+    const pinSel = JSON.stringify('#canvas > .panel[data-pinned="true"][data-panel-id="' + pin.panelId + '"]');
+    const pinNow = async () => (await doc()).panels.find((panel) => panel.id === pin.panelId)?.placement;
+    await wait(() => js(`!!document.querySelector(${pinSel}) && !!document.querySelector('#canvas .node[data-node-id="${beside}"]')`));
+    // (The window measures the widget and writes its height back.)
+    await wait(async () => Number.isFinite((await pinNow())?.height));
+    await pause(400);
+    const pinStart = await pinNow();
+    const besideStart = await nodeNow(beside);
+    assert.ok(Math.abs(pinStart.width - 0.2) < 0.002 && Math.abs(besideStart.x + 0.2) < 0.002, 'each where it was put: ' + JSON.stringify([pinStart, besideStart]));
+    const under = (box, node) => node.x < box.x + box.width - 0.001 && box.x < node.x + node.width - 0.001 && node.y < box.y + box.height - 0.001 && box.y < node.y + node.height - 0.001;
+    const pinDrawn = () => js(`document.querySelector(${pinSel}).getBoundingClientRect().width / document.getElementById('canvas').getBoundingClientRect().width`);
+    grip = await gripOf('end', pinSel);
+    const wider = Math.round(grip.x + canvasWidth * 0.2);
+    await dragTo(grip, wider);
+    await wait(async () => /% of the page/.test((await says()) ?? ''));
+    await wait(async () => (await pinDrawn()) > 0.35);
+    await wait(() => js(`document.getElementById('canvas').dataset.preview === 'true' && document.querySelector('#canvas .node[data-node-id="${beside}"]')?.dataset.makingWay === 'true'`));
+    assert.deepEqual([(await pinNow()).width, (await nodeNow(beside)).x, (await nodeNow(beside)).y], [pinStart.width, besideStart.x, besideStart.y], 'nothing is kept before it is let go');
+    send({ type: 'mouseUp', x: wider, y: grip.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+    send({ type: 'keyUp', keyCode: MOD_KEY });
+    const pinWide = await wait(async () => { const placement = await pinNow(); return placement.width > pinStart.width + 0.15 && placement; });
+    assert.ok(Math.abs(pinWide.x - pinStart.x) < 0.002 && pinWide.x + pinWide.width <= 0.5, 'its left side stayed, and it is on the page: ' + JSON.stringify(pinWide));
+    await wait(async () => !under(await pinNow(), await nodeNow(beside))).catch(async () => { throw Error('the block is under the pinned widget: ' + JSON.stringify([await pinNow(), await nodeNow(beside)])); });
+    await wait(() => js(`document.getElementById('canvas').dataset.preview === 'false'`));
+    await pause(400);
+    // One Ctrl+Z puts it back as wide as it was.
+    send({ type: 'keyDown', keyCode: 'z', modifiers: [MOD] }); send({ type: 'keyUp', keyCode: 'z', modifiers: [MOD] });
+    await wait(async () => Math.abs((await pinNow()).width - pinStart.width) < 0.002).catch(async () => { throw Error('one undo did not put the width back: ' + JSON.stringify(await pinNow())); });
+    send({ type: 'keyDown', keyCode: 'Z', modifiers: [MOD, 'shift'] }); send({ type: 'keyUp', keyCode: 'Z', modifiers: [MOD, 'shift'] });
+    await wait(async () => Math.abs((await pinNow()).width - pinWide.width) < 0.002);
+    await pause(400);
+    console.log('PASS a pinned widget\'s side dragged with the layout key held shows the block beside it making way, keeps the width as one step to undo, and the block has made way (' + pinStart.width + ' -> ' + pinWide.width + ')');
+
+    // Esc while its side is dragged: nothing is kept.
+    const kept = [await pinNow(), await nodeNow(beside)];
+    grip = await gripOf('end', pinSel);
+    const narrower = Math.round(grip.x - canvasWidth * 0.15);
+    await dragTo(grip, narrower);
+    await wait(async () => (await pinDrawn()) < pinWide.width - 0.08);
+    send({ type: 'keyDown', keyCode: 'Escape', modifiers: [MOD] }); send({ type: 'keyUp', keyCode: 'Escape', modifiers: [MOD] });
+    send({ type: 'mouseUp', x: narrower, y: grip.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+    send({ type: 'keyUp', keyCode: MOD_KEY });
+    await wait(async () => Math.abs((await pinDrawn()) - pinWide.width) < 0.01);
+    await pause(400);
+    assert.deepEqual([await pinNow(), await nodeNow(beside)], kept, 'Esc keeps nothing');
+    assert.equal(await js(`document.getElementById('canvas').dataset.preview`), 'false');
+    console.log('PASS Esc while a pinned widget\'s side is dragged puts the page back and keeps nothing');
+
+    // Its corner dragged out: wider and taller by the factor, about its top left, and its content's scale with it.
+    grip = await gripOf('corner', pinSel);
+    await dragTo(grip, Math.round(grip.x + canvasWidth * 0.1));
+    await wait(async () => /^\d+%/.test((await says()) ?? ''));
+    send({ type: 'mouseUp', x: Math.round(grip.x + canvasWidth * 0.1), y: grip.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+    send({ type: 'keyUp', keyCode: MOD_KEY });
+    const scaled = await wait(async () => { const placement = await pinNow(); return placement.scale > 1 && placement; });
+    assert.ok(Math.abs(scaled.width - pinWide.width * scaled.scale) < 0.005 && scaled.x === pinWide.x && scaled.y === pinWide.y, 'scaled about its top left: ' + JSON.stringify([pinWide, scaled]));
+    await wait(async () => !under(await pinNow(), await nodeNow(beside)));
+    console.log('PASS a pinned widget\'s corner dragged scales it about its top left, its content with it (' + scaled.scale + ')');
+    await call('panel.close', { panelId: pin.panelId });
   } finally {
     await call('chapter.open', { chapterId: before }).catch(() => {});
     await call('chapter.delete', { chapterId: own }).catch(() => {});

@@ -53,7 +53,7 @@ Creating is safe to retry: give your own `panelId` and a second call with the sa
 
 Choose **Add view** in a widget’s panel controls, *New ▸ Widget ▸* in the page menu (at the place right-clicked; it lists every widget the book has, closed ones too), or call `widget.mount { panelId | widgetId, newPanelId?, place?, pinned? }`. The command places another view on the page showing, in free room or at `place { x, y, width }`, where what is in its way makes way, or pins it to the view. `widget.list { book: true }` lists every widget of the book, once each, from any chapter, and those whose views were all closed (`placed: false`): a widget stays in the book when its last view is closed, and `widget.mount { widgetId }` places it again. Each view has a different `panelId` and the same `widgetId`. Use the panel ID to move, highlight, or close that particular view. Changing a value or replacing the widget definition affects all its views.
 
-Closing one view keeps the widget and its live values while another view exists. Closing the last view removes the widget and its live values. A book copy retains the original links between views in the copied book. Related views imported together share a resource in the destination book.
+Closing one view keeps the widget and its live values while another view exists. Closing the last view keeps the widget in the book, with no view: `widget.mount { widgetId }` places it again. A book copy retains the original links between views in the copied book. Related views imported together share a resource in the destination book.
 
 ## Bind to a source
 

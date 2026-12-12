@@ -29,7 +29,7 @@ dialog h2, .h-title { margin: 0; font: var(--weight-medium) var(--size-title)/va
 /* @class h-heading: A heading inside a component, in the interface sans. */
 .h-heading { margin: 0; font: var(--weight-medium) var(--size-text)/var(--leading-snug) var(--ui-font); color: var(--ink); }
 /* @class h-label: Small capitals over a group or a value, like a panel title. */
-.panel-title, .settings-group > h3, .settings-advanced > summary, dialog h3, .menu-title, .span-ghost span, .h-label {
+.panel-title, .settings-group > h3, dialog h3, .menu-title, .span-ghost span, .h-label {
   margin: 0; font: var(--weight-medium) var(--size-label)/var(--leading-snug) var(--ui-font);
   letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--quiet);
 }

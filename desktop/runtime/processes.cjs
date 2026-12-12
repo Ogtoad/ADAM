@@ -22,7 +22,8 @@
 // The kernel does the part no cleanup code can do after a crash. Every process tree is started
 // under a guard, which the operating system's layer provides (runtime/platform/, chosen in its
 // index.cjs; why each part is what it is: runtime/PLATFORMS.md):
-//   Linux    runtime/guard.py (terminal.py is its own): a child subreaper, so nothing below it can
+//   Linux    runtime/posix/adam-posix, or where it is not built runtime/guard.py (Python; a
+//            terminal's program is its own guard, terminal.py in Python): a child subreaper, so nothing below it can
 //            escape to init by double-forking or setsid, that gets SIGTERM when Adam dies
 //            (PR_SET_PDEATHSIG) and also watches for a changed parent, and that ends its whole tree
 //            when its command exits, when it is told to stop, or when Adam is gone. Each tree also

@@ -20,13 +20,12 @@ class HandoffDesk {
     const tool = params.tool
     let result
     if (tool === 'get_voice_session_config') {
-      const { prompt, includeStartupContext, initialItems } = this.sessionOptions
+      const { prompt, initialItems } = this.sessionOptions
       const setting = prompt === undefined ? 'Adam requested the configured Codex voice prompt.'
         : prompt === '' ? 'Adam sent an empty voice prompt.'
         : 'Adam supplied a custom voice prompt of ' + Array.from(prompt).length + ' characters.'
-      const context = includeStartupContext ? ' Startup context was enabled.' : ' Startup context was disabled.'
       const history = initialItems?.length ? ' Adam also supplied ' + initialItems.length + ' initial messages.' : ''
-      result = setting + context + history
+      result = setting + history
     } else if (!this.latestHandoff) result = 'Adam has not observed a voice handoff in this call.'
     else result = await this.history.inspect(this.latestHandoff, tool)
     if (this.closed) return output(false, 'The call has ended.')

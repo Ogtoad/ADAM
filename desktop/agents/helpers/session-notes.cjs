@@ -5,6 +5,9 @@
 //     Someone other than the assistant and the user (a helper, an outside client, a widget) put
 //     something new on the page (canvas.updated with `added`). The assistant learns the ids, so it
 //     can point at what arrived when it speaks of it. Saves that come close together are one note.
+//     A block of the page that is new as a node only (`added.nodes`: a widget that was open
+//     already and now stands on the page, a picture or text put in a block of its own) is told
+//     as what it holds: the widget's panel, the blocks in it. What only moved is not told.
 //
 //   ADAM_SESSION {"runId":"…","host":"lab","title":"…","state":"waiting"|"approved"|"declined"|"completed"|"failed"|"cancelled",…,"note":"…"}
 //     A session is waiting for the user's approval of a tool call, was answered, or (on another
@@ -23,7 +26,7 @@ const clip = (text, max) => { const value = String(text ?? '').replace(/\s+/g, '
 // assistant's own name for a host operation.
 function createSessionNotes({ voice, readCanvas = () => null, dispatchOf = () => null, toolName = (operation) => operation, limits = LIMITS }) {
   const L = { ...LIMITS, ...limits };
-  let page = null;               // { by, blocks: Set, panels: Set, timer }
+  let page = null;               // { by, blocks: Set, panels: Set, nodes: Set, timer }
   const told = new Map();        // runId -> the state last told
   const timers = new Map();      // runId -> { timer, note }
   const send = (text) => { if (voice.active()) Promise.resolve(voice.note(text)).catch(() => {}); };
@@ -35,6 +38,14 @@ function createSessionNotes({ voice, readCanvas = () => null, dispatchOf = () =>
     try { doc = readCanvas(); } catch {}
     const blocks = new Map((doc?.blocks ?? []).map((block) => [block.id, { block }]));
     const panels = new Map((doc?.panels ?? []).map((panel) => [panel.id, panel]));
+    // A new node none of whose content was named: a widget's node has its panel's id, any other
+    // holds the blocks that say they are in it.
+    for (const node of doc?.nodes ?? []) {
+      if (!held.nodes.has(node.id)) continue;
+      const inside = (doc.blocks ?? []).filter((block) => block.node === node.id).map((block) => block.id);
+      if (node.type === 'widget') held.panels.add(node.id);
+      else if (!inside.some((id) => held.blocks.has(id))) for (const id of inside) held.blocks.add(id);
+    }
     // Only what is still there, and worth pointing at: an empty paragraph is not.
     // A block's text is in its runs (a block of the canvas has no text of its own).
     const textOf = (block) => String(Array.isArray(block.runs) ? block.runs.map((run) => run.text ?? '').join('') : block.text ?? '');
@@ -102,9 +113,10 @@ function createSessionNotes({ voice, readCanvas = () => null, dispatchOf = () =>
       if (event.type === 'canvas.updated') {
         const { by, added } = event.payload ?? {};
         if (!added || !['worker', 'client', 'widget'].includes(by?.kind)) return;
-        page ??= { by, blocks: new Set(), panels: new Set(), timer: null };
+        page ??= { by, blocks: new Set(), panels: new Set(), nodes: new Set(), timer: null };
         for (const id of added.blocks ?? []) page.blocks.add(id);
         for (const id of added.panels ?? []) page.panels.add(id);
+        for (const id of added.nodes ?? []) page.nodes.add(id);
         clearTimeout(page.timer);
         page.timer = setTimeout(pageNote, L.settleMs);
         page.timer.unref?.();

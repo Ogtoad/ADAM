@@ -13,7 +13,7 @@ Adam is a book of pages with a voice assistant and background helpers that read,
 
 - **The user** sits at the window. Some actions are theirs alone: see `user-only`.
 - **The voice assistant** is the agent the user talks to during a call. It works on the canvas directly for small things and dispatches larger work.
-- **Dispatched helpers** are background runs, one per assignment, each on the model provider chosen in Settings › Models. A helper has its own, smaller set of workspace tools and reports back when it ends. See `dispatch`.
+- **Dispatched helpers** are background runs, one per assignment, each on the model provider chosen in Settings › Coordination. A helper has its own, smaller set of workspace tools and reports back when it ends. See `dispatch`.
 - **Widget scripts** act with the tools of whoever wrote the widget.
 - **Outside clients** are other programs the user chose to share with. See `mcp-and-sharing`.
 

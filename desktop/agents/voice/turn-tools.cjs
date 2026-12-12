@@ -65,7 +65,7 @@ class TurnHistory {
 }
 
 const definitions = [
-  ['get_voice_session_config', 'Read the current Adam voice prompt mode, startup context setting and initial message count.'],
+  ['get_voice_session_config', 'Read the current Adam voice prompt mode and initial message count.'],
   ['get_turn_trace', 'Check whether Adam observed delegation for the user turn before the latest voice handoff observed at invocation.'],
   ['get_turn_timing', 'Read the measured delay between microphone quiet and incoming audio for the user turn before the latest observed voice handoff.']
 ]

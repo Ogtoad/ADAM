@@ -2,9 +2,10 @@
 // move blocks, open and close panels, and read, list, show and make pages. A page is a canvas of
 // nodes, called blocks (canvas/blocks/nodes.mjs): each a box { x, y, width, height } on its page,
 // holding text, an image, a table, a formula or a widget. Nothing flows and nothing overlaps: a
-// block goes where it fits, and a write puts in as much as fits and gives back the rest
-// (notWritten). The commands retry on a revision conflict instead of failing when the user is
-// typing elsewhere.
+// block put, moved or grown keeps its place and the blocks in its way make way (nodes.mjs
+// makeWay: to the nearest room on their page, else the next page). Only the page's foot stops
+// growth: a write puts in as much as fits above it and gives back the rest (notWritten). The
+// commands retry on a revision conflict instead of failing when the user is typing elsewhere.
 const { registerCanvasSearch } = require('../search/query.cjs');
 const { randomUUID } = require('node:crypto');
 const { imageSource, svgSource, LIMITS: IMAGE } = require('../blocks/images.cjs');
@@ -14,7 +15,7 @@ const { tableAt, readTable, tablePlain, tableMarkdown } = require('../blocks/tab
 const N = require('../blocks/nodes.mjs');
 const P = require('../layout/canvas-places.cjs');
 
-const MAX_LEVEL = 4;   // how deep a list item nests (renderer/lists.mjs)
+const MAX_LEVEL = 4;   // how deep a list item nests (canvas/blocks/lists.mjs)
 
 // Markdown may carry images as data URIs, so its limit is far above what text alone needs.
 const LIMITS = { markdown: 16000 + 2 * IMAGE.src, blocks: 200, title: 200 };
@@ -468,6 +469,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     return { ...done, filled: block.hint,
       ...(left.length ? { stillEmpty: left.map(({ block: other }) => ({ hint: other.hint, blockId: other.id })) } : {}),
       ...(cut.rest.length ? { notWritten: { markdown: markdownOf(cut.rest), chars: cut.rest.reduce((sum, item) => sum + plain(item).length, 0),
+        room: { page: N.pageNumber(doc, node.page), pageId: node.page, freeRoom: P.freeRoomOf(doc, node.page) },
         do: 'This did not fit in ' + block.hint + '. ' + (left.length ? 'Write it with canvas.write again: it goes into the next empty block, ' + left[0].hint + '; or shorten it.' : 'Shorten it, or write it on a new page (page.new).') } } : {}) };
   }
   // Write over a block where it stands: in the same node, keeping its id.
@@ -763,19 +765,19 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     const list = saved().filter((item) => item.name.toLowerCase() !== name.toLowerCase());
     keepTemplates({ templates: [...list, template] });
     return { name, blocks: template.blocks.length, sheets: T.paperName(template.paper), replaced: list.length < saved().length };
-  }, 'Save the page showing as a design template, by name (a template of that name is replaced): where its text blocks stand and how each is set, nothing of what they say, on one sheet the ratio the canvas has now (made again on a canvas of another shape it is fitted whole, keeping its proportions). For the user.');
+  }, 'Save the page showing as a design template, by name (a template of that name is replaced): where its text blocks stand and how each is set, nothing of what they say, on one sheet the ratio the canvas has now (made again on a canvas of another shape it is fitted whole, keeping its proportions). The user\'s own, or a client\'s the user has given it to.');
   add('template.default', { name: str }, ['name'], (a) => {
     if (!templates) throw Error('template.default: this workspace keeps no templates');
     const name = String(a.name ?? '').trim().toLowerCase() === BLANK.toLowerCase() ? BLANK : templateNamed(a.name).name;
     keepTemplates({ default: name });
     return { default: name };
-  }, 'Set the book\'s default template: what a new page, and the first page of a chapter, is made of (Blank: an empty page). For the user.');
+  }, 'Set the book\'s default template: what a new page, and the first page of a chapter, is made of (Blank: an empty page). The user\'s own, or a client\'s the user has given it to.');
   add('template.delete', { name: str }, ['name'], (a) => {
     const found = templateNamed(a.name);
     if (found.builtIn) throw Error('template.delete: ' + found.name + ' is one of the app\'s own templates');
     keepTemplates({ templates: saved().filter((item) => item.id !== found.id), ...(defaultTemplate() === found.name ? { default: 'Article' } : {}) });
     return { deleted: found.name };
-  }, 'Delete a design template the user saved. For the user.');
+  }, 'Delete a design template the user saved. The user\'s own, or a client\'s the user has given it to.');
   add('page.new', { template: str, init: bool }, [], async (a) => {
     const doc = readOpen();
     // (First init, as the window asks for it: only while the chapter still has nothing on it, for

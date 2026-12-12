@@ -9,9 +9,9 @@
 > **Since then (2026-12-10).** This note is the first stage, and still holds for a canvas whose
 > text flows. A chapter is now one or more canvases, and a canvas may instead have separate
 > columns or a grid, where a thing *is* put somewhere and that is stored: the column it starts
-> in, how many it is wide, and where its top is. What is current is in
-> [chapters and pages](../guide/chapters-and-pages.md) (layouts, places and the tools) and in
-> `canvas/blocks/canvases.mjs` and `canvas/layout/placements.mjs`.
+> in, how many it is wide, and where its top is. At that date this was described in
+> [chapters and pages](../guide/chapters-and-pages.md) and in `canvas/blocks/canvases.mjs`, which
+> is deleted since; neither is current for it now (see the banner above).
 
 Agreed 2026-12-09. The canvas is a container of block objects. The book keeps:
 - the blocks in order;

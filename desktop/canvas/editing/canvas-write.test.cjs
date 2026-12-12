@@ -601,3 +601,50 @@ test('first init: a chapter starts from the default template, and what is writte
   const blank = await f.call('page.new', {});
   assert.equal(blank.template, undefined, 'Blank: an empty page');
 });
+
+test('what does not fit a template\'s block comes back as notWritten with the room, as from any write', async () => {
+  const f = fixture({ templates: null });
+  const title = await f.call('canvas.write', { markdown: '# ' + LONG(40).replace(/\n\n/g, ' ') });
+  assert.equal(title.filled, 'Title');
+  const { notWritten } = title;
+  assert.ok(notWritten.chars > 0 && typeof notWritten.markdown === 'string');
+  const doc = f.doc();
+  assert.deepEqual([notWritten.room.page, notWritten.room.pageId], [1, doc.pageId], 'the page it wrote on');
+  assert.deepEqual(notWritten.room.freeRoom, N.freeRoom(N.nodesOn(doc, doc.pageId)));
+});
+
+test('canvas.edit adds a block only in free room: on the next page when the page is full, made when there is none', async () => {
+  const f = fixture();
+  const commands = new Map();
+  require('./logical-edit.cjs').registerBlockEdit({ add: (name, fields, required, fn) => commands.set(name, fn),
+    change(baseRevision, edit) { const doc = f.canvas.read(); edit(doc); return f.canvas.save({ baseRevision, canvas: doc }); } });
+  const edit = (text) => commands.get('canvas.edit')({ baseRevision: f.doc().revision, block: { kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] } });
+  const full = (id, page) => ({ id, type: 'text', page, x: -0.5, y: -0.5, width: 1, height: 1 });
+  const para = (id, node) => ({ id, node, kind: 'paragraph', align: 'left', runs: [{ text: 'Everything', marks: [] }] });
+  // Two pages, both full: the block goes on a page made for it.
+  const doc = f.doc();
+  const [one, two] = [N.newPageId(), N.newPageId()];
+  doc.pages = [{ id: one }, { id: two }];
+  doc.nodes = [full('n1', one), full('n2', two)];
+  doc.blocks = [para('b1', 'n1'), para('b2', 'n2')];
+  doc.pageId = one;
+  f.canvas.save({ baseRevision: doc.revision, canvas: doc });
+  await edit('No room on either');
+  const after = f.doc();
+  assert.equal(after.pages.length, 3);
+  const added = after.nodes.find((node) => !['n1', 'n2'].includes(node.id));
+  assert.deepEqual(after.pages.map((page) => page.id), [one, added.page, two], 'a page of its own, after the one that was showing');
+  for (const page of after.pages) {
+    const here = N.nodesOn(after, page.id);
+    for (const node of here) assert.equal(N.clashes(here.filter((other) => other !== node), N.boxOf(node)).length, 0, 'nothing overlaps');
+  }
+  // Wherever it goes, it is clear of a widget pinned over every page too.
+  await f.call('page.show', { pageId: added.page });
+  const pinned = await f.call('panel.open', { url: 'https://example.com', x: -0.45, y: -0.45, width: 0.4, pinned: true });
+  const before = new Set(f.doc().nodes.map((node) => node.id));
+  await edit('Beside the pinned widget');
+  const last = f.doc();
+  const box = last.panels.find((panel) => panel.id === pinned.panelId).placement;
+  const beside = last.nodes.find((node) => !before.has(node.id));
+  assert.equal(N.clashes([{ id: 'p', ...box }, ...N.nodesOn(last, beside.page).filter((other) => other !== beside)], N.boxOf(beside)).length, 0);
+});

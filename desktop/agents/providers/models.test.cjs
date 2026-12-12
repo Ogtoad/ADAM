@@ -573,6 +573,46 @@ test('who thinks for a call: the route as chosen, or Claude and then the endpoin
   assert.equal(asked, 2);
 });
 
+test('the small model of a route\'s provider: Haiku on Claude, the newest small model of the same make that Codex or the endpoint lists, the route\'s own where none is, and nobody where the provider cannot answer', async () => {
+  const signedIn = async ({ args }) => (args[0] === 'auth' ? { stdout: JSON.stringify({ loggedIn: true }), code: 0 } : { stdout: JSON.stringify({ result: 'x' }), code: 0 });
+  const noCodex = () => { throw Object.assign(Error('spawn codex ENOENT'), { code: 'ENOENT' }); };
+  const codexWith = (data, account = { type: 'chatgpt' }) => () => ({ closed: false, initialize: async () => {}, close() {},
+    request: async (method) => (method === 'model/list' ? { data } : { account }) });
+  const listed = [{ id: 'gpt-5.2-codex', isDefault: true, supportedReasoningEfforts: ['low', 'high'] }, { id: 'gpt-5.1-codex-mini', supportedReasoningEfforts: ['low'] },
+    { id: 'gpt-5.2-codex-mini', supportedReasoningEfforts: ['low', 'medium'] }, { id: 'other-9-mini' }];
+  // Claude: Haiku, whatever the route's model.
+  const claude = createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: signedIn });
+  claude.save({ routes: { assistant: { provider: 'claude', model: 'opus' } } });
+  assert.deepEqual(await claude.small('assistant'), { provider: 'claude', model: 'claude-haiku-5-5' });
+  // Codex with its default model: the newest small one of the default's make, at low effort.
+  const codex = createModels({ stateDir: dir(), codexClient: codexWith(listed), claudeRunner: signedOut });
+  assert.deepEqual(await codex.small('assistant'), { provider: 'codex', model: 'gpt-5.2-codex-mini', effort: 'low' });
+  // Codex listing no small model: the route's own.
+  const plain = createModels({ stateDir: dir(), codexClient: codexWith([listed[0]]), claudeRunner: signedOut });
+  assert.deepEqual(await plain.small('assistant'), { provider: 'codex', model: '', effort: 'low' });
+  // The endpoint: a small model of the same make as the route's, else the route's own.
+  const fetch = async (url) => ({ ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'gpt-9' }, { id: 'gpt-9-nano' }, { id: 'gemini-3-flash' }, { id: 'solo' }] }) });
+  const endpoint = createModels({ stateDir: dir(), fetch, codexClient: noCodex, claudeRunner: signedOut });
+  endpoint.save({ providers: { openai: { apiKey: 'sk-test' } }, routes: { assistant: { provider: 'openai', model: 'gpt-9' } } });
+  assert.deepEqual(await endpoint.small('assistant'), { provider: 'openai', model: 'gpt-9-nano' });
+  endpoint.save({ routes: { assistant: { provider: 'openai', model: 'solo' } } });
+  assert.deepEqual(await endpoint.small('assistant'), { provider: 'openai', model: 'solo' });
+  // Nobody signed in: null, asked again only after a while; a provider found ready is not asked again.
+  let asked = 0;
+  const nobody = createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: async (run) => { asked++; return signedOut(run); } });
+  nobody.save({ routes: { assistant: { provider: 'claude', model: '' } } });
+  assert.equal(await nobody.small('assistant', 1000), null);
+  assert.equal(await nobody.small('assistant', 2000), null);
+  assert.equal(asked, 1);
+  await nobody.small('assistant', 1000 + 61000);
+  assert.equal(asked, 2);
+  asked = 0;
+  const ready = createModels({ stateDir: dir(), codexClient: noCodex, claudeRunner: async (run) => { asked++; return signedIn(run); } });
+  ready.save({ routes: { assistant: { provider: 'claude', model: '' } } });
+  await ready.small('assistant', 1000); await ready.small('assistant', 1000 + 61000);
+  assert.equal(asked, 1);
+});
+
 test('the turns of a call on Codex are ephemeral forks of one kept base thread, to which the call\'s record is appended; the base is deleted when the call ends', async () => {
   const { Server } = codexStore();
   const servers = [], samples = [];

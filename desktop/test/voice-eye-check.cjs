@@ -1,5 +1,5 @@
-// The voice widget in the running app: the listening eye through its states, and the page text
-// wrapping around the keyhole at several places. With ADAM_SHOTS set to a folder, a picture
+// The voice widget in the running app: the listening eye through its states, over a page of
+// text blocks (the card floats over the page: no text wraps round it). With ADAM_SHOTS set to a folder, a picture
 // of each state is saved there.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -275,7 +275,7 @@ async function verifyPointing({ js, call, shoot, blockId }) {
 
 // A page of text in a chapter of its own, for the eye to look at: text blocks across the page.
 // (The card floats over the page: no text goes round it any more.)
-async function verifyVoiceWrap({ window, js, call, keepChapter = false }) {
+async function writeEyeCheckPage({ window, js, call, keepChapter = false }) {
   const chapter = await ownChapter(call, js);
   try {
     await sizeWindow(window);
@@ -311,8 +311,8 @@ async function ownChapter(call, js) {
 async function verifyVoiceWidget({ window, js, call }) {
   const before = await call('canvas.read', {});
   const voice = before.panels.find((panel) => panel.kind === 'voice');
-  // The eye check works on the wrap check's text, in its chapter.
-  const chapter = await verifyVoiceWrap({ window, js, call, keepChapter: true });
+  // The eye check works on that page of text, in its chapter.
+  const chapter = await writeEyeCheckPage({ window, js, call, keepChapter: true });
   try {
     await verifyVoiceEye({ window, js, call });
   } finally {
@@ -329,4 +329,4 @@ async function verifyVoiceWidget({ window, js, call }) {
   await delay(600);
 }
 
-module.exports = { verifyVoiceEye, verifyVoiceWrap, verifyVoiceWidget };
+module.exports = { verifyVoiceEye, writeEyeCheckPage, verifyVoiceWidget };

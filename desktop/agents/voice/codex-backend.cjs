@@ -15,7 +15,7 @@ const { createCallSession } = require('./call-session.cjs')
 const QUIET_TOOLS = /^(workspace_layout|read_|list_|recall$|my_access$|wallet_names$|browser_(sessions|page|console|network|request)$|workspace_settings$|watched_sources$|handoff_status$|dispatch_status$|search_pages$)/
 
 // How long a call's app-server has to answer the request to stop the voice session before its
-// process tree is ended anyway (host/processes.cjs: the call owns that tree).
+// process tree is ended anyway (runtime/processes.cjs: the call owns that tree).
 const NOTHING = 'NOTHING'
 // A handoff and the transcript of the same thing said arrive within this of each other.
 const SAME_TURN_MS = 5000
@@ -125,7 +125,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
   // Asked of the filter with the last things said, for what "that" and "it" refer to. An answer
   // that does not come (an error, GATE_MS gone) lets it through: the filter only ever takes
   // away turns that have nothing to do. What it holds back stays in the call's record, so the
-  // next session reads it; it starts nothing by itself.
+  // next session reads it; it starts nothing by itself. Where nobody can be asked (the answer
+  // 'off': the helper's provider cannot run here), the call goes on as with the filter off.
   const GATE_MS = 4000
   function filtered(session, by, text, source) {
     const started = now()
@@ -138,10 +139,11 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
     const asked = Promise.resolve().then(() => gate({ text, before, key: session.key, by }))
     Promise.race([asked, new Promise(resolve => setTimeout(() => resolve(null), GATE_MS).unref?.())]).catch(() => null).then(answer => {
       if (call !== session) return
+      if (answer === 'off') session.gate = false
       // With no answer, what the user said goes through; what the voice said starts nothing, as without the filter.
-      const silent = answer === null || answer === undefined
+      const silent = answer === null || answer === undefined || answer === 'off'
       const request = silent ? user : answer !== false
-      const how = (user ? '' : 'voice · ') + (silent ? (user ? 'no answer, let through' : 'no answer') : request ? 'YES' : 'NO')
+      const how = (user ? '' : 'voice · ') + (answer === 'off' ? 'nobody to ask, off for this call' : silent ? (user ? 'no answer, let through' : 'no answer') : request ? 'YES' : 'NO')
       keep(session, 'adam', 'request filter', how + ' · ' + (now() - started) + ' ms · ' + String(text).replace(/\s+/g, ' ').slice(0, 160))
       notify({ kind: 'mark', label: 'Request filter · ' + how + ' · ' + (now() - started) + ' ms', callKey: session.key })
       session.gated = { ...(session.gated ?? { yes: 0, no: 0, open: 0 }) }
@@ -338,8 +340,9 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
     })
     return { record, request }
   }
-  // The page in view in full and the rest of the book in outline, the part edited last first
-  // (page.context): with it a session acts on what the user sees without a step to read it.
+  // The page in view in full and the pages of the chapter showing, in order (page.context; the
+  // whole book only with all: true): with it a session acts on what the user sees without a step
+  // to read it.
   async function bookNow() {
     try {
       const seen = await callWorkspaceTool('page_context', { room: PAGE_CHARS })
@@ -840,8 +843,9 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
       const saved = readSettings()
       session.orchestrator = saved.helperMode === 'orchestrator'
       session.gate = saved.requestGate === true
-      // Its process is started now, so the first verdict of the call is as quick as the rest.
-      if (session.gate && typeof gate === 'function') Promise.resolve().then(() => gate({ warm: true, key })).catch(() => {})
+      // Its process is started now, so the first verdict of the call is as quick as the rest;
+      // where nobody can be asked, the call has no filter.
+      if (session.gate && typeof gate === 'function') Promise.resolve().then(() => gate({ warm: true, key })).then(answer => { if (answer === 'off') session.gate = false }).catch(() => {})
       if (coordinatorInbox) session.inbox = coordinatorInbox('call-' + key, saved.memory === false)
       else {
         // Standalone voice adapters have no book attached. Use the same queue implementation.
@@ -896,7 +900,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
       // The model that thinks for the call is the Models route "Thinking in a call" when that
       // names a Codex model; a model stored with the voice settings from before that route
       // existed is used otherwise.
-      // Who thinks: the route, or what stands in for it on this machine (host/models.cjs, thinking).
+      // Who thinks: the route, or what stands in for it on this machine (agents/providers/models.cjs, thinking).
       const routed = await assistantRoute()
       session.answerRoute = routed?.provider || 'codex'
       session.answerModel = routed?.model || saved.backendModel
@@ -918,9 +922,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
         session.alone = true
         notify({ kind: 'mark', label: 'Nothing thinks for this call · ' + String(routed?.reason ?? 'no model under Coordination').slice(0, 300), callKey: key })
       }
-      const prefix = helperPrefix({ thread: threadOptions(thinking), tools: toolOptions.dynamicTools, workspaceRoot,
-        role: options.realtimeStartInstructions, sandbox: helperSandbox })
-      delete options.realtimeStartInstructions
+      const prefix = helperPrefix({ thread: threadOptions(thinking), tools: toolOptions.dynamicTools, workspaceRoot, sandbox: helperSandbox })
       // What the helper should already know, after the prefix: the recap of earlier calls, then
       // the workspace now, then the context links.
       const brief = session.remember && memory ? await memory.briefing({ turns: session.briefingTurns, chars: session.briefingChars }) : null
@@ -949,13 +951,14 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
       if (!threadless) notify({ kind: 'mark', label: 'The Codex program carries the voice connection · ' + (wantsProgram() ? 'asked for by ADAM_CODEX_EMBEDDED=0' : 'Adam’s own call module is not in this build'), callKey: key })
       // Adam's own call is Adam's voice, not Codex's assistant: its instructions are Adam's unless the user wrote their own.
       if ((threadless || session.outside) && typeof options.prompt !== 'string') options.prompt = VOICE
-      await server.request('thread/realtime/start', { threadId: thread.id, outputModality: 'audio', ...options,
+      // The Codex program adds no startup context of its own: what the call should know is the note.
+      await server.request('thread/realtime/start', { threadId: thread.id, outputModality: 'audio', includeStartupContext: false, ...options,
         version: 'v3', transport: { type: 'webrtc', sdp } })
       // The call was stopped while it was starting: its server is being closed, nothing is attached.
       if (call !== session) throw new Error('The call was stopped while it was starting.')
       session.helperReadyMs = now() - session.started
       attachVoice({
-        callId: 'call-' + key, orchestrator: session.orchestrator, helperInbox: true,
+        callId: 'call-' + key, orchestrator: session.orchestrator,
         say: async (text, sourceCallId) => {
           notify({ kind: 'mark', label: 'Speaking a result', callKey: key })
           await speak(text)

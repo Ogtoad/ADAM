@@ -1,4 +1,4 @@
-// The theme acceptance check (renderer/DESIGN.md, "Theme contract"), run on the real app by
+// The theme acceptance check (ui/DESIGN.md, "Theme contract"), run on the real app by
 // electron-check.cjs and on the Vite preview with the mock bridge: switching the theme or its
 // palette through workspace.configure changes no element (the same role classes on the same elements), and in
 // every theme each visible text holds its contrast and keyboard focus is visible.

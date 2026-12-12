@@ -3,7 +3,7 @@ An agent runs a local command with `shell.run`; it appears in a shell widget on 
 
 ## The permission
 
-Whether an agent may run commands is the user's setting, per kind of agent, in Settings › Access:
+Whether an agent may run commands is the user's setting, per kind of agent, in Settings › System:
 
 - **Ask me for each command**: the command waits in its widget until the user clicks *Run* or *Decline*. This is the default for the voice assistant.
 - **Allow**: the command starts at once. This is the default for dispatched helpers.

@@ -1,5 +1,5 @@
 // Real-app check for the page as a canvas of blocks (nodes.mjs, placements.mjs, moves.mjs,
-// edges.mjs), by hand: a click on bare page keeps nothing until something is typed; New ▸ Text and
+// edges.mjs), by hand: a click on bare page makes nothing (it lets go of the selection); New ▸ Text and
 // Widget ▸ in the page menu put a block where it was right-clicked; a block Ctrl-dragged over
 // another shows the other making way before the drop, and Esc puts it back; a block comes to rest
 // on the page's and other blocks' lines; a side dragged sets the width only; Columns ▸ 2 sets a

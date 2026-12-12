@@ -68,8 +68,9 @@ export function installNodeSelection(app) {
   // A rectangle, dragged from bare page (Shift: added to what is selected).
   let band = null;
   document.addEventListener('pointerdown', event => {
-    // (Not the second press of a double click: on bare page that begins a new block, sized as it
-    // drags (body.resizing, which the page sets after this hears of the press: see move).)
+    // (Not the second press of a double click, which makes and selects nothing on bare page; nor
+    // while a side or corner is dragged (body.resizing, which edges.mjs may set after this hears of
+    // the press: see move).)
     if (event.button !== 0 || event.detail > 1 || layoutHeld(event) || event.altKey || document.body.classList.contains('dragging') || document.body.classList.contains('resizing')) return;
     if (!canvas.contains(event.target) || nodeAt(event.target) || event.target.dataset?.overlay === 'true') return;
     const start = { x: event.clientX, y: event.clientY };
@@ -77,7 +78,7 @@ export function installNodeSelection(app) {
     const before = new Set(chosen);
     let rect = null;
     const move = ev => {
-      // (The press began a new block instead, which the page marked after this heard of it.)
+      // (The press began a resize instead (edges.mjs), marked after this heard of it.)
       if (!band && document.body.classList.contains('resizing')) { up(); return; }
       if (!band && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < THRESHOLD) return;
       ev.preventDefault();

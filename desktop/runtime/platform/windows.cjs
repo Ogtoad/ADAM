@@ -28,7 +28,7 @@ function createWindows({
   env: ownEnv = process.env,
   pid: ownPid = process.pid,
   helper = process.env.ADAM_WIN_HELPER || HELPER,
-  // Finding a program is the host platform layer's (host/platform.cjs): PATH and PATHEXT, and an
+  // Finding a program is the host platform layer's (runtime/platform.cjs): PATH and PATHEXT, and an
   // npm .cmd shim answered as the program it runs, so cmd.exe is needed only for other batch files.
   resolveCommand = require('../platform.cjs').platformFor({ platform: 'win32', env: ownEnv,
     fs: { ...fs, statSync: (file) => ({ isFile: () => exists(file) }) } }).resolveCommand,

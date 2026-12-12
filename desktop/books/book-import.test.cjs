@@ -8,6 +8,7 @@ const path = require('node:path');
 const bookFile = require('./librorum-file.cjs');
 const { BookStore } = require('./book-store.cjs');
 const { Canvas } = require('../canvas/blocks/canvas.cjs');
+const N = require('../canvas/blocks/nodes.mjs');
 const { KINDS, survey, apply, handle } = require('./book-import.cjs');
 const { createWallet, PLAIN } = require('../wallet/wallet.cjs');
 const { Library } = require('./library.cjs');
@@ -256,6 +257,39 @@ async function app() {
   const imports = () => fs.readdirSync(runtime.dir).filter((name) => name.startsWith('import-'));
   return { books, library, home, other, imports, chapterId: doc.chapterId };
 }
+
+test('what is imported keeps clear of the widgets this book has pinned over every page: a widget alone, and a chapter\'s pages', (t) => {
+  const dir = temp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const src = source(path.join(dir, 'src.librorum'));
+  new Canvas(src).openChapter({ number: 1 });
+  const dst = destination(path.join(dir, 'dst.librorum'));
+  // Pinned over the right half of every page, down to the foot: where a widget would go first, and
+  // where the source chapter's widget stands.
+  const canvas = new Canvas(dst);
+  const doc = canvas.read();
+  const pinned = { x: 0, y: -0.5, width: 0.5, height: 1 };
+  doc.panels = [{ id: 'panel.widget.own', kind: 'widget', config: { title: 'Own', spec: { elements: [] } }, placement: { kind: 'workspace', ...pinned } }];
+  canvas.save({ baseRevision: doc.revision, canvas: doc });
+  const [one] = chapters(src);
+  const result = apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'widget', id: 'panel.widget.plan' }, { kind: 'chapter', id: one.id }]);
+  const store = new BookStore(dst);
+  const clear = (nodes) => { for (const node of nodes) assert.equal(N.clashes([{ id: 'p', ...pinned }, ...nodes.filter((other) => other !== node && other.page === node.page)], N.boxOf(node)).length, 0, node.id + ' lies over nothing'); };
+  // The widget alone: on the page showing, beside the pinned one.
+  const widgetId = result.imported.find((item) => item.kind === 'widget').as;
+  const showing = store.view();
+  const widget = showing.nodes.find((node) => node.id === widgetId);
+  assert.equal(widget.type, 'widget');
+  clear(showing.nodes);
+  // The chapter: its widget stood under the pinned one and made way; its text is all there.
+  const chapterId = result.imported.find((item) => item.kind === 'chapter').as;
+  const contents = store.contents(chapterId);
+  assert.equal(contents.nodes.length, 3);
+  assert.ok(contents.nodes.every((node) => contents.pages.some((page) => page.id === node.page)));
+  clear(contents.nodes);
+  assert.deepEqual(texts(dst).filter((item) => item.chapterId === chapterId).map((item) => item.text), ['Methods page', 'Second page']);
+  src.close(); dst.close();
+});
 
 test('a chapter that replaces another stands where that one stood, and no two chapters share a position', () => {
   const dir = temp();

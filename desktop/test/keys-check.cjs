@@ -1,4 +1,4 @@
-// Real-app check of the key bindings (renderer/keys.mjs) and their pane in Settings, driven by the
+// Real-app check of the key bindings (ui/keys.mjs) and their pane in Settings, driven by the
 // window's own keyboard (sendInputEvent): Settings opens by its key, the Keys pane lists every
 // action with its default, a key pressed after Add… becomes the action's key and is kept with the
 // book, a key another action has is refused by name, the new key works and a removed one no
@@ -112,21 +112,15 @@ async function verifyKeys({ window, call }) {
   assert.equal((await call('workspace.config')).globalTalkStatus.mode, 'off');
   assert.equal(await js(`[...document.querySelectorAll('#dialog-form button')].some(node => node.textContent === 'Save')`), false, 'every section applies at once: there is no Save');
   // The pane is laid out by what a call is made of, and what can be chosen follows who opens
-  // the session: one Adam opens itself lets the turn's end, the voice and who thinks be chosen.
+  // the session: one Adam opens itself lets the turn's end and the voice be chosen.
   assert.deepEqual(await js(`[...document.querySelectorAll('.settings-holder:not([hidden]) .settings-pane > .settings-group > h3')].map(node => node.textContent)`),
     ['Session', 'Hearing', 'Speaking', 'Call']);
   const shows = (setting) => js(`(() => { const node = document.querySelector('[data-setting="${setting}"]'); return !!node && !node.closest('[hidden]'); })()`);
   assert.equal(await js(`document.querySelector('[data-setting="session"]').value`), 'codex');
   assert.equal(await shows('turnDetection'), false);
-  // Who thinks is chosen under Models: the voice's settings hold nothing of a Codex thread.
-  assert.equal(await shows('backendEffort'), false);
-  assert.equal(await js(`!document.querySelector('.settings-advanced')`), true);
   await js(`(() => { const pick = document.querySelector('[data-setting="session"]'); pick.value = 'realtime'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   assert.equal(await shows('turnDetection'), true);
-  assert.equal(await shows('thinking'), false);
   assert.equal(await shows('realtimeVoice'), true);
-  assert.equal(await shows('backendEffort'), false);
-  assert.equal(await js(`!document.querySelector('.settings-advanced')`), true, 'Codex options are only a Codex session\'s');
   await js(`(() => { const pick = document.querySelector('[data-setting="session"]'); pick.value = 'codex'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   if (process.env.ADAM_SHOTS) {
     const shot = async (name) => require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, name), (await contents.capturePage()).toPNG());

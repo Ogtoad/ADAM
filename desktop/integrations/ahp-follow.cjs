@@ -13,6 +13,7 @@
 // told again: the host's sequence numbers say which those are.
 const net = require('node:net');
 const { randomUUID } = require('node:crypto');
+const { promisify } = require('node:util');
 const { sessionSignal } = require('../sources/session-events.js');
 
 const ROOT = 'ahp-root://';
@@ -178,8 +179,10 @@ function followHost({ name, connect, clientId = 'adam-' + randomUUID(), onSignal
 
 // Where Harness2 keeps the AHP socket of a repository (its ahp/internal.h): in its own folder of
 // the temporary directory, named by the FNV-1a hash of the repository's common Git directory.
-function harnessSocket(worktree, { execFileSync = require('node:child_process').execFileSync, os = require('node:os'), path = require('node:path'), fs = require('node:fs') } = {}) {
-  const common = execFileSync('git', ['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' }).trim();
+// Git is asked through the process layer (runtime/processes.cjs), as every command is; resolves to
+// the socket's path.
+async function harnessSocket(worktree, { execFile = promisify(require('../runtime/processes.cjs').execFile), os = require('node:os'), path = require('node:path'), fs = require('node:fs') } = {}) {
+  const common = (await execFile('git', ['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', timeout: 15000 })).stdout.trim();
   let hash = 14695981039346656037n;
   for (const byte of Buffer.from(fs.realpathSync(common))) hash = ((hash ^ BigInt(byte)) * 1099511628211n) & 0xffffffffffffffffn;
   return path.join(os.tmpdir(), 'harness-ahp-' + os.userInfo().uid, hash.toString(16).padStart(16, '0') + '.sock');
@@ -190,7 +193,7 @@ function harnessSocket(worktree, { execFileSync = require('node:child_process').
 // (wake-listener.cjs). publish(type, runId, payload)
 // journals a signal; process(entry | { id, removed }) keeps the Processes list.
 const NAME = /^[a-z][a-z0-9-]{0,30}$/;
-function createFollowedHosts({ doc, publish, process: listed = () => {}, notify = () => {}, connectTo = (socket) => net.createConnection(socket), follow = followHost }) {
+function createFollowedHosts({ doc, publish, process: listed = () => {}, notify = () => {}, connectTo = (socket) => net.createConnection(socket), follow = followHost, socketOf = harnessSocket }) {
   let known = [];
   try { known = (doc.read() ?? []).filter((host) => NAME.test(host?.name ?? '') && typeof host.socket === 'string'); } catch {}
   const live = new Map();        // name -> { follower, entries: Set of process ids }
@@ -232,18 +235,21 @@ function createFollowedHosts({ doc, publish, process: listed = () => {}, notify 
   for (const host of known) start(host);
   return {
     list: () => known.map((host) => ({ ...host, ...(live.get(host.name)?.follower.status() ?? { state: 'closed' }) })),
+    // (Given a worktree and no socket, the answer is a promise: Git is asked where the repository is.)
     add({ name, socket, worktree, wake }) {
       if (!NAME.test(name ?? '')) throw Error('Give the host a short lowercase name, such as harness or lab');
+      const followed = (socket) => {
+        if (typeof socket !== 'string' || !socket.trim()) throw Error('Give socket (the path of the host\'s AHP socket) or worktree (a repository Harness2 hosts)');
+        stop(name);
+        known = [...known.filter((host) => host.name !== name), { name, socket: socket.trim(), ...(wake === true ? { wake: true } : {}) }];
+        doc.write(known);
+        start(known.at(-1));
+        return { name, following: true, wake: wake === true };
+      };
       // A Harness2 repository is named by its folder: its socket follows from that.
-      if (!socket && typeof worktree === 'string' && worktree.trim()) {
-        try { socket = harnessSocket(worktree.trim()); } catch { throw Error(worktree + ' is not a Git repository Harness2 could host'); }
-      }
-      if (typeof socket !== 'string' || !socket.trim()) throw Error('Give socket (the path of the host\'s AHP socket) or worktree (a repository Harness2 hosts)');
-      stop(name);
-      known = [...known.filter((host) => host.name !== name), { name, socket: socket.trim(), ...(wake === true ? { wake: true } : {}) }];
-      doc.write(known);
-      start(known.at(-1));
-      return { name, following: true, wake: wake === true };
+      if (!socket && typeof worktree === 'string' && worktree.trim())
+        return socketOf(worktree.trim()).then(followed, () => { throw Error(worktree + ' is not a Git repository Harness2 could host'); });
+      return followed(socket);
     },
     // Whether that host's sessions are flagged to wake; it goes on being followed as it is.
     wake({ name, wake }) {

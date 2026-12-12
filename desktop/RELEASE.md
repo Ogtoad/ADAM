@@ -17,7 +17,7 @@ Each build writes three things into `work/dist/`. The first is the archive. The 
 - for Windows, whether the executable was stamped and signed
 - for macOS, the bundle's identifier and how it was signed
 
-The script is [packaging/build.cjs](packaging/build.cjs). It needs Node 22.12 or later, which it uses for `zlib.crc32` and `fetch`, plus npm and Git. The other options are:
+The script is [packaging/build.cjs](packaging/build.cjs). It needs Node 24 or later (the repository's `engines.node`); it uses `zlib.crc32` and `fetch`, plus npm and Git. The other options are:
 
 - `--out=DIR`, or the `ADAM_BUILD_DIR` environment variable, sets the output folder.
 - `ADAM_ELECTRON_CACHE` sets where the Electron zips are kept. The default is `work/electron-cache`.
@@ -129,9 +129,9 @@ The CI workflow installs with it silently on a Windows runner, checks the files,
 
 - **On a Mac** it signs the bundle ad hoc (`codesign --force --deep --sign -`). That gives a valid seal and no identity.
 - **Elsewhere** there is no `codesign`, and the bundle is left as it is. `build-info.json` says so. Whether such a bundle starts on Apple Silicon is unverified; if it does not, `codesign --force --deep --sign - Adam.app` on the Mac signs it. Build the Mac package on a Mac for anything beyond inspection.
-- **`ADAM_MAC_SIGN_COMMAND`**, a JSON array, is run with the bundle's path appended instead, on any system. This is where a Developer ID goes: `codesign` with `--options runtime` and an entitlements file on a Mac, or `rcodesign` (the apple-codesign project) on Linux.
+- **`ADAM_MAC_SIGN_COMMAND`**, a JSON array, is run with the bundle's path appended instead, on any system. This is where a Developer ID would go: `codesign` with `--options runtime` and an entitlements file on a Mac, or `rcodesign` (the apple-codesign project) on Linux.
 
-**What a user sees without a Developer ID.** Gatekeeper blocks a downloaded app that is not notarized. The user must open System Settings → Privacy & Security and choose *Open Anyway*, or run `xattr -dr com.apple.quarantine Adam.app`. The Keychain, which holds the wallet's key through `safeStorage`, asks again after each update, because an ad hoc signature is a different one each build. A proper release needs the Apple Developer Program, a Developer ID Application certificate, the hardened runtime with entitlements for JIT and audio input, and notarization (`notarytool`, or `rcodesign notary-submit`). None of that is set up.
+**What a user sees without a Developer ID.** Gatekeeper blocks a downloaded app that is not notarized. The user must open System Settings → Privacy & Security and choose *Open Anyway*, or run `xattr -dr com.apple.quarantine Adam.app`. The Keychain, which holds the wallet's key through `safeStorage`, asks again after each update, because an ad hoc signature is a different one each build. This is how Adam is released on macOS, by decision: it stays ad hoc signed, there is no Apple Developer Program membership, and notarization is not planned, so users choose *Open Anyway*. (Avoiding that would take the Apple Developer Program, a Developer ID Application certificate, the hardened runtime with entitlements for JIT and audio input, and notarization with `notarytool` or `rcodesign notary-submit`; none of it is set up.)
 
 **Done for macOS in the app:** the process guard and terminal without a subreaper or `/proc` (the guard's tests pass on a Mac; the terminal's test does not pass every time). **Unverified on a Mac:** the login shell's `PATH` when Adam is started from Finder, so `codex`, `claude`, `git` and a Homebrew `python3` are found (`platform.loginPath`); and a short socket path where the book's runtime folder is too long for a socket address (`platform.ipcEndpoint`). The window keeps Adam's own bar and has no traffic lights, as on the other systems.
 

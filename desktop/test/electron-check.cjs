@@ -118,7 +118,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'undo') { await require('./undo-check.cjs').verifyUndo({ window, call }); return; }
   // ADAM_CHECK_ONLY=layout: the layout containers alone (widths, heights, Ctrl+wheel, the outlines).
   if (process.env.ADAM_CHECK_ONLY === 'layout') { await require('./layout-check.cjs').verifyLayout({ window, call }); return; }
-  // ADAM_CHECK_ONLY=canvas-layout: canvases with layouts of their own, New ▸ and Widget ▸.
+  // ADAM_CHECK_ONLY=canvas-layout: the page as a canvas of blocks, by hand (New ▸ and Widget ▸, making way, guides, sides, columns, turning, Align, selecting).
   if (process.env.ADAM_CHECK_ONLY === 'canvas-layout') { await require('./canvas-layout-check.cjs').verifyCanvasLayout({ window, call }); return; }
   // ADAM_CHECK_ONLY=placements: a selection of blocks and a widget moved as one (placements.mjs).
   if (process.env.ADAM_CHECK_ONLY === 'placements') { await require('./placements-check.cjs').verifyPlacements({ window, call }); return; }
@@ -1339,7 +1339,7 @@ async function verifyBookFollowups({window,call,js}) {
   await call('canvas.write',{replace:opening,markdown:terms});
   const match = (await call('canvas.search',{text:'Lighthouse'})).results[0];
   assert.equal(match.blockId, opening);
-  // Another window size: the page is the window's view, so the block keeps its id and its page.
+  // Another window size: the page is drawn at another size, so the block keeps its id and its page.
   window.setContentSize(1450,980);
   await delay(800);
   const hit = await wait(async () => (await call('canvas.geometry',{})).measured && (await call('canvas.search',{text:'Lighthouse'})).results[0]);

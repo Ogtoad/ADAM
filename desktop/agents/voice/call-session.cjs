@@ -1,5 +1,5 @@
 // A call as an AHP session, and the two that share it. The call's turns are published to the
-// AHP host as ordered actions on the call's chat (host/agents.cjs, openCall); the voice side and
+// AHP host as ordered actions on the call's chat (agents/helpers/agents.cjs, openCall); the voice side and
 // the helper side each subscribe to that stream and keep their own place in it, as any other
 // AHP client following the session would.
 //

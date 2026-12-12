@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require('node:util');
 const { createHash, randomUUID } = require('node:crypto');
-// git runs under the process law (host/processes.cjs): its signal and timeout end its whole tree,
+// git runs under the process law (runtime/processes.cjs): its signal and timeout end its whole tree,
 // and the kernel ends it if Adam dies.
 const { execFile } = require('../../runtime/processes.cjs');
 const { lstat, readdir } = require('node:fs/promises');

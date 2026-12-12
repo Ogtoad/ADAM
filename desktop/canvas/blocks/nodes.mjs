@@ -4,14 +4,15 @@
 //
 // Coordinates are JSON Canvas's (jsoncanvas.org): a node is { id, type, x, y, width, height },
 // x and y its top-left corner, y growing downwards. The origin (0, 0) is the centre of the page,
-// and the page is the viewport: x and width are shares of its width, y and height of its height,
-// so the page runs from -0.5 to 0.5 on both axes. Nothing is in pixels, so a window of any size
-// draws the same page stretched to it; type is set smaller on a smaller viewport and never larger
-// (typeScaleOf).
+// and the page is a sheet of one shape (REFERENCE): x and width are shares of its width, y and
+// height of its height, so the page runs from -0.5 to 0.5 on both axes. Nothing is in pixels, so a
+// window of any size draws the same page, larger or smaller; type scales with it (typeScaleOf).
 //
 // A node's width is set when it is placed or sized. Its height is its content's: measured by the
-// window and written back, estimated before that (estimateHeight). It grows downwards only, and
-// only into room: what would make it run into another node or past the page's foot does not go in.
+// window and written back, estimated before that (estimateHeight). It grows downwards only. A
+// node put, moved or grown keeps its place and the nodes in its way make way (makeWay): each to
+// the nearest room on its page, else on to the next page. Only the page's foot stops growth: what
+// would run past it does not go in.
 //
 // Shared by the window (main.mjs) and the host (canvas.cjs, the tools), so both apply one rule.
 
@@ -33,6 +34,8 @@ export const GAP = 0.012;
 // The least a block is wide, and tall before it is measured.
 export const LEAST_WIDTH = 0.04;
 export const LEAST_HEIGHT = 0.02;
+// How tall a widget pinned over the pages is taken to be until the window has measured it.
+export const PINNED_HEIGHT = 0.2;
 export const MAX_ID = 128;
 // The most columns a text block sets its text in.
 export const MAX_COLUMNS = 4;
@@ -262,15 +265,16 @@ export function readingOrder(nodes) {
 }
 
 // ---------- type ----------
-// Type scales with the viewport: the book's text size is its size on a page of REFERENCE pixels,
-// and as much larger or smaller as the page is, by the side it is smaller on (typeScaleOf): a
-// wide page does not make type larger, it holds more letters to a line. fontSize and lineHeight
-// are the book's (workspace-config).
+// A page has one shape, REFERENCE's (its width over its height), and type scales with it: the
+// book's text size is its size on a page of REFERENCE pixels, and as much larger or smaller as
+// the page is drawn (typeScaleOf). So a line holds the same letters, and a block is as tall a
+// share of the page, in a window of any size. fontSize and lineHeight are the book's
+// (workspace-config).
 export const REFERENCE = Object.freeze({ width: 1600, height: 1000 });
-// Type is never drawn larger than its size: a page larger than REFERENCE holds more, a smaller one
-// sets it smaller, by the side it is smaller on.
+// How much larger or smaller than at REFERENCE size a page of a size is drawn (by the side it is
+// smaller on, should it not have REFERENCE's shape).
 export function typeScaleOf(page) {
-  return page?.width > 0 && page?.height > 0 ? Math.min(1, page.width / REFERENCE.width, page.height / REFERENCE.height) : 1;
+  return page?.width > 0 && page?.height > 0 ? Math.min(page.width / REFERENCE.width, page.height / REFERENCE.height) : 1;
 }
 // The sizes a text block's own type may be (node.fontSize, pixels at REFERENCE size).
 export const FONT_SIZES = Object.freeze({ least: 8, most: 96 });

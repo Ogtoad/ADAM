@@ -108,7 +108,6 @@ const VOICE_COMMANDS = Object.freeze({
   list_widget_libraries: 'library.list',
   request_widget_library: 'library.request',
   list_sessions: 'agent.sessions',
-  subscribe_session: 'sessions.subscribe',
   follow_session: 'agent.follow',
   mcp_tools: 'mcp.tools',
   mcp_call: 'mcp.call',

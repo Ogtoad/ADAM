@@ -1,7 +1,7 @@
 // The host's platform layer: every question whose answer depends on the operating system, answered
 // in one place, one implementation per platform behind one interface. Code elsewhere asks this
 // module instead of testing process.platform or writing /tmp, /bin/sh, a socket path or a file
-// mode itself. The process and terminal layer (runtime/, host/processes.cjs) has its own platform
+// mode itself. The process and terminal layer (runtime/, runtime/processes.cjs) has its own platform
 // notes in runtime/PLATFORMS.md; what is decided here, and why, is in PLATFORMS.md beside this file.
 //
 //   const platform = require('./platform.cjs').current      the platform Adam runs on

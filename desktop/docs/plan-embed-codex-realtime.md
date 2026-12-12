@@ -4,6 +4,7 @@ Goal: stop spawning the stock `codex` binary for the voice call. Instead vendor 
 trimmed fork of `codex-rs` and build it as a napi-rs native addon that Adam
 `require()`s — genuine Codex login code, Codex's own `client_id`, compiled into
 Adam rather than shelled out to.
+(Superseded: there is no fork; see “Architecture” and step 2, “No fork”.)
 
 Why this is the legit path (settled this session):
 - The only axis that matters to OpenAI's auth server is **which registered
@@ -70,6 +71,7 @@ Read from the Cargo manifests and source, not from a resolved `cargo tree`
      the helper is Claude everywhere. Only worth carrying out if the embed
      goes ahead: while the stock `codex` binary is still spawned for voice,
      the text path costs nothing extra.
+     (Superseded: see step 5, “Codex text is not dropped after all”.)
 3. **Self-contained: no.** This changes the architecture below.
    - `core/src/realtime_conversation.rs` is 3,020 lines inside `codex-core`,
      bound to `Session` and `ModelClient` (61 references).
@@ -129,6 +131,7 @@ All three, from one piece of code:
   deleted: if OpenAI objects to its `client_id` inside Adam, or rotates the
   contract before the port has caught up, the Codex voice goes back to the stock
   binary by a setting.
+  (Superseded: see step 3, “It is gone”, and step 5, 2026-12-08: it is not a setting.)
 
 ## Steps
 
@@ -221,6 +224,7 @@ All three, from one piece of code:
      workspace's own Codex run, still the spawned program until step 5). With no
      model on the route the call does not start and says where to choose one. A
      helper thread kept from a call the Codex program made is left untouched.
+     (Superseded: see step 5, “With nobody to think”: the call starts with its voice alone.)
    - A delegation is reported as the app-server reports it (`handoff_request`
      item, then `turn/started`), so `handedOver` runs as before. v3 sends no
      acknowledgement on the sideband for a delegation (read in core), and the
@@ -235,10 +239,9 @@ All three, from one piece of code:
      (`codex_prompts::BACKEND_PROMPT`, as `prepare_realtime_backend_prompt`),
      which is what stock Codex gives when Adam's settings hold no prompt. The
      user's first name is passed from JS instead of the `whoami` crate.
-   - Not carried over: `includeStartupContext` (needs a `Session`),
-     `realtimeStartInstructions`/`EndInstructions` and the response-handoff
-     knobs (all for the backing Codex model, which is not there),
-     `ADAM_CODEX_TRACE`.
+   - Not carried over: `ADAM_CODEX_TRACE`. The startup note
+     (`realtimeStartInstructions`: the recap of earlier calls, the workspace
+     now, the linked files) follows the prompt in `instructions`.
    - Tests: `voice/codex-embedded.test.cjs` (7, a stand-in addon), with the
      existing voice tests: 28 pass.
    - Live (`electron43 dev/live-backend.cjs 30`, Adam's own profile): the
@@ -263,6 +266,7 @@ All three, from one piece of code:
      call on the addon** (it refuses and says where to choose one). On the
      spawned path such a book works, with Codex's own default model. Step 5
      needs a default route before the addon can be the default.
+     (Superseded: see step 5, “With nobody to think”.)
    - Not tried: a call with a person at a real microphone; `startLogin` for
      real (tests only, signed in already); sideband reconnect (still not in
      the addon); the `apiKey` source.
@@ -361,6 +365,8 @@ All three, from one piece of code:
 
 ## GitHub CI (cross-platform prebuilds)
 
+(Superseded: see step 4, “Three targets, not six” and “No `@napi-rs/cli`”.)
+
 Standard `@napi-rs/cli` Actions template — matrix produces per-platform `.node`
 prebuilds, uploaded as release artifacts (or optionalDependencies packages):
 
@@ -387,7 +393,8 @@ prebuilds, uploaded as release artifacts (or optionalDependencies packages):
 ## Costs / tradeoffs (state plainly to future self)
 
 - Rust toolchain + napi-rs enters Adam's build.
-- We own a fork pinned to a commit. OpenAI rotates the realtime contract
+- (Superseded: see “Architecture” and step 2, “No fork”: git dependencies at a pinned commit.)
+  We own a fork pinned to a commit. OpenAI rotates the realtime contract
   (v1→v2→v3 seen). On a bump: rebase the fork, re-port whatever changed in
   `core/src/realtime_conversation.rs` (a diff to read by hand, not a rebase),
   rebuild. Spawning stock `codex`

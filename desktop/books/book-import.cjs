@@ -24,6 +24,7 @@ const { BookStore, panelOf } = require('./book-store.cjs');
 const { widgetIdOf } = require('../widgets/widget-identity.cjs');
 const { wipe } = require('./book-session.cjs');
 const N = require('../canvas/blocks/nodes.mjs');
+const P = require('../canvas/layout/canvas-places.cjs');
 
 const NOT_IMPORTED = 'Not imported: the journal, the voice transcript and memory, run logs, results, recordings and sharing grants.';
 const OFF_AGAIN = 'Contracts, utilities, triggers, connections and MCP servers arrive switched off; approve or connect them here again.';
@@ -93,23 +94,27 @@ function writeWidgets(src, dst, chapterId, widgets, renames, id) {
   });
   return ids;
 }
-// A widget put on the page the destination shows, where there is room (nodes.mjs freeSpot): on
-// the page after it when that one is full, made when there is none, as a tool puts one.
+// A widget put on the page the destination shows, where there is room clear of the blocks there
+// and of the widgets pinned over every page: on the page after it when that one is full, made
+// when there is none, as a tool puts one (canvas-places.cjs placeWidget).
 function placeOnShowing(dst, panelId) {
   const view = dst.store.view();
-  const pages = [...view.pages];
-  const width = (1 - 3 * N.GAP) / 2, height = N.estimateHeight(null, [], width, 'widget');
-  let page = pages.some((item) => item.id === view.chapter.pageId) ? view.chapter.pageId : pages[0]?.id ?? null;
-  let spot = page ? N.freeSpot(view.nodes.filter((node) => node.page === page), { width, height }) : null;
-  if (!spot) {
-    const at = pages.findIndex((item) => item.id === page);
-    const next = pages[at + 1];
-    spot = next ? N.freeSpot(view.nodes.filter((node) => node.page === next.id), { width, height }) : null;
-    if (spot) page = next.id;
-    else { const made = N.newPageId(); pages.splice(at + 1, 0, { id: made }); page = made; spot = N.freeSpot([], { width, height }); }
-  }
-  dst.store.writeRows(view.chapter.id, { pages, nodes: [...view.nodes, { id: panelId, type: 'widget', page, ...spot, width: N.round(width), height }], blocks: view.blocks, viewPage: view.chapter.pageId ?? page });
+  const doc = { pages: [...view.pages], nodes: [...view.nodes], blocks: view.blocks, panels: view.panels };
+  doc.pageId = doc.pages.some((item) => item.id === view.chapter.pageId) ? view.chapter.pageId : doc.pages[0]?.id ?? N.newPageId();
+  const panel = doc.panels.find((item) => item.id === panelId) ?? { id: panelId, placement: { kind: 'page' } };
+  const node = P.placeWidget('import', doc, panel, {}, { pageId: doc.pageId });
+  dst.store.writeRows(view.chapter.id, { pages: doc.pages, nodes: doc.nodes, blocks: doc.blocks, viewPage: view.chapter.pageId ?? node.page });
   dst.db.prepare('UPDATE widget SET chapter_id = ? WHERE id = ?').run(view.chapter.id, panelId);
+}
+// A chapter's pages make way for the widgets the book has pinned over every page, as a document's
+// do when one is pinned (canvas-places.cjs makeWayForPinned): what lies under one moves to the
+// nearest room on its page, else on to the next page, made when there is none.
+function clearOfPinned(dst, chapterId) {
+  const panels = dst.store.allPanels();
+  if (!P.obstaclesOf({ panels }).length) return;
+  const contents = dst.store.contents(chapterId);
+  const doc = { pages: contents.pages, nodes: contents.nodes, blocks: contents.blocks, panels };
+  if (P.makeWayForPinned(doc).length) dst.store.writeRows(chapterId, { pages: doc.pages, nodes: doc.nodes, blocks: doc.blocks, viewPage: contents.viewPage });
 }
 const rewriteSpec = (spec, renames) => {
   if (!spec || typeof spec !== 'object') return spec;
@@ -275,6 +280,8 @@ const KINDS = [
       dst.db.prepare('INSERT INTO chapter (id, position, title) VALUES (?,?,?)').run(chapterId, position, chapter.title);
       // Its pages, with everything on them; the reader's page comes along.
       writeChapter(src, dst, chapterId, src.store.contents(id), widgetsIn(src, id).filter((row) => JSON.parse(row.placement)?.kind === 'page'), renames);
+      // What this book has pinned over every page stands over these pages too: they make way for it.
+      clearOfPinned(dst, chapterId);
       // The chapter that was showing was the one replaced: the book shows its replacement.
       if (!dst.db.prepare('SELECT 1 FROM chapter WHERE id = (SELECT chapter_id FROM book)').get()) store.showChapter(chapterId);
       return chapterId;

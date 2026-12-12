@@ -4,7 +4,7 @@
 // density; nothing else chooses them.
 import { call } from './ui.mjs';
 
-// The theme a new book starts in, as the host has it (host/themes.cjs DEFAULT).
+// The theme a new book starts in, as the host has it (ui/themes.cjs DEFAULT).
 export const DEFAULT_THEME = '1930s';
 
 let applied = { name: null, palette: '', density: null, css: '' };

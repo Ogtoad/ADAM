@@ -10,6 +10,9 @@
 // The grip at its bottom-right corner scales it, its top left staying: the box and what it holds
 // grow or shrink together (a text block's font size, a picture, a widget's content), so its text
 // keeps its lines (app.previewScale, app.keepScale); what is selected with it scales by as much.
+// A widget pinned to the view has the same grips with the layout key held (it is no block and is
+// not selected): its sides set its placement's width, its corner scales it, and the blocks of the
+// page make way as it is dragged (app.pinned gives its box).
 import { isLayoutKey, layoutHeld } from '../../ui/keys.mjs';
 import { LEAST_WIDTH } from '../blocks/nodes.mjs';
 
@@ -20,8 +23,9 @@ const round = value => Math.round(value * 10000) / 10000;
 //        page's width (drawn to a line near it, which is shown), clearGuides(),
 //        previewWidths(next | null) → whether next fits, keepWidths(next),
 //        previewScale(ids, factor | null) → whether it fits, keepScale(ids, factor),
-//        scaleBounds(ids) → { least, most } (the factors the blocks may be scaled by) }
-//        next: [{ id, x, width }]
+//        scaleBounds(ids) → { least, most } (the factors the blocks may be scaled by),
+//        pinned(id) → { id, x, width } of a widget pinned to the view, or null }
+//        next: [{ id, x, width }]; the ids are a pinned widget's alone when one is sized
 export function installEdges(app) {
   const { canvas } = app;
   const grips = ['start', 'end', 'corner'].map(side => {
@@ -37,14 +41,23 @@ export function installEdges(app) {
   readout.className = 'layout-readout edge-readout';
   readout.hidden = true;
   document.body.append(readout);
-  let over = null;      // { node, id }
+  let over = null;      // { node, id, pinned? }
   let sizing = null;    // the resize under way
 
-  // The block of the page a node is part of.
+  // The block of the page a node is part of, or the widget pinned to the view it is in.
   const boxOf = target => {
     if (!target?.closest || !canvas.contains(target)) return null;
     const node = target.closest('#canvas .node');
-    return node?.dataset.nodeId ? { node, id: node.dataset.nodeId } : null;
+    if (node?.dataset.nodeId) return { node, id: node.dataset.nodeId };
+    const panel = target.closest('#canvas > .panel[data-pinned="true"]:not(.voice)');
+    return panel?.dataset.panelId && app.pinned(panel.dataset.panelId) ? { node: panel, id: panel.dataset.panelId, pinned: true } : null;
+  };
+  // What is sized with the box under the pointer: what is selected with it; a pinned widget alone.
+  const sizedWith = found => {
+    if (found.pinned) return { ids: [found.id], boxes: [app.pinned(found.id)].filter(Boolean) };
+    const boxes = app.model().nodes;
+    const selected = app.selectedIds();
+    return { ids: (selected.includes(found.id) ? selected : [found.id]).filter(id => boxes.some(node => node.id === id)), boxes };
   };
   const hideGrips = () => { for (const grip of grips) grip.remove(); delete over?.node.dataset.edgeBox; over = null; };
   const showGrips = found => {
@@ -88,9 +101,7 @@ export function installEdges(app) {
   grips[2].addEventListener('pointerdown', event => {
     const found = over;
     if (event.button !== 0 || !found?.node.isConnected || !offered(event, found)) return;
-    const model = app.model();
-    const selected = app.selectedIds();
-    const ids = (selected.includes(found.id) ? selected : [found.id]).filter(id => model.nodes.some(node => node.id === id));
+    const { ids } = sizedWith(found);
     if (!ids.length) return;
     event.preventDefault();
     event.stopPropagation();
@@ -151,10 +162,8 @@ export function installEdges(app) {
     const found = over;
     if (event.button !== 0 || !found?.node.isConnected || !offered(event, found)) return;
     const held = layoutHeld(event);
-    const model = app.model();
-    const selected = app.selectedIds();
-    const ids = (selected.includes(found.id) ? selected : [found.id]).filter(id => model.nodes.some(node => node.id === id));
-    const start = ids.map(id => { const node = model.nodes.find(item => item.id === id); return { id, x: node.x, width: node.width }; });
+    const { ids, boxes } = sizedWith(found);
+    const start = ids.map(id => { const node = boxes.find(item => item.id === id); return { id, x: node.x, width: node.width }; });
     const lead = start.find(item => item.id === found.id);
     if (!lead) return;
     const side = grip.dataset.side;

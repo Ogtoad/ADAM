@@ -83,3 +83,10 @@ test('a widget is placed where there is room, or at a place where what is in its
   P.removePanel(d, 'w');
   assert.deepEqual([d.panels, d.nodes.map((item) => item.id)], [[], ['a']]);
 });
+
+test('a pinned panel the window has not measured yet stands as tall as the window takes it to be', () => {
+  const pinned = (placement) => ({ id: 'w', kind: 'widget', placement: { kind: 'workspace', ...placement } });
+  assert.deepEqual(P.obstaclesOf(doc([], [pinned({ x: 0, y: 0, width: 0.3 })])), [{ id: 'w', x: 0, y: 0, width: 0.3, height: N.PINNED_HEIGHT }]);
+  assert.deepEqual(P.obstaclesOf(doc([], [pinned({ x: 0, y: 0, width: 0.3, height: 0.1 })])).map((box) => box.height), [0.1]);
+  assert.deepEqual(P.obstaclesOf(doc([], [pinned({})])), [], 'one with no place yet is no obstacle');
+});

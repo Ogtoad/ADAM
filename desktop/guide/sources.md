@@ -52,13 +52,13 @@ Every change is recorded in order: entries added, updated and removed, status ch
   - `kind: "command"` with `id` and `command`: a connector (see below).
 - `connections.disconnect { id }` switches one off and keeps it; `connections.reconnect { id }` switches it back on.
 
-A connection takes effect at once and again each time Adam starts. Removing one is the user's (Settings › Connections).
+A connection takes effect at once and again each time Adam starts. Removing one is the user's (Settings › Web apps and connections).
 
 ### Connectors: a command the book runs
 
 Anything that has to be polled or held open (mail over IMAP, an API without a feed) is a connector: `connections.connect { kind: "command", id, command, credentials?, every?, source? }`. The book runs the command itself, in the workspace folder, so it does not end with your run or with the voice call, which a command started with `shell.run` does.
 
-- It does nothing until the user approves it in Settings › Connections, where they see the command and the credentials it is given; tell them it is waiting there. Changing the command or its credentials asks again.
+- It does nothing until the user approves it in Settings › Web apps and connections, where they see the command and the credentials it is given; tell them it is waiting there. Changing the command or its credentials asks again.
 - Approved, it starts at once and again each time Adam starts. A command meant to keep running is started again when it ends, after a pause that grows while it keeps ending. With `every` (seconds, 60 to 86400) it is instead run to its end that often.
 - `credentials` are wallet credential names allowed for shell, supplied as `ADAM_SECRET_<NAME>` as for `shell.run`.
 - The command keeps what it fetches in the book with `source.put` (next section) and its cursor in that source's `state`; `source` names that source so the connection reports its `sourceId`.

@@ -1,4 +1,4 @@
-// The shared CSS classes of the app (renderer/classes.css), read from the stylesheet itself:
+// The shared CSS classes of the app (ui/classes.css), read from the stylesheet itself:
 // each "@class name: purpose" comment there is one entry. Widget specs are checked against
 // this list, and agents are shown it, so the stylesheet stays the single source.
 // A widget frame gets FRAME_STYLES in this order (tokens, then the classes, then the frame's

@@ -32,6 +32,9 @@ const CLAUDE_MODELS = [
 // A turn that uses tools takes longer.
 // How long the answer to who thinks for a call is kept before the providers are asked again.
 const THINKING_KEPT_MS = 60000;
+// The small models (createModels, small): Claude's, and the words that name one elsewhere.
+const SMALL_CLAUDE = 'claude-haiku-5-5';
+const SMALL_NAME = /(?:^|[-./:])(?:nano|mini|haiku|flash|lite|small|spark)(?=$|[-.:])/i;
 const LIMITS = { prompt: 64000, system: 48000, output: 16000, timeoutMs: 120000, toolTimeoutMs: 480000, toolCalls: 40, toolResult: 200000 };
 // How long Codex waits for one Adam tool call: longer than Adam takes to answer any call.
 const MCP_TOOL_TIMEOUT_SEC = 180;
@@ -1340,6 +1343,37 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { ...answer };
   }
 
+  // A small, fast model of the provider a route runs on, for a one-word answer (the request
+  // filter of a call, workspace.cjs requestGate): Claude's is Haiku; Codex's and the endpoint's
+  // is the newest model they list whose name says it is small and that is of the same make as
+  // the route's own (gpt-, gemini-), with low effort where the model takes it; where none is
+  // listed, the route's own model. null where the provider cannot answer on this machine (not
+  // installed, not signed in, no key). A provider found ready is not asked again while the
+  // route stays; one that was not is asked again after a while.
+  let smallOf = null;
+  async function small(role = 'assistant', now = Date.now()) {
+    if (role === 'assistant') await thinking({ now });
+    const { provider, model } = at(role);
+    const key = JSON.stringify([role, provider, model, keyNow() ? 1 : 0]);
+    if (smallOf?.key === key && (smallOf.answer || now - smallOf.at < THINKING_KEPT_MS)) return smallOf.answer && { ...smallOf.answer };
+    let answer = null;
+    if (KINDS.includes(provider) && (await status(provider))[provider]?.ready) {
+      if (provider === 'claude') answer = { provider, model: SMALL_CLAUDE };
+      else {
+        const listed = await list(provider).then((all) => all.filter((m) => m.id), () => []);
+        const own = model || listed.find((m) => m.isDefault)?.id || '';
+        const make = own.match(/^(?:.*\/)?[^-]+-/)?.[0] ?? (own ? null : '');
+        const newest = (a, b) => release(b.id).version.localeCompare(release(a.id).version, 'en', { numeric: true }) || release(b.id).date.localeCompare(release(a.id).date);
+        const found = SMALL_NAME.test(own) || make === null ? null : listed.filter((m) => m.id.startsWith(make) && SMALL_NAME.test(m.id)).sort(newest)[0];
+        const chosen = found?.id ?? model;
+        const efforts = (found ?? listed.find((m) => m.id === own))?.efforts;
+        answer = { provider, model: chosen, ...(efforts?.includes('low') ? { effort: 'low' } : {}) };
+      }
+    }
+    smallOf = { key, at: now, answer };
+    return answer && { ...answer };
+  }
+
   // Codex signs in through the browser; Claude signs in from a terminal (the caller opens one).
   async function login(provider) {
     if (provider === 'claude') return { terminal: 'claude auth login' };
@@ -1351,7 +1385,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, scopeSelection, route, thinking, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, helperOptions, login, prewarm, cool, sweep, codexToolNotes,
+  return { read, save, routeFor, scopeSelection, route, thinking, small, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, helperOptions, login, prewarm, cool, sweep, codexToolNotes,
     close() { coolClaudeWhere(() => true); const done = [codex?.close?.(), cool(), warmOwner.end()]; codex = null; return Promise.all(done).then(() => undefined); }, KINDS };
 }
 

@@ -1,5 +1,5 @@
 // Themes: one stylesheet that restyles Adam through its tokens, role classes and states
-// (renderer/DESIGN.md, "Theme contract"). Built-in themes are files in renderer/themes/; a book
+// (ui/DESIGN.md, "Theme contract"). Built-in themes are files in ui/themes/; a book
 // may keep its own (a team's) among its kept files under themes/, and one of those wins over a
 // built-in of the same name. workspace.config.theme names the theme in use; the page and every
 // widget frame load its text after their own stylesheets.

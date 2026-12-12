@@ -77,8 +77,6 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     else subscriptions.delete(key);
     return { id, subscribed: enabled && active };
   }
-  add('sessions.subscribe', { id: sessionId, enabled: bool }, ['id'], ({ id, enabled = true }, principal) => setSubscription(id, principal, enabled),
-    'Receive future activity of a session your role created in this call. Use a dispatch ID, turn ID or run ID. Set enabled false to unsubscribe. Progress is informational; pass when no action is needed.');
   const dispatchWork = async ({ instruction, assignment, speakResult, continues, model, effort, taskKey, from, subscribe, scope }, principal) => {
       if (scope !== undefined && !Object.hasOwn(callRoleTexts.SCOPES, scope)) throw Error('Unknown scope ' + scope + '. Scopes: ' + Object.keys(callRoleTexts.SCOPES).join(', ') + '; leave it out for every tool.');
       const text = (instruction ?? assignment ?? '').trim();
@@ -215,11 +213,6 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     const branch = dispatches.get(child.dispatchId).branch;
     return { id: child.dispatchId, state: child.state, from: branch.from, parentRun: branch.runId, through: branch.through, context: 'bounded Adam run-log snapshot' };
   }, 'Branch a worker in this call using a snapshot of its recorded assignment, output and recent tool log. The parent keeps working. The child has its own tools and run.');
-  add('sessions.inbox', { after: int, limit: int }, [], ({ after = 0, limit = 8 }, principal) => {
-    if (!voiceRelay?.helperInbox && !voiceRelay?.orchestrator) throw Error('No call helper inbox is active');
-    if (!subscriberRole(principal)) throw Error('This helper is outside the active call');
-    return orchestration.open(voiceRelay.callId).read(after, Math.max(1, Math.min(20, limit)));
-  }, 'Read the ordered call inbox after a sequence number. Continue from the last returned seq.');
   // The voice dispatch a helper run belongs to: its own origin, or that of the run that started it.
   function dispatchOfRun(runId) {
     let run = typeof runId === 'string' ? agents.get(runId) : null;

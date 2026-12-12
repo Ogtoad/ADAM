@@ -12,7 +12,7 @@
 // key come up and so ends exactly (keys.mjs holdAction). The registered key claims that key
 // from every other program for as long as it is registered.
 const MODES = ['off', 'hold', 'toggle'];
-const DEFAULT_TALK = ['F9'];   // renderer/keys.mjs DEFAULT_KEYS.talk
+const DEFAULT_TALK = ['F9'];   // ui/keys.mjs DEFAULT_KEYS.talk
 const NAMES = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', '+': 'Plus', ' ': 'Space', Escape: 'Esc' };
 
 // 'Mod+Shift+P' (keys.mjs) as Electron names it: 'CommandOrControl+Shift+P'. null for no binding.

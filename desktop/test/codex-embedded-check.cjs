@@ -15,7 +15,6 @@ async function wait(check, ms = 40000) {
 async function verifyCodexEmbedded({ js }) {
   const before = await js(`window.voice.settings()`);
   const previousRoutes = await js(`window.adam.call('models.read', {}).then(v => v.routes)`);
-  const shown = (selector) => `[...document.querySelectorAll('dialog ${selector}')].some(n => n.offsetParent !== null)`;
   const text = `document.querySelector('dialog').textContent`;
   try {
     await js(`window.voice.saveSettings({})`);
@@ -26,8 +25,6 @@ async function verifyCodexEmbedded({ js }) {
     // The voice connection and who thinks are two things: nothing under Voice chooses a Codex
     // helper, whichever of the two carries the connection.
     assert.equal(await js(`[...document.querySelectorAll('dialog label.setting-check')].some(l => /Codex/.test(l.textContent) && l.offsetParent !== null)`), false, 'no Codex choice under Voice');
-    assert.equal(await js(shown('.settings-advanced')), false, 'no options of a Codex thread');
-    assert.equal(await js(shown('[data-setting="backendEffort"]')), false, 'no reasoning effort of a Codex thread');
     assert.match(await js(text), /chosen under Coordination/);
     assert.equal(await js(`/has to be installed for a call/.test([...document.querySelectorAll('dialog .settings-note')].filter(n => n.offsetParent !== null).map(n => n.textContent).join(' '))`), !before.codexEmbeddedAvailable, 'said only where the Codex program carries the connection');
     const workflow = `document.querySelector('dialog [data-setting="helperMode"]')`;

@@ -1,5 +1,6 @@
 // canvas.edit: one block replaced by id (in the block of the page it is in), or added as a block
-// of its own where there is room on the page showing (canvas-places.cjs).
+// of its own where there is room on the page showing, else on the next page, made when there is
+// none (canvas-places.cjs).
 function registerBlockEdit({ add, change }) {
   const str = { type: 'string' }, obj = { type: 'object' }, int = { type: 'integer' };
   add(
@@ -18,13 +19,21 @@ function registerBlockEdit({ add, change }) {
         const height = N.estimateHeight(null, [block], width, type);
         let pageId = P.pageOf('canvas.edit', doc, {});
         P.keepPage(doc, pageId);
+        // Where there is room on the page, else on the next, else on a new one after it: never over
+        // another block or a pinned widget. On a new page it may stand cut off at the room there is.
         let spot = P.spotOn(doc, pageId, { width, height });
-        if (!spot) { pageId = P.pageAfter(doc, pageId).pageId; spot = P.spotOn(doc, pageId, { width, height }) ?? { x: -0.488, y: -0.488 }; }
-        const node = { id: N.newNodeId(), type, page: pageId, x: spot.x, y: spot.y, width, height };
+        if (!spot) {
+          const from = pageId;
+          pageId = P.pageAfter(doc, from).pageId;
+          spot = P.spotOn(doc, pageId, { width, height });
+          if (!spot) { pageId = N.newPageId(); P.keepPage(doc, pageId, from); spot = P.spotOn(doc, pageId, { width, height, least: N.LEAST_HEIGHT }); }
+        }
+        if (!spot) throw Error('canvas.edit: a ' + type + ' block ' + width + ' wide finds no room on a page of its own (widgets pinned over every page take it): write it with canvas.write at a smaller width');
+        const node = { id: N.newNodeId(), type, page: pageId, x: spot.x, y: spot.y, width, height: Math.min(height, spot.room) };
         doc.nodes.push(node);
         doc.blocks.push({ ...block, id: block.id || require('node:crypto').randomUUID(), node: node.id });
       }),
-    'Replace (by id) one block where it stands, or add one as a block of its own where there is room on the page showing, at baseRevision. block: { id, kind, align, runs } with runs [{ text, marks (bold, italic, underline, code, math), link, color }], or with markdown (inline Markdown as canvas.write takes it, coloured text as [text]{color=name}) in place of runs. color is a palette name: ' + require('../blocks/text-colours.cjs').names().join(', ') + '; an unknown one is an error listing them.',
+    'Replace (by id) one block where it stands, or add one as a block of its own where there is room on the page showing (on the next page when it has none, made when there is none), at baseRevision. block: { id, kind, align, runs } with runs [{ text, marks (bold, italic, underline, code, math), link, color }], or with markdown (inline Markdown as canvas.write takes it, coloured text as [text]{color=name}) in place of runs. color is a palette name: ' + require('../blocks/text-colours.cjs').names().join(', ') + '; an unknown one is an error listing them.',
   );
 }
 

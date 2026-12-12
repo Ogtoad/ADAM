@@ -1,5 +1,5 @@
 // The shell text the real-app check runs, for the shell it runs in: sh on Linux, cmd.exe on
-// Windows (host/platform.cjs shell({ checking })). The check is about what Adam does with a
+// Windows (runtime/platform.cjs shell({ checking })). The check is about what Adam does with a
 // command, so each of these is the plainest command of its kind in that shell.
 const windows = process.platform === 'win32';
 

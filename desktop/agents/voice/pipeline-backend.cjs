@@ -13,7 +13,7 @@
 // The speech services are the endpoint of Settings, Accounts unless settings.speechBaseUrl names
 // another, such as a local speech server on this machine; the Models key is sent only to the
 // Models endpoint's own origin. A turn ends when the page hears a pause on the microphone
-// (renderer/media.mjs TurnDetector), or, with settings.turnDetection 'none', only when the
+// (agents/voice/media.mjs TurnDetector), or, with settings.turnDetection 'none', only when the
 // microphone closes (the talk key).
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')

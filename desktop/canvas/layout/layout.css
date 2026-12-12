@@ -14,7 +14,7 @@ body.layout-outlines #canvas .panel:not(.voice) > .panel-body { pointer-events: 
 /* …what can be grabbed shows it (drag.mjs, moves.mjs) */
 body.layout-outlines :is(#canvas > .node, #canvas > .panel[data-pinned="true"], #pages ol button[data-page-id], .menu [data-entry^="chapter:"]:not([data-entry="chapter:new"])) { cursor: grab; }
 /* …the block under the pointer stands out */
-body.layout-outlines #canvas > .node[data-edge-box="true"] { outline: 1.5px solid var(--ink-soft); background: var(--veil-faint); }
+body.layout-outlines :is(#canvas > .node, #canvas > .panel[data-pinned="true"])[data-edge-box="true"] { outline: 1.5px solid var(--ink-soft); background: var(--veil-faint); }
 /* its sides are grips: dragged, it is made wider or narrower */
 .edge-grip { position: absolute; z-index: var(--layer-ghost); width: 12px; margin-left: -6px; cursor: ew-resize; touch-action: none; user-select: none; }
 .edge-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4.5px; width: 3px; border-radius: var(--radius-round); background: var(--ink-soft); opacity: .55; transition: opacity var(--motion-fast); }

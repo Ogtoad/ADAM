@@ -88,7 +88,10 @@ class EmbeddedCodex extends EventEmitter {
     const options = {
       sdp: params.transport.sdp, auth: { kind: 'codex', home: this.profile },
       // No prompt: Codex's own, as the app-server gives it. An empty one is the user's choice.
-      ...(typeof params.prompt === 'string' ? { instructions: params.prompt } : { userFirstName: firstName() }),
+      // After a prompt, what the voice should already know of the workspace and earlier calls.
+      ...(typeof params.prompt === 'string'
+        ? { instructions: [params.prompt, params.realtimeStartInstructions].filter(text => typeof text === 'string' && text.trim()).join('\n\n') }
+        : { userFirstName: firstName() }),
       ...(params.model ? { model: params.model } : {}),
       ...(params.voice ? { voice: params.voice } : {}),
       ...(Array.isArray(params.initialItems) ? { initialItems: params.initialItems.map(item => ({ role: item.role, text: item.text })) } : {}),

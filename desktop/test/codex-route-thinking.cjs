@@ -5,7 +5,7 @@
 // whether the helper on the route told the voice something, and whether it was spoken.
 // Run it by hand: ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:<model>.
 // ADAM_THINK=auto leaves the route as the book has it (Codex, its default model), to see who
-// Adam has think on this machine (host/models.cjs, thinking).
+// Adam has think on this machine (agents/providers/models.cjs, thinking).
 // The helper on the route follows the call: with a recording of several things said, it shows
 // each turn of it, what it was told while it worked and what it handed to the voice
 // (ADAM_RUN_MS: listen for a fixed time; without it the experiment stops a while, ADAM_AFTER_MS,

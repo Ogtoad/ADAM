@@ -4,7 +4,7 @@
 //   npm run check                    the whole check (about nine minutes)
 //   npm run check -- layout          one part of it (ADAM_CHECK_ONLY=layout; the names are in
 //                                    test/electron-check.cjs)
-//   npm run check -- fit --verify-model   what follows the name goes to the app
+//   npm run check -- blocks --verify-model   what follows the name goes to the app
 //
 // The check is the app itself at work (--verify-workspace). On Linux the app runs it on a
 // display of its own that is on no screen (app/electron/check-display.cjs), so nothing comes up on the

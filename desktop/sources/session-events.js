@@ -1,5 +1,5 @@
 // What an AHP action says happened in a session, in one vocabulary for everyone who follows
-// sessions: the tool-call face (host/session-view.cjs, agent.follow) and the journal
+// sessions: the tool-call face (agents/helpers/session-view.cjs, agent.follow) and the journal
 // (managed-projector.js, the session.* signals). Text as it streams (chat/delta) is not here:
 // each of them merges it its own way.
 const bare = (uri) => uri?.replace('ahp-session:/', '');
@@ -22,7 +22,7 @@ const sessionEvent = (action) => events[action?.type]?.(action) ?? null;
 //   session.tool      a tool call: event started | waiting | approved | declined | finished | failed
 //                                                               { event, toolCallId, tool?, title?, outcome? }
 //   session.child     a helper it started: event added | <state> { event, child, title?, error? }
-//   session.command   a shell command it started (host/shell.cjs; not an AHP action, published by the
+//   session.command   a shell command it started (shell/shell.cjs; not an AHP action, published by the
 //                     workspace): event started | waiting (for the user's approval) | approved |
 //                     declined | ended                          { event, processId, state?, exitCode?, panelId? }
 //   session.ended     outcome completed | cancelled | failed    { outcome, error? }

@@ -21,7 +21,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 
 | To do this | The user does |
 |---|---|
-| Edit a paragraph in place | Clicks it. |
+| Edit a paragraph in place | Double-clicks it. |
 | Select a block, or edit it | Clicks a block to select it (it is outlined; no caret). Double-clicks it to write in it, with the caret where it was clicked. A click on bare page lets go of what is selected and ends writing; it never makes a block. |
 | Start a new text block | Right-clicks the page where it should begin and chooses *New ▸ Text*. The block follows the pointer at once, no button held: its width, and the least height it keeps (it grows down as its text does). What would be in its way shows where it will go. A click sets it and starts writing in it (so does Enter); typing keeps it. Esc drops it. *New ▸ Image…* is sized the same way. A table or a formula is text: right-click a paragraph for *Table below* or *Formula below…*. *New ▸ Widget ▸* places another view of any widget the book has, closed ones too. The browser opens over the window from *Browser…* in the page menu, not on the page. A click or a drag on bare page never makes anything. |
 | Stop writing | Presses Esc. |
@@ -34,7 +34,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 | Paste several lines | Pastes as usual: each line becomes a paragraph of its own. What would take the block past the foot of the page is left out, and a note says so. |
 | Fix a misspelled word | While writing, misspelled words are underlined. Right-clicks one: the menu's *Spelling* section lists suggestions (choosing one replaces the word) and *Add to the dictionary*. |
 | Choose the spelling languages, or turn spelling off | Opens Settings, *Workspace*, *Spelling*: up to five languages are checked together; with none chosen the system language is used. An agent does the same with `workspace.configure { spellcheck, spellLanguages }`. |
-| Undo, redo | Presses Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y. Undo covers the user's own changes, never an agent's. |
+| Undo, redo | Presses Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y. Undo covers the user's own changes, never an agent's. What a step puts back keeps its place: a block that has come to stand there since makes way. |
 
 ## Moving and sizing things
 
@@ -44,23 +44,23 @@ Every block on a page stands where it was put, and none lies over another. A blo
 
 | To do this | The user does |
 |---|---|
-| See what can be moved and resized | Holds Ctrl: every block and panel on the page shows as a box that fits around its content. The box under the pointer is outlined, with grips on its two sides. |
+| See what can be moved and resized | Holds Ctrl: every block and panel on the page shows as a box that fits around its content. The box under the pointer is outlined, with grips on its two sides and at its bottom-right corner (the sides make it wider or narrower, the corner scales it). |
 | Select several blocks | A drag that begins on bare page draws a rectangle that selects the blocks it touches, widgets too (with Shift, added to what is selected), writing or not: it takes the caret out of the text. Shift and a click on a block adds it or takes it out, when the caret is not in the text (Esc takes it out). A drag that begins on text, or Shift and a click while writing, selects text instead. Selected blocks are outlined; a plain click elsewhere, or Esc, lets go of them. |
-| Act on the selected blocks | Drags one of them: they all move, keeping their places beside each other, and what is in their way makes way. Drags the corner of one: they all scale with their content. Drags the side of one: they are all made wider or narrower by as much, a widget too. Turns the wheel over one with Ctrl: they all scale. Right-clicks one: alignment, block style and *Delete* apply to all. Delete or Backspace takes them away. Each is one step to undo. |
+| Act on the selected blocks | Drags one of them: they all move, keeping their places beside each other, and what is in their way makes way. Drags the corner of one: they all scale with their content. Drags the side of one: they are all made wider or narrower by as much, a widget too. Turns the wheel over one with Ctrl: only that one's content scales. Right-clicks one: *Align*, *Rotate*, *Mirror*, *Move to a new page* and *Delete* apply to all; *Font size* and *Columns* apply to the one clicked. Delete or Backspace takes them away. Each is one step to undo. |
 | Move a block or a panel | Drags it: a block from anywhere on it, a widget by its title bar. The block being written in, or any part of a widget, moves with Ctrl held, from anywhere but its sides. While it is dragged, the place it would land is outlined. Letting go anywhere on the page puts it there, and the blocks in its way move to the nearest room, on the page or on the next. Dropped onto a page number in the footer, it goes in free room on that page, or on a new page after it when there is none. |
 | Line things up | Nothing more: a block that is moved, or a side that is dragged, is drawn to a line when it comes near one, and the line is shown. The lines are the page's edges and its middle, and the edges of the other blocks. `workspace.configure { alignGuides: false }` turns that off. |
 | Scale a block with what it holds | Selects it (or holds Ctrl) and drags the grip at its bottom-right corner: the box and its content grow or shrink together, its top left staying. A text block's font size follows, so its lines stay as they were; a picture, a formula, a table and a widget's content scale too. What is selected with it scales by as much, and what is in the way makes way. Esc puts it back. |
 | Make a block or a panel wider or narrower | Selects it (or holds Ctrl) and drags one of its sides. Only the width is set: the height follows the content, so a narrower block of text is taller. What a wider or taller block would lie over makes way; a side stops where the block would pass the edge of the page or, made narrower, its foot. A label says the width. The blocks selected with it change with it. |
 | Make a block or a panel taller or shorter | Nothing: a block is as tall as its content. A panel with more to show than its room scrolls inside. |
-| Move a pinned panel | Holds Ctrl and drags it. A pinned panel stands over every page and keeps its place when the page is turned. Blocks make way for it on every page, so pinning one leaves less of the page for them; nothing comes back when it is unpinned. |
+| Move or size a pinned panel | Holds Ctrl and drags it; with Ctrl held it also shows a block's grips: a side sets its width, the corner scales it with what it holds. A pinned panel stands over every page and keeps its place when the page is turned. Blocks make way for it on every page, so pinning one leaves less of the page for them; nothing comes back when it is unpinned. |
 | Reorder pages | Holds Ctrl and drags a page number in the footer. |
 | Reorder chapters | Opens the chapter list, holds Ctrl and drags a chapter. |
 | Cancel a drag or a resize | Presses Esc, or releases Ctrl: the page goes back to how it was. |
 | Scale what is in a block | Holds Ctrl and turns the wheel over it: a paragraph, a heading, a list, code, maths, a table, a picture or a widget. Its content grows or shrinks, and a readout says by how much; its place and width stay as they are. What is under it makes way, down to the foot of the page. Ctrl+Z takes it back. Ctrl+wheel never zooms the page. |
 | Change sizes with the wheel | Holds Alt and rests the pointer on a region: the region is marked and a readout names what the wheel will change. At a panel's edge, the panel's padding. The book's text size is set in Settings, Layout. |
-| Add something where you point | Right-clicks the place: *New ▸ Text* or *Image…* puts it there (a table is made by an agent); *Widget ▸* lists the book's widgets and places another view of one there (the same widget, its values shared). What is in its way makes way. |
+| Add something where you point | Right-clicks the place: *New ▸ Text* or *Image…* puts it there (for a table, right-click a paragraph and choose *Table below*); *Widget ▸* lists the book's widgets and places another view of one there (the same widget, its values shared). What is in its way makes way. |
 | Turn or mirror a block | Holds Ctrl and Shift and turns the wheel over a block: it turns about its middle, fifteen degrees a notch. Or right-clicks it: *Rotate ▸* a quarter turn right or left, a half turn, *Upright*; *Mirror ▸ Left to right* or *Top to bottom*. A quarter turn sets text running down or up the page. What is selected with it turns too. It still moves, snaps and is sized by the box it stands in. |
-| Fit the page to the window | Nothing: the page is the window's view. Every block keeps its share of it. Type is set smaller on a small window and never larger than its size, so a large window holds more words to a line and text may stand shorter there; a block that no longer fits in a window of another shape is drawn cut off, with a mark, and is not moved. |
+| Fit the page to the window | Nothing: the page has one shape (16 to 10) and the window shows the whole of it, as large as fits, in the middle. Everything on it, the type too, grows and shrinks with it, so a line holds the same words and every block stands where it stood in a window of any size or shape. |
 
 ## Menus and panels
 
@@ -100,6 +100,6 @@ An agent changes them only when the user asks, with `workspace.configure { keys,
 | To do this | The user does |
 |---|---|
 | Start or end a voice call, mute the microphone | Clicks the voice card and chooses from its menu. The same menu expands or collapses the log of what was said. |
-| Move the voice card, or put it back | Holds Ctrl and drags it; its menu has *Move back to the centre*. |
+| Move the voice card, or put it back | Holds Ctrl and drags it; its menu has *Move back to its place* (the right edge of the window, halfway down). |
 | Rename a chapter or a book | Double-clicks the chapter's name or the book's title in the footer and types the new name in place; *Rename* in their menus does the same. |
 | Open the book menu | Clicks the book's title in the footer: new book, open a book file, save a copy, password, lock. |

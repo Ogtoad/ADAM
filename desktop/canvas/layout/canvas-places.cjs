@@ -23,10 +23,11 @@ const rectOf = (node) => ({ x: r(node.x), y: r(node.y), width: r(node.width), he
 // A node as a tool gives it: its box, and how it is turned and mirrored.
 const nodeView = (node) => ({ id: node.id, type: node.type, ...rectOf(node), ...(node.turn ? { rotate: node.turn } : {}), ...(node.flip ? { mirror: node.flip } : {}), ...(node.scale && node.scale !== 1 ? { scale: node.scale } : {}), ...(node.columns > 1 ? { columns: node.columns } : {}), ...(node.fontSize ? { fontSize: node.fontSize } : {}) });
 // Widgets pinned over every page, as boxes no block may stand in ({ x, y, width, height }; one
-// whose place the window has not given yet is none). The voice card floats and is no obstacle.
+// whose place the window has not given yet is none, and one whose height it has not measured yet
+// is N.PINNED_HEIGHT tall, as the window takes it). The voice card floats and is no obstacle.
 function obstaclesOf(doc) {
-  return (doc.panels ?? []).filter((panel) => panel.placement?.kind === 'workspace' && panel.kind !== 'voice' && ['x', 'y', 'width', 'height'].every((key) => Number.isFinite(panel.placement[key])))
-    .map((panel) => ({ id: panel.id, x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: panel.placement.height }));
+  return (doc.panels ?? []).filter((panel) => panel.placement?.kind === 'workspace' && panel.kind !== 'voice' && ['x', 'y', 'width'].every((key) => Number.isFinite(panel.placement[key])))
+    .map((panel) => ({ id: panel.id, x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: Number.isFinite(panel.placement.height) ? panel.placement.height : N.PINNED_HEIGHT }));
 }
 // The nodes of a page with the pinned widgets over it (as nodes of type pinned), for finding room.
 const withObstacles = (doc, nodes) => [...nodes, ...obstaclesOf(doc).map((box) => ({ ...box, type: 'pinned widget' }))];

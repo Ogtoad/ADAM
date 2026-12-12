@@ -29,7 +29,7 @@ The wallet is currently a document in the book's SQLite database. Secret values 
 ## Drawing and canvas layout
 
 - [ ] Support editable vector geometry for flowcharts, automata diagrams, schematics and circuits. Start a connection from a block or node's right-click menu and choose the other endpoint. Support plain and arrowed edges, keep endpoints attached as either item moves, and let the user change direction or remove arrowheads from the edge's right-click menu.
-- [ ] Make voice widgets resizable on the canvas. Expose inline placement, surrounding content wrapping, and placement in front of or behind other items in the right-click menu. Restore size and layout when the book reopens.
+- [ ] Make voice widgets resizable on the canvas. Expose inline placement, surrounding content wrapping, and placement in front of or behind other items in the right-click menu. Restore size and layout when the book reopens. Note: this conflicts with the block canvas, where the voice card floats over the page and text wrapping round it was removed (`block-canvas-audit.md`).
 - [ ] Let users author style guides or design systems that helpers follow when writing on the canvas, including column counts, heading conventions, typography and content layout.
 - [ ] Expose workspace-wide pin and unpin actions for widgets and ordinary content blocks in their right-click menus. A pinned item stays available across pages. Widget and panel pinning are the baseline on the pre-upgrade layout. After the Canvases worktree's layout upgrade, recheck those placements with `widget-placements` and `chapter-flow`, and verify ordinary block pinning across page changes and after unpinning.
 
@@ -37,7 +37,8 @@ The wallet is currently a document in the book's SQLite database. Secret values 
 
 - [ ] Review how events appear as they arrive, including whether a typewriter effect improves readability. Stream user-facing helper progress or steps and keep the latest status visible if a spoken handoff is interrupted.
 - [ ] Keep the top tray small. Show one eye per active or waiting session, side by side. Active eyes stay open with an optional gentle blink. Waiting eyes close. Hover or keyboard focus reveals details such as what the session is waiting for.
-- [ ] List user-added files, folders and other context in the voice widget's right-click menu. Indicate the scope or availability of each attachment and let the user detach it individually. Detaching preserves the original file or folder.
+- [x] List user-added files and folders in the voice widget's right-click menu. Mark one that is missing and let the user detach each individually. Detaching preserves the original file or folder.
+- [ ] Indicate the scope of each attachment in that menu.
 - [ ] Review the agent tools for reading the current canvas. Check whether the agent can identify visible items, the selection, open overlays and what changed, then navigate the user to the relevant canvas location.
 
 ## Storage inventory and book search

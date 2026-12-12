@@ -180,6 +180,7 @@ async function main() {
         current.tools[audience].sort();
       }
       Object.assign(expected.tools.voiceAliases, migration.addedVoiceAliases);
+      for (const name of migration.removedVoiceAliases ?? []) delete expected.tools.voiceAliases[name];
       assert.deepEqual(current.tools, expected.tools, 'Tool discovery or descriptors changed');
       for (const name of Object.keys(expected.books)) {
         const { revision: _now, ...now } = asBaseline(current.books[name], expected.books[name]);

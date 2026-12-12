@@ -145,8 +145,9 @@ test('type scales by the page\'s smaller side, and text gets a reading measure f
   assert.ok(N.readingWidth(N.typeAt({ fontSize: 48 })) > 0.9, 'large type: the whole width');
 });
 
-test('type is never drawn larger than its size; a text block of its own size is planned in it', () => {
-  assert.equal(N.typeScaleOf({ width: 3440, height: 1350 }), 1, 'a large page: no larger');
+test('type scales with the page, larger and smaller; a text block of its own size is planned in it', () => {
+  assert.equal(N.typeScaleOf({ width: 3200, height: 2000 }), 2, 'a page twice the size: twice as large');
+  assert.equal(N.typeScaleOf(N.REFERENCE), 1);
   assert.equal(N.typeScaleOf({ width: 800, height: 1000 }), 0.5, 'a narrow page: smaller');
   const book = N.typeAt({ fontSize: 16 });
   const big = N.sizedType(book, 32);

@@ -30,25 +30,30 @@ What the host, the window and the tools agree on. The audit behind it is
   - A widget node holds none: its id is the panel's id, and `doc.panels` has its config.
 - **Coordinates are JSON Canvas style.**
   - x and y are the node's top-left corner, and y grows downwards.
-  - The origin (0, 0) is the centre of the page, and the page is the viewport.
-  - x and width are shares of the viewport's width; y and height are shares of its height. The
+  - The origin (0, 0) is the centre of the page.
+  - x and width are shares of the page's width; y and height are shares of its height. The
     page spans −0.5 to 0.5 on both axes.
   - No pixels are stored.
-- **Type is set smaller on a smaller page, never larger.** Text is at its size on a page of
-  `REFERENCE` pixels (1600×1000) or more, and is scaled down on a smaller one, by the side it is
-  smaller on (`nodes.mjs typeScaleOf`). A larger window therefore holds more letters to a line,
-  and heights change with the window's size as well as its shape.
+- **The page has one shape, and type scales with it (decided 2026-12-12).** A page is a sheet
+  16 wide to 10 high (`nodes.mjs REFERENCE`, 1600×1000) for every book. The window draws the
+  whole sheet, as large as fits, in the middle of the room it has (`canvas.css #desk`), larger
+  than 1600×1000 too, and text is as much larger or smaller than its size as the sheet is
+  (`typeScaleOf`). So a line holds the same letters and a block is as tall a share of the page
+  in every window: resizing a window, or moving it to another display, changes nothing in the
+  book. A shape per book or per page is not built (`book_page.settings` is where it would go).
 - **Width is set; height follows the content, downwards only.**
-  - The window measures each node and writes its height back, as a share of the viewport's
+  - The window measures each node and writes its height back, as a share of the page's
     height, but only when the new height fits.
-  - A node that no longer fits in this window's aspect ratio is drawn clipped, with a mark. It
-    is never moved or rewritten.
+  - A node whose content does not fit under it is drawn clipped, with a mark. It is never moved
+    or rewritten.
 - **Nothing overlaps; what is in the way makes way (changed 2026-12-12).** The rule is
   `nodes.mjs makeWay(doc, pageId, { fixed, obstacles })`.
   - **What triggers it:**
     - a block is put or moved somewhere (it is `fixed` and keeps its place);
     - a block grows as its text grows (`fixed`);
-    - a widget is pinned over the page, or a pinned widget is moved or resized.
+    - a widget is pinned over the page, or a pinned widget is moved or resized;
+    - the user undoes or redoes a step: what the step puts back keeps its place, and what has
+      come to stand there since makes way.
   - **How a block makes way:** each block in conflict moves to the **nearest place on its page
     with room for it**, on whichever side (`nearestSpot`). One with no room left on its page
     goes to the next page (made if there is none), as near the same place as there is room, and
@@ -59,13 +64,21 @@ What the host, the window and the tools agree on. The audit behind it is
   - **Nothing comes back by itself** when the room is free again (an unpin, a block deleted).
   - **Pinned widgets** (`placement.kind: 'workspace'`, with `x, y, width, height` in page units;
     the window writes the height back like a node's) are **obstacles**. They take their area
-    away from every page.
+    away from every page. One the window has not measured yet is `nodes.mjs PINNED_HEIGHT` tall,
+    for the window and the host alike. With the layout key held a pinned widget has a block's
+    grips (a side sets `placement.width`, the corner scales width, height and `placement.scale`);
+    a resize is never refused: the blocks make way.
   - **With no position given,** a new block still goes in free room (`freeSpot`, which avoids
-    the obstacles too). Only with no room does it go to the next page.
+    the obstacles too). Only with no room does it go to the next page. This holds for the window
+    as for the tools: Enter while reading, *Text below* under a picture, and blocks dropped on a
+    page number all go on to the next page (a new one after it when there is none with room)
+    when the page is full. `canvas.edit` adding a block, and a widget imported from another book
+    (`books/book-import.cjs placeOnShowing`), follow the same rule; an imported chapter's pages
+    make way for the book's pinned widgets (`clearOfPinned`).
   - **A paste or a write still puts in only what fits on a page.** A block may grow down to the
     page's foot, pushing what is under it away, but never past the foot. Past that, the rest
     does not go in: the user is told, and an agent gets
-    `notWritten: { markdown, chars, room }`.
+    `notWritten: { markdown, chars, room }` (the same from a write that fills a template's block).
 - **Align:** with several blocks of a page selected, the context menu has *Align* (left edges,
   right edges, tops, bottoms, centres across, middles down), and agents have `canvas.align`.
   Their sides line up as close as each can get without lying over another block
@@ -103,9 +116,11 @@ What the host, the window and the tools agree on. The audit behind it is
 }
 ```
 
-- `save` validates with `nodes.mjs documentRefusal` and refuses:
-  - any old field on a block: `columns`, `span`, `at`, `cell`, `region`, `place`, `canvas`,
-    `text`, `turn`, `flip`, `column`, `top`;
+- `canvas.read()` also carries `turnedAt` once a page was turned to: the revision at which the
+  page showing was last chosen (by the user or by a request).
+- `save` validates with `canvas.cjs validate` and `nodes.mjs documentRefusal` and refuses:
+  - any old field on a block (`validate`): `columns`, `span`, `at`, `cell`, `region`, `place`,
+    `canvas`, `text`, `turn`, `flip`, `column`, `top`;
   - a page panel without a widget node, or a widget node without a panel.
 - `save` drops pages that have no node.
 - The host (`canvas/blocks/canvas.cjs`) also has:

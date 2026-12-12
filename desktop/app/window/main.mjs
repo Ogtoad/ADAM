@@ -34,18 +34,20 @@ import { RUN_STYLES } from '../../canvas/blocks/text-styles.mjs';
 import { indentItems, installTables, renderTable, tableEntries } from '../../canvas/blocks/page-blocks.mjs';
 import { attachScrollbar, scrollbarOf } from '../../ui/scrollbar.mjs';
 import { cssPlace, toShare, typeScale, viewportOf } from '../../canvas/layout/scale.mjs';
-import { ALIGN_SIDES, COLUMN_GAP, EPS, LEAST_HEIGHT, LEAST_WIDTH, alignNodes, blocksOf, boxOf, clashes, estimateHeight, freeSpot, makeWay, newNodeId, newPageId, nodeOfBlock, nodesOn, onPage, readingOrder, roomBelow, round, typeAt, FONT_SIZES } from '../../canvas/blocks/nodes.mjs';
+import { ALIGN_SIDES, COLUMN_GAP, EPS, LEAST_HEIGHT, LEAST_WIDTH, PINNED_HEIGHT, REFERENCE, alignNodes, blocksOf, boxOf, clashes, estimateHeight, freeSpot, makeWay, newNodeId, newPageId, nodeOfBlock, nodesOn, onPage, readingOrder, roomBelow, round, typeAt, FONT_SIZES } from '../../canvas/blocks/nodes.mjs';
 import { appendRun, colourOf, styleOf, styleRuns, cursorOffset, inputEffect, isBlank, length, linkUrl, newBlock, pasteLines, placeCursor, readRuns, renderMath, selectAcross, selectionFor, splitRuns, textColours, writeRuns } from '../../canvas/blocks/document.mjs';
 
 // The window draws the page showing (model.pageId) as a canvas of nodes, called blocks
 // (canvas/blocks/nodes.mjs, dev_docs/block-canvas-contract.md): each stands where it was put, in
 // shares of the page, and none lies over another: what is in the way of a block put, moved or
 // grown makes way (nodes.mjs makeWay), and so do blocks under a widget pinned over the page. The
-// page is the canvas element, as large as the window gives it; type is at its size on a page of
-// nodes.mjs REFERENCE or larger and smaller on a smaller one (scale.mjs typeScale), never larger.
+// page is the canvas element, a sheet of one shape (nodes.mjs REFERENCE) as large as fits the
+// window; type is as much larger or smaller than at REFERENCE size as it is (scale.mjs typeScale).
 // A block's width is set; its height is what it holds, measured here and written back
 // (measurePage). What would make a block run past the page's foot does not go in.
 const canvas = get('canvas');
+// The page's shape, for the sheet the stylesheet fits to the window (canvas.css #desk).
+canvas.parentElement?.style.setProperty('--page-ratio', String(REFERENCE.width / REFERENCE.height));
 const processes = 'workspace.processes';
 const voiceId = 'panel.voice';
 const mounted = new Map();
@@ -150,7 +152,7 @@ function settled(doc) {
 function pinnedBoxes(state = model) {
   return (state?.panels ?? []).filter(panel => panel.placement.kind === 'workspace' && panel.id !== voiceId &&
     ['x', 'y', 'width'].every(key => Number.isFinite(panel.placement[key])))
-    .map(panel => ({ id: '', x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: Number.isFinite(panel.placement.height) ? panel.placement.height : 0.2 }));
+    .map(panel => ({ id: '', x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: Number.isFinite(panel.placement.height) ? panel.placement.height : PINNED_HEIGHT }));
 }
 // What stands on a page, for finding room on it: its blocks and the pinned widgets.
 const takenOn = (pageId, state = model) => [...pinnedBoxes(state), ...nodesOn(state, pageId)];
@@ -228,7 +230,8 @@ function putSelection(mark) {
   selectAcross(from, Math.min(start, size(startId)), to, Math.min(end, size(endId)));
 }
 // Undo (or redo) the user's last change. If what it touched was changed since by someone else, it
-// is refused and dropped, with a notice. A change on another page shows that page.
+// is refused and dropped, with a notice. A change on another page shows that page. Blocks that
+// have come to stand where the step puts its own back make way, as for any put.
 function undo(redo = false) {
   if (!model || model.locked) return;
   const step = history.peek(redo);
@@ -236,7 +239,19 @@ function undo(redo = false) {
   const name = history.label(step);
   const side = redo ? 'after' : 'before';
   closeMenu();
-  if (!queueOperation(state => applyChange(state, step.change, side).ok, true, 'history')) {
+  // What the step puts back keeps its place, and what stands there now makes way for it.
+  const back = state => {
+    if (!applyChange(state, step.change, side).ok) return false;
+    const byPage = new Map();
+    for (const [id, entry] of step.change.nodes ?? []) {
+      const node = entry[side] ? state.nodes.find(item => item.id === id) : null;
+      if (node) byPage.set(node.page, [...(byPage.get(node.page) ?? []), id]);
+    }
+    for (const [pageId, fixed] of byPage) makeRoom(state, pageId, fixed);
+    if (step.change.panels?.size) makeRoomEverywhere(state);
+    return true;
+  };
+  if (!queueOperation(back, true, 'history')) {
     history.refused(step, redo);
     notice((redo ? 'Could not redo ' : 'Could not undo ') + name + ': it has been changed since, by an agent or another window.');
     return;
@@ -703,7 +718,7 @@ function snapRect(rect, moving) {
 // near it (a share of the page's width).
 function edgeAt(clientX, moving, id) {
   const view = viewportOf(canvas);
-  const node = nodeById(id);
+  const node = nodeById(id) ?? pinnedBox(id);
   const own = node ? pixelBox(node, view) : { top: 0, height: 0 };
   const at = Math.max(0, Math.min(view.width, clientX - view.left));
   const { rect, guides } = config.alignGuides === false ? { rect: { left: at }, guides: [] }
@@ -794,7 +809,7 @@ function followSize(node, resize, end) {
   document.addEventListener('pointerdown', press, true);
   window.addEventListener('keydown', key, true);
 }
-// Something other than text new at a place (New ▸ Table, Image…): sized by following the pointer as
+// Something other than text new at a place (New ▸ Image…): sized by following the pointer as
 // text is (an outline of it shown), then made at that width (create({ width, height })).
 function sizeThen(at, create) {
   if (!writable()) return;
@@ -875,7 +890,8 @@ function insertNode(type, block, { at = null, near = null, width = 0.3, panel = 
 }
 
 // Enter while reading: writing goes on in the last block of text of the page when it ends empty,
-// otherwise in a new block of text where there is room (under the last, when it fits there).
+// otherwise in a new block of text where there is room (under the last, when it fits there; on
+// the next page when this one is full).
 function writeAtEnd() {
   const here = readingOrder(nodesOn(model, model.pageId));
   const last = here.at(-1) ?? null;
@@ -883,9 +899,11 @@ function writeAtEnd() {
   if (tail && isBlank(tail)) { lastEdit = tail.id; startEditing(blocks.get(tail.id)); return; }
   const width = last?.type === 'text' ? last.width : 0.4;
   const line = round(lineHeight(width));
-  const spot = freeSpot(takenOn(model.pageId), { width, height: line }, { near: last });
-  if (!spot) { notice('No room on this page for a new block of text: turn to the next page, or open a new one with +.', 5000); return; }
-  const node = { id: newNodeId(), type: 'text', page: model.pageId, x: spot.x, y: spot.y, width, height: line };
+  // (With no room on this page it goes on the next, made when there is none: spotFor.)
+  const spot = spotFor({ width, height: line }, { near: last });
+  if (!spot) { notice('No room for a new block of text: it is larger than a page.'); return; }
+  if (spot.page !== model.pageId) showPage(spot.page);
+  const node = { id: newNodeId(), type: 'text', page: spot.page, x: spot.x, y: spot.y, width, height: line };
   beginDraft({ node, block: { ...newBlock(), node: node.id } });
 }
 
@@ -1253,8 +1271,8 @@ function insertBelow(node, given) {
   if (owner.type !== 'text') {
     const line = round(lineHeight(owner.width));
     const spot = spotFor({ width: owner.width, height: line }, { near: owner });
-    if (!spot) { notice('No room for a new block of text.'); return; }
-    if (spot.page !== model.pageId) { notice('No room for it on this page.'); return; }
+    if (!spot) { notice('No room for a new block of text: it is larger than a page.'); return; }
+    if (spot.page !== model.pageId) showPage(spot.page);
     const fresh = { id: newNodeId(), type: 'text', page: spot.page, x: spot.x, y: spot.y, width: owner.width, height: line };
     beginDraft({ node: fresh, block: { ...newBlock(), node: fresh.id } });
     return;
@@ -1752,29 +1770,43 @@ function turnSheet(by) {
   if (next) showPage(next.id);
 }
 // Blocks of the page to another page: there, where there is room (nodes.mjs freeSpot), or to a new
-// page after this one (pageId null). One step to undo.
+// page after this one (pageId null). What finds no room there goes on a new page after it, as the
+// host's move does (book-store.cjs moveNodes). One step to undo.
 function moveNodesToPage(ids, pageId) {
   const moving = readingOrder(ids.map(id => nodeById(id)).filter(Boolean));
   if (!moving.length) return;
-  const target = pageId ?? newPageId();
-  if (!pageId) newPageAfter = model.pageId;
-  const there = takenOn(target).filter(node => !ids.includes(node.id));
+  const made = [];   // the new pages, each after another page
+  const fresh = after => { const id = newPageId(); made.push({ id, after }); return id; };
+  const target = pageId ?? fresh(model.pageId);
+  let page = target;
+  let there = takenOn(page).filter(node => !ids.includes(node.id));
   const placed = [];
   for (const node of moving) {
-    const spot = freeSpot(there, node);
-    if (!spot) { notice(pageId ? 'There is not room for it all on page ' + pageNumberOf(pageId) + '.' : 'It is larger than a page.'); return; }
-    const moved = { ...node, page: target, ...spot };
+    let spot = freeSpot(there, node);
+    if (!spot) {
+      page = fresh(page);
+      there = pinnedBoxes();
+      spot = freeSpot(there, node);
+      if (!spot) { notice('It is larger than a page.'); return; }
+    }
+    const moved = { ...node, page, ...spot };
     placed.push(moved);
     there.push(moved);
   }
   intend({ label: 'move' });
   queueOperation(state => {
+    for (const { id, after } of made) {
+      if (state.pages.some(item => item.id === id) || !placed.some(node => node.page === id)) continue;
+      const at = state.pages.findIndex(item => item.id === after);
+      state.pages.splice(at === -1 ? state.pages.length : at + 1, 0, { id });
+    }
     ensurePage(state, target);
     for (const node of placed) { const at = state.nodes.findIndex(item => item.id === node.id); if (at !== -1) state.nodes[at] = structuredClone(node); }
     return true;
   }, true);
   nodeSelection?.clear();
-  notice(placed.length === 1 ? 'Moved to page ' + pageNumberOf(target) : 'Moved ' + placed.length + ' blocks to page ' + pageNumberOf(target), 4000);
+  const spread = page !== target ? ' and a new page after it' : '';
+  notice((placed.length === 1 ? 'Moved to page ' + pageNumberOf(page) : 'Moved ' + placed.length + ' blocks to page ' + pageNumberOf(target) + spread), 4000);
 }
 // The chapter's pages in another order: one before another (null: at the end).
 function reorderPages(pageId, beforeId) {
@@ -2167,7 +2199,7 @@ function scaleBounds(ids) {
   let least = 0, most = Infinity;
   const within = (now, bounds) => { least = Math.max(least, bounds.least / now); most = Math.min(most, bounds.most / now); };
   for (const id of ids) {
-    const node = nodeById(id);
+    const node = nodeById(id) ?? pinnedBox(id);
     if (!node) continue;
     least = Math.max(least, LEAST_WIDTH / node.width);
     most = Math.min(most, (0.5 - node.x) / node.width, (0.5 - node.y) / Math.max(LEAST_HEIGHT, node.height));
@@ -2201,6 +2233,7 @@ function scaleFits(ids, factor) {
 // The page drawn with the blocks scaled (null: as it is); whether they fit there.
 function previewScale(ids, factor) {
   if (!factor) { previewLayout(null); return true; }
+  if (pinnedBox(ids[0])) return previewPinned(ids[0], scaledPinned(ids[0], factor));
   const ok = scaleFits(ids, factor);
   previewLayout({ key: 'scale:' + ids.join(',') + '@' + factor, ids, invalid: !ok, fixed: ids,
     nodes: list => list.map(node => (ids.includes(node.id) ? scaledNode(node, factor) : node)),
@@ -2209,6 +2242,7 @@ function previewScale(ids, factor) {
 }
 // The blocks scaled, when they fit; what is in their way makes way. One step to undo.
 function keepScale(ids, factor, fits = true) {
+  if (pinnedBox(ids[0])) { sizePinned(ids[0], scaledPinned(ids[0], factor)); return; }
   if (!fits || !scaleFits(ids, factor)) { noRoom('Not at that size: it would run past the page\'s edge or foot, or under a pinned widget.'); render(); return; }
   intend({ label: 'scale' });
   queueOperation(state => {
@@ -2237,6 +2271,7 @@ function widthsFit(next) {
   return { ok, heights };
 }
 function keepWidths(next, fits = true) {
+  if (pinnedBox(next[0]?.id)) { sizePinned(next[0].id, { x: next[0].x, width: next[0].width }); return; }
   const { ok, heights } = widthsFit(next);
   if (!fits || !ok) { noRoom('Not at that width: it would run past the page\'s edge or foot, or under a pinned widget.'); render(); return; }
   intend({ label: 'resize' });
@@ -2481,13 +2516,47 @@ function movePinned(id, { x, y }) {
     return true;
   }, true);
 }
-// A panel pinned to the view, at its placement (its top left, as wide as it was made).
-function placePinned(el, panel) {
-  const { x, y, width } = panel.placement;
+// Where a panel pinned to the view stands: its placement's top left, as wide as it was made (with
+// none kept: the top right corner).
+function pinnedPlace(placement) {
+  const { x, y, width } = placement;
   const wide = Number.isFinite(width) ? Math.max(LEAST_WIDTH, Math.min(1, width)) : 0.3;
+  return { x: Number.isFinite(x) ? x : 0.5 - wide - 0.012, y: Number.isFinite(y) ? y : -0.488, width: wide };
+}
+// A widget pinned to the view as a box, like a block's, for its grips (edges.mjs): null for what
+// is not one (a block of a page, the voice card).
+function pinnedBox(id) {
+  const panel = id && id !== voiceId ? panelById(id) : null;
+  if (panel?.placement.kind !== 'workspace') return null;
+  return { id, type: 'widget', ...pinnedPlace(panel.placement), height: Number.isFinite(panel.placement.height) ? panel.placement.height : PINNED_HEIGHT };
+}
+// A pinned widget's place and size scaled about its top left, with what it holds (its content's scale).
+function scaledPinned(id, factor) {
+  const box = pinnedBox(id);
+  return { x: box.x, y: box.y, width: round(box.width * factor), height: round(Math.min(1, box.height * factor)), scale: Math.round(scaleOfPanel(id) * factor * 100) / 100 };
+}
+// The page drawn with a pinned widget at another size, the blocks under it making way.
+function previewPinned(id, size) {
+  previewLayout({ key: 'pinned:' + id + '~' + JSON.stringify(size), ids: [id],
+    panels: list => list.map(item => (item.id === id ? { ...item, placement: { ...item.placement, ...size } } : item)) });
+  return true;
+}
+// A pinned widget sized by a grip: the blocks of every page under it make way. One step to undo.
+function sizePinned(id, size) {
+  intend({ label: 'panel size' });
+  queueOperation(state => {
+    const index = state.panels.findIndex(item => item.id === id);
+    if (index === -1 || state.panels[index].placement.kind !== 'workspace') return false;
+    state.panels[index] = { ...state.panels[index], placement: { ...state.panels[index].placement, ...size } };
+    makeRoomEverywhere(state);
+    return true;
+  }, true);
+}
+function placePinned(el, panel) {
+  const { x, y, width: wide } = pinnedPlace(panel.placement);
   el.dataset.pinned = 'true';
-  el.style.left = ((Number.isFinite(x) ? x : 0.5 - wide - 0.012) + 0.5) * 100 + '%';
-  el.style.top = ((Number.isFinite(y) ? y : -0.488) + 0.5) * 100 + '%';
+  el.style.left = (x + 0.5) * 100 + '%';
+  el.style.top = (y + 0.5) * 100 + '%';
   el.style.width = wide * 100 + '%';
   const turn = turnCss(turnOf('panel', panel));
   if (turn) el.style.transform = turn; else el.style.removeProperty('transform');
@@ -3102,13 +3171,14 @@ async function boot() {
     // The page drawn with the blocks at their new widths, marked when they would not fit.
     previewWidths: next => {
       if (!next) { previewLayout(null); return true; }
+      if (pinnedBox(next[0]?.id)) return previewPinned(next[0].id, { x: next[0].x, width: next[0].width });
       const { ok, heights } = widthsFit(next);
       const by = new Map(next.map(item => [item.id, item]));
       previewLayout({ key: 'width:' + next.map(item => item.id + '@' + item.x + '+' + item.width).join(';'), ids: [...by.keys()], invalid: !ok, fixed: [...by.keys()],
         nodes: list => list.map(node => (by.has(node.id) ? { ...node, x: by.get(node.id).x, width: by.get(node.id).width, height: round(heights.get(node.id) ?? node.height) } : node)) });
       return ok;
     },
-    keepWidths, previewScale, keepScale, scaleBounds,
+    keepWidths, previewScale, keepScale, scaleBounds, pinned: pinnedBox,
   });
   installOutlines({
     canvas, panelOf: panelById,
@@ -3138,8 +3208,8 @@ async function boot() {
       },
     },
   });
-  // The page is the window's: a window of another size draws it at another size, and its type with
-  // it (paintType); only the window's shape changes how tall what a block holds is.
+  // A window of another size draws the page at another size, and its type with it (paintType):
+  // the page keeps its shape, so what a block holds is as tall a share of it as before.
   new ResizeObserver(() => { if (!model) return; paintType(); reflowSoon(); scheduleMeasure(); geometry(); }).observe(canvas);
   document.fonts?.ready?.then(() => scheduleMeasure());
   document.addEventListener('scroll', geometry, true);

@@ -29,7 +29,7 @@ The book was closed, locked or switched while a call was under way. Calls in fli
 - "This widget already exists": use `widget.replace`, or `widget.close` first.
 - A widget on a page of another chapter is refused by name: open that chapter.
 - A script error appears in the status line at the top of the window. Fix the script and `widget.replace` it.
-- A library is not installed: `library.list`, then `library.request` and tell the user it waits in Settings › Libraries.
+- A library is not installed: `library.list`, then `library.request` and tell the user it waits in Settings › Widgets.
 
 ## A source is stale or unavailable
 
@@ -49,7 +49,7 @@ Terminals on Linux use a helper that is in the package. Run from source without 
 
 - The voice card offers *Sign in*: the ChatGPT sign-in is missing or expired.
 - No sound in or out: check the system's default microphone and output, and the system's own privacy setting for microphone access.
-- It connects but work fails: the provider for helpers in Settings › Models may not be ready; use its test there.
+- It connects but work fails: the provider chosen for helpers in Settings › Coordination may not be ready; Settings › Accounts shows each provider's state.
 
 ## Windows says the program is not trusted
 

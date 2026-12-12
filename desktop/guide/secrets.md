@@ -3,14 +3,22 @@ Credentials are kept in the book's wallet; agents refer to them by name and neve
 
 ## What it holds
 
-Named credentials of three kinds: `api-key`, `token` and `login` (an account name with a password). Each has a list of what it **may be used for**, set by the user:
+Named credentials of five kinds:
+
+- `variable`: an environment variable, its name (`GITHUB_TOKEN`) and value, given by that name to what it is allowed for;
+- `oauth`: a sign-in to a service, its access and refresh tokens, renewed by Adam;
+- `cookies`: one site's session cookies, taken from a browser panel or pasted;
+- `account`: one site's username and password, with which Adam signs in there again;
+- `secret`: anything else, a value and, if it is to be one, the variable it is given as.
+
+The earlier kinds are still accepted: `api-key` and `token` are a `variable`, `login` is an `account`. Each has a list of what it **may be used for**, set by the user:
 
 - `browser:https://host`: signing in on that site in the embedded browser;
 - `api:<connection>`: authenticating an API contract;
 - `program:<program>`: a particular utility;
 - `shell`: commands.
 
-A secret's value is encrypted at rest, with the operating system's keyring where there is one. It is never returned by any tool, shown in the interface after saving, or written to a log.
+A secret's value is encrypted at rest, with the operating system's keyring where there is one. Where there is none, the value is only obscured, not protected by a key: the book file's permissions are then the only protection, and Settings says so. It is never returned by any tool, shown in the interface after saving, or written to a log.
 
 ## What an agent can do
 
@@ -30,7 +38,7 @@ Never ask the user to say or paste a secret into the conversation, and never wri
 
 ## What is the user's
 
-In Settings › Secrets the user adds, replaces and removes credentials, sets what each may be used for, and turns on or off whether sign-ins made in the embedded browser are saved automatically. When saving is on, a login the user types into a site in the embedded browser is saved for that site.
+In Settings › Wallet the user adds, replaces and removes credentials, sets what each may be used for, and turns on or off whether sign-ins made in the embedded browser are saved automatically. When saving is on, a login the user types into a site in the embedded browser is saved for that site.
 
 ## Redaction
 

@@ -69,6 +69,6 @@ Run `.\Adam.exe --register-file-type` to make Adam open `.librorum` files on dou
 
 The check is the same `--verify-workspace` run as on Linux; nothing is skipped on Windows. The parts that differ most from Linux, and so are the most useful to hear about if they fail, are:
 
-- the terminal and shell widgets: on Windows a small helper in the package (`resources\app\runtime\win\adam-win.exe`) runs each process tree in a Job Object and provides the terminal through ConPTY, where Linux uses Python
+- the terminal and shell widgets: on Windows a small helper in the package (`resources\app\runtime\win\adam-win.exe`) runs each process tree in a Job Object and provides the terminal through ConPTY, where Linux uses a helper of its own (`adam-posix`, with Python as the fallback where it is not built)
 - the local API endpoint (a named pipe instead of a socket) and file paths
 - protected books, which on Windows are held in the app's memory while open

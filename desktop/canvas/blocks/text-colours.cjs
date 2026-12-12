@@ -1,4 +1,4 @@
-// The text colours of the document, read from the design tokens (renderer/tokens.css): every
+// The text colours of the document, read from the design tokens (ui/tokens.css): every
 // "--hue-<name>" there is one colour a run of text can carry, with "--hue-<name>-print" for the
 // export's white page. The stylesheet stays the single source; this only reads it.
 const fs = require('node:fs');

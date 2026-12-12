@@ -191,7 +191,7 @@ async function workspacePane({ current, preview }) {
   const adjustInput = element('p', 'settings-note', 'changes the padding of a widget, at its inner edge. What a block or a widget holds is scaled with the move key instead.');
   adjustInput.dataset.setting = 'layoutWheel';
   layout.append(element('h3', '', 'Layout'),
-    element('p', 'quiet settings-note', 'A page is the window: everything on it is a block (a block of text, with its tables and formulas, a picture, a widget) that stands where it was put, as a share of the page, and none lies over another. Type is set smaller on a small window and never larger than its size.'),
+    element('p', 'quiet settings-note', 'A page is a sheet of one shape, shown whole in the window: everything on it is a block (a block of text, with its tables and formulas, a picture, a widget) that stands where it was put, as a share of the page, and none lies over another. Type grows and shrinks with the page, so a line holds the same words in any window.'),
     toggle('Line blocks up as they are moved and sized', 'alignGuides'),
     element('p', 'quiet settings-note', 'A block that comes near a line is drawn to it, and the line is shown: the page\'s edges and its middle, and the edges and middles of the other blocks. Off, it goes exactly where it is let go.'),
     labelled('The wheel, with ' + sizeKeyName(config.sizeKey ?? 'auto', isMac(), config.layoutKey ?? 'auto') + ' held, over what it marks', adjustInput,
@@ -425,51 +425,23 @@ async function microphoneGroup({ current, preview }) {
 const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high' };
 const EFFORTS = ['minimal', 'low', 'medium', 'high'];
 
-async function legacyThreadOptions(saved, assistant) {
+// How hard the Codex program's own thread reasons, where that thread answers a call (a build
+// without Adam's call module): the efforts its model offers, or the usual ones.
+async function threadEffort(saved, assistant) {
   const offered = await call('models.list', { provider: 'codex' }).catch(() => []);
-  // ----- thinking: which model decides and acts
   const backendEffort = element('select', 'h-select');
   backendEffort.dataset.setting = 'backendEffort';
-  const effortField = labelled('Reasoning effort', backendEffort);
-  const offerEfforts = wanted => {
-    const model = (offered ?? []).find(item => item.id === assistant.model);
-    const efforts = model?.efforts?.length ? model.efforts : EFFORTS;
-    const choices = [['', model?.defaultEffort ? 'Default (' + (EFFORT_NAMES[model.defaultEffort] ?? model.defaultEffort) + ')' : 'Default'], ...named(efforts, EFFORT_NAMES)];
-    // With no model chosen, or none to ask, a stored effort is kept as it is.
-    if (wanted && !efforts.includes(wanted) && !model) choices.push([wanted, EFFORT_NAMES[wanted] ?? wanted]);
-    backendEffort.replaceChildren(...choices.map(([id, label]) => new Option(label, id)));
-    backendEffort.value = choices.some(([id]) => id === wanted) ? wanted : '';
-  };
-  offerEfforts(saved.backendEffort ?? '');
-  const helperInstructions = textArea(saved.realtimeStartInstructions, 'Built-in instructions');
-  const instructionsField = labelled('Instructions for the thinking model', helperInstructions, 'Replaces the built-in ones. The tool guide is always added.');
-  // ----- the Codex program's own options: what only a call it makes has (its paired thread)
-  const endInstructions = textArea(saved.realtimeEndInstructions);
-  const baseInstructions = textArea(saved.baseInstructions);
-  const developerInstructions = textArea(saved.developerInstructions);
-  const handoff = selectInput([['', 'Default'], ['thinking', 'Thinking'], ['commentary', 'Commentary'], ['bemTags', 'Channel tags']], saved.codexResponseHandoffMode ?? '');
-  const startupContext = checkbox('Include startup context', saved.includeStartupContext);
-  const reasoningStatus = checkbox('Report the thinking model’s reasoning status', saved.backendReasoningStatus);
-  const flushTail = checkbox('Flush the transcript tail when a call ends', saved.flushTranscriptTailOnSessionEnd);
-  const advancedPair = element('div', 'settings-pair');
-  advancedPair.append(labelled('Handoff mode', handoff));
-  const advanced = element('details', 'settings-group settings-advanced');
-  advanced.append(element('summary', '', 'The Codex program’s own thread'),
-    element('p', 'quiet settings-note', 'These options apply when the Codex program uses its own thread to handle a call.'),
-    labelled('Instructions at call end', endInstructions),
-    labelled('Base instructions of the thinking model', baseInstructions),
-    labelled('Developer instructions of the thinking model', developerInstructions),
-    effortField, instructionsField, advancedPair, startupContext.label, reasoningStatus.label, flushTail.label);
-
-  return { node: advanced, apply(next) {
-    for (const [key, control] of Object.entries({ backendEffort, realtimeStartInstructions: helperInstructions,
-      realtimeEndInstructions: endInstructions, baseInstructions, developerInstructions, codexResponseHandoffMode: handoff })) {
-      if (control.value.trim()) next[key] = control.value.trim();
-      else delete next[key];
-    }
-    Object.assign(next, { includeStartupContext: startupContext.input.checked, backendReasoningStatus: reasoningStatus.input.checked,
-      flushTranscriptTailOnSessionEnd: flushTail.input.checked });
-  } };
+  const model = (offered ?? []).find(item => item.id === assistant.model);
+  const efforts = model?.efforts?.length ? model.efforts : EFFORTS;
+  const wanted = saved.backendEffort ?? '';
+  const choices = [['', model?.defaultEffort ? 'Default (' + (EFFORT_NAMES[model.defaultEffort] ?? model.defaultEffort) + ')' : 'Default'], ...named(efforts, EFFORT_NAMES)];
+  // With no model chosen, or none to ask, a stored effort is kept as it is.
+  if (wanted && !efforts.includes(wanted) && !model) choices.push([wanted, EFFORT_NAMES[wanted] ?? wanted]);
+  backendEffort.replaceChildren(...choices.map(([id, label]) => new Option(label, id)));
+  backendEffort.value = choices.some(([id]) => id === wanted) ? wanted : '';
+  const group = element('section', 'settings-group');
+  group.append(element('h3', '', 'The Codex program’s own thread'), labelled('Reasoning effort', backendEffort, 'Applies when the Codex program’s own thread answers a call.'));
+  return { node: group, apply(next) { if (backendEffort.value) next.backendEffort = backendEffort.value; else delete next.backendEffort; } };
 }
 
 // part: 'call' (who opens it, hearing, speaking, the call) for Voice, or 'memory' (memory across
@@ -1049,7 +1021,7 @@ async function connectionsPane(_context, only = ['feeds', 'contracts', 'progs', 
         }))));
       wake.append(adder);
     }
-    // Other agent hosts whose sessions the book follows (host/ahp-follow.cjs): Adam only listens.
+    // Other agent hosts whose sessions the book follows (integrations/ahp-follow.cjs): Adam only listens.
     const followed = await call('sessions.hosts').catch(() => ({ hosts: [] }));
     const hosts = element('section', 'settings-group');
     hosts.append(element('h3', '', 'Agent hosts'),
@@ -1068,7 +1040,7 @@ async function connectionsPane(_context, only = ['feeds', 'contracts', 'progs', 
       hosts.append(card);
     }
     if (!followed.hosts.length) hosts.append(element('p', 'quiet', 'None yet.'));
-    // What the assistant was last woken for by a flagged session (host/wake-listener.cjs).
+    // What the assistant was last woken for by a flagged session (agents/triggers/wake-listener.cjs).
     const woken = history.find(item => item.triggerId === 'sessions');
     if (woken) hosts.append(element('p', 'result', 'Last waking: ' + woken.outcome + (woken.detail ? ' · ' + woken.detail : '') + ' · ' + new Date(woken.at).toLocaleString()));
     {
@@ -1221,7 +1193,7 @@ const SECTIONS = [
   ['The call', [
     ['voice', 'Voice', context => voicePane(context, 'call')],
     ['coordination', 'Coordination', compose(lead('How a call’s work is coordinated: who follows the call, what the sessions it starts run on, and what it remembers.'),
-      context => modelsPane(context, { call: true, roles: ['assistant', 'worker', 'wake'], scopes: ['research'], legacyThreadOptions }),
+      context => modelsPane(context, { call: true, roles: ['assistant', 'worker', 'wake'], scopes: ['research'], threadEffort }),
       context => voicePane(context, 'memory'), context => connectionsPane(context, ['hosts']))],
   ]],
   ['Where work is done', [

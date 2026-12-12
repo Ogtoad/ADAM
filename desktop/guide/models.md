@@ -3,31 +3,32 @@ Which model does what, and what the user needs for each to work.
 
 ## What a voice call is made of
 
-A call has parts, and Settings › Voice is laid out by them:
+A call has parts, and Settings › Voice and Settings › Coordination are laid out by them:
 
 | Part | What it is |
 |---|---|
 | **Session** | Who opens the call's audio connection and writes its configuration. |
 | **Hearing** | The microphone (open, or only while the talk key is held) and when a turn ends. |
-| **Thinking** | The model that decides and acts for the call. |
+| **Thinking** | The model that decides and acts for the call: the route *Helper model*, under Coordination. |
 | **Speaking** | The voice, and the model that hears and speaks. |
 | **Memory** | What a call starts from. |
 
 Who opens the session is the user's choice, and it decides what else can be chosen:
 
-- **Codex (the ChatGPT account).** The default. Codex opens the call on the user's ChatGPT sign-in through the `codex` command-line tool: no key, no charge per use. Codex writes the session, so it decides when a turn ends. The thinking is the route *Thinking in a call*: a Codex model there is paired with the call by Codex; a model of any other provider follows the call as a helper with the helpers' tools. The call is a session of Adam's AHP host (role `call`, listed with the helpers' sessions; a client allowed to see sessions can follow it): its chat has a turn for everything said to the voice, the voice's words, and each request the voice hands over as a tool call, with the runs that work for it told as children. The helper and the voice both follow it. The helper is given everything said, by you and by the voice: idle, that is a turn of it, continuing the one before; working, it is told at its next step and goes on, so speaking does not stop it (on Claude; on another route it is told when its run ends). Nothing it writes is said aloud: what it wants said it hands to the voice with the tool `call.report`, a signal that wakes the voice, either to say to you now or to keep as context. The voice is told, as context it keeps to itself, which steps the helper took, so it can answer what was done without asking again. Each thing said is a run on the route. Needs `codex` on `PATH`.
-- **Adam, with an API key.** Adam opens the call itself against the endpoint of Settings › Models and writes the session: how a turn ends (a pause, a finished sentence, or only the talk key), the voice, and the tools. The speaking model can use the workspace tools itself, or hand each request to the route *Thinking in a call* on any provider. Charged per use by the endpoint.
-- **Adam, with separate hearing and speaking.** No realtime service. What the user says is transcribed (a turn ends when Adam hears a pause, or only when the talk key comes up), the route *Thinking in a call* thinks (any provider), and the answer is read aloud. Hearing and speaking use the endpoint under Accounts or a speech server the user names, a local one included. Slower to answer than a realtime session.
+- **Your ChatGPT sign-in (Codex).** The default. The call is opened on the user's ChatGPT sign-in: no key, no charge per use. Adam's own call module carries the voice connection where the build has it, and then no `codex` is needed for the voice. Where the build has none, the `codex` command-line tool carries it and must be on `PATH` (`ADAM_CODEX_EMBEDDED=0` asks for the tool for one run). The service decides when a turn ends. The voice only talks and hands over. The thinking is the route *Helper model*, on any provider, a Codex model included: helpers with the helpers' tools. The call is a session of Adam's AHP host (role `call`, listed with the helpers' sessions; a client allowed to see sessions can follow it): its chat has a turn for everything said to the voice, the voice's words, and each request the voice hands over as a tool call, with the runs that work for it told as children. Each thing said, by you or by the voice, starts a helper session on the route, given the call's record. Up to four work at once; what is said meanwhile waits for a free one. A helper speaks by reporting: what it wants said it hands to the voice with the tool `call.report`, a signal that wakes the voice, either to say to you now or to keep as context. If a turn you are waiting on ends without a report, the helper's last message is said instead, so that you are not left without an answer. The voice is told, as context it keeps to itself, which steps the helper took, so it can answer what was done without asking again.
+- **Adam, with an API key.** Adam opens the call itself against the OpenAI-compatible endpoint of Settings › Accounts and writes the session: how a turn ends (a pause, a finished sentence, or only the talk key) and the voice. The speaking model has one tool, `handover`: it talks and hands each request to the helpers on the route *Helper model*, which work as on the ChatGPT sign-in. Charged per use by the endpoint.
+- **Adam, on xAI's voice API.** Adam opens the call itself on xAI's realtime voice API, with the agent named in Settings › Voice and an xAI API key. The key is read from `XAI_API_KEY` in the environment Adam starts in, or from the Secrets Wallet. The speaking model has the one tool `handover`, and the helpers work as above. Charged per use by xAI.
+- **Adam, with separate hearing and speaking.** No realtime service. What the user says is transcribed (a turn ends when Adam hears a pause, or only when the talk key comes up), the route *Helper model* thinks (any provider), and the answer is read aloud. Hearing and speaking use the endpoint under Accounts or a speech server the user names, a local one included. Slower to answer than a realtime session.
 
-All three need a network connection (or the local services), a microphone and speakers.
+All four need a network connection (or the local services), a microphone and speakers.
 
 ## The routes
 
-Settings › Models has one route per job, each a provider and a model picked from that provider's list:
+Settings › Coordination has one route per job, each a provider and a model picked from that provider's list:
 
-- **Thinking in a call**: the model that decides and acts for a voice call (see above for when it applies).
-- **Dispatched helpers**: each helper run that does an assignment in the background.
-- **Triggers and waking**: the turns a trigger or a waking signal starts, with nobody talking.
+- **Helper model**: the model that decides and acts for a voice call (see above).
+- **Default dispatch model**: each helper run that does an assignment in the background.
+- **Turns nobody started by talking**: the turns a trigger or a waking signal starts, with nobody talking.
 
 The providers:
 
@@ -41,7 +42,7 @@ Each Codex or Claude route can instead be set to **Adam runs the steps**. The pr
 
 ## Signed in
 
-Adam does not hold the ChatGPT or Claude sign-in: the two command-line tools do. Settings › Models shows for each provider whether it is ready (the tool was found, the account is signed in, a key is set) and can test it with one small request.
+Adam does not hold the ChatGPT or Claude sign-in: the two command-line tools do. Settings › Accounts shows for each provider whether it is ready (the tool was found, the account is signed in, a key is set) and can test it with one small request.
 
 - For the voice, click the voice card: it offers *Sign in* when needed. Adam keeps this sign-in in a profile of its own, so signing out of `codex` elsewhere does not affect it. In a session Adam opens there is no sign-in: the card needs the endpoint's key (or the speech server) to be set.
 - For Claude, the user signs in by running `claude` in a terminal.
@@ -51,7 +52,7 @@ If a tool is missing, the message names it: "The Codex CLI was not found…". In
 
 ## What is the user's
 
-Choosing providers and models, signing in and setting a key are the user's alone, in Settings › Models. An agent can say which provider a run used: `agent.diagnose { runId }` reports it.
+Choosing providers and models, signing in and setting a key are the user's alone: which model does what in Settings › Coordination, signing in and keys in Settings › Accounts. An agent can say which provider a run used: `agent.diagnose { runId }` reports it.
 
 ## What leaves the machine
 

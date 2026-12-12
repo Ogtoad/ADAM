@@ -1,7 +1,7 @@
 /* Adam renderer stylesheet: base elements, the shared components, then each surface.
    Every value comes from tokens.css; DESIGN.md describes the system.
    Document tree:
-     body > header#bar (status line + settings cog) | main#canvas (the page) | footer#strip | menu#context | dialog
+     body > header#bar (status line + settings cog) | div#desk > main#canvas (the page) | footer#strip | menu#context | dialog
      #canvas > div.node* > (div.block* | aside.panel)  +  aside.panel[data-pinned]*  +  aside.panel.voice (floating)
      aside.panel > header.panel-head (h2.panel-title + menu.panel-tools) + .panel-body [+ footer.panel-foot]
    Button rows are <menu> lists; status lines are <p class="panel-status"> inside a panel footer.
@@ -105,12 +105,15 @@ button:disabled { cursor: default; opacity: .55; }
 .book-locked .h-button-quiet { font-size: inherit; padding: var(--space-2) var(--space-4); }
 
 /* ---------- canvas: the page ---------- */
-/* The page is the viewport: the canvas fills the room between the bar and the strip, and each
-   block of it (a node, nodes.mjs) stands where it was put, in shares of it (main.mjs nodeElement).
-   Type is drawn at the book's size (or a text block's own, node.fontSize) on a page of 1600 by
-   1000 pixels or more, and smaller on a smaller page, by the side it is smaller on (--text-size,
-   --type-scale, main.mjs paintType). */
-#canvas { position: relative; min-width: 0; min-height: 0; overflow: hidden; caret-color: var(--ink); }
+/* The page is a sheet of one shape (--page-ratio, its width over its height: nodes.mjs REFERENCE,
+   set by main.mjs): the canvas is the largest sheet of that shape that fits the room between the
+   bar and the strip (the desk), in the middle of it. Each block of it (a node, nodes.mjs) stands
+   where it was put, in shares of it (main.mjs nodeElement), and type is as much larger or smaller
+   than the book's size (or a text block's own, node.fontSize) as the page is than 1600 by 1000
+   pixels (--text-size, --type-scale, main.mjs paintType). So a page is the same in a window of any
+   size or shape: only larger or smaller. */
+#desk { --page-ratio: 1.6; min-width: 0; min-height: 0; container-type: size; display: grid; place-items: center; overflow: hidden; }
+#canvas { position: relative; width: min(100cqw, 100cqh * var(--page-ratio)); aspect-ratio: var(--page-ratio); min-width: 0; min-height: 0; overflow: hidden; caret-color: var(--ink); }
 #canvas:focus { outline: none; }
 #canvas[data-editing="false"] { caret-color: transparent; }
 /* The caret shows only in a block being written in, never on the bare page (a panel's own fields
@@ -141,7 +144,7 @@ button:disabled { cursor: default; opacity: .55; }
   --leading: var(--text-leading);
   margin: 0 0 var(--block-gap); min-height: 1.5em;
   font: var(--weight-regular) var(--text-size) / var(--leading) var(--body-font, var(--text-font));
-  font-kerning: normal; font-variant-numeric: oldstyle-nums proportional-nums; text-rendering: optimizeLegibility;
+  font-kerning: normal; font-variant-numeric: oldstyle-nums proportional-nums; text-rendering: geometricPrecision;
   hyphens: auto; -webkit-hyphens: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none;
 }
 .block[data-kind="heading1"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.6125 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: 1.14; letter-spacing: var(--title-tracking, -.012em); text-transform: var(--title-case, none); text-align: var(--title-align, start); font-variant-numeric: lining-nums; padding-top: .32em; margin-bottom: .55em; text-wrap: balance; hyphens: manual; }
@@ -200,7 +203,7 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-kind="math"][data-align="left"] .katex-display { text-align: left; }
 .block[data-kind="math"][data-align="right"] .katex-display { text-align: right; }
 .block[data-kind="math"] .katex { font-size: 1.16em; }
-/* a code block: verbatim, monospaced, wrapped to the column */
+/* a code block: verbatim, monospaced, wrapped to the width of its block */
 /* What fills a node to its edges fades out softly over its inner margin (--fade), so a node's edge
    is not a hard line: a picture, a panel's content (more, with more padding: Alt and the wheel
    at its edge), a code block's ground. (On the content, not the node: the node's own outline,
@@ -537,7 +540,7 @@ dialog[data-settings="true"] { width: min(94vw, 940px); padding-top: var(--space
 .settings-lead { margin: 0 0 var(--space-7); font-size: var(--size-small); }
 #helper-workflow-descriptions p { margin: 0 0 var(--space-3); font-size: var(--size-small); }
 .settings-group { margin: 0 0 var(--space-8); }
-.settings-group > h3, .settings-advanced > summary { margin: 0 0 var(--space-5); }
+.settings-group > h3 { margin: 0 0 var(--space-5); }
 .settings-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
 .settings-note { margin: 0 0 var(--space-6); font-size: var(--size-small); }
 .setting-hint { display: block; font-size: var(--size-label); letter-spacing: 0; }

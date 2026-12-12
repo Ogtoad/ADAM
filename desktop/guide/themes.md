@@ -10,7 +10,7 @@ The look of the book is a setting of the book: type, spacing, density and a them
 | Setting | Values |
 |---|---|
 | `font`, `headingFont` | `serif`, `sans` or `mono` |
-| `fontSize` | 11 to 28: pixels on a page 1,600 pixels wide. Type is set smaller on a smaller window and never larger |
+| `fontSize` | 11 to 28: pixels on a page 1,600 pixels wide. Type grows and shrinks with the page, so a line holds the same words in any window |
 | `lineHeight` | 1.1 to 2.2 |
 | `paragraphSpacing` | 0 to 2.5, in em |
 | `headingScale` | 0.7 to 1.6 (1 is normal) |
@@ -27,7 +27,7 @@ The look of the book is a setting of the book: type, spacing, density and a them
 workspace.configure { "fontSize": 17, "theme": "1930s" }
 ```
 
-It returns the settings now in effect. The user has the same controls in Settings › Workspace.
+It returns the settings now in effect. The user has the same controls in Settings › Canvas.
 
 ## Themes
 
@@ -61,7 +61,7 @@ A theme is one stylesheet that:
 - embeds any font as a `data:` URL; nothing is loaded by address;
 - may offer palettes: further blocks `:root.palette-<name> { … }` of token values for the same rules. The `:root` values are the default palette. A palette may also style role classes, written as `:root.palette-<name> .h-button …`.
 
-`theme.save` checks the sheet against these rules and then **keeps it apart as pending**. It cannot be chosen yet. The user reads it and approves or declines it in Settings › Workspace. Only then does it appear in `themes` and can be chosen with `workspace.configure { theme }`.
+`theme.save` checks the sheet against these rules and then **keeps it apart as pending**. It cannot be chosen yet. The user reads it and approves or declines it in Settings › Canvas. Only then does it appear in `themes` and can be chosen with `workspace.configure { theme }`.
 
 Approval is the user's because a stylesheet, though it cannot run code or reach the network, restyles everything on screen, including the buttons that approve commands. Approving, declining and removing a theme are the user's alone.
 

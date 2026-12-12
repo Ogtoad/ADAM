@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
 
-// The process law (host/processes.cjs): each session is a process tree owned by these sessions.
+// The process law (runtime/processes.cjs): each session is a process tree owned by these sessions.
 // The pseudoterminal comes from the system's layer (platform/index.cjs: terminal.py on Linux,
 // runtime/win/adam-win.exe and ConPTY on Windows), which guards its own tree and ends it when
 // Adam dies; stop() and close() end the whole tree and resolve once it is gone.

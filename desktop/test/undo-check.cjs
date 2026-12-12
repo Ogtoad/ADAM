@@ -1,4 +1,4 @@
-// Real-app check of undo and redo (renderer/history.mjs), driven by the window's own mouse and
+// Real-app check of undo and redo (canvas/editing/history.mjs), driven by the window's own mouse and
 // keyboard (sendInputEvent): text typed into a block, a word coloured from the right-click menu,
 // Ctrl+Z (the colour goes, the text stays), Ctrl+Z (the typing goes), Ctrl+Shift+Z twice (both
 // back, with the selection), an agent's write in between that the undo leaves alone, a block

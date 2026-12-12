@@ -239,8 +239,8 @@ const workerTools = [
 // and pass. call.report speaks on the call. (voice.* is what a voice model that has tools of its
 // own calls; a session of a call does not.) Which of them a session uses is its own judgement
 // of the work in front of it.
-// (No sessions.inbox or sessions.subscribe: a turn is given the whole queue, and whoever starts a
-// session is told of what it does.)
+// (Nothing to read the queue or subscribe with: a turn is given the whole queue, and whoever
+// starts a session is told of what it does.)
 const CALL_SESSION_TOOLS = ['sessions.list', 'sessions.read', 'sessions.dispatch', 'sessions.steer', 'sessions.stop', 'sessions.delete', 'call.pass', 'call.report'];
 // What a session of a call is told outright on Codex, so that it need not look its tools up.
 const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'read', 'canvas.write', 'canvas.place', 'canvas.revise', 'canvas.erase', 'ui.effect'];
@@ -836,7 +836,6 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // kept after its session's last turn: a little longer than the provider keeps the process.
   const sessionAttachments = new Map();
   const gateTurns = new Map();
-  const GATE_MODEL = 'claude-haiku-5-5';
   const GATE_TURNS = 40;
   const SESSION_ATTACHMENT_MS = 12 * 60 * 1000;
   // What read reads with, whatever else its caller may do.
@@ -1245,14 +1244,19 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // Who thinks for a call on this machine: the route, or what stands in for it (models.cjs, thinking).
     thinkingRoute: (options) => models.thinking(options),
     // The request filter of a call (codex-backend.cjs filtered): true when what the user said
-    // asks for something, false when not, null when there is no answer. One fast Claude model,
-    // in a process kept for the call (models.cjs), so an answer takes under a second; it is
-    // started again every GATE_TURNS so what it has been told does not grow with the call.
+    // asks for something, false when not, null when there is no answer, 'off' when nobody can
+    // be asked. One small, fast model of the provider the call's helper runs on (models.cjs,
+    // small). On Claude it has a process of its own, kept for the call so an answer takes under
+    // a second, and started again every GATE_TURNS so what it has been told does not grow with
+    // the call; on Codex each answer is a thread of the app-server every completion shares; the
+    // endpoint is asked afresh each time, with room for a model that reasons before its word.
     requestGate: async ({ text = '', before = [], key, by = 'user', warm = false }) => {
       const count = gateTurns.set(key, (gateTurns.get(key) ?? 0) + 1).get(key);
       if (gateTurns.size > 8) gateTurns.delete(gateTurns.keys().next().value);
       try {
-        const out = await models.complete({ role: 'worker', provider: 'claude', model: GATE_MODEL, system: callRoles.GATE, coordinator: true, maxTokens: 16,
+        const on = await models.small('assistant');
+        if (!on) return 'off';
+        const out = await models.complete({ role: 'assistant', ...on, system: callRoles.GATE, coordinator: true, maxTokens: on.provider === 'openai' ? 256 : 16, measure: null,
           prompt: warm ? 'The call begins. Answer NO.' : (before.length ? 'Said just before:\n' + before.join('\n') + '\n\n' : '') + (by === 'voice' ? 'The voice says: ' : 'The user says: ') + String(text).slice(0, 2000),
           warmKey: 'gate:' + key + ':' + Math.floor(count / GATE_TURNS) });
         const word = String(out?.text ?? '').trim().toUpperCase();

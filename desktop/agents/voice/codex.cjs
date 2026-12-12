@@ -1,4 +1,4 @@
-// The app-server is a process tree under the process law (host/processes.cjs): close() ends it with
+// The app-server is a process tree under the process law (runtime/processes.cjs): close() ends it with
 // everything it started (the commands of its threads), and the kernel ends it if Adam dies.
 const processes = require('../../runtime/processes.cjs')
 const { createInterface } = require('node:readline')

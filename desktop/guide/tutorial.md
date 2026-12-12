@@ -60,7 +60,7 @@ A shell widget appears on the page showing the exact command, for example `ls -l
 
 Press **Decline** on a command you do not want; the assistant is told and should ask what you would like instead.
 
-You decide how much to be asked in **Settings › Access** (the cog in the top bar): *Ask me for each command*, *Allow*, or *Off*, separately for the voice assistant and for dispatched helpers. Helpers are set to *Allow* at first, because they work in the background.
+You decide how much to be asked in **Settings › System** (the cog in the top bar): *Ask me for each command*, *Allow*, or *Off*, separately for the voice assistant and for dispatched helpers. Helpers are set to *Allow* at first, because they work in the background.
 
 A command the assistant started ends when the call ends. If it should keep going (a server, say), press **Keep running** in its widget.
 
@@ -98,5 +98,5 @@ The same menu has **Save a copy…**, to keep a backup of the book as one file, 
 - "Go and do this in the background and tell me when it's done." (`dispatch`)
 - "Switch to the 1930s theme." (`themes`)
 - "Export this chapter as a PDF." (`export`)
-- Right-click empty space and choose *Browser…* for the browser over the window, or *Insert here › Browser panel…* for one on the page. Press Ctrl+Shift+P to inspect Activity.
+- Right-click empty space and choose *Browser…* for the browser over the window. Press Ctrl+Shift+P to inspect Activity.
 - Ask the assistant how to do anything else. It can read this guide; the list of topics is in `index`.

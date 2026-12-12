@@ -95,9 +95,9 @@ async function verifyBlocks({ window, call }) {
     await call('canvas.place', { nodeId: second.nodes[0].id, columns: 2 });
     await wait(() => js(`(() => { const n = document.querySelector('#canvas .node[data-node-id="${second.nodes[0].id}"]'); return n && getComputedStyle(n).columnCount === '2' || (n && [...n.querySelectorAll('*')].some(e => getComputedStyle(e).columnCount === '2')); })()`));
     console.log('PASS a text block set in two columns of its own is drawn in two');
-    // A text block of its own size is drawn at that size (scaled with the page, never above it).
+    // A text block of its own size is drawn at that size (scaled with the page).
     const sized = await call('canvas.write', { markdown: 'Large print', fontSize: 32 });
-    const ownSize = await wait(() => js(`(() => { const n = document.querySelector('#canvas .node[data-node-id="${sized.nodes[0].id}"] .block'); const c = document.getElementById('canvas'); return n && { px: parseFloat(getComputedStyle(n).fontSize), k: Math.min(1, c.clientWidth / 1600, c.clientHeight / 1000) }; })()`));
+    const ownSize = await wait(() => js(`(() => { const n = document.querySelector('#canvas .node[data-node-id="${sized.nodes[0].id}"] .block'); const c = document.getElementById('canvas'); return n && { px: parseFloat(getComputedStyle(n).fontSize), k: Math.min(c.clientWidth / 1600, c.clientHeight / 1000) }; })()`));
     assert.ok(Math.abs(ownSize.px - 32 * ownSize.k) < 0.6, 'drawn at its own size: ' + JSON.stringify(ownSize));
     console.log('PASS a text block of its own font size is drawn at that size (' + ownSize.px + 'px)');
 
@@ -183,7 +183,7 @@ async function verifyBlocks({ window, call }) {
     assert.ok(hints.includes('Cover title') && hints.includes('Pull quote'), 'each empty block shows its hint: ' + JSON.stringify(hints));
     const cover = zine.blocks.find((block) => block.hint === 'Cover title');
     await call('canvas.write', { markdown: 'Night Market', replace: cover.id });
-    const drawnCover = await wait(() => js(`(() => { const n = document.querySelector('#canvas .block[data-block-id="${cover.id}"]'); const c = document.getElementById('canvas'); return n && n.textContent === 'Night Market' && { px: parseFloat(getComputedStyle(n).fontSize), align: getComputedStyle(n).textAlign, k: Math.min(1, c.clientWidth / 1600, c.clientHeight / 1000) }; })()`), 4000);
+    const drawnCover = await wait(() => js(`(() => { const n = document.querySelector('#canvas .block[data-block-id="${cover.id}"]'); const c = document.getElementById('canvas'); return n && n.textContent === 'Night Market' && { px: parseFloat(getComputedStyle(n).fontSize), align: getComputedStyle(n).textAlign, k: Math.min(c.clientWidth / 1600, c.clientHeight / 1000) }; })()`), 4000);
     assert.ok(Math.abs(drawnCover.px - 72 * drawnCover.k * 1.6125) < 3 || Math.abs(drawnCover.px - 72 * drawnCover.k) < 1, 'the cover title at its template size: ' + JSON.stringify(drawnCover));
     assert.equal(drawnCover.align, 'center');
     console.log('PASS New page from template ▸ Zine lays out its seven empty text blocks, on two √2:1 sheets, with their hints; one filled in place keeps its size and alignment');

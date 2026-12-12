@@ -79,7 +79,7 @@ test('a call is opened from the start request and its events are the app-server\
   const heard = notices(server);
   const { thread } = await server.request('thread/start', { model: 'gpt-helper' });
   await server.request('thread/realtime/start', { threadId: thread.id, outputModality: 'audio', voice: 'arbor', model: 'gpt-live-x',
-    initialItems: [{ role: 'user', text: 'earlier' }], delegationAckFiller: false, clientManagedHandoffs: true, realtimeStartInstructions: 'for the helper',
+    initialItems: [{ role: 'user', text: 'earlier' }], delegationAckFiller: false, clientManagedHandoffs: true, realtimeStartInstructions: 'without a prompt of ours there is nothing to put it after',
     version: 'v3', transport: { type: 'webrtc', sdp: 'v=0 offer' } });
   const { userFirstName, ...sent } = seen.opened[0];
   assert.deepEqual(sent, { sdp: 'v=0 offer', auth: { kind: 'codex', home: '/profile' }, model: 'gpt-live-x', voice: 'arbor',
@@ -162,6 +162,22 @@ test('a call made by the module has the Models route think, whatever provider it
   assert.deepEqual(saved, [], 'the helper thread record is not touched');
   await made.stop('user');
   assert.equal(seen.stops >= 1, true);
+});
+
+test('the voice of a call made by the module is told what it should already know: the recap, the workspace and the linked files, and no recap with memory off', async (t) => {
+  const memory = { record() {}, seed: () => [], briefing: () => ({ recap: 'Earlier calls: owls.', snapshot: 'The workspace now: one page.' }), helperThread: () => null, saveHelperThread() {}, protected: () => false };
+  const extra = { memory, contextBriefing: () => 'Linked: notes.md' };
+  const remembering = backend(t, { extra });
+  await remembering.handlers.start('v=0\r\noffer', 'call-1');
+  const told = remembering.seen.opened[0].instructions;
+  assert.equal(told.endsWith('\n\nEarlier calls: owls.\n\nThe workspace now: one page.\n\nLinked: notes.md'), true, 'after Adam\'s prompt, the note');
+  assert.equal(told.length > 'Earlier calls: owls.\n\nThe workspace now: one page.\n\nLinked: notes.md'.length + 2, true, 'the prompt is still there');
+  await remembering.made.stop('user');
+  const forgetting = backend(t, { settings: { memory: false }, extra });
+  await forgetting.handlers.start('v=0\r\noffer', 'call-1');
+  assert.equal(forgetting.seen.opened[0].instructions.endsWith('\n\nLinked: notes.md'), true);
+  assert.doesNotMatch(forgetting.seen.opened[0].instructions, /Earlier calls|The workspace now/);
+  await forgetting.made.stop('user');
 });
 
 test('with nobody to think, a call made by the module has its voice alone, which is told so when it hands something over', async (t) => {

@@ -6,14 +6,13 @@ const { createCacheMetrics } = require('../providers/cache-metrics.cjs');
 
 test('the stable prefix depends on settings and tools only, in a fixed order', () => {
   const tools = [{ name: 'b', inputSchema: { type: 'object', properties: { y: {}, x: {} } } }, { name: 'a', description: 'A.' }];
-  const one = helperPrefix({ thread: { model: 'gpt', developerInstructions: 'Be brief.' }, tools, workspaceRoot: '/w', sandbox: { cwd: '/w', sandbox: 'workspace-write' } });
-  const two = helperPrefix({ thread: { developerInstructions: 'Be brief.', model: 'gpt' }, tools: [...tools].reverse(), workspaceRoot: '/w', sandbox: { sandbox: 'workspace-write', cwd: '/w' } });
+  const one = helperPrefix({ thread: { model: 'gpt' }, tools, workspaceRoot: '/w', sandbox: { cwd: '/w', sandbox: 'workspace-write' } });
+  const two = helperPrefix({ thread: { model: 'gpt' }, tools: [...tools].reverse(), workspaceRoot: '/w', sandbox: { sandbox: 'workspace-write', cwd: '/w' } });
   assert.equal(JSON.stringify(one), JSON.stringify(two));
   assert.equal(fingerprint(one), fingerprint(two));
   assert.deepEqual(one.dynamicTools.map((tool) => tool.name), ['a', 'b']);
-  assert.match(one.developerInstructions, /^Be brief\.\n\nYou are the helper behind the voice/);
+  assert.match(one.developerInstructions, /^You are the helper behind the voice/);
   assert.notEqual(fingerprint(helperPrefix({ thread: { model: 'other' }, tools })), fingerprint(helperPrefix({ thread: { model: 'gpt' }, tools })));
-  assert.equal(helperPrefix({ thread: {}, role: 'Custom role.' }).developerInstructions.split('\n\n')[0], 'Custom role.');
   assert.equal(startupNote({ linked: 'L', recap: 'R', snapshot: 'S' }), 'R\n\nS\n\nL', 'always recap, workspace, links');
   assert.equal(startupNote({ snapshot: 'S' }), 'S');
 });

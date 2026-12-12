@@ -2,7 +2,7 @@
 // Adam asks which system it runs on for processes or terminals; it uses what this exports.
 // Why each part is what it is: runtime/PLATFORMS.md.
 //
-// trees  starting a process tree with an owner, and ending all of it (host/processes.cjs builds
+// trees  starting a process tree with an owner, and ending all of it (runtime/processes.cjs builds
 //        launch, execFile, killTree and Owner on these):
 //   prepare(file, args, { guard, scope, env, cwd, stdio })
 //            -> { file, args, options, guarded, unit, self?, started?(child) }: what to spawn so the

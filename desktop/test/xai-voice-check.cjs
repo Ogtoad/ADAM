@@ -2,8 +2,8 @@
 // against a WebSocket server made up here that speaks as xAI's reference says: the session is
 // chosen in the voice settings, the socket is opened with the key as a bearer header on the
 // agent's address, the session is written, what the (made-up) microphone hears arrives as PCM,
-// what the service says is played by the card, the user speaking stops it, and a function call
-// runs a workspace tool whose result goes back. It leaves the voice settings as they were.
+// what the service says is played by the card, the user speaking stops it, and the voice's one
+// tool, handover, is taken at once and answered that the work is under way. It leaves the voice settings as they were.
 // The key and the address are this check's own: XAI_API_KEY and ADAM_XAI_URL are set for its
 // duration, and the address is taken only because it is on this machine.
 const assert = require('node:assert/strict');

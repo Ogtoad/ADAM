@@ -1,6 +1,6 @@
-// SQLite owns the chapter: one row per block, in order. Nothing else about a chapter's text is
-// stored here: where a block stands is its node's (to-nodes.cjs, nodes.mjs), and a
-// panel in the text is anchored to a block (placement.blockId).
+// SQLite owns the chapter: one row per block, in order, holding the block's content and the node
+// it is in (block.node). Nothing else about a chapter's text is stored here: where a block stands
+// is its node's place (to-nodes.cjs, nodes.mjs).
 const { decodeAddress } = require('../layout/chapter-flow.mjs');
 
 const schema = `
@@ -30,8 +30,8 @@ function blockTimes(db, chapterId) {
   return times;
 }
 
-// Nor where a block stands: the layout puts it at the first place it fits in the window it is
-// drawn in. Older books said which column a block started (`column`) and at what height (`top`);
+// Nor where a block stands: that is the place of the node it is in (nodes.mjs).
+// Older books said which column a block started (`column`) and at what height (`top`);
 // those are read past and never written.
 const placeless = ({ column: _column, top: _top, ...block }) => block;
 const readBlocks = (db, chapterId) => db.prepare('SELECT body FROM block WHERE chapter_id=? ORDER BY position')

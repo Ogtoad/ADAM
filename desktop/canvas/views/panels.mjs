@@ -537,7 +537,7 @@ function shellView(config) {
 
 // The stylesheets of a widget frame, as text (a sandboxed frame cannot load the app's files):
 // the tokens, the shared classes and the frame's own page, in the order the host's frames use
-// (host/style-classes.cjs FRAME_STYLES), so a class renders the same in both. Asking for CSS
+// (ui/style-classes.cjs FRAME_STYLES), so a class renders the same in both. Asking for CSS
 // keeps a dev server (Vite) from answering with the stylesheet as a script.
 export const FRAME_STYLES = ['tokens.css', 'classes.css', 'frame.css'];
 const frameCss = typeof fetch === 'function' && typeof document !== 'undefined'

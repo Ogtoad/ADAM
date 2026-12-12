@@ -1,6 +1,6 @@
 // Measures prompt reuse at voice and helper startup on the signed-in Codex route: a cold start, a
 // quick reconnect, a restart after a call was cut off, and a later restart, through Adam's own
-// voice backend (voice/codex-backend.cjs) and the renderer's own WebRTC call (renderer/media.mjs).
+// voice backend (voice/codex-backend.cjs) and the renderer's own WebRTC call (agents/voice/media.mjs).
 // Each call waits for the voice session to be up, runs one short helper turn (as a handoff
 // would), and ends. Prints the cache metrics it recorded: counts and timings only.
 //

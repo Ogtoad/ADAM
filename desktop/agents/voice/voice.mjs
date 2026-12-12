@@ -276,7 +276,7 @@ export function voiceView(callbacks, config = {}) {
     start() { if (track?.muted) { talking = true; setMuted(false); } },
     end() { if (talking) { talking = false; setMuted(true); } },
   });
-  // The talk key pressed while another program has the keyboard (host/global-talk.cjs). It only
+  // The talk key pressed while another program has the keyboard (app/electron/global-talk.cjs). It only
   // ever says "down": toggle turns the microphone over at each press; hold opens it and keeps it
   // open while the key's repeats keep arriving, the first wait being long enough for the
   // system's delay before a held key starts repeating.

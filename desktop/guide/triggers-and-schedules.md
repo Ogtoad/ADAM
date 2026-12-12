@@ -23,7 +23,7 @@ trigger.save { "id": "failed-ci", "name": "CI failed", "sourceId": "workspace.gi
   "instruction": "Read the failed run and write a short summary on the page titled Build log." }
 ```
 
-A trigger is **saved switched off**. The user switches it on in Settings › Connections, and can switch it off or remove it there. Say that it is waiting.
+A trigger is **saved switched off**. The user switches it on in Settings › Web apps and connections, and can switch it off or remove it there. Say that it is waiting.
 
 When a trigger fires while the workspace is idle, Adam starts a new assistant turn with the instruction and the event. During a voice call or a running turn the event is delivered there instead, as a note beginning `ADAM_TRIGGER`. A turn that a trigger started should call `trigger.inbox {}` before it finishes: it returns further events delivered to this turn since it last looked.
 

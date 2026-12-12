@@ -57,6 +57,6 @@ A utility that only reads is ready once its contract is approved and the user en
 
 ## What is the user's
 
-Approving a contract, approving and enabling a utility, and removing either are the user's, in Settings › Connections. Say what you saved and that it is waiting there.
+Approving a contract, approving and enabling a utility, and removing either are the user's, in Settings › Web apps and connections. Say what you saved and that it is waiting there.
 
 Cover the workflows that are useful, not only the fetches, and give each utility a description that says what it does and what it changes.

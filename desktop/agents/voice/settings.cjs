@@ -14,7 +14,6 @@ const REALTIME = Object.freeze({
   // How a turn ends: the service hears the pause, the service judges the sentence finished, or
   // only the talk key ends it.
   turnDetections: ['server', 'semantic', 'none'],
-  thinkings: ['speaker', 'route'],
 })
 // A session with hearing and speaking as separate services (pipeline-backend.cjs): the models
 // and voices an OpenAI-compatible speech service is asked for. A local speech server has its
@@ -30,8 +29,8 @@ const PIPELINE = Object.freeze({
 
 // Construct separate allowlisted payloads for realtime startup and backing thread startup.
 function sessionOptions(input, voices) {
-  const result = { includeStartupContext: input.includeStartupContext === true }
-  for (const key of ['model', 'prompt', 'realtimeStartInstructions', 'realtimeEndInstructions']) {
+  const result = {}
+  for (const key of ['model', 'prompt']) {
     const value = input[key]?.trim()
     if (value) result[key] = value
   }
@@ -40,15 +39,7 @@ function sessionOptions(input, voices) {
     if (!voices.includes(input.voice)) throw new Error('Select a voice from the current v3 catalog.')
     result.voice = input.voice
   }
-  if (input.codexResponseHandoffMode) {
-    if (!['thinking', 'commentary', 'bemTags'].includes(input.codexResponseHandoffMode))
-      throw new Error('Unknown handoff mode.')
-    result.codexResponseHandoffMode = input.codexResponseHandoffMode
-  }
   if (typeof input.delegationAckFiller === 'boolean') result.delegationAckFiller = input.delegationAckFiller
-  for (const key of ['backendReasoningStatus', 'flushTranscriptTailOnSessionEnd']) {
-    if (input[key] === true) result[key] = true
-  }
   return result
 }
 
@@ -71,9 +62,6 @@ function threadOptions(saved) {
   const thread = {}
   if (saved.backendModel?.trim()) thread.model = saved.backendModel.trim()
   if (saved.backendEffort?.trim()) thread.config = { model_reasoning_effort: saved.backendEffort.trim() }
-  for (const key of ['baseInstructions', 'developerInstructions']) {
-    if (saved[key]?.trim()) thread[key] = saved[key].trim()
-  }
   return thread
 }
 // How much of the workspace memory a call starts with: [setting, default, least, most].
@@ -90,9 +78,6 @@ function preferences(input, voices) {
   const thread = threadOptions(input)
   if (thread.model) result.backendModel = thread.model
   if (thread.config) result.backendEffort = thread.config.model_reasoning_effort
-  for (const key of ['baseInstructions', 'developerInstructions']) {
-    if (thread[key]) result[key] = thread[key]
-  }
   // Starting the voice when the app opens is on unless it was switched off, so off is stored.
   if (input.autoStart === false) result.autoStart = false
   if (input.helperMode === 'orchestrator') result.helperMode = 'orchestrator'
@@ -109,8 +94,6 @@ function preferences(input, voices) {
   if (input.session !== undefined && input.session !== '' && !SESSION_IDS.includes(input.session)) throw new Error('Unknown session: ' + input.session)
   if (['realtime', 'pipeline'].includes(input.session)) result.session = input.session
   require('./xai-settings.cjs').xaiPreferences(input, result)
-  if (input.thinking !== undefined && input.thinking !== '' && !REALTIME.thinkings.includes(input.thinking)) throw new Error('Unknown choice of who thinks.')
-  if (input.thinking === 'route') result.thinking = 'route'
   if (input.turnDetection !== undefined && input.turnDetection !== '' && !REALTIME.turnDetections.includes(input.turnDetection)) throw new Error('Unknown turn detection.')
   if (['semantic', 'none'].includes(input.turnDetection)) result.turnDetection = input.turnDetection
   if (input.realtimeVoice) {

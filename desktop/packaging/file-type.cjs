@@ -11,7 +11,7 @@
 // then update-mime-database, update-desktop-database and xdg-mime default, where installed.
 //
 // The commands are short and run synchronously before the app starts (spawnSync with a timeout),
-// outside host/processes.cjs, which guards the long-lived processes of an open book.
+// outside runtime/processes.cjs, which guards the long-lived processes of an open book.
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');

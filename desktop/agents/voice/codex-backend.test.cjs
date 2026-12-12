@@ -1,6 +1,6 @@
 // The voice backend's hold on its Codex app-servers: the account server is started again after it
 // disconnects, a call stopped while starting attaches nothing, and stop and close end every
-// process tree promptly. (The call's behaviour itself is checked in host/voice-backend.test.cjs.)
+// process tree promptly. (The call's behaviour itself is checked in agents/voice/voice-backend.test.cjs.)
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

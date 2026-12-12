@@ -1,4 +1,4 @@
-// The keys the checks press, by platform, as the window's own defaults have them (renderer/
+// The keys the checks press, by platform, as the window's own defaults have them (ui/
 // keys.mjs): the command key for shortcuts and for moving and resizing is Cmd on macOS and Ctrl
 // elsewhere, and a word is deleted with Option on macOS and Ctrl elsewhere.
 const mac = process.platform === 'darwin';

@@ -33,7 +33,7 @@ function registerCallSignals({ add, relay, wakeListener, fact }) {
       catch { tellings.get(id)?.(false); tellings.delete(id); }
     });
     return { told, spoken: told && speak, ...(String(a.text).length > 4000 ? { changes: ['The text was ' + String(a.text).length + ' characters and only the first 4000 were handed over: say the rest in a second call, or shorter.'] } : {}) };
-  }, 'Report to the voice call: hand it something. It wakes the voice with it. speak true: something the voice should say to the user now: your answer to what they asked, a correction, a question only the user can answer, or that the work will take a while. speak false (the default): context the voice should know and keeps to itself. On a call, this is the only way anything of yours is said aloud. Fails when there is no call.');
+  }, 'Report to the voice call: hand it something. It wakes the voice with it. speak true: something the voice should say to the user now: your answer to what they asked, a correction, a question only the user can answer, or that the work will take a while. speak false (the default): context the voice should know and keeps to itself. On a call, this is how you speak; if a turn the user waits on ends without one, its final message is said instead. Fails when there is no call.');
   // A session of a call confirms it read what it was given and that there is nothing for it to
   // do or say: a call of its own, so that "nothing" is not a word in its answer to be recognised.
   add('call.pass', { reason: { type: 'string', maxLength: 300 } }, [], (a, principal) => {

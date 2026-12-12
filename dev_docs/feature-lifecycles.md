@@ -216,7 +216,7 @@ Start a block on a page and type; what is under it makes way, down to the page's
 
 **Dependencies.** Click geometry and type metrics → free room and making way (`nodes.mjs`) → stored nodes and their blocks → measured height written back.
 
-**Implementation.** [canvas/layout/columns.mjs](../desktop/canvas/layout/columns.mjs) · [canvas/layout/chapter-flow.mjs](../desktop/canvas/layout/chapter-flow.mjs) · [app/window/main.mjs](../desktop/app/window/main.mjs) · [canvas/blocks/chapter-blocks.cjs](../desktop/canvas/blocks/chapter-blocks.cjs) · [canvas/layout/page-reference.cjs](../desktop/canvas/layout/page-reference.cjs)
+**Implementation.** [canvas/blocks/nodes.mjs](../desktop/canvas/blocks/nodes.mjs) · [canvas/layout/canvas-places.cjs](../desktop/canvas/layout/canvas-places.cjs) · [app/window/main.mjs](../desktop/app/window/main.mjs) · [canvas/blocks/chapter-blocks.cjs](../desktop/canvas/blocks/chapter-blocks.cjs) · [canvas/layout/page-reference.cjs](../desktop/canvas/layout/page-reference.cjs)
 
 **Product reference.** [guide/writing.md](../desktop/guide/writing.md) · [guide/keys-and-gestures.md](../desktop/guide/keys-and-gestures.md)
 
@@ -234,7 +234,7 @@ Place blocks and panels anywhere on a page, with what is in the way making way, 
 
 **Dependencies.** Node and panel IDs → node places and pin obstacles (`nodes.mjs` makeWay) → measured heights → layout and geometry reports.
 
-**Implementation.** [canvas/layout/panel-layout.cjs](../desktop/canvas/layout/panel-layout.cjs) · [canvas/layout/panel-anchor.mjs](../desktop/canvas/layout/panel-anchor.mjs) · [canvas/layout/layout.mjs](../desktop/canvas/layout/layout.mjs) · [canvas/views/resize.mjs](../desktop/canvas/views/resize.mjs) · [agents/voice/voice-wrap.mjs](../desktop/agents/voice/voice-wrap.mjs)
+**Implementation.** [canvas/layout/panel-layout.cjs](../desktop/canvas/layout/panel-layout.cjs) · [canvas/layout/canvas-places.cjs](../desktop/canvas/layout/canvas-places.cjs) · [canvas/layout/placements.mjs](../desktop/canvas/layout/placements.mjs) · [canvas/layout/guides.mjs](../desktop/canvas/layout/guides.mjs) · [canvas/views/moves.mjs](../desktop/canvas/views/moves.mjs) · [canvas/views/edges.mjs](../desktop/canvas/views/edges.mjs) · [canvas/blocks/nodes.mjs](../desktop/canvas/blocks/nodes.mjs)
 
 **Product reference.** [guide/panels.md](../desktop/guide/panels.md)
 
@@ -438,13 +438,13 @@ Allow custom drawing and interaction within a bounded frame that follows the boo
 
 Show the user what the assistant is attending to while keeping nearby text legible.
 
-**Lifecycle.** A helper or voice operation addresses a block or panel. A transient UI effect reaches the renderer, which resolves the target and highlights, focuses or selects it. Voice events drive the listening eye, activity log and card state. Dragging or resizing recalculates text wrapping around its contour. Ending the call or releasing a view clears transient listeners.
+**Lifecycle.** A helper or voice operation addresses a block or panel. A transient UI effect reaches the renderer, which resolves the target and highlights, focuses or selects it. Voice events drive the listening eye, activity log and card state. The card floats over the page: dragging or resizing it moves no text. Ending the call or releasing a view clears transient listeners.
 
-**Consumers and constraints.** User, voice call and cooperating helpers. Effects can be acknowledged and some can expire; durable canvas edits use a separate path. The voice card and a rectangular pin reserve space differently.
+**Consumers and constraints.** User, voice call and cooperating helpers. Effects can be acknowledged and some can expire; durable canvas edits use a separate path. A rectangular pin reserves room on every page; the voice card reserves none.
 
 **Dependencies.** Canvas target IDs → transient effect delivery → DOM attention/pointing state. Voice activity and measured card bounds also feed rendering.
 
-**Implementation.** [agents/voice/attention.mjs](../desktop/agents/voice/attention.mjs) · [agents/voice/pointing.mjs](../desktop/agents/voice/pointing.mjs) · [agents/voice/voice-state.mjs](../desktop/agents/voice/voice-state.mjs) · [agents/voice/voice-eye.mjs](../desktop/agents/voice/voice-eye.mjs) · [agents/voice/voice-wrap.mjs](../desktop/agents/voice/voice-wrap.mjs) · [sources/store.js](../desktop/sources/store.js)
+**Implementation.** [agents/voice/attention.mjs](../desktop/agents/voice/attention.mjs) · [agents/voice/pointing.mjs](../desktop/agents/voice/pointing.mjs) · [agents/voice/voice-state.mjs](../desktop/agents/voice/voice-state.mjs) · [agents/voice/voice-eye.mjs](../desktop/agents/voice/voice-eye.mjs) · [sources/store.js](../desktop/sources/store.js)
 
 **Product reference.** [guide/panels.md](../desktop/guide/panels.md)
 
@@ -682,7 +682,7 @@ Allow a book to use a realtime API session or a pipeline with separate speech se
 
 **Dependencies.** Microphone and turn detection → realtime endpoint or recognition service → model/tool calls → audio output and teardown.
 
-**Implementation.** [agents/voice/realtime-backend.cjs](../desktop/agents/voice/realtime-backend.cjs) · [agents/voice/pipeline-backend.cjs](../desktop/agents/voice/pipeline-backend.cjs) · [agents/voice/media.mjs](../desktop/agents/voice/media.mjs) · [agents/voice/session.cjs](../desktop/agents/voice/session.cjs)
+**Implementation.** [agents/voice/port/port-server.cjs](../desktop/agents/voice/port/port-server.cjs) · [agents/voice/port/connection.cjs](../desktop/agents/voice/port/connection.cjs) · [agents/voice/pipeline-backend.cjs](../desktop/agents/voice/pipeline-backend.cjs) · [agents/voice/media.mjs](../desktop/agents/voice/media.mjs) · [agents/voice/session.cjs](../desktop/agents/voice/session.cjs)
 
 **Product reference.** [guide/models.md](../desktop/guide/models.md)
 

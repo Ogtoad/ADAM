@@ -350,10 +350,9 @@ test('a call starts from the workspace memory and adds to it; switching memory o
   // The amounts are kept with memory off (switching it on again brings them back); a setting
   // nothing reads is not stored.
   await handlers['settings:save']({ memory: false, historyItems: 20, continuityEnabled: true });
-  assert.deepEqual((await handlers['settings:read']()).saved, { includeStartupContext: false, memory: false, historyItems: 20 });
+  assert.deepEqual((await handlers['settings:read']()).saved, { memory: false, historyItems: 20 });
   await handlers['settings:save']({
-    memory: false, developerInstructions: 'Be brief.', baseInstructions: 'My helper base.',
-    prompt: 'Use my saved speaking style.',
+    memory: false, prompt: 'Use my saved speaking style.',
   });
   await handlers.stop();
   await handlers.start('v=0\r\n', 'call-2');
@@ -361,8 +360,7 @@ test('a call starts from the workspace memory and adds to it; switching memory o
   assert.notEqual(second, server);
   const secondThread = second.requests.find((r) => r.method === 'thread/start').params;
   const secondCall = second.requests.find((r) => r.method === 'thread/realtime/start').params;
-  assert.match(secondThread.developerInstructions, /^Be brief\.\n\nYou are the helper/, 'the saved instructions come first');
-  assert.equal(secondThread.baseInstructions, 'My helper base.');
+  assert.match(secondThread.developerInstructions, /^You are the helper/);
   assert.equal(secondCall.prompt, 'Use my saved speaking style.');
   assert.doesNotMatch(secondThread.developerInstructions, /saved speaking style/);
   assert.equal(second.requests.find((r) => r.method === 'thread/realtime/start').params.realtimeStartInstructions, undefined, 'no briefing');
@@ -804,6 +802,19 @@ test('the request filter, when switched on, lets what the user says start a turn
   await settle();
   assert.equal(asked.length, 3, 'the handoff starts a turn whatever the filter says of the words');
   assert.ok(gated.length - before <= 1);
+});
+
+test('a request filter nobody can answer is off for the call: what the user says starts a turn at once, and it is not asked again', async (t) => {
+  const gated = [], asked = [];
+  const { server, marks } = await call(t, { saved: { requestGate: true }, assistantRoute: () => ({ provider: 'claude', model: 'sonnet' }), followDelayMs: 0,
+    gate: async (ask) => { gated.push(ask); return 'off'; },
+    think: async (turn) => { asked.push(turn); return { text: 'NOTHING', runId: 'run-' + asked.length }; } });
+  await settle();
+  assert.deepEqual(gated.map((ask) => ask.warm), [true], 'asked once, as the call begins');
+  server.notice('thread/realtime/transcript/done', { role: 'user', text: 'Hmm, okay, yeah.' });
+  await settle();
+  assert.deepEqual([gated.length, asked.length], [1, 1]);
+  assert.ok(!marks.some((mark) => /^Request filter/.test(mark)), marks.join(' | '));
 });
 
 test('with the request filter off nothing is asked of it', async (t) => {

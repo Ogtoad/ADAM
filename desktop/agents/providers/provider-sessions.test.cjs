@@ -403,7 +403,7 @@ test('orchestrated workers fork a live parent at its recorded position and prune
   await until(() => reports.length === 3);
   assert.equal((await tool('sessions.list', {})).sessions.length, 0);
   assert.equal((await tool('sessions.list', {includeFinished:true})).sessions.length, 3);
-  assert.match(JSON.stringify(await tool('sessions.inbox', {})), /Verify the receipt/);
+  assert.match(JSON.stringify(ws.orchestration.open('call-orchestrated').read(0, 20)), /Verify the receipt/);
 });
 
 
@@ -437,16 +437,14 @@ test('automatic subscriptions use the creator role and stop at call replacement'
   const grantsOf = id => ws.agents.workerTools.grants(ws.agents.list().find(r => r.origin === id));
   assert.deepEqual([grantsOf(branch.id).includes('result.search'), grantsOf(branch.id).includes('canvas.erase')], [true, false], 'the parent\'s scope: research');
   assert.equal(grantsOf(other.id).includes('canvas.erase'), true, 'its own scope: page');
-  // A session of the call has no tool to subscribe with: whoever starts a session is told of it.
-  await assert.rejects(invoke('sessions.subscribe', {id: a.id}), /no grant for it/);
-  await assert.rejects(ws.callAsVoice('sessions.subscribe', {id: a.id}), /created by your role/);
+  // There is no tool to subscribe with: whoever starts a session is told of it.
+  for (const gone of ['sessions.subscribe', 'sessions.inbox']) await assert.rejects(ws.callAsVoice(gone, {id: a.id}), /Unknown operation/);
   const run = ws.agents.list().find(r => r.origin === a.id);
   ws.agents.appendOutput(run, 'subscribed');
   assert.equal(updates.at(-1).text, 'subscribed');
   ws.attachVoice({...relay, callId: 'call-second'});
   ws.agents.appendOutput(run, 'old-call');
   assert.equal(updates.at(-1).text, 'subscribed');
-  await assert.rejects(ws.callAsVoice('sessions.subscribe', {id: b.dispatchId}), /created by your role/);
   env.store.hold = false;
   for (const finish of env.store.held.splice(0)) finish();
   await deciding;

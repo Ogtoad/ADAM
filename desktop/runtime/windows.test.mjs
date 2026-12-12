@@ -1,5 +1,5 @@
 // The process law on Windows, checked against the operating system: the same owners and endings as
-// host/processes.test.cjs and runtime.test.mjs check on Linux. Each tree is made of Node processes
+// runtime/processes.test.cjs and runtime.test.mjs check on Linux. Each tree is made of Node processes
 // (Windows has no sh or sleep): a plain child, a DETACHED_PROCESS child, and an orphan whose own
 // parent has already exited (out of reach of taskkill /T, which follows parent ids). Runs only on
 // Windows, with runtime/win/adam-win.exe built (node desktop/runtime/win/build.cjs).

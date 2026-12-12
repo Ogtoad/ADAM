@@ -322,6 +322,12 @@
   "removedTools": {
     "owner": [
       "canvas.turnPage"
+    ],
+    "voice": [
+      "subscribe_session"
     ]
-  }
+  },
+  "removedVoiceAliases": [
+    "subscribe_session"
+  ]
 }
