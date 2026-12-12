@@ -39,7 +39,7 @@ test('cleanPatch checks live updates against element keys and kinds', () => {
 
 // A tiny stand-in for LiveSources: one projection, a signal log, synchronous batches.
 function fixture() {
-  let doc = { revision: 3, blockId: null, blocks: [], panels: [] };
+  let doc = { revision: 3, pageId: null, pages: [], nodes: [], blocks: [], panels: [] };
   const rows = new Map();
   const signals = [];
   const batches = [];
@@ -88,9 +88,10 @@ function fixture() {
 
 test('a widget has a document definition and a projection row', async () => {
   const f = fixture();
-  const { panelId } = await f.call('widget.create', { title: 'Plans', spec, column: 2, top: 0.5 });
+  const { panelId } = await f.call('widget.create', { title: 'Plans', spec, place: { x: 0, y: 0, width: 0.4 } });
   assert.match(panelId, /^panel\.widget\./);
-  assert.deepEqual(f.doc().panels[0].placement, { kind: 'page', column: 2, top: 0.5 });
+  assert.deepEqual(f.doc().panels[0].placement, { kind: 'page' });
+  assert.deepEqual(f.doc().nodes.map((node) => [node.id, node.type, node.x, node.y, node.width]), [[panelId, 'widget', 0, 0, 0.4]], 'a block of the page, with the panel\'s id');
   assert.deepEqual(Object.keys(f.doc().panels[0].config), ['title', 'spec', 'by'], 'no live state in the document, only what it is and who made it');
   const row = f.rows.get(panelId);
   assert.deepEqual(row.values, { name: 'draft', plan: null, todo: ['t1'] });
@@ -152,7 +153,7 @@ test('close removes the row and reconcile follows the document', async () => {
   assert.throws(() => f.call('widget.read', { panelId }), /Unknown widget/);
   // A panel added by another path (the renderer saving the document) gets a row on reconcile; a removed one loses it.
   const doc = f.doc();
-  doc.panels.push({ id: 'panel.widget.x', kind: 'widget', config: { title: 'X', spec }, placement: { kind: 'page', column: 1, top: 0 } });
+  doc.panels.push({ id: 'panel.widget.x', kind: 'widget', config: { title: 'X', spec }, placement: { kind: 'page' } });
   f.setDoc(doc);
   assert.equal(f.widgets.reconcile(), 1);
   assert.equal(f.rows.get('panel.widget.x').title, 'X');

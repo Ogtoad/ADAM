@@ -11,10 +11,26 @@ const { build, collect, registerExport, FORMATS } = require('./export.cjs');
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const run = (text, marks = [], extra = {}) => ({ text, marks, ...extra });
 const block = (kind, runs, extra = {}) => ({ id: Math.random().toString(36).slice(2), kind, align: 'left', runs, ...extra });
+const N = require('../blocks/nodes.mjs');
+// Blocks laid out on pages, each in a block of the page of its own, one under another: pages is
+// [[blocks of page 1], [blocks of page 2], …]. (In reverse order of y, to show reading order is
+// by place, not by the order the rows are kept in.)
+function lay(doc, pages) {
+  doc.pages = pages.map((_, index) => ({ id: 'page-' + (index + 1) + '-' + doc.chapterId }));
+  doc.nodes = [];
+  doc.blocks = [];
+  pages.forEach((blocks, index) => blocks.forEach((item, at) => {
+    const node = { id: 'n-' + item.id, type: N.typeFor(item.kind), page: doc.pages[index].id, x: -0.4, y: -0.49 + at * 0.05, width: 0.8, height: 0.04 };
+    doc.nodes.unshift(node);
+    doc.blocks.unshift({ ...item, node: node.id });
+  }));
+  doc.pageId = doc.pages[0]?.id ?? null;
+  return doc;
+}
 function book() {
   const canvas = new Canvas(new DatabaseSync(':memory:'), { title: 'Field notes' });
   const doc = canvas.read();
-  doc.blocks = [
+  const blocks = [
     block('heading1', [run('Results')]),
     block('paragraph', [run('Plain, '), run('bold', ['bold']), run(', '), run(' italic ', ['italic']), run(', '), run('under', ['underline']), run(', '), run('a`b', ['code']), run(' and '), run('E=mc^2', ['math']), run(' with a '), run('link', [], { link: 'https://example.com/a b' }), run('. Not *markdown* <b>html</b> # x')]),
     block('listItem', [run('first')]), block('listItem', [run('second')]),
@@ -25,10 +41,10 @@ function book() {
     block('heading2', [run('<script>alert(1)</script>')]),
     block('paragraph', [run('Second page')], { id: 'page-two' }),
   ];
+  lay(doc, [blocks.slice(0, -1), blocks.slice(-1)]);
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   canvas.createChapter({ title: 'Appendix' });
-  const appendix = canvas.read();
-  appendix.blocks = [block('paragraph', [run('In the appendix')])];
+  const appendix = lay(canvas.read(), [[block('paragraph', [run('In the appendix')])]]);
   canvas.save({ baseRevision: appendix.revision, canvas: appendix });
   canvas.openChapter({ number: 1 });
   return canvas;
@@ -36,8 +52,7 @@ function book() {
 
 test('Markdown keeps every block kind and mark, escapes what would read as syntax', async () => {
   const canvas = book();
-  // The window reports that its second page begins with the last block.
-  const { bytes } = await build(canvas, { format: 'markdown', what: 'page', page: 1 }, { pages: [{ first: 'page-two' }] });
+  const { bytes } = await build(canvas, { format: 'markdown', what: 'page', page: 1 });
   const md = bytes.toString('utf8');
   assert.match(md, /^# Results\n\n/);
   assert.ok(md.includes('Plain, **bold**,  *italic* , <u>under</u>, ``a`b`` and $E=mc^2$ with a [link](https://example.com/a%20b)'), md);
@@ -69,9 +84,10 @@ test('standalone HTML: MathML maths, escaped code, inline images, nothing to loa
 
 test('scopes: a page, a chapter by number, the whole book with chapter titles', async () => {
   const canvas = book();
-  const reported = [{ first: 'page-two' }];
-  assert.deepEqual(collect(canvas, { what: 'page', page: 2 }, reported).chapters[0].blocks.map((item) => item.id), ['page-two']);
-  assert.equal(collect(canvas, { what: 'page' }).chapters[0].blocks.length, 10, 'with no window the chapter is one page');
+  assert.deepEqual(collect(canvas, { what: 'page', page: 2 }).chapters[0].blocks.map((item) => item.id), ['page-two']);
+  assert.equal(collect(canvas, { what: 'page' }).chapters[0].blocks.length, 9, 'the page showing');
+  assert.equal(collect(canvas, { what: 'chapter' }).chapters[0].blocks.at(-1).id, 'page-two', 'a chapter page by page');
+  assert.equal(collect(canvas, { what: 'chapter' }).chapters[0].blocks[0].kind, 'heading1', 'each page in reading order');
   assert.equal(collect(canvas, { what: 'chapter', chapter: 2 }).title, 'Appendix');
   const whole = collect(canvas, { what: 'book' });
   assert.equal(whole.title, 'Field notes');
@@ -81,7 +97,8 @@ test('scopes: a page, a chapter by number, the whole book with chapter titles', 
   const html = (await build(canvas, { format: 'html', what: 'book' })).bytes.toString('utf8');
   assert.ok(html.includes('<h1 class="chapter">Appendix</h1>'));
   assert.throws(() => collect(canvas, { what: 'chapter', chapter: 3 }), /Unknown chapter 3/);
-  assert.throws(() => collect(canvas, { what: 'page', page: 7 }, reported), /Unknown page 7/);
+  assert.throws(() => collect(canvas, { what: 'page', page: 7 }), /Unknown page 7/);
+  assert.ok(html.includes('<hr class="page">'), 'a page break between pages');
   await assert.rejects(build(canvas, { format: 'docx' }), /Unknown export format docx/);
   await assert.rejects(build(canvas, { format: 'pdf' }), /needs the desktop app/);
 });
@@ -116,7 +133,7 @@ test('selection export clips UTF-16 ranges across blocks and preserves rich bloc
   const first = block('paragraph', [run('discard '), run('A😀', ['bold']), run(' linked', [], { link: 'https://example.com' })], { id: 'first' });
   const image = block('image', [], { src: PNG, alt: 'between' });
   const last = block('paragraph', [run('Finish hidden')], { id: 'last' });
-  const doc = { bookId: 'book', revision: 3, chapterId: 'chapter', blocks: [first, image, last] };
+  const doc = lay({ bookId: 'book', revision: 3, chapterId: 'chapter' }, [[first, image, last]]);
   const canvas = { read: () => doc };
   const selection = { bookId: 'book', revision: 3, start: { blockId: first.id, offset: 8 }, end: { blockId: last.id, offset: 6 } };
   const args = { what: 'selection', selection };
@@ -137,12 +154,12 @@ test('selection export clips UTF-16 ranges across blocks and preserves rich bloc
   assert.throws(() => collect(canvas, { ...args, selection: { ...selection, bookId: 'another' } }), /another book/);
   assert.throws(() => collect(canvas, { ...args, selection: { ...selection, start: { blockId: 'first', offset: 10 } } }), /Unicode/);
   assert.throws(() => collect(canvas, { ...args, selection: { ...selection, start: { blockId: 'first', offset: 100 } } }), /outside its block/);
-  assert.throws(() => collect(canvas, { ...args, selection: { ...selection, start: selection.end, end: selection.start } }), /chapter order/);
-  assert.throws(() => collect(canvas, { ...args, selection: { ...selection, end: selection.start } }), /chapter order/);
+  assert.throws(() => collect(canvas, { ...args, selection: { ...selection, start: selection.end, end: selection.start } }), /reading order/);
+  assert.throws(() => collect(canvas, { ...args, selection: { ...selection, end: selection.start } }), /reading order/);
   assert.throws(() => collect(canvas, { ...args, selection: { ...selection, end: { blockId: 'elsewhere', offset: 0 } } }), /outside the chosen chapter/);
 
   const formula = block('paragraph', [run('Use '), run('x^2', ['math']), run(' here')], { id: 'formula' });
-  const formulaCanvas = { read: () => ({ ...doc, blocks: [formula] }) };
+  const formulaCanvas = { read: () => lay({ ...doc }, [[formula]]) };
   assert.throws(() => collect(formulaCanvas, { ...args, selection: { ...selection,
     start: { blockId: 'formula', offset: 5 }, end: { blockId: 'formula', offset: 7 } } }), /formula must be selected whole/);
 });

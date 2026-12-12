@@ -1,8 +1,10 @@
 // Real-app check of editing across blocks, driven by the window's own keyboard (sendInputEvent)
 // and the clipboard: Ctrl+B over a selection that spans two blocks marks it and deletes nothing;
 // several lines pasted into a paragraph become blocks of their own, in one undo step; a word
-// delete at the start of a block joins it to the one before, once. It works in a chapter of its
-// own, deleted again at the end.
+// delete at the start of a block joins it to the one before, once; a click selects a block and a
+// double click edits it; the menu on selected text formats exactly it; typing stops at the foot of
+// the page and a paste too long says the rest did not fit. It works in a chapter of its own,
+// deleted again at the end.
 const assert = require('node:assert/strict');
 const { MOD, WORD } = require('./mod.cjs');
 
@@ -39,16 +41,26 @@ async function verifyEditing({ window, call, clipboard }) {
 
   contents.focus();
   const chapter = await call('chapter.create', { title: 'Editing check' });
-  await wait(() => js(`document.getElementById('chapter').textContent === 'Editing check' && !!document.querySelector('#canvas .block')`).catch(() => false));
-  await call('canvas.write', { markdown: 'Alpha first paragraph\n\nBeta second paragraph\n\nGamma third paragraph' });
+  await wait(() => js(`document.getElementById('chapter').textContent === 'Editing check'`).catch(() => false));
+  // (A new chapter has no page and no block until something is written.)
+  const first = await call('canvas.write', { markdown: 'Alpha first paragraph\n\nBeta second paragraph\n\nGamma third paragraph', x: -0.45, y: -0.45, width: 0.4 });
+  const textNode = first.nodes[0].id;
   await wait(async () => (await lines()).length === 3);
   await wait(() => js(`!!(${blockWith('Gamma')})`));
-  // Editing starts with a click in a block.
+  // A click on a block selects it as a block of the page (no caret); a double click edits it,
+  // with the caret where it was clicked.
   const point = await js(`(()=>{ const r=(${blockWith('Alpha')}).getBoundingClientRect(); return { x: Math.round(r.x+20), y: Math.round(r.y+r.height/2) } })()`);
+  const press = (at, count, button = 'left') => { send({ type: 'mouseDown', x: at.x, y: at.y, button, clickCount: count }); send({ type: 'mouseUp', x: at.x, y: at.y, button, clickCount: count }); };
   send({ type: 'mouseMove', x: point.x, y: point.y });
-  for (const kind of ['mouseDown', 'mouseUp']) send({ type: kind, x: point.x, y: point.y, button: 'left', clickCount: 1 });
-  for (const kind of ['mouseDown', 'mouseUp']) send({ type: kind, x: point.x, y: point.y, button: 'left', clickCount: 2 });
+  press(point, 1);
+  await wait(() => js(`document.querySelector('#canvas .node[data-node-id="${textNode}"]')?.dataset.selected === 'true'`));
+  await pause(300);
+  assert.equal(await js(`document.querySelector('#canvas').dataset.editing`), 'false', 'a click selects the block and puts no caret in it');
+  press(point, 1);
+  press(point, 2);
   await wait(() => js(`document.querySelector('#canvas').dataset.editing === 'true'`));
+  assert.equal(await js(`getSelection().anchorNode?.parentElement?.closest('.block')?.textContent.startsWith('Alpha') ?? false`), true, 'the caret is in the block double-clicked');
+  console.log('PASS editing: a click selects a block (no caret), a double click edits it with the caret where it was clicked');
 
   // ---------- a mark over a selection that spans blocks ----------
   await select('Alpha', 6, 'Beta', 4);
@@ -80,11 +92,11 @@ async function verifyEditing({ window, call, clipboard }) {
   assert.deepEqual((await lines()).slice(2, 4), ['Gamma onetwo', 'three third paragraph'], 'joined once, and the joined block is gone');
   console.log('PASS editing: Ctrl+Backspace at the start of a block joins it to the one before');
 
-  // A highlight begun outside every block (a drag from the bare column beside the text) is
+  // A highlight begun outside every block (at the very start of the text block's box, before its first paragraph) is
   // still reported, as what it covers of each block it reaches.
   const [firstLine, secondLine] = await lines();
   await js(`(()=>{ const blocks=[...document.querySelectorAll('#canvas .block')].filter(node => node.textContent); const range=document.createRange()
-    range.setStart(blocks[0].closest('.column'), 0); range.setEnd(document.createTreeWalker(blocks[1], NodeFilter.SHOW_TEXT).nextNode(), 1)
+    range.setStart(blocks[0].closest('.node'), 0); range.setEnd(document.createTreeWalker(blocks[1], NodeFilter.SHOW_TEXT).nextNode(), 1)
     getSelection().removeAllRanges(); getSelection().addRange(range); return true })()`);
   const reported = await wait(async () => { const now = await call('canvas.selection', {}); return now && !now.collapsed && now; });
   assert.deepEqual(reported.blocks.map((block) => [block.start, block.end]), [[0, firstLine.length], [0, 1]], 'the first block whole, the second to where the highlight ends');
@@ -92,110 +104,100 @@ async function verifyEditing({ window, call, clipboard }) {
   assert.ok(secondLine.startsWith(reported.blocks[1].text));
   console.log('PASS editing: a highlight that starts outside a block is reported with the blocks it covers');
 
-  // ---------- a chapter that holds more than fits ----------
-  // Laying the text out never changes the document. Text that does not fit the page goes on, on
-  // the next page (one more number in the strip), whoever wrote it and whatever took the room;
-  // nothing about pages is written.
-  await call('chapter.create', { title: 'Editing pages' });
-  await wait(() => js(`document.getElementById('chapter').textContent === 'Editing pages'`));
-  const pagesChapter = (await call('canvas.read', {})).chapterId;
-  // The numbers in the strip (the empty page after the last, New page, is not one of these),
-  // and the one showing.
-  const sheets = () => js(`document.querySelectorAll('#pages ol button[data-page]:not([data-blank])').length`);
-  const sheetShown = () => js(`[...document.querySelectorAll('#pages ol button[data-page]')].findIndex(node => node.getAttribute('aria-current') === 'page') + 1`);
-  const stored = async () => (await call('canvas.read', {})).blank ? 'blank' : 'text';
-  const state = async () => JSON.stringify({ columns: await js(`[...document.querySelectorAll('#canvas > .column')].map(column => [column.dataset.overflow, column.scrollHeight, column.clientHeight, column.querySelectorAll(':scope > .block').length])`), sheets: await sheets(), shown: await sheetShown() });
-  const until = (check) => wait(check).catch(async (error) => { throw Error(error.message + ' — ' + await state() + ' ' + await js(`JSON.stringify({ sheet: document.getElementById('canvas').dataset.sheet, editing: document.getElementById('canvas').dataset.editing, first: [...document.querySelectorAll('#canvas > .column > .block')].map(n => n.textContent.slice(0, 9) + '/' + n.textContent.length), caret: getSelection().anchorNode?.parentElement?.closest('.block')?.textContent.slice(0, 9) ?? null, strip: [...document.querySelectorAll('#pages ol button[data-page]')].map(n => n.textContent + (n.getAttribute('aria-current') ? '*' : '')) })`) + ' blockId=' + (await call('canvas.read', {})).blockId); });
-  const noOverflow = `![...document.querySelectorAll('#canvas > .column')].some(column => column.dataset.overflow === 'true')`;
-  let written = 0;
-  while ((await sheets()) < 2) {
-    assert.ok(written < 400, 'the page never ran over: ' + await state());
-    // Short paragraphs, so that a column holds several whatever the window's size: a block alone
-    // in a column stays there however long it gets, which is not what is tried here.
-    await call('canvas.write', { markdown: 'Fill ' + (++written) + '. ' + 'The page fills its columns with this line. '.repeat(5) });
-    await pause(300);
-  }
-  await pause(1200);
-  assert.equal(await stored(), 'text', 'writing made no empty page');
-  // (The view follows what the agent wrote, to the page it is on.)
-  await until(() => js(noOverflow));
-  // Every block of the chapter is on a page, in order: nothing is out of reach.
-  const ids = async () => (await call('canvas.read', {})).blocks.map((block) => block.id);
-  const reach = async () => {
-    const seen = [];
-    for (let n = 1; n <= await sheets(); n++) {
-      await js(`document.querySelectorAll('#pages ol button[data-page]')[${n - 1}].click()`);
-      await until(async () => (await sheetShown()) === n);
-      await pause(350);
-      // (Not the copy that shows a part of a paragraph cut between columns: it is no block.)
-      seen.push(...await js(`[...document.querySelectorAll('#canvas > .column > .block:not(.block-echo)')].map(node => node.dataset.blockId)`));
-    }
-    // A page is what the canvas shows at once: each block is on a page, in order. A paragraph
-    // cut at the foot of a page goes on at the top of the next: it is on both, counted once.
-    return seen.filter((id, index) => id !== seen[index - 1]);
-  };
-  assert.deepEqual(await reach(), await ids(), 'the pages hold the chapter\'s blocks, each once, in order');
-  console.log('PASS editing: text an agent writes past what fits goes on, on the next page; nothing about pages is stored (' + written + ' paragraphs, ' + await sheets() + ' pages)');
-  const sheetsFull = await sheets();
-  const rows = Array.from({ length: 10 }, (_, n) => ['Row ' + (n + 1), String(n)]);
-  await js(`document.querySelector('#pages ol button[data-page]').click()`);
-  await until(async () => (await sheetShown()) === 1);
-  // The host has the reader's place once the window has saved it: a widget made now is anchored
-  // to the block the page showing begins with, and so is on it.
-  // (The page showing is the one marked in the strip; the view may show a page beside it.)
-  const firstShown = await js(`document.querySelector('#pages ol button[aria-current="page"]').dataset.start`);
-  await until(async () => (await call('canvas.read', {})).blockId === firstShown);
-  await call('widget.create', { title: 'Room taker', panelId: 'panel.widget.room', column: 1, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
-  await wait(() => js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')`));
-  await call('canvas.pin', { baseRevision: (await call('canvas.read', {})).revision, panelId: 'panel.widget.room' });
-  await pause(1500);
-  // With the widget pinned, on every sheet: the text makes room and nothing is cut or lost.
-  assert.deepEqual(await reach(), await ids());
-  assert.equal(await js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')?.isConnected`), true, 'the pinned widget is on the last page too');
-  assert.ok((await sheets()) >= sheetsFull, 'the text takes at least the pages it took');
-  await call('panel.close', { panelId: 'panel.widget.room' });
-  await until(async () => !(await js(`!!document.querySelector('.panel[data-panel-id="panel.widget.room"]')`)) && (await sheets()) === sheetsFull);
-  console.log('PASS editing: a pinned widget takes room on every page; with it gone the text is back on the pages it took');
-  // Typing past the end of a page: the caret goes on to the next one, and the view with it.
-  await js(`document.querySelector('#pages ol button[data-page]').click()`);
-  await until(async () => (await sheetShown()) === 1);
-  await pause(400);
-  // The spread can show adjacent sheets. Find the last text on the selected sheet by
-  // its boundary markers instead of matching a visible block by its (possibly empty) text.
-  const tailId = await js(`(() => {
-    const sheet = document.querySelector('#pages ol button[aria-current="page"]');
-    const nodes = [...document.querySelectorAll('#canvas > .column > .block')];
-    const start = nodes.findIndex(node => node.dataset.blockId === sheet.dataset.start);
-    const next = nodes.findIndex(node => node.dataset.blockId === sheet.dataset.next);
-    return start < 0 ? null : nodes.slice(start, next > start ? next : undefined)
-      .findLast(node => node.textContent.trim())?.dataset.blockId;
-  })()`);
-  assert.ok(tailId, 'the selected sheet has a final paragraph to edit');
-  const tail = 'document.querySelector(' + JSON.stringify('#canvas [data-block-id="' + tailId + '"]') + ')';
-  await js(`(() => {
-    const node = ${tail};
-    node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-    document.querySelector('#canvas[contenteditable=true]')?.focus();
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    range.collapse(false);
-    const selection = getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-  })()`);
-  await until(() => js(`document.querySelector('#canvas').dataset.editing === 'true'`));
-  const typed = ' Typed on at the end of a full sheet, more than its last column has room for.';
-  // More than the room the sheet has left, which is less than one of its paragraphs.
-  await contents.insertText(typed.repeat(14));
-  await until(async () => (await sheetShown()) > 1 && await js(`(() => { const s = getSelection(); const node = s.anchorNode?.parentElement?.closest('.block') ?? s.anchorNode; return !!node?.isConnected && node.textContent.endsWith(${JSON.stringify(typed)}); })()`));
-  console.log('PASS editing: typing past the end of a page takes the caret, and the view, to the next page');
+  // ---------- formatting from the menu on a selection ----------
+  const entry = (start) => `[...document.querySelectorAll('#context button')].find(node => (node.firstChild?.textContent ?? '').trim().startsWith(${JSON.stringify(start)}))`;
+  const menuOpen = () => js(`!document.getElementById('context').hidden`);
+  const selectWord = (blockStart, word) => js(`(()=>{
+    const block=${blockWith(blockStart)}; const walker=document.createTreeWalker(block,NodeFilter.SHOW_TEXT); let node
+    while((node=walker.nextNode())&&!node.nodeValue.includes(${JSON.stringify(word)}));
+    const from=node.nodeValue.indexOf(${JSON.stringify(word)}); const range=document.createRange(); range.setStart(node,from); range.setEnd(node,from+${word.length})
+    getSelection().removeAllRanges(); getSelection().addRange(range)
+    const box=range.getBoundingClientRect(); return { x: Math.round(box.x+box.width/2), y: Math.round(box.y+box.height/2) } })()`);
+  const runsOf = async (start) => (await page()).blocks.find((block) => text(block).startsWith(start))?.runs ?? [];
+  key('Escape');
+  await wait(() => js(`document.querySelector('#canvas').dataset.editing !== 'true'`));
+  const formatted = await call('canvas.write', { markdown: 'Format this word and that one', x: 0.05, y: -0.45, width: 0.4 });
+  await wait(() => js(`!!(${blockWith('Format this')})`));
+  const fPoint = await js(`(()=>{ const r=(${blockWith('Format this')}).getBoundingClientRect(); return { x: Math.round(r.x+10), y: Math.round(r.y+r.height/2) } })()`);
+  send({ type: 'mouseMove', x: fPoint.x, y: fPoint.y });
+  press(fPoint, 1); press(fPoint, 2);
+  await wait(() => js(`document.querySelector('#canvas').dataset.editing === 'true'`));
+  let at = await selectWord('Format this', 'word');
+  send({ type: 'mouseMove', x: at.x, y: at.y });
+  press(at, 1, 'right');
+  await wait(menuOpen);
+  const shows = await js(`(()=>{
+    const labels=[...document.querySelectorAll('#context button')].map(n=>(n.firstChild?.textContent ?? '').trim());
+    return { bold: labels.includes('Bold'), swatch: !!document.querySelector('#context .swatch[title="Blue"]'), size: labels.includes('Text size'), font: labels.includes('Font'), link: labels.includes('Link…'), kinds: labels.includes('Heading'), align: labels.includes('Center'), blockMenu: labels.some(l => /^Delete/.test(l)) } })()`);
+  assert.deepEqual(shows, { bold: true, swatch: true, size: true, font: true, link: true, kinds: true, align: true, blockMenu: false }, 'the menu on a selection formats it');
+  await js(`(${entry('Bold')}).click()`);
+  await wait(async () => (await runsOf('Format this')).some((run) => run.text === 'word' && run.marks?.includes('bold')));
+  at = await selectWord('Format this', 'word');
+  press(at, 1, 'right');
+  await wait(menuOpen);
+  await js(`document.querySelector('#context .swatch[title="Blue"]').click()`);
+  await wait(async () => (await runsOf('Format this')).some((run) => run.text === 'word' && run.color === 'blue'));
+  const styled = (await runsOf('Format this')).filter((run) => run.marks?.includes('bold') || run.color);
+  assert.deepEqual(styled.map((run) => run.text), ['word'], 'exactly that word is bold and blue: ' + JSON.stringify(await runsOf('Format this')));
+  console.log('PASS editing: the menu on a selected word has marks, colours, size, font, Link…, kinds and alignment; Bold and Blue change exactly that word');
+  // The block selected as a block of the page first, then text in it selected: still the formatting menu.
+  key('Escape');
+  await wait(() => js(`document.querySelector('#canvas').dataset.editing !== 'true'`));
+  send({ type: 'mouseMove', x: fPoint.x, y: fPoint.y });
+  press(fPoint, 1);
+  await wait(() => js(`document.querySelector('#canvas .node[data-node-id="${formatted.nodes[0].id}"]')?.dataset.selected === 'true'`));
+  at = await selectWord('Format this', 'that');
+  press(at, 1, 'right');
+  await wait(menuOpen);
+  const labels = await js(`[...document.querySelectorAll('#context button')].map(n=>(n.firstChild?.textContent ?? '').trim())`);
+  assert.ok(labels.includes('Italic') && !labels.some((label) => /^Delete/.test(label)), 'text selected in a selected block: the formatting menu, not the block menu: ' + JSON.stringify(labels));
+  await js(`(${entry('Italic')}).click()`);
+  await wait(async () => (await runsOf('Format this')).some((run) => run.text === 'that' && run.marks?.includes('italic')));
+  console.log('PASS editing: with the block selected as a block too, text selected in it gets the formatting menu');
+  key('Escape');
+  await js(`getSelection().removeAllRanges(); true`);
 
+  // ---------- a block stops at the foot of the page ----------
+  const nodeOf = async (id) => (await page()).nodes.find((node) => node.id === id);
+  const message = () => js(`document.getElementById('message').textContent`);
+  const low = await call('canvas.write', { markdown: 'Near the foot', x: -0.45, y: 0.3, width: 0.2 });
+  const lowId = low.nodes[0].id;
+  await wait(() => js(`!!(${blockWith('Near the foot')})`));
+  await js(`(()=>{ const b=${blockWith('Near the foot')}; b.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true})); document.querySelector('#canvas[contenteditable=true]')?.focus();
+    const r=document.createRange(); r.selectNodeContents(b); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); return true })()`);
+  await wait(() => js(`document.querySelector('#canvas').dataset.editing === 'true'`));
+  const piece = ' typed on and on past the foot of the page';
+  for (let n = 0; n < 30; n++) { await contents.insertText(piece); await pause(40); }
+  await pause(1200);
+  const typedText = text((await page()).blocks.find((block) => block.node === lowId));
+  const lowNode = await nodeOf(lowId);
+  assert.ok(typedText.length < ('Near the foot' + piece.repeat(30)).length, 'not all of it went in: ' + typedText.length);
+  assert.ok(lowNode.y + lowNode.height <= 0.5 + 0.002, 'the block stops at the foot: ' + JSON.stringify(lowNode));
+  console.log('PASS editing: typing past the foot of the page stops there (' + typedText.length + ' characters kept, the block ends at ' + (lowNode.y + lowNode.height).toFixed(3) + ')');
+  key('Escape');
+  await wait(() => js(`document.querySelector('#canvas').dataset.editing !== 'true'`));
+
+  // ---------- a paste too long for the room says the rest did not fit ----------
+  const pasted = await call('canvas.write', { markdown: 'Paste here', x: 0.05, y: 0.25, width: 0.25 });
+  const pastedId = pasted.nodes[0].id;
+  await wait(() => js(`!!(${blockWith('Paste here')})`));
+  await js(`(()=>{ const b=${blockWith('Paste here')}; b.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true})); document.querySelector('#canvas[contenteditable=true]')?.focus();
+    const r=document.createRange(); r.selectNodeContents(b); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); return true })()`);
+  await wait(() => js(`document.querySelector('#canvas').dataset.editing === 'true'`));
+  clipboard.writeText(Array.from({ length: 30 }, (_, n) => 'Pasted line ' + (n + 1) + ' with some words in it.').join('\n'));
+  contents.paste();
+  await wait(async () => /did not/.test(await message()), 5000).catch(async (error) => { throw Error(error.message + ' — the status said ' + JSON.stringify(await message())); });
+  await pause(800);
+  const pastedNode = await nodeOf(pastedId);
+  const pastedText = (await page()).blocks.filter((block) => block.node === pastedId).map(text).join('\n');
+  assert.ok(pastedNode.y + pastedNode.height <= 0.5 + 0.002, 'the pasted block stops at the foot: ' + JSON.stringify(pastedNode));
+  assert.ok(pastedText.includes('Pasted line 1') && !pastedText.includes('Pasted line 30'), 'what fits went in, the rest did not');
+  console.log('PASS editing: a paste too long for the room puts in what fits and says the rest did not (' + JSON.stringify(await message()) + ')');
   // Writing ends and nothing is left selected or on the clipboard for the checks that follow.
   key('Escape');
   await wait(() => js(`document.querySelector('#canvas').dataset.editing !== 'true'`));
   await js(`getSelection().removeAllRanges(); true`);
   clipboard.writeText('');
-  await call('chapter.delete', { chapterId: pagesChapter });
   await call('chapter.delete', { chapterId: chapter.chapterId });
   await wait(() => js(`document.getElementById('chapter').textContent !== 'Editing check'`));
 }

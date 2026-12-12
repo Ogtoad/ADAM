@@ -1,6 +1,6 @@
-// A page number is meaningful inside one view of one chapter. Keep a request's
-// document and measured geometry together, even if the user later turns the page.
-const { windowPages, panelOnPage } = require('./window-pages.cjs');
+// The page the user refers to, as it was when they asked: a request's document is kept with it,
+// even if the user later turns the page or the book changes.
+const N = require('../blocks/nodes.mjs');
 const { tablePlain } = require('../blocks/tables.cjs');
 
 function blockContent(block) {
@@ -32,63 +32,36 @@ function panelContent(panel, live) {
 
 function pageReference(doc, geometry, widgets = []) {
   if (doc.locked) throw Error('Unlock the book before reading a page.');
-  const measured = geometry?.revision === doc.revision && Array.isArray(geometry.columns) ? geometry : null;
   const chapter = doc.chapters.find(ch => ch.id === doc.chapterId);
   const identity = { bookId: doc.bookId, chapterId: doc.chapterId, chapter: chapter.number,
     chapterTitle: chapter.title, revision: doc.revision };
-  const panels = new Map(doc.panels.map(panel => [panel.id, panel]));
   const states = new Map(widgets.map(widget => [widget.id, widget]));
   const describePanel = panel => panelContent(panel, states.get(panel.id));
   const pinned = doc.panels.filter(panel => panel.placement.kind === 'workspace').map(describePanel);
-  // Offsets count UTF-16 units, as in the editor.
-  function excerpt(block, item = {}) {
-    const content = blockContent(block);
-    if (content.start === undefined) return content;
-    const start = Math.max(0, Math.min(item.start ?? 0, content.text.length));
-    const end = Math.max(start, Math.min(item.end ?? content.text.length, content.text.length));
-    return { blockId: block.id, kind: block.kind, start, end, text: content.text.slice(start, end) };
-  }
   function readBlock(id) {
     const block = doc.blocks.find(item => item.id === id);
     if (!block) throw Error('Unknown block in the captured chapter: ' + id);
     return { ...identity, ...blockContent(block) };
   }
-  // The pages as every page tool numbers them: from the window's last report, whatever revision it
-  // was of (windowPages keeps what still holds); the columns only when measured for this one.
-  const sheets = windowPages(doc, geometry?.pages);
-  const showingSheet = sheets.find(sheet => sheet.current) ?? sheets[0];
-  function readPage(number = showingSheet?.number) {
-    const sheet = sheets[number - 1];
-    if (!sheet) throw Error('Unknown page ' + number + ' in captured chapter ' + chapter.title + ' (' + sheets.length + ' pages).');
-    const onScreen = Boolean(measured && sheet === showingSheet);
-    const blocks = new Map(sheet.blocks.map(block => [block.id, block]));
-    const ownsPanel = panel => panel && panelOnPage(doc, panel, sheet);
-    const items = [];
-    if (onScreen) {
-      const seen = new Set();
-      for (const column of measured.columns) {
-        for (const item of column.items ?? []) {
-          if (item.visible === false) continue;
-          const block = blocks.get(item.id);
-          if (block) {
-            const content = excerpt(block, item);
-            const key = JSON.stringify([item.id, content.start, content.end]);
-            if (seen.has(key)) continue;
-            seen.add(key);
-            items.push({ ...content, column: column.column });
-          } else {
-            const panel = panels.get(item.id);
-            if (!ownsPanel(panel) || seen.has(item.id)) continue;
-            seen.add(item.id);
-            items.push({ ...describePanel(panel), column: column.column });
-          }
-        }
-      }
-    } else {
-      for (const block of sheet.blocks) items.push(excerpt(block));
-      for (const panel of doc.panels) if (ownsPanel(panel)) items.push(describePanel(panel));
+  // The pages are the chapter's own, in order; a page is read in reading order (top to bottom,
+  // then left to right: nodes.mjs readingOrder), each block of a text block in its order.
+  const showing = Math.max(1, N.pageNumber(doc, doc.pageId));
+  function readPage(number = showing) {
+    const page = doc.pages[number - 1];
+    if (!page) {
+      if (number === showing && !doc.pages.length) return { ...identity, number, items: [], pinned };
+      throw Error('Unknown page ' + number + ' in captured chapter ' + chapter.title + ' (' + doc.pages.length + ' pages).');
     }
-    return { ...identity, number, ...(sheet.blockId ? { blockId: sheet.blockId } : {}), layout: onScreen ? 'measured' : 'chapter-page', items, pinned };
+    const items = [];
+    for (const node of N.readingOrder(N.nodesOn(doc, page.id))) {
+      if (node.type === 'widget') {
+        const panel = doc.panels.find(item => item.id === node.id);
+        if (panel) items.push({ ...describePanel(panel), nodeId: node.id });
+        continue;
+      }
+      for (const block of N.blocksOf(doc, node.id)) items.push({ ...blockContent(block), nodeId: node.id });
+    }
+    return { ...identity, number, pageId: page.id, items, pinned };
   }
   return { readPage, readBlock };
 }
@@ -96,7 +69,7 @@ function pageReference(doc, geometry, widgets = []) {
 function registerPageReads({ add, reader }) {
   const int = { type: 'integer' }, str = { type: 'string' };
   add('read.page', { number: int }, [], ({ number }, caller) => reader(caller).readPage(number),
-    'Read the page the user refers to in the captured chapter, in the context of this request. Give its 1-based number or omit for the displayed page. Returns content, ids, text offsets, and pinned objects separately. Does not turn the page.');
+    'Read the page the user refers to in the captured chapter, in the context of this request. Give its 1-based number or omit for the displayed page. Returns its blocks in reading order (top to bottom, then left to right) with ids and text, its panels, and the panels pinned over every page separately. Does not turn the page.');
   add('read.block', { blockId: str }, ['blockId'], ({ blockId }, caller) => reader(caller).readBlock(blockId),
     'Read the complete block behind a read.page item, by blockId, in the same captured chapter and revision.');
 }

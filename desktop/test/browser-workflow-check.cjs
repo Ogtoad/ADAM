@@ -93,10 +93,20 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     await js(`document.querySelector('#pages [aria-label="Page 1"]')?.click()`);
     const { panelId } = await call('panel.open', { url: base + '/login' });
     const panel = `document.querySelector('[data-panel-id="${panelId}"]')`;
+    // (Should the window be on another page than the one the panel went on, it is turned there,
+    // and that is said: a page turn queued in the chapter before once came back after a conflict.)
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const opened = await call('canvas.read', {});
+    const home = opened.nodes.find((item) => item.id === panelId)?.page;
+    if (home && opened.pageId !== home) {
+      console.log('NOTE the window was on page ' + opened.pageId + ' (kept: ' + opened.pages.some((item) => item.id === opened.pageId) + '), not on the page the panel went on, ' + home);
+      await call('page.show', { pageId: home });
+    }
     await wait(() => js(`${panel}?.querySelector('.browser-address')?.value === ${JSON.stringify(base + '/login')}`)).catch(async (error) => {
       const doc = await call('canvas.read', {});
       console.error('The browser panel did not show its address:', await js(`JSON.stringify({ exists: !!${panel}, value: ${panel}?.querySelector('.browser-address')?.value, html: ${panel}?.outerHTML?.slice(0, 600) })`),
-        JSON.stringify({ blockId: doc.blockId, placed: doc.panels.find((item) => item.id === panelId)?.placement }));
+        JSON.stringify({ node: doc.nodes.find((item) => item.id === panelId), pageShowing: doc.pageId, pages: doc.pages, windowPage: await js(`document.querySelector('#pages [aria-current=page]')?.dataset.pageId ?? null`),
+          pinned: doc.panels.filter((item) => item.placement.kind === 'workspace').map((item) => [item.id, item.placement]) }));
       throw error;
     });
     const shown = await wait(() => browser.sessions().find((session) => session.url.startsWith(base))).catch(async (error) => {
@@ -113,24 +123,13 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     };
     await wait(async () => (await placed()).ok, 8000).catch(async () => assert.fail('the browser view is not on its surface: ' + JSON.stringify(await placed())));
     console.log('PASS the browser page is drawn on its panel\'s surface', JSON.stringify(await placed()));
-    // From the page menu, as the user opens one: right-click, Browser…, an address typed the way
-    // people type them (no http:// in front), Open.
-    const fromMenu = async (typed) => {
-      const before = new Set((await call('canvas.read', {})).panels.map((item) => item.id));
-      await js(`(()=>{const box=document.getElementById('canvas').getBoundingClientRect(); document.getElementById('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.right-40,clientY:box.bottom-40}))})()`);
-      await wait(() => js(`(()=>{const buttons=[...document.querySelectorAll('#context button')]; const submenu=buttons.find(node=>node.firstChild?.textContent==='Insert here'); if(!submenu) return false; submenu.click(); const item=buttons.find(node=>node.firstChild?.textContent==='Browser panel…'); if(!item) return false; item.click(); return true})()`));
-      await wait(() => js('document.getElementById("dialog").open'));
-      await js(`(()=>{const form=document.getElementById('dialog-form'); const input=form.querySelector('input'); input.value=${JSON.stringify(typed)}; form.requestSubmit(); return true})()`);
-      const made = await wait(async () => (await call('canvas.read', {})).panels.find((item) => item.kind === 'browser' && !before.has(item.id)), 10000)
-        .catch(async () => assert.fail('no browser panel after typing ' + typed + ': ' + JSON.stringify({ dialog: await js('document.getElementById("dialog").open'), error: await js('document.querySelector("#dialog .error")?.textContent'), message: await js('document.getElementById("message").textContent') })));
-      return made;
-    };
-    const typedPanel = await fromMenu('127.0.0.1:' + port + '/login');
-    assert.match(typedPanel.config.url, /^https?:\/\/127\.0\.0\.1:/, 'the address is kept as a full address: ' + typedPanel.config.url);
-    await wait(() => js(`!document.getElementById('dialog').open`));
-    assert.equal(await js('!!document.getElementById("canvas")'), true, 'the window is still there');
-    await call('panel.close', { panelId: typedPanel.id });
-    console.log('PASS a browser opened from the page menu with an address typed without http:// gets its panel');
+    // The page menu opens the browser over the window (Browser…, below), never as a block on the
+    // page: New ▸ offers text, a picture and the book's widgets.
+    await js(`(()=>{const box=document.getElementById('canvas').getBoundingClientRect(); document.getElementById('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:box.right-40,clientY:box.bottom-40}))})()`);
+    const offered = await wait(() => js(`(()=>{const buttons=[...document.querySelectorAll('#context button')]; const submenu=buttons.find(node=>node.firstChild?.textContent==='New'); if(!submenu) return null; submenu.click(); const labels=[...document.querySelectorAll('#context button')].map(node=>node.firstChild?.textContent?.trim()); return labels.includes('Text') ? labels : null})()`));
+    assert(offered.includes('Browser…') && offered.includes('Image…') && offered.includes('Widget') && !offered.some((label) => /Browser panel|Formula|^Table$/.test(label ?? '')), 'New ▸ has no browser, formula or table: ' + JSON.stringify(offered));
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    console.log('PASS the page menu opens the browser over the window; New ▸ has text, a picture and the book\'s widgets');
     // An address whose page sends the browser on still opens: the session is the caller's and shows
     // the page it ended on. One that cannot be reached keeps its session too, and says what failed.
     const nowhere = { x: 0, y: 0, width: 0, height: 0 };
@@ -155,11 +154,11 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     async function chapterLayout() {
       const doc = await call('canvas.read', {});
       const chapters = await call('chapter.list', {});
-      const flow = await js(`[...document.querySelectorAll('#pages [data-page]')].map(button =>
-        [button.dataset.page, button.dataset.start, button.dataset.next])`);
-      const columns = await js(`[...document.querySelectorAll('#canvas > .column')].map(column =>
-        [...column.querySelectorAll(':scope > [data-block-id]')].map(block => [block.dataset.blockId, block.offsetTop, block.offsetHeight]))`);
-      return { chapters, revision: doc.revision, blocks: doc.blocks, panels: doc.panels, flow, columns };
+      const pages = await js(`[...document.querySelectorAll('#pages [data-page]')].map(button =>
+        [button.dataset.page, button.dataset.pageId ?? null])`);
+      const drawn = await js(`[...document.querySelectorAll('#canvas > .node')].map(node =>
+        [node.dataset.nodeId, node.offsetLeft, node.offsetTop, node.offsetWidth, node.offsetHeight])`);
+      return { chapters, revision: doc.revision, pages: doc.pages, nodes: doc.nodes, blocks: doc.blocks, panels: doc.panels, strip: pages, drawn };
     }
     const beforePlaced = await chapterLayout();
     const placedBrowser = pageOf(shown.sessionId);
@@ -261,6 +260,20 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     assert.equal((await call('wallet.list', {})).credentials.filter((item) => item.site === base).length, 1);
     const agentView = JSON.stringify(await workspace.callAsVoice('wallet.names', {}));
     assert(agentView.includes('"site":"' + base + '"') && !agentView.includes(ACCOUNT.password) && !agentView.includes(ACCOUNT.email), 'agents see the name and site only');
+    // Developer tools for agents, on the signed-in page: its elements, its storage and a script run
+    // in it, each redacted (the password typed, and the account, never come back).
+    await page.executeJavaScript(`localStorage.setItem('theme', 'dark'); sessionStorage.setItem('remembered', ${JSON.stringify(ACCOUNT.password)}); true`);
+    const devDom = await workspace.callAsVoice('browser.dom', { sessionId: started.sessionId, selector: '#f input, #items li', styles: ['display'] });
+    assert(devDom.count >= 3 && devDom.elements.some((item) => item.tag === 'li') && devDom.elements.every((item) => item.styles?.display), 'browser.dom gives the elements: ' + JSON.stringify(devDom).slice(0, 300));
+    const devStore = await workspace.callAsVoice('browser.storage', { sessionId: started.sessionId });
+    assert.equal(devStore.localStorage.theme, 'dark', 'browser.storage gives localStorage');
+    assert('remembered' in devStore.sessionStorage, 'and sessionStorage');
+    const devEval = await workspace.callAsVoice('browser.evaluate', { sessionId: started.sessionId, expression: '({ title: document.title, items: document.querySelectorAll("#items li").length, typed: document.querySelector("[name=password]").value, account: document.querySelector("[name=email]").value })' });
+    assert.equal(devEval.result.title, 'Test login', 'browser.evaluate runs in the page: ' + JSON.stringify(devEval));
+    assert(devEval.result.items >= 1, 'and sees its state');
+    assert.ok((await workspace.callAsVoice('browser.evaluate', { sessionId: started.sessionId, expression: 'nope(' })).error, 'a broken script comes back as error');
+    clean(JSON.stringify([devDom, devStore, devEval]), 'browser.dom, browser.storage and browser.evaluate');
+    console.log('PASS an agent reads the page through developer tools: elements, storage and a script run in it, with the password and account redacted');
     const stopped = await workspace.callAsVoice('browser.stopRecording', { recording: 'Check invoices' });
     assert.equal(stopped.browserClosed, true);
     assert(stopped.apiCalls >= 6 && stopped.signIns >= 2, 'two sign-ins and their API calls: ' + JSON.stringify(stopped));

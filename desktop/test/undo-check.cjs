@@ -21,13 +21,14 @@ async function wait(check, ms = 15000) {
   }
 }
 
+// Ctrl-drag the block at `from` so that its top lands a little under the bottom of `below`.
 async function dragBelow(contents, from, below) {
   const send = event => contents.sendInputEvent(event);
   send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
   send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: [MOD] });
   send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: [MOD] });
   await pause(60);
-  const to = { x: below.x, y: below.bottom + 6 };
+  const to = { x: from.x, y: from.y + (below.bottom - from.top) + 24 };
   for (let i = 1; i <= 10; i++) {
     send({ type: 'mouseMove', x: Math.round(from.x + (to.x - from.x) * i / 10), y: Math.round(from.y + (to.y - from.y) * i / 10), button: 'left', modifiers: [MOD, 'leftButtonDown'] });
     await pause(25);
@@ -43,7 +44,9 @@ async function verifyUndo({ window, call }) {
   const text = (block) => block.runs.map((run) => run.text).join('');
   const doc = () => call('canvas.read', {});
   const page = doc;
-  const lines = async () => (await page()).blocks.map(text).filter(Boolean);
+  // The text in reading order: the page's blocks top to bottom, then left to right.
+  const { readingOrder } = await import('../canvas/blocks/nodes.mjs');
+  const lines = async () => { const d = await page(); return readingOrder(d.nodes.filter((node) => node.page === d.pageId)).flatMap((node) => d.blocks.filter((block) => block.node === node.id)).map(text).filter(Boolean); };
   const at = (finder) => js(`(()=>{const node=(${finder})(); if(!node) return null; const r=node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: Math.round(r.top), bottom: Math.round(r.bottom) }})()`);
   const click = (point, { button = 'left', count = 1, modifiers = [] } = {}) => {
     send({ type: 'mouseMove', x: point.x, y: point.y, modifiers });
@@ -64,13 +67,13 @@ async function verifyUndo({ window, call }) {
 
   contents.focus();
   const chapter = await call('chapter.create', { title: 'Undo check' });
-  await wait(() => js(`document.getElementById('chapter').textContent === 'Undo check' && !!document.querySelector('#canvas .block')`).catch(() => false));
+  await wait(() => js(`document.getElementById('chapter').textContent === 'Undo check'`).catch(() => false));
   await settled();
 
   // ---------- typing, then a colour from the menu ----------
-  const empty = await at(`() => document.querySelector('#canvas .block')`);
-  click(empty);   // a click in an empty block starts writing there
-  await wait(() => js(`document.querySelector('#canvas').dataset.editing === 'true'`));
+  // A new chapter has no block: New ▸ Text makes one, sized by the pointer and set with a click.
+  const bare = await js(`(()=>{ const r=document.getElementById('canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width * 0.1), y: Math.round(r.top + r.height * 0.1) } })()`);
+  await require('./new-text.cjs').newText({ send, js, wait }, bare, { x: bare.x + 240, y: bare.y + 48 });
   type('Hello undo world');
   await wait(async () => (await lines()).includes('Hello undo world'));
   const select = () => js(`(()=>{
@@ -88,7 +91,7 @@ async function verifyUndo({ window, call }) {
   await wait(async () => (await runs()).some((run) => run.text === 'undo' && run.color === 'blue'));
 
   // ---------- an agent writes meanwhile ----------
-  await call('canvas.write', { markdown: 'Agent line between' });
+  await call('canvas.write', { markdown: 'Agent line between', x: -0.4, y: -0.1, width: 0.3 });   // (under the typed block)
   await wait(() => at(blockWith('Agent line between')));
   // The page menu names what Ctrl+Z would undo; nothing can be redone yet.
   click(await select(), { button: 'right' });
@@ -134,37 +137,38 @@ async function verifyUndo({ window, call }) {
   console.log('PASS undo: a Ctrl-dragged block goes back with Ctrl+Z and moves again with Ctrl+Shift+Z');
 
   // ---------- a panel closed and brought back ----------
-  const created = await call('widget.create', { title: 'Undo frame', panelId: 'panel.widget.undocheck', column: 3, top: 0.2, spec: { elements: [{ kind: 'html', html: '<p class="h-text">Undo me</p>' }] } });
-  const widget = state => state.panels.find(panel => panel.id === created.panelId);
-  const initial = await wait(async () => widget(await doc())?.placement);
+  const created = await call('widget.create', { title: 'Undo frame', panelId: 'panel.widget.undocheck', place: { x: 0.1, y: -0.2, width: 0.3 }, spec: { elements: [{ kind: 'html', html: '<p class="h-text">Undo me</p>' }] } });
+  // (A widget on a page is a block of it: its place is its node's.)
+  const widget = state => state.panels.some(panel => panel.id === created.panelId) && state.nodes.find(node => node.id === created.panelId);
+  const box = node => node && { page: node.page, x: node.x, y: node.y, width: node.width };
+  const initial = await wait(async () => box(widget(await doc())));
   const close = `() => document.querySelector('.panel[data-panel-id="${created.panelId}"] .panel-tools button[aria-label="Close panel"]')`;
   // Once the window has measured it, the placement is still the one it was made with.
   const placed = await wait(async () => {
     const current = await doc();
     const geometry = await call('canvas.geometry', {});
-    const placement = widget(current)?.placement;
+    const placement = box(widget(current));
     return placement && geometry.measured && geometry.revision === current.revision && placement;
   });
-  assert.deepEqual(placed, initial, 'measurement keeps the original placement');
+  assert.deepEqual(placed, initial, 'measurement keeps the place it was put');
   const before = await wait(() => at(close));
   click(before);
   await wait(async () => !widget(await doc()));
   await pause(300);
   undo();
   const restored = await wait(async () => {
-    const placement = widget(await doc())?.placement;
+    const placement = box(widget(await doc()));
     return isDeepStrictEqual(placement, placed) && placement;
   }).catch(async error => {
     throw Error(error.message + ' ' + JSON.stringify({
-      viewport: await js('[innerWidth, innerHeight]'), initial, expected: placed, restored: widget(await doc())?.placement,
+      viewport: await js('[innerWidth, innerHeight]'), initial, expected: placed, restored: box(widget(await doc())),
     }));
   });
   const after = await wait(() => at(close));
   assert(Math.abs(after.x - before.x) <= 1 && Math.abs(after.y - before.y) <= 1,
     'undo restores the visible widget position: ' + JSON.stringify({ before, after }));
   console.log('PASS undo: a panel closed from its × comes back with Ctrl+Z, where it was ' +
-    JSON.stringify({ viewport: await js('[innerWidth, innerHeight]'), blockId: restored.blockId ?? null,
-      column: restored.column, top: restored.top }));
+    JSON.stringify({ viewport: await js('[innerWidth, innerHeight]'), ...restored }));
 
   // ---------- an agent changes the block the step touched: the undo is refused ----------
   click(await at(blockWith('Hello undo')), { count: 2 });

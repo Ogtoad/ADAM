@@ -18,7 +18,7 @@ This inventory describes what someone can do with an open book and what has to h
 
 - [06. Create, navigate and reorder chapters](#feature-06)
 - [07. Write and edit rich blocks](#feature-07)
-- [08. Write at a position and flow across pages](#feature-08)
+- [08. Write a block, and what is in the way makes way](#feature-08)
 - [09. Move, resize and pin placed objects](#feature-09)
 - [10. Undo, redo and reconcile concurrent edits](#feature-10)
 - [11. Resolve shortcuts, gestures and context menus](#feature-11)
@@ -206,15 +206,15 @@ Author paragraphs, headings, lists, tables, code, formulae and images as stable 
 
 <a id="feature-08"></a>
 
-#### 08. Write at a position and flow across pages
+#### 08. Write a block, and what is in the way makes way
 
-Start in writable space and continue typing as paragraphs flow around occupied regions.
+Start a block on a page and type; what is under it makes way, down to the page's foot.
 
-**Lifecycle.** A click in blank space establishes a provisional caret. Typing commits content at that position. The renderer measures the available space and projects logical blocks into fragments across columns and pages. Reflow should prefer sentence boundaries, with a line fallback for oversized sentences, while retaining the logical ID and caret offset. Zoom, type and viewport changes require fresh geometry.
+**Lifecycle.** A click on bare page makes a text block there when a line fits. Typing grows the block downwards only, and blocks in its way make way (`makeWay`: each to the nearest place on its page with room, else to the next page, made if there is none, where that page's blocks make way in turn). Text that would pass the page's foot does not go in, and a paste or an agent's write puts in what fits and reports the rest (`notWritten`). A write with no position goes in free room on the page (`freeSpot`), else on the next page; a write given an overlapping position is placed there and reports which blocks moved. Places are shares of the viewport with the origin at the page's centre, and type scales with the viewport, so only the window's aspect ratio changes heights. The model is in [block-canvas-contract.md](block-canvas-contract.md).
 
-**Consumers and constraints.** The typist, footer, helper geometry reports, panel placement and page-reference reader all consume this projection. The UX inventory flags column-boundary numbering and incomplete free-space summaries; avoid assuming all consumers currently use identical geometry.
+**Consumers and constraints.** The typist, footer, `page.read` free room and type, widget and panel placement, and the page-reference reader all apply one rule set (`canvas/blocks/nodes.mjs`). The host checks a write against estimated heights when no window has measured the page.
 
-**Dependencies.** Click geometry and type metrics → chapter-flow projection → logical IDs and offsets → renderer caret and footer.
+**Dependencies.** Click geometry and type metrics → free room and making way (`nodes.mjs`) → stored nodes and their blocks → measured height written back.
 
 **Implementation.** [canvas/layout/columns.mjs](../desktop/canvas/layout/columns.mjs) · [canvas/layout/chapter-flow.mjs](../desktop/canvas/layout/chapter-flow.mjs) · [app/window/main.mjs](../desktop/app/window/main.mjs) · [canvas/blocks/chapter-blocks.cjs](../desktop/canvas/blocks/chapter-blocks.cjs) · [canvas/layout/page-reference.cjs](../desktop/canvas/layout/page-reference.cjs)
 
@@ -226,13 +226,13 @@ Start in writable space and continue typing as paragraphs flow around occupied r
 
 #### 09. Move, resize and pin placed objects
 
-Position objects relative to passages and reserve the occupied columns across page turns.
+Place blocks and panels anywhere on a page, with what is in the way making way, and pin panels to the view.
 
-**Lifecycle.** A drag, resize or panel.arrange resolves a target and records placement, span or height. An embedded object can anchor to the nearest measured passage. A pin is shown across pages; layout refits the view on turn or resize. The floating voice card has a separate contour-aware wrapping path. Removing or unpinning changes which space is occupied.
+**Lifecycle.** A drag, resize or `canvas.place` sets a node's x, y and width; it keeps that place, and the nodes it would lie over make way (`makeWay`); only a place off the page is refused. Nothing comes back by itself. Height follows content. A panel on a page is a widget node with the panel's id. A pinned panel belongs to the view and stands over every page across turns as an obstacle: pinning, moving or resizing it makes the blocks of every page make way, which reduces the canvas. Nothing comes back on unpin.
 
 **Consumers and constraints.** Editor, widgets, source panels, terminal/browser views, the voice card and agents choosing free space. Existing storage uses block references and separate panel/widget records; the single placement model in the plan is a target.
 
-**Dependencies.** Panel IDs and passage anchors → placement records → measured column footprint → layout and geometry reports.
+**Dependencies.** Node and panel IDs → node places and pin obstacles (`nodes.mjs` makeWay) → measured heights → layout and geometry reports.
 
 **Implementation.** [canvas/layout/panel-layout.cjs](../desktop/canvas/layout/panel-layout.cjs) · [canvas/layout/panel-anchor.mjs](../desktop/canvas/layout/panel-anchor.mjs) · [canvas/layout/layout.mjs](../desktop/canvas/layout/layout.mjs) · [canvas/views/resize.mjs](../desktop/canvas/views/resize.mjs) · [agents/voice/voice-wrap.mjs](../desktop/agents/voice/voice-wrap.mjs)
 

@@ -1,5 +1,5 @@
 # Appearance and themes
-The look of the book is a setting of the book: columns, type, spacing, density and a theme, changed live.
+The look of the book is a setting of the book: type, spacing, density and a theme, changed live.
 
 ## Read and change the settings
 
@@ -9,16 +9,12 @@ The look of the book is a setting of the book: columns, type, spacing, density a
 
 | Setting | Values |
 |---|---|
-| `columns` | 1 to 6 |
 | `font`, `headingFont` | `serif`, `sans` or `mono` |
-| `fontSize` | 11 to 28, in pixels |
+| `fontSize` | 11 to 28: pixels on a page 1,600 pixels wide. Type is set smaller on a smaller window and never larger |
 | `lineHeight` | 1.1 to 2.2 |
 | `paragraphSpacing` | 0 to 2.5, in em |
 | `headingScale` | 0.7 to 1.6 (1 is normal) |
 | `justify`, `hyphenate` | true or false |
-| `pageWidth` | 40 to 100, percent of the window |
-| `pageMargin`, `columnGap` | 0 to 4, multiples of the normal spacing |
-| `columnPadding` | 0 to 80, in pixels |
 | `ctrlScrollAdjusts` | no longer used: what the wheel changes with the layout key held is decided by the region the pointer is on (see `keys-and-gestures`) |
 | `spellcheck` | `true` or `false`: underline misspelled words while the user writes |
 | `spellLanguages` | up to 5 language codes from `workspace.config`'s `spellLanguagesAvailable` (such as `["en-GB", "sv"]`), checked together; `[]` is the system language. Kept with the book. A language's dictionary is fetched from Google's dictionary server the first time it is used. |
@@ -28,7 +24,7 @@ The look of the book is a setting of the book: columns, type, spacing, density a
 | `reset` | true restores the defaults first |
 
 ```
-workspace.configure { "columns": 2, "fontSize": 17, "theme": "1930s" }
+workspace.configure { "fontSize": 17, "theme": "1930s" }
 ```
 
 It returns the settings now in effect. The user has the same controls in Settings › Workspace.

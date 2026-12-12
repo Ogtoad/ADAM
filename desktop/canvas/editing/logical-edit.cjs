@@ -1,4 +1,5 @@
-// canvas.edit: one block replaced by id, or appended at the end of the chapter.
+// canvas.edit: one block replaced by id (in the block of the page it is in), or added as a block
+// of its own where there is room on the page showing (canvas-places.cjs).
 function registerBlockEdit({ add, change }) {
   const str = { type: 'string' }, obj = { type: 'object' }, int = { type: 'integer' };
   add(
@@ -11,10 +12,19 @@ function registerBlockEdit({ add, change }) {
         const { markdown, ...rest } = a.block;
         const block = typeof markdown === 'string' ? { ...rest, runs: require('./canvas-write.cjs').inlineRuns(markdown) } : a.block;
         const at = block.id ? doc.blocks.findIndex((item) => item.id === block.id) : -1;
-        if (at !== -1) doc.blocks[at] = block;
-        else doc.blocks.push({ ...block, id: block.id || require('node:crypto').randomUUID() });
+        if (at !== -1) { doc.blocks[at] = { ...block, node: block.node ?? doc.blocks[at].node }; return; }
+        const N = require('../blocks/nodes.mjs'), P = require('../layout/canvas-places.cjs');
+        const type = N.typeFor(block.kind), width = P.defaultWidth(type, N.typeAt());
+        const height = N.estimateHeight(null, [block], width, type);
+        let pageId = P.pageOf('canvas.edit', doc, {});
+        P.keepPage(doc, pageId);
+        let spot = P.spotOn(doc, pageId, { width, height });
+        if (!spot) { pageId = P.pageAfter(doc, pageId).pageId; spot = P.spotOn(doc, pageId, { width, height }) ?? { x: -0.488, y: -0.488 }; }
+        const node = { id: N.newNodeId(), type, page: pageId, x: spot.x, y: spot.y, width, height };
+        doc.nodes.push(node);
+        doc.blocks.push({ ...block, id: block.id || require('node:crypto').randomUUID(), node: node.id });
       }),
-    'Replace (by id) or append one block at the end of the chapter, at baseRevision. block: { id, kind, align, runs } with runs [{ text, marks (bold, italic, underline, code, math), link, color }], or with markdown (inline Markdown as canvas.write takes it, coloured text as [text]{color=name}) in place of runs. color is a palette name: ' + require('../blocks/text-colours.cjs').names().join(', ') + '; an unknown one is an error listing them.',
+    'Replace (by id) one block where it stands, or add one as a block of its own where there is room on the page showing, at baseRevision. block: { id, kind, align, runs } with runs [{ text, marks (bold, italic, underline, code, math), link, color }], or with markdown (inline Markdown as canvas.write takes it, coloured text as [text]{color=name}) in place of runs. color is a palette name: ' + require('../blocks/text-colours.cjs').names().join(', ') + '; an unknown one is an error listing them.',
   );
 }
 

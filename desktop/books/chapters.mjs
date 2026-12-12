@@ -15,9 +15,8 @@ import { nameInPlace } from '../ui/naming.mjs';
 import { layoutKeyName } from '../ui/keys.mjs';
 
 const pagesOf = count => count + (count === 1 ? ' page' : ' pages');
-// What a chapter holds: the chapter showing in pages, as the window shows them; another one,
-// which is not laid out here, in blocks of text.
-const sizeOf = chapter => chapter.current ? pagesOf(hooks.pages()) : chapter.blocks + (chapter.blocks === 1 ? ' block' : ' blocks');
+// What a chapter holds, in pages (the chapter showing as the footer shows them).
+const sizeOf = chapter => pagesOf(chapter.current ? hooks.pages() : chapter.pages ?? 0);
 let hooks;
 
 // Open a menu above a footer control, so it never covers the strip it was opened from.
@@ -41,7 +40,7 @@ function control(id, label) {
 }
 
 // The two controls, before the first page number. app: { showMenu, closeMenu, setModal, model(),
-// page(), pages(), pageBlocks(), revision() } from main.mjs.
+// page(), pages(), pageId(), revision() } from main.mjs.
 export function renderFooter(model, app) {
   hooks = app;
   const nav = get('pages');
@@ -143,7 +142,7 @@ function openChapterMenu(chapter, event, { inPlace } = {}) {
     [
       { id: 'chapter.rename', label: 'Rename', run: () => inPlace ? renameChapter(inPlace, chapter) : openChapterList({ naming: chapter.id }) },
       { label: 'Export this chapter…', run: () => exportDocument({ what: 'chapter', chapterId: chapter.id, setModal: hooks.setModal }) },
-      ...(chapter.current ? [] : [{ label: 'Move this page here', run: () => call('page.move', { blockIds: hooks.pageBlocks(), chapterId: chapter.id }).then(() => notice('Moved the page to the end of “' + chapter.title + '”')) }]),
+      ...(chapter.current ? [] : [{ label: 'Move this page here', run: () => call('page.move', { pageId: hooks.pageId(), chapterId: chapter.id, ...baseRevision() }).then(() => notice('Moved the page to the end of “' + chapter.title + '”')) }]),
       ...moves,
     ],
     model.chapters.length > 1 ? [{ label: 'Delete chapter…', run: () => deleteChapter(chapter) }] : [{ note: 'The only chapter cannot be deleted' }],

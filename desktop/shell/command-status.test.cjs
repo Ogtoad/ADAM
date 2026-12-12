@@ -366,6 +366,7 @@ test('helper: a batch is several tool calls as one, each run and recorded by its
     // The provider would go on: the run does not wait for it.
     await new Promise(() => {});
   });
+  await env.workspace.call('template.default', { name: 'Blank' });
   const run = await env.workspace.agents.dispatch({ prompt: 'Write two things.' });
   const done = await env.finished(run.runId);
   assert.equal(done.state, 'complete', done.error);
@@ -385,7 +386,7 @@ test('helper: a batch is several tool calls as one, each run and recorded by its
   assert.equal(second.outcome, 'failed');
   // Each call of a batch is a tool call of the run by itself.
   assert.deepEqual(done.tools.map((tool) => tool.toolName).filter((name) => name !== 'workspace.recent'), ['canvas.write', 'read', 'canvas.erase', 'canvas.write', 'canvas.write', 'canvas.write']);
-  const text = (await env.workspace.call('page.read', {})).blocks.map((block) => block.text).join('|');
+  const text = (await env.workspace.call('page.read', {})).nodes.flatMap((node) => node.blocks ?? []).map((block) => block.text).join('|');
   assert.match(text, /Batch\|One\.\|By its client name\.\|By its alias\.\|Two\./);
   assert.doesNotMatch(text, /Never/);
   // One read reaches the rest of what the book keeps as well: a search of it, its sources, and what was there before.

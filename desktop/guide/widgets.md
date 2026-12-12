@@ -3,7 +3,7 @@ A widget combines elements such as text, fields, choices, tables, progress, butt
 
 **When not to make one.** A report, a summary, findings, or any text for the user to read goes on the page as text (`canvas.write`), where it is part of the document, can be edited, searched and exported. A widget is for something live or interactive: values that update, a form, a chart, buttons.
 
-**Where it goes.** Without a `column`, a widget is placed in the column with the most free room. The room the floating voice card takes counts as taken, so nothing is put under or against it. If you give a `column` yourself, look at `canvas.overview` first: each column lists what is in it, the voice card included.
+**Where it goes.** A widget on a page is a block of that page, with a place of its own (`x`, `y`, `width`, as for `canvas.write`; see `writing`). Without `place` it goes in free room on the page showing, or on the next page when there is none. With `place { x, y, width }` it is put there, and the blocks it would lie over make way (read the page first: `page.read` gives the free room). `pinned: true` pins it to the view instead, over every page; blocks make way for it there too, so a pinned widget leaves less of each page for them (see `panels`).
 
 ## Two parts
 
@@ -12,7 +12,7 @@ A widget combines elements such as text, fields, choices, tables, progress, butt
 
 ## Create
 
-`widget.create { title, spec, panelId?, column?, top?, pinned? }` returns `{ panelId, widgetId, created }`.
+`widget.create { title, spec, panelId?, place?, pinned? }` returns `{ panelId, widgetId, created }`.
 
 `spec.elements` is a list of up to 40 elements. Each has a `kind`; elements whose value you want to read or update carry a `key` (a letter, then letters, digits, `-` or `_`).
 
@@ -51,7 +51,7 @@ Creating is safe to retry: give your own `panelId` and a second call with the sa
 
 ## Place another view
 
-Choose **Add view** in a widget’s panel controls, *Widget ▸* in the page menu (at the place right-clicked), or call `widget.mount { panelId, newPanelId?, column?, top?, pinned?, placement? }`. The command places another view on the current page or pins it to the workspace; `placement { blockId, flow: after or before, rank? }` puts it in the text after or before a block. `widget.list { book: true }` lists every widget of the book, once each, from any chapter. Each view has a different `panelId` and the same `widgetId`. Use the panel ID to move, highlight, or close that particular view. Changing a value or replacing the widget definition affects all its views.
+Choose **Add view** in a widget’s panel controls, *New ▸ Widget ▸* in the page menu (at the place right-clicked; it lists every widget the book has, closed ones too), or call `widget.mount { panelId | widgetId, newPanelId?, place?, pinned? }`. The command places another view on the page showing, in free room or at `place { x, y, width }`, where what is in its way makes way, or pins it to the view. `widget.list { book: true }` lists every widget of the book, once each, from any chapter, and those whose views were all closed (`placed: false`): a widget stays in the book when its last view is closed, and `widget.mount { widgetId }` places it again. Each view has a different `panelId` and the same `widgetId`. Use the panel ID to move, highlight, or close that particular view. Changing a value or replacing the widget definition affects all its views.
 
 Closing one view keeps the widget and its live values while another view exists. Closing the last view removes the widget and its live values. A book copy retains the original links between views in the copied book. Related views imported together share a resource in the destination book.
 

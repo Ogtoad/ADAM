@@ -36,7 +36,7 @@ function registerBookSearch({ add, invoke, allowed, memory, sessions, results, r
         const pages = await read('canvas.search', { text, limit });
         matches += pages.matches - pages.results.length;
         for (const hit of pages.results) hits.push({ ...hit, ref: { bookId: bookId(), kind: hit.blockId ? 'block' : 'panel',
-          id: hit.logicalId ?? hit.blockId ?? hit.panelId, ...(hit.chapterId && { chapterId: hit.chapterId }), offset: hit.offset ?? 0 } });
+          id: hit.blockId ?? hit.panelId, ...(hit.chapterId && { chapterId: hit.chapterId }), offset: hit.offset ?? 0 } });
       }
       if (selected.includes('resources')) {
         const lists = new Map();

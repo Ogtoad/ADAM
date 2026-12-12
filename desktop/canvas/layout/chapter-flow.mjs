@@ -1,5 +1,6 @@
-// A layout address names a position in chapter content. It remains meaningful when
-// the number of columns or the amount of text before that position changes.
+// What the storage migrations (chapter-blocks.cjs, to-nodes.cjs) read of an older book: a layout
+// address names a position in chapter content, and sections join the parts of a paragraph that
+// was cut between pages back into one block.
 export const address = (block, offset) => 'flow:' + encodeURIComponent(block) + ':' + offset;
 export function decodeAddress(id) {
   const match = /^flow:(.*):(\d+)$/.exec(id);
@@ -39,25 +40,4 @@ export function sections(pages) {
     }
   }
   return groups;
-}
-
-export function freeRegions(items, height) {
-  const regions = [];
-  let y = 0;
-  for (const item of [...items].sort((a,b) => a.top - b.top)) {
-    const top = Math.min(height, Math.max(0, item.top));
-    if (top > y) regions.push({ top: y, height: top - y });
-    y = Math.max(y, Math.min(height, item.top + item.height));
-  }
-  if (y < height) regions.push({ top: y, height: height-y });
-  return regions;
-}
-
-export function columnSpace(items, height) {
-  const gaps = freeRegions(items, height);
-  return {
-    freeRegions: gaps,
-    available: gaps.reduce((total, gap) => total + gap.height, 0),
-    largestFree: gaps.reduce((best, gap) => gap.height > best.height ? gap : best, { top: height, height: 0 }),
-  };
 }

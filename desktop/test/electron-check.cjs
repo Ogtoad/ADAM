@@ -36,6 +36,16 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // A new book starts in the default theme (unit-tested). The steps below were written against
   // the dark theme's layout, and switch themes themselves where a theme is what they check.
   await call('workspace.configure', { theme: 'dark' });
+  // A new book makes its pages from the Article template (first init). The steps below were written
+  // for blank pages: the default is set to Blank, and the first page it already made is cleared.
+  // (blocks-check.cjs checks templates and first init.)
+  await call('template.default', { name: 'Blank' });
+  await delay(300);
+  {
+    const first = await call('canvas.read', {});
+    const made = first.nodes.filter((node) => first.blocks.some((block) => block.node === node.id && block.hint));
+    if (made.length) await call('canvas.erase', { nodeIds: made.map((node) => node.id) });
+  }
   if (process.env.ADAM_CHECK_ONLY === 'action-routing') {
     await require('./action-routing-check.cjs').verifyActionRouting({ window, js, call, wait });
     return;
@@ -70,10 +80,6 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     await verifyBookFollowups({window,call,js});
     return;
   }
-  if (process.env.ADAM_CHECK_ONLY === 'chapter-flow') {
-    await verifyChapterFlow({ window, js, call });
-    return;
-  }
   if (process.env.ADAM_CHECK_ONLY === 'page-reference') {
     await verifyPageReference({ call, workspace, js });
     return;
@@ -90,31 +96,16 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     await verifySelectionExport({ window, js, call, stateDir });
     return;
   }
-  if (process.env.ADAM_CHECK_ONLY === 'canvas-refactor') {
-    await require('./canvas-refactor-check.cjs').verifyCanvasRefactor({ window, workspace, call, js });
-    return;
-  }
   if (['canvas-features', 'canvas-geometry'].includes(process.env.ADAM_CHECK_ONLY)) {
     await require('./canvas-features-check.cjs').verifyCanvasFeatures({
       window, call, geometryOnly: process.env.ADAM_CHECK_ONLY === 'canvas-geometry',
     });
     return;
   }
-  // ADAM_CHECK_ONLY=voice-wrap: the page text around the voice widget, in every body face and at
-  // several sizes, since what fits beside the keyhole depends on the face's widths.
-  if (process.env.ADAM_CHECK_ONLY === 'voice-wrap') {
-    const before = await call('workspace.config', {});
-    try {
-      for (const font of (process.env.ADAM_WRAP_FONTS ?? 'serif,sans,mono').split(',')) for (const fontSize of (process.env.ADAM_WRAP_SIZES ?? '14,16,17,19').split(',').map(Number)) {
-        await call('workspace.configure', { font, fontSize });
-        await require('./voice-eye-check.cjs').verifyVoiceWrap({ window, js, call }).then(() => console.log('PASS wrap in ' + font + ' at ' + fontSize),
-          (error) => console.log('FAIL wrap in ' + font + ' at ' + fontSize + ': ' + error.message.replace(/\s+/g, ' ').slice(0, process.env.ADAM_WRAP_DIAG ? 3000 : 400)));
-      }
-    } finally { await call('workspace.configure', { font: before.font, fontSize: before.fontSize }); }
-    return;
-  }
   // ADAM_CHECK_ONLY=voice-widget: the card alone (its wrap, the eye, what it looks at, arrivals).
   if (process.env.ADAM_CHECK_ONLY === 'voice-widget') { await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call }); return; }
+  // ADAM_CHECK_ONLY=blocks: the block canvas (places, making way, pages, pinned widgets, align, columns).
+  if (process.env.ADAM_CHECK_ONLY === 'blocks') { await require('./blocks-check.cjs').verifyBlocks({ window, call }); return; }
   // ADAM_CHECK_ONLY=moves: the footer controls and Ctrl-dragging alone.
   if (process.env.ADAM_CHECK_ONLY === 'moves') { await require('./moves-check.cjs').verifyMoves({ window, call }); return; }
   // ADAM_CHECK_ONLY=libraries: the widget libraries check alone.
@@ -123,16 +114,10 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'undo') { await require('./undo-check.cjs').verifyUndo({ window, call }); return; }
   // ADAM_CHECK_ONLY=layout: the layout containers alone (widths, heights, Ctrl+wheel, the outlines).
   if (process.env.ADAM_CHECK_ONLY === 'layout') { await require('./layout-check.cjs').verifyLayout({ window, call }); return; }
-  // ADAM_CHECK_ONLY=spanning: a block made as wide as its page, alone.
-  if (process.env.ADAM_CHECK_ONLY === 'spanning') { await require('./spanning-check.cjs').verifySpanning({ window, call }); return; }
   // ADAM_CHECK_ONLY=canvas-layout: canvases with layouts of their own, New ▸ and Widget ▸.
   if (process.env.ADAM_CHECK_ONLY === 'canvas-layout') { await require('./canvas-layout-check.cjs').verifyCanvasLayout({ window, call }); return; }
   // ADAM_CHECK_ONLY=placements: a selection of blocks and a widget moved as one (placements.mjs).
   if (process.env.ADAM_CHECK_ONLY === 'placements') { await require('./placements-check.cjs').verifyPlacements({ window, call }); return; }
-  // ADAM_CHECK_ONLY=anchored: a panel as a box in the text, after its paragraph, alone.
-  if (process.env.ADAM_CHECK_ONLY === 'anchored') { await require('./anchored-check.cjs').verifyAnchored({ window, call }); return; }
-  // ADAM_CHECK_ONLY=fit: the page fitted to the window (pages across, the stretch of the lines), alone.
-  if (process.env.ADAM_CHECK_ONLY === 'fit') { await require('./fit-check.cjs').verifyFit({ window, call }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-session-update') { await require('./codex-session-update.cjs').tryCodexSessionUpdate({ js }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'codex-route-thinking') { await require('./codex-route-thinking.cjs').tryRouteThinking({ js, call, workspace }); return; }
@@ -145,6 +130,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (process.env.ADAM_CHECK_ONLY === 'connector') { await require('./connector-check.cjs').verifyConnector({ call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'terminal') { await require('./terminal-check.cjs').verifyTerminal({ window, call, wait }); return; }
   if (process.env.ADAM_CHECK_ONLY === 'browser') { await require('./browser-workflow-check.cjs').verifyBrowserWorkflow({ window, workspace, browser, wait }); return; }
+  // A new book's chapter has no page until something is put on it: a block is written first.
+  if (!(await call('canvas.read', {})).blocks.length) await call('canvas.write', { markdown: 'A first line.' });
+  await wait(() => js(`!!document.querySelector('#canvas .block')`));
   await js(`(async()=>{
     // The page is read-only until asked: a double click on a block starts editing.
     const block=document.querySelector('#canvas .block')
@@ -179,11 +167,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
   await verifyThemes({ window, js, call });
   await require('./layout-check.cjs').verifyLayout({ window, call });
-  await require('./spanning-check.cjs').verifySpanning({ window, call });
   await require('./canvas-layout-check.cjs').verifyCanvasLayout({ window, call });
   await require('./placements-check.cjs').verifyPlacements({ window, call });
-  await require('./anchored-check.cjs').verifyAnchored({ window, call });
-  await require('./fit-check.cjs').verifyFit({ window, call });
+  await require('./blocks-check.cjs').verifyBlocks({ window, call });
   await require('./keys-check.cjs').verifyKeys({ window, call });
   if (process.env.ADAM_CHECK_SIZE) console.log('CONFIG ' + JSON.stringify(await call('workspace.config', {})));
   await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call });
@@ -191,7 +177,8 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   await require('./command-status-check.cjs').verifyCommandStatus({ window, workspace, call });
   // A result too long to hand to the voice comes back in parts that can be read on, never cut short.
   const long = Array.from({ length: 60 }, (_, index) => '## Section ' + index + '\n\n' + 'Lorem ipsum dolor sit amet. '.repeat(12)).join('\n\n');
-  await call('canvas.write', { markdown: long });
+  // (A write puts in what fits on a page and hands back the rest: written on, on the next pages.)
+  for (let rest = long; rest;) rest = (await call('canvas.write', { markdown: rest })).notWritten?.markdown ?? '';
   const layout = await workspace.callAsVoice('canvas.overview', {});
   assert.equal(layout.partial, true);
   let text = layout.part;
@@ -201,7 +188,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     next = more.next;
   }
   assert.equal(text.length, layout.totalChars);
-  assert.equal(JSON.parse(text).pages.flatMap((page) => page.blocks).filter((block) => block.kind === 'heading2').length, 60, 'the parts add up to the whole result');
+  assert.equal(JSON.parse(text).pages.flatMap((page) => page.nodes.flatMap((node) => node.blocks ?? [])).filter((block) => block.kind === 'heading2').length, 60, 'the parts add up to the whole result');
   // The whole result is in a file; it can be searched like grep and read around a hit.
   assert.deepEqual(JSON.parse(fs.readFileSync(layout.file, 'utf8')), JSON.parse(text));
   const hits = await workspace.callAsVoice('result.search', { resultId: layout.resultId, pattern: 'Section 41' });
@@ -264,7 +251,7 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   key('Enter');
   await wait(() => js(`document.getElementById("search").hidden && window.__highlighted.some(text => /section 41/i.test(text))`), 8000).catch(async (error) => {
     const state = await js(`({ searchHidden: document.getElementById('search').hidden, focus: document.activeElement?.id || document.activeElement?.tagName, highlighted: window.__highlighted, blockShown: !!document.querySelector('[data-block-id=${JSON.stringify(target.blockId)}]'), results: document.querySelectorAll('#search .search-result').length, status: document.querySelector('#search .search-status')?.textContent })`);
-    throw Error(error.message.slice(0, 60) + ': wanted block ' + target.blockId + ' on page ' + target.page + '; ' + JSON.stringify(state) + '; window page ' + (await js('document.getElementById("canvas").dataset.sheet')) + ', reader at block ' + (await call('canvas.read', {})).blockId);
+    throw Error(error.message.slice(0, 60) + ': wanted block ' + target.blockId + ' on page ' + target.page + '; ' + JSON.stringify(state) + '; the page showing is ' + JSON.stringify((await call('page.list', {})).find((page) => page.current) ?? null));
   });
   await js('window.__highlightWatch.disconnect()');
   // The window turned to the page that holds it, and the host knows it is the page showing.
@@ -463,10 +450,10 @@ async function verify({ window, workspace, browser, stateDir, model }) {
           ),
         10000,
       );
-      // New page: a new canvas, on a page of its own, which the window turns to.
+      // New page: an empty page after the one showing, which the window turns to.
       const pagesBefore = await js(`document.querySelectorAll('#pages ol button[data-page]').length`);
       await js('document.querySelector("[aria-label=\'New page\']").click()');
-      await wait(() => js(`document.querySelectorAll('#pages ol button[data-page]').length === ${pagesBefore} + 1 && document.querySelector('#pages [aria-current=page]')?.dataset.canvasStart === 'true'`));
+      await wait(() => js(`document.querySelectorAll('#pages ol button[data-page]').length === ${pagesBefore} + 1 && document.querySelector('#pages [aria-current=page]')?.dataset.newPage === 'true'`));
       await js(`document.activeElement?.blur?.(); true`);
       const result = await resultPromise;
       assert(result.output.trim().length > 0);
@@ -585,8 +572,8 @@ async function verifyTextColour({ window, js, call, clipboard }) {
   await wait(() => swatch('Purple'));
   await click('left', await swatch('Purple'));
   await wait(() => blockRuns().then((runs) => runs.some((run) => run.color === 'purple')));
-  const read = await call('page.read', {});
-  assert.ok(read.blocks.some((block) => block.markdown?.includes('[formatted]{color=purple}')), JSON.stringify(read.blocks));
+  const read = (await call('page.read', {})).nodes.flatMap((node) => node.blocks ?? []);
+  assert.ok(read.some((block) => block.markdown?.includes('[formatted]{color=purple}')), JSON.stringify(read));
   console.log('PASS text colour: right-click a selection, pick a swatch, kept with the selection, in the document after a reload, removed with Default, read back as [text]{color=purple}');
 }
 
@@ -685,7 +672,7 @@ async function verifyVoiceLog({ window, js, call }) {
   state = await log();
   assert(state.top === 0 && state.follow === 'false', 'scrolled back stays put: ' + JSON.stringify(state));
   await js(`document.querySelector('.voice-log-newer').click()`);
-  await wait(() => log().then((v) => v.rest <= 1 && v.follow === 'true' && !v.newer));
+  await wait(() => log().then((v) => v.rest <= 1 && v.follow === 'true' && !v.newer)).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify(await log())); });
   await menu('Expand log');
   await wait(() => log().then((v) => v.expanded === 'true' && v.height > compactHeight * 2 && v.rest <= 1));
   // The expanded state is kept with the widget, so it holds through a reload.
@@ -710,7 +697,7 @@ async function verifyBooks({ window, js, call, stateDir, workspace }) {
     const earlier = (await call('chapter.list', {})).chapters.find((chapter) => chapter.title === 'Verified chapter');
     if (!earlier) continue;
     await call('chapter.open', { chapterId: earlier.chapterId });
-    assert((await call('page.read', {})).blocks.some((block) => block.text.includes('Kept across a restart')));
+    assert((await call('page.read', {})).nodes.flatMap((node) => node.blocks ?? []).some((block) => (block.text ?? block.markdown ?? '').includes('Kept across a restart')));
     await call('chapter.open', { number: 1 });
     console.log('PASS chapters and their pages are restored when the workspace reopens');
   }
@@ -1043,10 +1030,9 @@ async function verifyImport({ js, call, books, fill, dialogError, menuEntry, ope
 
 async function verifyWidgetPlacements({ js, call, stateDir }) {
   const original = (await call('canvas.read', {})).bookId;
-  await call('workspace.configure', { columns: 2 });
   const spec = { elements: [{ kind: 'checklist', key: 'tasks', items: [{ id: 'done', label: 'Done' }] }] };
-  const first = await call('widget.create', { title: 'Shared checklist', spec, column: 1 });
-  const second = await call('widget.mount', { panelId: first.panelId, column: 2, pinned: true });
+  const first = await call('widget.create', { title: 'Shared checklist', spec, place: { x: -0.45, y: -0.4, width: 0.4 } });
+  const second = await call('widget.mount', { panelId: first.panelId, pinned: true, place: { x: 0.05, y: -0.4, width: 0.4 } });
   assert.notEqual(first.panelId, second.panelId);
   assert.equal(first.widgetId, second.widgetId);
   const panel = id => '.panel[data-panel-id="' + id + '"]';
@@ -1156,12 +1142,21 @@ async function verifyMigratedBook({ window, js, call, stateDir }) {
     JSON.stringify({ id: 'w', kind: 'widget', title: 'Review list', text: { note: 'Retained note' } }), 'w');
   raw.close();
   await call('book.openFile', { file });
-  await call('workspace.configure', { columns: 1 });
   const doc = () => call('canvas.read', {});
-  const ids = async () => (await doc()).blocks.map(block => block.id);
+  // The chapter's blocks in reading order: page by page, each top to bottom, then left to right.
+  const { readingOrder, pageRefusal } = await import('../canvas/blocks/nodes.mjs');
+  const ids = async () => { const d = await doc(); return d.pages.flatMap((page) => readingOrder(d.nodes.filter((node) => node.page === page.id))).flatMap((node) => d.blocks.filter((block) => block.node === node.id)).map((block) => block.id); };
+  // Migrated to format 9: pages stored, each block in a node on one, none over another.
+  const migrated = await doc();
+  assert(migrated.pages.length >= 1 && migrated.nodes.every((node) => migrated.pages.some((page) => page.id === node.page)), 'every node is on a stored page: ' + JSON.stringify(migrated.nodes));
+  for (const page of migrated.pages) assert.equal(pageRefusal(migrated.nodes.filter((node) => node.page === page.id)), '');
+  assert(migrated.blocks.every((block) => migrated.nodes.some((node) => node.id === block.node)), 'every block is in a node');
   assert.deepEqual(await ids(), ['intro', 'third']);
-  const placement = (await doc()).panels.find(panel => panel.id === 'w').placement;
-  assert.equal(placement.blockId, 'third');
+  // The widget is a block of a page: a widget node with its panel's id, its panel placed on the page.
+  const widgetNode = migrated.nodes.find((node) => node.id === 'w');
+  assert.equal(widgetNode?.type, 'widget', 'the widget is a node of its page: ' + JSON.stringify(migrated.nodes));
+  const placement = migrated.panels.find(panel => panel.id === 'w').placement;
+  assert.equal(placement.kind, 'page');
   await call('chapter.open', { chapterId: 'c2' });
   const order = ['first', 'second'];
   assert.deepEqual(await ids(), order);
@@ -1170,7 +1165,7 @@ async function verifyMigratedBook({ window, js, call, stateDir }) {
     const node = document.querySelector('[data-block-id="' + ${JSON.stringify(id)} + '"]');
     if (!node) return null;
     const r = node.getBoundingClientRect();
-    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), bottom: Math.round(r.bottom) };
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: Math.round(r.top), bottom: Math.round(r.bottom) };
   })()`);
   await wait(() => js('document.querySelector("#canvas").textContent.includes("Edited first line")'));
   window.focus();
@@ -1181,65 +1176,34 @@ async function verifyMigratedBook({ window, js, call, stateDir }) {
     await delay(200);
     return JSON.stringify(before) === JSON.stringify(await rect('first'));
   });
-  await require('./undo-check.cjs').dragBelow(window.webContents, await wait(() => rect('first')), await wait(() => rect('second')));
-  await wait(async () => (await ids()).join() === 'second,first');
+  // The text block holding them Ctrl-dragged down the page, and the move undone.
+  const nodeOfFirst = async () => { const d = await doc(); const id = d.blocks.find((block) => block.id === 'first').node; const { x, y } = d.nodes.find((node) => node.id === id); return { x, y }; };
+  const placed = await nodeOfFirst();
+  const from = await wait(() => rect('first'));
+  await require('./undo-check.cjs').dragBelow(window.webContents, from, { bottom: from.top + 150 });
+  await wait(async () => (await nodeOfFirst()).y > placed.y + 0.05);
+  assert.deepEqual(await ids(), order, 'moving the block keeps what it holds in order');
   window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'z', modifiers: [MOD] });
   window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'z', modifiers: [MOD] });
-  await wait(async () => (await ids()).join() === order.join());
+  await wait(async () => JSON.stringify(await nodeOfFirst()) === JSON.stringify(placed));
   await call('chapter.open', { chapterId: 'c1' });
   assert.deepEqual((await doc()).panels.find(panel => panel.id === 'w').placement, placement);
+  const { x, y, width, page } = (await doc()).nodes.find((node) => node.id === 'w');
+  assert.deepEqual({ x, y, width, page }, { x: widgetNode.x, y: widgetNode.y, width: widgetNode.width, page: widgetNode.page }, 'the widget is where the migration put it');
   assert.equal((await call('widget.read', { panelId: 'w' })).text.note, 'Retained note');
   const exported = await call('document.export', { what: 'book', format: 'markdown' });
   assert.match(fs.readFileSync(exported.saved, 'utf8'), /Opening chapter[\s\S]*Third line[\s\S]*Edited first line[\s\S]*Second line/);
   console.log('PASS format-1 book migrated, edited, moved, undone and exported with original identities, placement and widget value');
 
-  // Exercise wrapping with real navigation buttons and a change to both width and column count.
-  // A page is what the window shows at once, so the chapter is given text enough for more page
-  // numbers than the footer has room for in one row, with the most text a page holds here (four
-  // columns); with two there are more pages still.
-  const wrapped = () => js(`(() => { const buttons = [...document.querySelectorAll('#pages ol button')];
-    return buttons.length > 2 && buttons[0].getBoundingClientRect().top !== buttons.at(-1).getBoundingClientRect().top })()`);
-  await call('workspace.configure', { columns: 4, pageWidth: 60 });
-  const filler = 'Footer check, a paragraph that fills the page so the chapter runs over many pages. '.repeat(10);
-  for (let batch = 0; ; batch++) {
-    await wait(async () => (await call('canvas.geometry', {})).measured);
-    await delay(400);
-    if (await wrapped()) break;
-    assert(batch < 60, 'the footer wraps once the chapter has enough pages: ' + (await call('page.list', {})).length + ' pages');
-    const layout = await doc();
-    for (let n = 0; n < 30; n++) layout.blocks.push(line('footer-line-' + batch + '-' + n, filler));
-    await call('canvas.save', { baseRevision: layout.revision, canvas: layout });
-  }
-  for (const [columns, pageWidth] of [[2, 80], [4, 60]]) {
-    await call('workspace.configure', { columns, pageWidth });
-    await wait(() => js(`(() => {
-      const cols = [...document.querySelectorAll('#canvas > .column')];
-      const buttons = [...document.querySelectorAll('#pages ol button')];
-      const marker = document.getElementById('page-boundary');
-      // The window shows as many sheets of that many columns side by side as fit; the page is
-      // the whole canvas, so its boundary is at the right of the last column.
-      return cols.length >= ${columns} && cols.length % ${columns} === 0 && buttons.length > 2 && buttons[0].getBoundingClientRect().top !== buttons.at(-1).getBoundingClientRect().top
-        && marker.textContent === document.querySelector('#pages [aria-current="page"]').textContent
-        && Math.abs(marker.getBoundingClientRect().right - cols.at(-1).getBoundingClientRect().right) <= 1;
-    })()`)).catch(async (error) => {
-      throw Error(error.message + ' ' + JSON.stringify(await js(`(() => {
-        const cols = [...document.querySelectorAll('#canvas > .column')];
-        const buttons = [...document.querySelectorAll('#pages ol button')];
-        const marker = document.getElementById('page-boundary');
-        return { columns: cols.length, buttons: buttons.length, rows: new Set(buttons.map((b) => b.getBoundingClientRect().top)).size,
-          marker: marker?.textContent, current: document.querySelector('#pages [aria-current="page"]')?.textContent,
-          markerRight: marker?.getBoundingClientRect().right, columnRights: cols.map((c) => c.getBoundingClientRect().right) };
-      })()`)));
-    });
-  }
-  console.log('PASS page boundary aligned after width and column changes with wrapped navigation');
 }
 
 async function verifyPanelSearch({ window, js, call }) {
   const firstChapter = (await call('canvas.read', {})).chapterId;
   const chapter = await call('chapter.create', { title: 'Search destination' });
-  // Text enough for more than one page; the panel opens on a later page, anchored to its text.
-  await call('canvas.write', { markdown: Array.from({ length: 40 }, (_, n) => 'Destination paragraph ' + (n + 1) + '. ' + 'A line of the chapter the search turns to. '.repeat(8)).join('\n\n') });
+  // Text enough for more than one page (what does not fit is written on, on the next); the panel
+  // opens on the last page.
+  for (let rest = Array.from({ length: 40 }, (_, n) => 'Destination paragraph ' + (n + 1) + '. ' + 'A line of the chapter the search turns to. '.repeat(8)).join('\n\n'); rest;)
+    rest = (await call('canvas.write', { markdown: rest })).notWritten?.markdown ?? '';
   const pages = await wait(async () => (await call('canvas.geometry', {})).measured && (await call('page.list', {})).length >= 2 && await call('page.list', {}));
   await delay(1500);
   await call('page.show', { number: pages.length });
@@ -1250,16 +1214,15 @@ async function verifyPanelSearch({ window, js, call }) {
   const onPage = await wait(async () => {
     if (!(await call('canvas.geometry', {})).measured) return null;
     const list = await call('page.list', {});
-    for (const page of list) if ((await call('page.read', { number: page.number })).panels.some(panel => panel.id === panelId)) return page.number;
+    for (const page of list) if ((await call('page.read', { number: page.number })).nodes.some(node => node.id === panelId)) return page.number;
     return null;
   });
   assert(onPage > 1, 'the panel is on a later page: ' + onPage);
   assert.equal((await call('canvas.search', { text, page: 1 })).matches, 0);
   assert.deepEqual((await call('canvas.search', { text, page: onPage })).results.map(hit => hit.panelId), [panelId]);
   await call('chapter.open', { chapterId: firstChapter });
-  // Another chapter is not laid out in the window: it is searched whole, and has no page numbers.
-  assert.deepEqual((await call('canvas.search', { text, chapter: chapter.number })).results.map(hit => [hit.panelId, hit.page]), [[panelId, undefined]]);
-  await assert.rejects(call('canvas.search', { text, chapter: chapter.number, page: onPage }), /page numbers are those of the chapter showing/);
+  // Another chapter's pages are stored too: a hit there has its page number.
+  assert.deepEqual((await call('canvas.search', { text, chapter: chapter.number })).results.map(hit => [hit.panelId, hit.page]), [[panelId, onPage]]);
 
   async function selectHit(text, selector) {
     window.focus();
@@ -1356,78 +1319,23 @@ async function verifySelectionExport({ window, js, call, stateDir }) {
 }
 
 async function verifyBookFollowups({window,call,js}) {
-  await call('workspace.configure',{columns:1,fontSize:18});
-  await call('chapter.create',{title:'Field notes'});
-  const added = await call('canvas.write',{markdown:'Opening.\n\nMiddle.\n\nPassage beside the panel.'});
+  const home = (await call('canvas.read',{})).chapterId;
+  const own = await call('chapter.create',{title:'Field notes'});
+  const added = await call('canvas.write',{markdown:'Opening.\n\nMiddle.\n\nPassage of the chapter.',x:-0.45,y:-0.45,width:0.4});
   const [opening,,target] = added.blockIds;
-  const g = await wait(async () => {
-    const view = await call('canvas.geometry',{});
-    return view.columns?.[0]?.items.some(i=>i.id===target && i.visible) && view;
-  });
-  const box = g.columns[0].items.find(i=>i.id===target);
-  // A panel opened at a place on the page is anchored to the block the reader is at: here the
-  // paragraph it is put beside.
-  await call('canvas.goto',{blockId:target});
-  await wait(async () => (await call('canvas.read',{})).blockId === target);
-  const panel = await call('panel.open',{sourceId:'workspace.processes',title:'Adjacent panel',column:1,
-    top:(box.top + box.height/2)/g.height});
-  const widget = d => d.panels.find(p=>p.id===panel.panelId);
-  // The panel is anchored to the paragraph it was put beside.
-  await wait(async () => widget(await call('canvas.read',{}))?.placement.blockId===target);
-  // The window's page that holds a block, as page.list numbers them (each with the block it begins with).
-  const pageWith = async id => {
-    const order = (await call('canvas.read',{})).blocks.map(b=>b.id);
-    const at = order.indexOf(id);
-    return at < 0 ? null : (await call('page.list',{})).filter(p => order.indexOf(p.blockId) <= at).at(-1)?.number ?? null;
-  };
-  const originalPage = await wait(async () => (await call('canvas.geometry',{})).measured && pageWith(target));
-  const terms = 'Stable searchable passage. '.repeat(180) + 'Lighthouse at the end.';
+  // A helper rewrites a block where it stands; it is found by search, on its stored page.
+  const terms = 'Stable searchable passage. '.repeat(6) + 'Lighthouse at the end.';
   await call('canvas.write',{replace:opening,markdown:terms});
-  const followup = async () => {
-    const pages = await call('page.list',{});
-    const panelPages = [];
-    for (const p of pages) if ((await call('page.read',{number:p.number})).panels.some(item => item.id === panel.panelId)) panelPages.push(p.number);
-    return {
-      viewport: await js('[innerWidth, innerHeight]'),
-      measured: (await call('canvas.geometry',{})).measured,
-      pageCount: pages.length,
-      originalPage,
-      targetPage: await pageWith(target),
-      anchor: widget(await call('canvas.read',{}))?.placement.blockId,
-      panelPages,
-    };
-  };
-  // The paragraph went on to a later page, and the panel with it: it is on the page that holds it.
-  const followed = await wait(async () => {
-    const observed = await followup();
-    return observed.measured && observed.targetPage > observed.originalPage &&
-      observed.panelPages.length === 1 && observed.panelPages[0] === observed.targetPage && observed;
-  }).catch(async error => { throw Error(error.message + ' ' + JSON.stringify(await followup())); });
-  assert(followed.pageCount >= 2, JSON.stringify(followed));
-  assert.equal(followed.anchor, target);
-  const targetText = (await call('read.block', { blockId: target })).text;
-  assert.equal(targetText, 'Passage beside the panel.');
-  await call('canvas.goto', { blockId: target });
-  const selector = JSON.stringify('.panel[data-panel-id="' + panel.panelId + '"]');
-  const bounds = await wait(() => js(`(() => {
-    const node = document.querySelector(${selector});
-    if (!node) return null;
-    const rect = node.getBoundingClientRect();
-    return rect.width && rect.height && { width: rect.width, height: rect.height, top: rect.top };
-  })()`));
-  console.log('BOOK_FOLLOWUP ' + JSON.stringify({ ...followed, targetText, bounds }));
-  // Search after the window is resized: the same block, on the page that holds it in the new size.
   const match = (await call('canvas.search',{text:'Lighthouse'})).results[0];
+  assert.equal(match.blockId, opening);
+  // Another window size: the page is the window's view, so the block keeps its id and its page.
   window.setContentSize(1450,980);
   await delay(800);
-  const hit = await wait(async () => {
-    if (!(await call('canvas.geometry',{})).measured) return null;
-    const r = (await call('canvas.search',{text:'Lighthouse'})).results[0];
-    return r && r.page === await pageWith(r.blockId) && r;
-  });
-  assert.equal(hit.blockId, match.blockId, 'a block keeps its id whatever the window');
+  const hit = await wait(async () => (await call('canvas.geometry',{})).measured && (await call('canvas.search',{text:'Lighthouse'})).results[0]);
+  assert.deepEqual([hit.blockId, hit.page], [match.blockId, match.page], 'a block keeps its id and its page whatever the window');
   const shown = await call('canvas.goto',{chapterId:match.chapterId,blockId:match.blockId});
   assert.equal(shown.page,hit.page);
+  assert.equal((await call('read.block', { blockId: target })).text, 'Passage of the chapter.');
   // Search UI names the chapter and opens the block on selection.
   window.focus();
   window.webContents.sendInputEvent({type:'keyDown',keyCode:'f',modifiers:[MOD]});
@@ -1435,222 +1343,40 @@ async function verifyBookFollowups({window,call,js}) {
   await js("(()=>{const input=document.querySelector('#search input');input.value='Lighthouse';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
   await wait(()=>js("document.querySelector('.search-where')?.textContent.includes('Field notes')"));
   await js("document.querySelector('.search-result').click()");
+  await wait(()=>js("document.getElementById('search').hidden"));
   await call('canvas.write',{replace:opening,markdown:'Replacement only.'});
   assert.equal((await call('canvas.search',{text:'Lighthouse'})).matches,0);
   assert.equal((await call('read.block',{blockId:opening})).text,'Replacement only.');
-  await wait(async () => {
-    const d = await call('canvas.read',{});
-    const g = await call('canvas.geometry',{});
-    return g.measured && g.revision === d.revision && (await pageWith(target)) === 1;
-  });
-  console.log('PASS helper replacement, search after reflow, chapter labels and a panel anchored to its paragraph on whichever page holds it');
-}
-
-async function verifyChapterFlow({ window, js, call }) {
-  await call('workspace.configure', { columns: 1, fontSize: 22 });
-  // A chapter of its own, with text enough for a few pages.
-  const home = (await call('canvas.read', {})).chapterId;
-  const own = (await call('chapter.create', { title: 'Chapter flow check' })).chapterId;
-  await call('canvas.write', { markdown: Array.from({ length: 24 }, (_, n) => 'Flow paragraph ' + (n + 1) + '. ' + 'The chapter runs on from page to page as the window sets it. '.repeat(5)).join('\n\n') });
-  const measured = () => call('canvas.geometry', {}).then(g => g.measured);
-  const current = async () => (await call('page.list', {})).find(page => page.current)?.number;
-  // The window's page that holds a block (page.list: the block each one begins with).
-  const pageWith = async id => {
-    const order = (await call('canvas.read', {})).blocks.map(b => b.id);
-    const at = order.indexOf(id);
-    return at < 0 ? null : (await call('page.list', {})).filter(p => order.indexOf(p.blockId) <= at).at(-1)?.number ?? null;
-  };
-  const count = await wait(async () => await measured() && (await call('page.list', {})).length >= 2 && (await call('page.list', {})).length);
-  await delay(1500);
-  // New page: a new canvas after the last, with one empty line, on a page of its own that the
-  // view turns to (the footer numbers it as the second canvas).
-  const blocksBefore = (await call('canvas.read', {})).blocks;
-  const fresh = await call('page.new', {});
-  await wait(async () => await js(`document.querySelector('#page-boundary')?.textContent === '2' && document.querySelector('#pages [aria-current=page]')?.dataset.canvasStart === 'true'`));
-  await wait(async () => (await call('page.list', {})).length === count + 1);
-  const added = (await call('canvas.read', {})).blocks;
-  assert.deepEqual([added.length, added.at(-1).id, added.at(-1).canvas], [blocksBefore.length + 1, fresh.blockId, fresh.canvas], 'one empty line, in the new canvas');
-  // Merely pointing at blank space creates no durable block.
-  const before = await call('canvas.read',{});
-  await js(`(() => {
-    const col = document.querySelector('.column');
-    const r = col.getBoundingClientRect();
-    const x = r.x+24, y = r.y+r.height*.68;
-    col.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:x,clientY:y}));
-    return { top:r.y, height:r.height };
-  })()`);
-  await delay(350);
-  assert.deepEqual((await call('canvas.read',{})).blocks, before.blocks);
-  // What is typed there goes on at the end of the chapter, and the view goes with it.
-  const passage = 'The telescope stands beside the window. '.repeat(8);
-  await js("document.execCommand('insertText', false, " + JSON.stringify(passage) + ")");
-  const typed = await wait(async () => {
-    const d = await call('canvas.read',{});
-    const last = d.blocks.findLast(b => b.runs?.some(r => r.text));
-    return !d.blank && last && last.runs.map(r => r.text).join('') === passage && await measured() && last;
-  });
-  assert.deepEqual((await call('canvas.read',{})).blocks.slice(0, blocksBefore.length).map(b => b.id), blocksBefore.map(b => b.id), 'typed after the text that was there');
-  assert.equal(typed.canvas, fresh.canvas, 'typed into the new canvas');
-  await wait(async () => await measured() && (await current()) === (await pageWith(typed.id)));
-  const typedPage = await pageWith(typed.id);
-  assert((await call('page.list', {})).at(-1).number === typedPage, 'the typed paragraph is on the last page');
-  async function printedPages() {
-    const file = await call('document.export',{what:'chapter',format:'pdf'});
-    const bytes = fs.readFileSync(file.saved);
-    assert.equal(bytes.subarray(0,4).toString(),'%PDF');
-    return (bytes.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length;
-  }
-  const printCount = await printedPages();
-  assert(printCount > 0);
-  // A smaller window: the same text over more pages, the blocks as they were, the view still on
-  // the paragraph being written, and the print as it was.
-  const pagesBefore = (await call('page.list', {})).length;
-  const view = window.webContents.debugger;
-  view.attach();
-  await view.sendCommand('Emulation.setDeviceMetricsOverride', {
-    width: 540, height: 620, deviceScaleFactor: 1, mobile: false,
-  });
-  await wait(async () => await measured() && (await call('page.list', {})).length > pagesBefore);
-  assert.equal((await call('read.block',{blockId:typed.id})).text,passage);
-  await wait(async () => await measured() && (await current()) === (await pageWith(typed.id)));
-  assert.equal(await printedPages(),printCount);
-  // Undo the typing after the page count has changed, and redo it.
-  window.focus();
-  const key = modifiers => {
-    window.webContents.sendInputEvent({type:'keyDown',keyCode:'z',modifiers});
-    window.webContents.sendInputEvent({type:'keyUp',keyCode:'z',modifiers});
-  };
-  await js("document.getElementById('canvas').focus()");
-  key([MOD]);
-  await wait(async () => !(await call('canvas.read',{})).blocks.some(b => b.runs?.some(r => r.text.includes('telescope'))));
-  key([MOD,'shift']);
-  await wait(async () => (await call('read.block',{blockId:typed.id}).catch(()=>null))?.text === passage);
-  await view.sendCommand('Emulation.clearDeviceMetricsOverride');
-  view.detach();
-  // A pin across both columns: the text keeps clear of it on every page.
-  await call('workspace.configure', { columns:2, autoColumns:false, fontSize:18 });
-  const {panelId} = await call('panel.open', {sourceId:'workspace.processes',pinned:true,column:2,top:.45,title:'Pinned across columns'});
-  await call('panel.arrange', {panelId,column:2,top:.45,columnSpan:2});
-  // Text enough for three pages of two columns.
-  await call('canvas.write', { markdown: Array.from({ length: 30 }, (_, n) => 'Pinned page paragraph ' + (n + 1) + '. ' + 'A pinned panel leaves room for this sentence. '.repeat(6)).join('\n\n') });
-  await delay(1500);
-  for (const number of [2,3]) {
-    await wait(async () => await measured() && (await call('page.list',{})).length >= number);
-    // Pages not yet shown are set from estimated heights, and set again once shown: the page a
-    // number names can begin elsewhere after the turn, so the turn is asked for again until the
-    // page showing has that number.
-    const target = await call('page.show',{number});
-    await wait(async () => {
-      const g = await call('canvas.geometry',{});
-      if (g.measured && (await current()) !== target.number) { await call('page.show',{number}); return false; }
-      if (!g.measured || g.columns?.length !== 2) return false;
-      const touched = g.columns.filter(c=>c.items.some(i=>i.id===panelId));
-      if (touched.length !== 2) return false;
-      return touched.every(c=>{
-        const pin = c.items.find(i=>i.id===panelId);
-        return c.items.filter(i=>i.kind==='block' && i.visible).every(b=>b.top+b.height <= pin.top+2 || b.top >= pin.top+pin.height-2);
-      });
-    }).catch(async error => {
-      const g = await call('canvas.geometry',{});
-      throw Error(error.message + JSON.stringify({number, showing:await current(),
-        boxes:g.columns?.map(c=>c.items.map(i=>[i.id===panelId?'pin':i.kind,i.top,i.height]))}));
-    });
-  }
-  // Type on a new page (a new canvas) while the pin occupies both columns of the sheet: the text
-  // goes into it, clear of the pin.
-  const pinFresh = await call('page.new', {});
-  await wait(() => js(`document.querySelector('#pages [aria-current=page]')?.dataset.canvasStart === 'true' && !!document.querySelector('#canvas .block[data-block-id="${pinFresh.blockId}"]')`));
-  await js(`(() => {
-    const col = document.querySelector('#canvas > .column');
-    const r = col.getBoundingClientRect();
-    col.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.x+24,clientY:r.y+24}));
-  })()`);
-  const sentence = 'A pinned panel leaves room for this sentence, typed on a new page. '.repeat(6);
-  await js(`document.execCommand('insertText', false, ${JSON.stringify(sentence)})`);
-  const written = await wait(async () => {
-    const doc = await call('canvas.read', {});
-    const last = doc.blocks.findLast(b => b.runs?.some(r => r.text));
-    return !doc.blank && last?.runs.map(r => r.text).join('') === sentence && last;
-  });
-  async function clearOfPin(columns) {
-    const g = await call('canvas.geometry', {});
-    if (!g.measured || g.columns.length !== columns) return false;
-    return g.columns.every(column => {
-      const pin = column.items.find(item => item.id === panelId);
-      return pin && column.items.filter(item => item.kind === 'block' && item.visible)
-        .every(item => item.top + item.height <= pin.top + 2 || item.top >= pin.top + pin.height - 2);
-    });
-  }
-  await wait(async () => (await current()) === (await pageWith(written.id)) && clearOfPin(2));
-  view.attach();
-  try {
-    await view.sendCommand('Emulation.setDeviceMetricsOverride', { width:540, height:620, deviceScaleFactor:1, mobile:false });
-    await wait(() => clearOfPin(1));
-    const pinnedPage = await wait(async () => await measured() && (await current()));
-    assert(pinnedPage > 1, 'the typed paragraph is past the first page: ' + pinnedPage);
-    await call('page.show', { number:1 });
-    const withPin = await wait(async () => {
-      const g = await call('canvas.geometry', {});
-      return g.measured && (await current()) === 1 && g.columns[0].items.some(i => i.id === panelId) && g;
-    });
-    await call('canvas.goto', { page:pinnedPage });
-    await wait(async () => {
-      const g = await call('canvas.geometry', {});
-      return g.measured && (await current()) === pinnedPage && g.columns[0].items.some(i => i.id === panelId);
-    });
-    // Unpinned, it is anchored in the text of the page it was on, and no longer on page 1.
-    await js(`[...document.querySelector('[data-panel-id="${panelId}"]').querySelectorAll('button')].find(b => b.textContent === 'Unpin').click()`);
-    await wait(async () => (await call('canvas.read', {})).panels.find(p => p.id === panelId)?.placement.kind === 'page');
-    await call('page.show', { number:1 });
-    await wait(async () => {
-      const g = await call('canvas.geometry', {});
-      return g.measured && (await current()) === 1 && g.freeSpace > withPin.freeSpace &&
-        g.columns.every(col => col.items.every(i => i.id !== panelId));
-    });
-  } finally { await view.sendCommand('Emulation.clearDeviceMetricsOverride'); view.detach(); }
-  await call('chapter.open', { chapterId: home });
-  await call('chapter.delete', { chapterId: own });
-  console.log('PASS new page makes a new canvas with one empty line, blank click, typing on it goes into that canvas with the view, viewport reflow keeps blocks and print, undo and redo, and a two-column pin across page turns');
+  window.maximize();
+  await call('chapter.open',{chapterId:home});
+  await call('chapter.delete',{chapterId:own.chapterId});
+  console.log('PASS helper replacement, search after a window resize (same block, same page), chapter labels in the search bar');
 }
 
 async function verifyPageReference({ call, workspace, js }) {
-  await call('workspace.configure', { columns: 1, fontSize: 24 });
-  // A chapter of its own, with text enough for more than three pages.
+  // A chapter of its own, with four stored pages.
   const home = (await call('canvas.read', {})).chapterId;
   const own = (await call('chapter.create', { title: 'Page reference check' })).chapterId;
-  await call('canvas.write', { markdown: Array.from({ length: 30 }, (_, n) => 'Telescope paragraph ' + (n + 1) + '. ' + 'A new sentence about the telescope. '.repeat(10)).join('\n\n') });
+  for (let n = 1; n <= 4; n++) await call('canvas.write', { markdown: 'Telescope page ' + n + '. ' + 'A new sentence about the telescope. '.repeat(4), page: n });
   const { panelId } = await call('panel.open', { sourceId: 'workspace.processes', title: 'Pinned processes', pinned: true });
-  await new Promise(resolve => setTimeout(resolve, 1500));
   await call('page.show', { number: 1 });
   const third = await wait(async () => {
-    const doc = await call('canvas.read', {});
-    const geometry = await call('canvas.geometry', {});
-    if (!geometry.measured || geometry.revision !== doc.revision) return;
     const pages = await call('page.list', {});
-    return pages.length > 3 && pages[0].current && pages[2];
+    return (await call('canvas.geometry', {})).measured && pages.length === 4 && pages[0].current && pages[2];
   });
-  const blockId = third.blockId;
-  // Read from page 1: page 3 by its number, as the window sets it, without turning to it.
+  // Read from page 1: page 3 by its number, without turning to it.
   const before = await js("document.querySelector('#pages [aria-current=page]').dataset.page");
   assert.equal(before, '1');
   const remote = await call('read.page', { number: 3 });
-  assert.equal(remote.number, 3);
-  assert.equal(remote.blockId, third.blockId);
-  assert.equal(remote.layout, 'chapter-page');
-  assert(remote.items.some(item => item.blockId === blockId && item.start === 0));
+  assert.deepEqual([remote.number, remote.pageId], [3, third.id]);
+  const hit = remote.items.find(item => item.text?.startsWith('Telescope page 3.'));
+  assert(hit && hit.start === 0, 'page 3 holds its block whole: ' + JSON.stringify(remote.items));
   assert.equal(await js("document.querySelector('#pages [aria-current=page]').dataset.page"), before);
-  await call('page.show', { number: third.number });
-  const measured = await wait(async () => {
-    const result = await call('read.page', {});
-    return result.layout === 'measured' && result.number === third.number && result.blockId === third.blockId && result;
-  });
-  // What the window shows of each block: its text from start to end (a block the column cuts
-  // short ends where the column does).
-  const hit = measured.items.find(item => item.blockId === blockId);
-  assert(hit && hit.text);
-  assert(measured.pinned.some(panel => panel.panelId === panelId));
-  assert(!measured.items.some(panel => panel.panelId === panelId));
-  for (const item of measured.items.filter(item => item.blockId)) {
+  await call('page.show', { number: 3 });
+  const shown = await wait(async () => { const result = await call('read.page', {}); return result.number === 3 && result; });
+  assert(shown.pinned.some(panel => panel.panelId === panelId), 'the pinned panel is read apart');
+  assert(!shown.items.some(item => item.panelId === panelId));
+  for (const item of shown.items.filter(item => item.blockId)) {
     const full = await call('read.block', { blockId: item.blockId });
     assert.equal(full.text.slice(item.start, item.end), item.text);
   }
@@ -1658,8 +1384,7 @@ async function verifyPageReference({ call, workspace, js }) {
   workspace.captureVoiceView();
   await call('page.show', { number: 1 });
   const voiceRead = await workspace.callAsVoice('read.page', {});
-  assert.equal(voiceRead.number, third.number);
-  assert.equal(voiceRead.blockId, third.blockId);
+  assert.deepEqual([voiceRead.number, voiceRead.pageId], [3, third.id]);
   await call('panel.close', { panelId });
   await call('chapter.open', { chapterId: home });
   await call('chapter.delete', { chapterId: own });

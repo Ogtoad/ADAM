@@ -38,9 +38,8 @@ function workspace(t) {
   });
   const asked = [];
   const types = new Map();
-  // The pages the window reports, as the block each begins with; none reported: one page.
   const report = [];
-  const geometry = () => ({ pages: report });
+  const geometry = () => null;
   const widgets = registerWidgetCommands({ add, canvas, save, geometry, voice: { note: async () => true, active: () => false }, send: () => {}, sources, scope, host: { id: 'node-host', kind: 'host' }, user, types,
     grantsFor: () => new Set(CALLS),
     runAction: (name, args, panel) => { asked.push([name, args, panel.id]); return commands.call(name, args, { id: 'widget:' + panel.id, kind: 'widget', grants: new Set(CALLS) }); } });
@@ -59,8 +58,7 @@ test('an index widget opens pages and jumps to headings by itself, through bound
   const doc = w.canvas.read();
   const laterId = doc.blocks.find((block) => block.kind === 'heading2').id;
   assert(written.blockIds.includes(laterId));
-  // The window shows the chapter on two pages: the second begins with "Parking lot".
-  w.report.push({ first: doc.blocks[0].id }, { first: written.blockIds[0] });
+  assert.equal(doc.pages.length, 2, 'the chapter has two pages');
   const made = await w.call('widget.create', { title: 'Index', pinned: true, panelId: 'panel.widget.index', spec: {
     methods: { go: [{ call: 'canvas.goto', args: { page: '$item.data.page', blockId: '$item.data.blockId' } }, { set: { status: 'Opened {{item.label}}' } }] },
     elements: [
@@ -89,7 +87,7 @@ test('an index widget opens pages and jumps to headings by itself, through bound
   // A button bound straight to a built-in action; an unbound one has nothing to invoke.
   const before = (await w.call('page.list')).length;
   await w.call('widget.invoke', { panelId: made.panelId, element: 1, event: 'click', itemId: 'new' });
-  assert.ok(w.canvas.read().blocks.at(-1).canvas, 'the window is on a fresh page: a new canvas');
+  assert.ok(!w.canvas.read().pages.some((page) => page.id === w.canvas.read().pageId), 'the window is on a fresh page, kept once something is on it');
   assert.equal(await w.showing(), before + 1);
   await assert.rejects(w.call('widget.invoke', { panelId: made.panelId, element: 1, event: 'click', itemId: 'tell' }), /nothing is bound to click/);
   await assert.rejects(w.call('widget.invoke', { panelId: made.panelId, element: 0, event: 'click', itemId: 'gone' }), /has no item gone/);

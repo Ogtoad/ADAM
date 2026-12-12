@@ -75,9 +75,9 @@ async function snapshotBook(workspace, db) {
   const chapters = [];
   for (const chapter of firstChapter.chapters) {
     await workspace.call('chapter.open', { chapterId: chapter.id });
-    // Format 6 keeps a chapter as its blocks in order: no pages (see asBaseline).
-    const { blocks, panels } = await workspace.call('canvas.read', {});
-    chapters.push({ id: chapter.id, title: chapter.title, panels, blocks });
+    // Format 9 keeps a chapter as its pages, the nodes on them and the blocks they hold (see asBaseline).
+    const { pages, nodes, blocks, panels } = await workspace.call('canvas.read', {});
+    chapters.push({ id: chapter.id, title: chapter.title, panels, pages, nodes, blocks });
   }
   const widgetStates = db.prepare("SELECT entry_id AS id, entry AS state FROM live_entries WHERE source_id='workspace.widgets' ORDER BY entry_id").all();
   return {
@@ -90,33 +90,33 @@ async function snapshotBook(workspace, db) {
   };
 }
 
-// The baseline was taken when a book stored pages. A chapter read now is compared with it page by
-// page: its blocks in the same order as the baseline's pages one after another, and each old
-// page's blocks with the same content. A panel on the text lost its page (pageId, originPageId,
-// passage) and is anchored to a block of its chapter instead, which must be one of its blocks.
+// The baseline was taken when a book stored its text as pages of blocks in one order. A chapter
+// read now (format 9) is a canvas of pages, each of nodes holding blocks (canvas/blocks/nodes.mjs):
+// every block of the baseline is still there under its id, in a node on a page of its chapter (a
+// paragraph taller than a page was cut, and its end is a block of its own), and every panel is
+// still there; a panel's placement lost what placed it in the text and in columns.
+const GONE = ['pageId', 'originPageId', 'passage', 'blockId', 'flow', 'rank', 'column', 'columnStart', 'columnSpan', 'top', 'place', 'at', 'cell', 'region', 'starts', 'turn', 'flip', 'height'];
+const strip = (placement) => Object.fromEntries(Object.entries(placement ?? {}).filter(([key]) => !GONE.includes(key)));
 function asBaseline(current, expected) {
-  const strip = ({ pageId, originPageId, passage, blockId, ...placement }) => placement;
   return {
     ...current,
     chapters: current.chapters.map((chapter, index) => {
       const old = expected.chapters[index];
       const byId = new Map(chapter.blocks.map(block => [block.id, block]));
-      const order = (old?.pages ?? []).flatMap(page => page.blockIds);
-      assert.deepEqual(chapter.blocks.map(block => block.id), order, 'The blocks of chapter ' + chapter.title + ' changed order or identity');
-      for (const panel of chapter.panels) {
-        if (panel.placement.kind === 'page' && panel.placement.blockId) assert.ok(byId.has(panel.placement.blockId), 'Panel ' + panel.id + ' is anchored outside its chapter');
+      const nodes = new Map((chapter.nodes ?? []).map(node => [node.id, node]));
+      const pages = new Set((chapter.pages ?? []).map(page => page.id));
+      for (const id of (old?.pages ?? []).flatMap(page => page.blockIds)) {
+        assert.ok(byId.has(id), 'Block ' + id + ' of chapter ' + chapter.title + ' is gone');
+        const node = nodes.get(byId.get(id).node);
+        assert.ok(node && pages.has(node.page), 'Block ' + id + ' of chapter ' + chapter.title + ' is on no page');
       }
-      return {
-        id: chapter.id, title: chapter.title,
-        panels: chapter.panels.map(panel => ({ ...panel, placement: strip(panel.placement) })),
-        pages: (old?.pages ?? []).map(page => ({ id: page.id, blockIds: page.blockIds, content: digest(page.blockIds.map(id => byId.get(id))) })),
-      };
+      for (const panel of chapter.panels) if (panel.placement.kind === 'page') assert.ok(nodes.has(panel.id), 'Panel ' + panel.id + ' is on no page of its chapter');
+      return { id: chapter.id, title: chapter.title, panels: chapter.panels.map(panel => ({ ...panel, placement: strip(panel.placement) })) };
     }),
   };
 }
 function oldPanels(book) {
-  const strip = ({ pageId, originPageId, passage, blockId, ...placement }) => placement;
-  return { ...book, chapters: book.chapters.map(chapter => ({ ...chapter, panels: chapter.panels.map(panel => ({ ...panel, placement: strip(panel.placement) })) })) };
+  return { ...book, chapters: book.chapters.map(({ id, title, panels }) => ({ id, title, panels: panels.map(panel => ({ ...panel, placement: strip(panel.placement) })) })) };
 }
 
 async function capture(dir, name, protectedBook) {

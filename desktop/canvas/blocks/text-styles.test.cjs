@@ -42,7 +42,7 @@ test('the export keeps a size and a font: inline HTML in Markdown, read back by 
 });
 
 test('the store takes a size and a font by name and refuses another', () => {
-  const canvas = (run) => ({ id: 'c', revision: 1, blocks: [{ id: 'a', kind: 'paragraph', align: 'left', runs: [{ text: 'x', marks: [], ...run }] }], panels: [] });
+  const canvas = (run) => ({ id: 'c', revision: 1, pages: [{ id: 'p' }], nodes: [{ id: 'n', type: 'text', page: 'p', x: -0.4, y: -0.4, width: 0.4, height: 0.1 }], blocks: [{ id: 'a', node: 'n', kind: 'paragraph', align: 'left', runs: [{ text: 'x', marks: [], ...run }] }], panels: [] });
   if (typeof validate !== 'function') return;
   validate(canvas({ size: 'small', font: 'mono' }));
   assert.throws(() => validate(canvas({ size: 'tiny' })), /Unknown text size/);

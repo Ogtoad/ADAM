@@ -31,9 +31,9 @@ In a frame: tokens, classes, frame (`FRAME_STYLES` in `ui/style-classes.cjs` and
    in that rule sit inside `:where()`, so they add nothing a theme must outweigh. (The `h-`
    prefix is historical, from the project's earlier name, and is kept.)
 4. Workspace config wins. `--text-size`, `--text-leading`, `--text-font`, `--heading-font`,
-   `--block-gap`, `--heading-scale` (main.mjs) and `--gutter`, `--page-margin`,
-   `--column-padding` (layout.mjs) are defaults in `tokens.css` that the renderer overwrites
-   from `workspace.config`. The page's blocks use only these.
+   `--block-gap`, `--heading-scale` (main.mjs) are defaults in `tokens.css` that the renderer
+   overwrites from `workspace.config` (`--text-size` on the page is the book's size scaled to the
+   page's width, main.mjs `paintType`). The page's blocks use only these.
 5. Text is readable on every surface: anything meant to be read is at least `--faint`
    (≥ 4.5:1 on paper, overlay and well). `--dim` (3.8:1) is for marks that are not read:
    handles, icons at rest, link underlines, placeholders, voice lines that are fading out.
@@ -133,10 +133,10 @@ hue on the page is always the writer's, and a hue in the chrome is always state.
 | Naming in place | `.naming` on an `.h-input`: the field that takes a name's place in the strip or a menu (Enter keeps, Escape puts it back) | `naming.mjs`: new and renamed chapters and books |
 | Drag and drop | `[data-dragging]` (the thing dims where it is; a panel follows the pointer), `[data-drop]` + `--drop-at` (the drop line: across a column or a menu, `data-drop="x"` down the page strip), `[data-drop-target]` (what it would be dropped onto: a page number, the chapter selector, a chapter) | `drag.mjs`, `moves.mjs` |
 | Panel chrome | `.panel-head`, `.panel-title`, `.panel-tools` (shown on hover/focus), `.panel-foot`, `.span-handle`, `.span-ghost` | |
-| Scrollbars | one component, `scrollbar.mjs`: a track (`.h-scrollbar`, `role="scrollbar"`) laid over the right edge of each scroll area, of short bars (`.h-scrollbar-segment`, `is-active` for the part in view); click or drag along it to jump, wheel over it, arrows/Page/Home/End when focused; `follow` keeps a live log at its end while the reader is there. `dark` does not display it and keeps the thin native bar (`*` in `classes.css`); a theme that displays it (1930s) gets the segments, the area's native bar is hidden and the area keeps a `--scrollbar-room` gutter (`[data-scrollbar="segmented"]`) | columns, panel bodies, run and process output (plain and terminal emulator), the shell command, browser logs, the expanded voice log, settings, search results, the import list. Menus do not scroll (a scrolling menu would clip its submenus) |
+| Scrollbars | one component, `scrollbar.mjs`: a track (`.h-scrollbar`, `role="scrollbar"`) laid over the right edge of each scroll area, of short bars (`.h-scrollbar-segment`, `is-active` for the part in view); click or drag along it to jump, wheel over it, arrows/Page/Home/End when focused; `follow` keeps a live log at its end while the reader is there. `dark` does not display it and keeps the thin native bar (`*` in `classes.css`); a theme that displays it (1930s) gets the segments, the area's native bar is hidden and the area keeps a `--scrollbar-room` gutter (`[data-scrollbar="segmented"]`) | panel bodies, run and process output (plain and terminal emulator), the shell command, browser logs, the expanded voice log, settings, search results, the import list. Menus do not scroll (a scrolling menu would clip its submenus) |
 | Page list | `.block[data-kind="listItem"]` with `--level` (0–4) and its branches (`--stem`, `--rail-1…4`, `lists.mjs`): Tab and Shift+Tab while writing; nested Markdown lists in and out | `main.mjs`, `page-blocks.mjs` |
-| Page table | `.block[data-kind="table"]` > `table.h-table` > `.cell`; a cell is edited by a double click (Enter, Escape, Tab); rows and columns from the page menu; wider than a column, it spans the adjacent columns it needs (`spanFor`), laid over slots like a wide panel | `page-blocks.mjs`, `main.mjs` |
-| Capped panel | `.panel[data-capped]`: a panel taller than its column takes the column's height and its body scrolls (`capPanel`) | `layout.mjs`, `main.mjs` |
+| Page table | `.block[data-kind="table"]` > `table.h-table` > `.cell`; a cell is edited by a double click (Enter, Escape, Tab); rows and columns from the page menu; a block of the page of its own; wider than its block, it scrolls sideways in it | `page-blocks.mjs`, `main.mjs` |
+| Capped panel | `.panel[data-capped]`: a widget taller than the room its block has on the page (to the foot, or a pinned widget) is held there and its body scrolls (`capPanel`) | `layout.mjs`, `main.mjs` |
 | Drag ghost | `.drag-ghost`: a still copy of what is dragged, following the pointer on `--layer-lift`; frames are boxes, canvases a picture; the real node stays dimmed in place | `drag.mjs` |
 
 `.model-provider`, `.model-state`, `.model-result`, `.model-actions` are aliases of entry,
@@ -236,7 +236,7 @@ through these tokens, which are `initial` (the `dark` look) unless a theme sets 
 | `--list-circle`, `--list-circle-fill` | draw the top-level marker as a circle of this size and fill |
 | `--branch-width`, `--branch-colour` | the square branches from an item to its sub-items (default: none) |
 | `--body-font` | the page's body face, over the workspace's (unset: the workspace's) |
-| `--panel-min-width` | the least width a panel takes beside something floating in its column (the voice widget's wrap); with less left, it goes below |
+| `--panel-min-width` | the least width of a panel (kept for themes; a widget fills its block of the page) |
 | `--code-surface` | behind inline code |
 | `--block-indent` | page body blocks (text, lists, code, maths, tables) set in from the headings |
 | `--list-indent` | the indent of each page list level |
@@ -386,13 +386,11 @@ the menu. Enter or Space presses an entry.
 - **Segmented scrollbar:** `scrollbar.mjs` (see *Components*). `dark` keeps its thin native bar:
   it is already quiet and consistent and gives the same keyboard and wheel behaviour. A theme
   turns segments on with one rule, `:root .h-scrollbar { display: flex }`.
-- **Tables spanning adjacent columns:** page tables are a block kind (`table`) through the whole
+- **Tables:** page tables are a block kind (`table`) through the whole
   stack: the model and its check (`canvas/blocks/canvas.cjs`, `canvas/blocks/tables.cjs`), Markdown pipe tables in
   (`canvas.write`) and out (`page.read`'s `markdown`, the Markdown and HTML exports), search and
-  the overview (cells as plain text). Width comes from content: each cell may take up to 16em, and
-  a table whose columns then need more than a column spans as many adjacent columns as it needs
-  (the wide-panel mechanism: slots in each column, the table laid over them, text above and
-  below). In the last column it cannot span and scrolls sideways.
+  the overview (cells as plain text). Each cell may take up to 16em; a table is a block of the page
+  of its own, and one wider than its block scrolls sideways in it.
 - **Nested lists:** a list item's `level` (0–4) through the whole stack, Tab and Shift+Tab while
   writing (never more than one below the item before), nested Markdown lists in and out, nested
   `<ul>` in the HTML export; a block split onto the next page keeps its level. `dark` shows

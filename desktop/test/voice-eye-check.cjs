@@ -95,7 +95,7 @@ async function verifyVoiceEye({ window, js, call }) {
   seen.hearing = true;
   // Adam writes into a block on screen: the pupil turns towards it.
   const target = await js(`(()=>{const v=document.querySelector('#canvas > .voice').getBoundingClientRect();
-    const blocks=[...document.querySelectorAll('#canvas > .column > .block')].filter(b=>{const r=b.getBoundingClientRect();return b.textContent.trim()&&r.width&&r.top>0&&r.bottom<innerHeight&&(r.left>v.right||r.right<v.left)});
+    const blocks=[...document.querySelectorAll('#canvas .node .block')].filter(b=>{const r=b.getBoundingClientRect();return b.textContent.trim()&&r.width&&r.top>0&&r.bottom<innerHeight&&(r.left>v.right||r.right<v.left)});
     const b=blocks.find(b=>b.getBoundingClientRect().left>v.right)??blocks[0];if(!b)return null;const r=b.getBoundingClientRect();return {id:b.dataset.blockId,x:r.left+r.width/2,y:r.top+Math.min(r.height/2,60)}})()`);
   assert(target, 'a block on screen beside the widget');
   const side = Math.sign(target.x - voice.x);
@@ -110,7 +110,7 @@ async function verifyVoiceEye({ window, js, call }) {
   await until((s) => !s.look, 5000);
   // An effect on a block (as the voice's tools put one) is looked at too.
   const left = await js(`(()=>{const v=document.querySelector('#canvas > .voice').getBoundingClientRect();
-    const b=[...document.querySelectorAll('#canvas > .column > .block')].find(b=>{const r=b.getBoundingClientRect();return b.textContent.trim()&&r.width&&r.top>0&&r.bottom<innerHeight&&r.right<v.left});return b?.dataset.blockId})()`);
+    const b=[...document.querySelectorAll('#canvas .node .block')].find(b=>{const r=b.getBoundingClientRect();return b.textContent.trim()&&r.width&&r.top>0&&r.bottom<innerHeight&&r.right<v.left});return b?.dataset.blockId})()`);
   if (left) {
     // The eye takes repeated work on one block within 2.5 s as a single look (a stream of output),
     // and this block may be the one the write above was just looked at in: let that pass.
@@ -119,7 +119,7 @@ async function verifyVoiceEye({ window, js, call }) {
     seen.effect = await until((s) => s.look === 'work' && s.x < 0, 4000);
     await until((s) => !s.look, 5000);
   }
-  await verifyArrivals({ js, call, until, shoot, after: target.id });
+  await verifyArrivals({ js, call, until, shoot });
   seen.arrived = true;
   await verifyPointing({ js, call, shoot, blockId: target.id });
   seen.pointed = true;
@@ -139,80 +139,66 @@ async function verifyVoiceEye({ window, js, call }) {
 // What somebody else puts on the canvas is shown as new, and the eye looks at it; the user's own
 // editing is not; and a page that got something while another was showing is marked in the strip
 // until it is turned to (main.mjs announce, from canvas.updated's `by` and `added`).
-async function verifyArrivals({ js, call, until, shoot, after }) {
+async function verifyArrivals({ js, call, until, shoot }) {
   const marked = (id) => js(`!!document.querySelector('[data-block-id="${id}"].arrived')`);
   const shown = (id) => js(`!!document.querySelector('[data-block-id="${id}"]')`);
-  const paragraph = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
-  const strip = ({ book, chapters, bookId, chapterId, locked, ...canvas }) => ({ ...canvas, ...(chapterId ? { chapterId } : {}) });
   const added = [];
   await new Promise((resolve) => setTimeout(resolve, 2700));   // the look at the effect above has passed
-  // A tool writes a paragraph: it is marked, and the eye looks at it.
-  const written = await call('canvas.write', { markdown: 'This paragraph arrived from Adam.', after });
-  added.push(...written.blockIds);
+  // A tool writes a paragraph (in free room on the page showing): it is marked, and the eye looks at it.
+  const written = await call('canvas.write', { markdown: 'This paragraph arrived from Adam.', width: 0.25 });
+  added.push(...written.nodes.map((node) => node.id));
   await wait(() => marked(written.blockIds[0]), 4000);
   await until((s) => s.look === 'work', 4000);
   await shoot('eye-6-arrived', true);
-  // The window's own save (the user typing) adds one: it is shown, and not marked.
-  // It goes right after the paragraph that just arrived, which is on the page showing: at the
-  // page's end it may not be, in a window too small for the whole page (a hosted runner's).
-  const own = 'check-own-' + Date.now();
-  added.push(own);
+  // The window's own save (the user typing) adds one: it is shown, and not marked. It is a text
+  // block of its own in free room on the page showing (nodes.mjs freeSpot).
   // Tried again when the window saved in between (it may still be settling what just arrived,
   // as on a slow Mac): the save is then refused for its revision, and the document is read anew.
-  await js(`(async()=>{for(let attempt=0;;attempt++){const doc=await window.adam.call('canvas.read',{});const {book,chapters,bookId,chapterId,locked,...canvas}=doc;
-    const list=canvas.blocks;
-    list.splice(list.findIndex(b=>b.id===${JSON.stringify(written.blockIds[0])})+1,0,${JSON.stringify(paragraph(own, 'Typed by the user.'))});
-    try{await window.adam.call('canvas.save',{baseRevision:doc.revision,canvas:{...canvas,...(chapterId?{chapterId}:{})}});return}
+  const own = 'check-own-' + Date.now();
+  const ownNode = 'n-check-own-' + Date.now();
+  added.push(ownNode);
+  await js(`(async()=>{const { freeSpot } = await import(new URL('../../canvas/blocks/nodes.mjs', location.href).href).catch(() => import('/canvas/blocks/nodes.mjs'));
+    for(let attempt=0;;attempt++){const doc=await window.adam.call('canvas.read',{});const {book,chapters,bookId,locked,...canvas}=doc;
+    const here=canvas.nodes.filter(n=>n.page===canvas.pageId);
+    const spot=freeSpot(here,{width:0.2,height:0.05});
+    if(!spot) throw Error('no room on the page showing for the user\\'s paragraph');
+    canvas.nodes=[...canvas.nodes,{id:${JSON.stringify(ownNode)},type:'text',page:canvas.pageId,x:spot.x,y:spot.y,width:0.2,height:0.05}];
+    canvas.blocks=[...canvas.blocks,{id:${JSON.stringify(own)},node:${JSON.stringify(ownNode)},kind:'paragraph',align:'left',runs:[{text:'Typed by the user.',marks:[]}]}];
+    try{await window.adam.call('canvas.save',{baseRevision:doc.revision,canvas});return}
     catch(error){if(attempt>=4||!/conflict|revision/i.test(error.message))throw error;await new Promise(r=>setTimeout(r,150))}}})()`);
   await wait(() => shown(own), 4000).catch(async (error) => {
-    // Say where it is instead: in the document or not, on which page, and which page shows.
     const doc = await call('canvas.read', {});
-    const at = doc.blocks.findIndex((block) => block.id === own);
-    const page = (await call('page.list', {})).findLast((item) => at >= 0 && doc.blocks.findIndex((block) => block.id === item.blockId) <= at);
-    const showing = await js(`({ blocks: document.querySelectorAll('#canvas [data-block-id]').length, page: document.querySelector('#pages [aria-current]')?.textContent ?? null, width: innerWidth, height: innerHeight })`);
-    throw Error(error.message + ': the paragraph is ' + (at < 0 ? 'not in the document' : 'block ' + (at + 1) + ' of ' + doc.blocks.length + ', on page ' + page?.number) + ' (the workspace is at block ' + doc.blockId + ', revision ' + doc.revision + '); the window shows ' + JSON.stringify(showing));
+    const node = doc.nodes.find((item) => item.id === ownNode);
+    throw Error(error.message + ': the user\'s paragraph is ' + (node ? 'on page ' + node.page + ' at ' + JSON.stringify(node) : 'not in the document') + '; the page showing is ' + doc.pageId);
   });
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal(await marked(own), false, 'the user\'s own new paragraph is not marked as arrived');
-  // Something is put at the end of the chapter, on another page than the one showing: that page
-  // is marked in the strip until it is turned to. (The text before it is made long enough that
-  // the end is on a later page in any window.)
-  const far = 'check-far-' + Date.now();
-  const filler = (n) => paragraph('check-fill-' + Date.now() + '-' + n, 'Filler that runs the chapter on to a later page, so what comes at its end is elsewhere. '.repeat(8));
-  const buttons = () => js(`[...document.querySelectorAll('#pages ol button[data-page]')].map((b) => ({ page: Number(b.dataset.page), start: b.dataset.start ?? null, current: b.getAttribute('aria-current') === 'page', arrived: b.dataset.arrived === 'true', blank: b.dataset.blank === 'true' }))`);
+  // Something is written on another page than the one showing (a new page after the last): that
+  // page is marked in the strip until it is turned to.
+  const buttons = () => js(`[...document.querySelectorAll('#pages ol button[data-page]')].map((b) => ({ page: Number(b.dataset.page), pageId: b.dataset.pageId ?? null, current: b.getAttribute('aria-current') === 'page', arrived: b.dataset.arrived === 'true' }))`);
   const home = (await buttons()).find((item) => item.current);
   assert(home, 'a page is showing: ' + JSON.stringify(await buttons()));
-  let doc = await call('canvas.read', {});
-  await call('canvas.save', { baseRevision: doc.revision, canvas: strip({ ...doc, blocks: [...doc.blocks, ...Array.from({ length: 40 }, (_, n) => filler(n)), paragraph(far, 'Put on another page.')] }) });
-  added.push(far);
-  // The page that holds it, as the footer numbers the window's pages (data-start: the block each begins with).
-  const pageOf = async (id) => {
-    const order = (await call('canvas.read', {})).blocks.map((block) => block.id);
-    const at = order.indexOf(id);
-    return (await buttons()).filter((item) => !item.blank && (item.start === null || order.indexOf(item.start) <= at)).at(-1);
-  };
-  const dot = async () => (await pageOf(far))?.arrived === true;
-  await wait(async () => (await call('canvas.geometry', {})).measured && (await dot()), 6000).catch(async (error) => {
-    throw Error(error.message + ': ' + JSON.stringify({ far: await pageOf(far), home, pages: await buttons() }));
+  const pages = (await call('canvas.read', {})).pages.length;
+  const far = await call('canvas.write', { markdown: 'Put on another page.', page: pages + 1 });
+  const farBlock = far.blocks?.[0] ?? far.blockIds[0];
+  const farPage = far.nodes[0].pageId;
+  added.push(...far.nodes.map((node) => node.id));
+  const farButton = async () => (await buttons()).find((item) => item.pageId === farPage);
+  await wait(async () => (await farButton())?.arrived === true, 6000).catch(async (error) => {
+    throw Error(error.message + ': ' + JSON.stringify({ farPage, home, pages: await buttons() }));
   });
-  const elsewhere = await pageOf(far);
-  assert.notEqual(elsewhere.page, home.page, 'the end of the chapter is on another page than the one showing');
+  const elsewhere = await farButton();
+  assert.notEqual(elsewhere.page, home.page, 'it was written on another page than the one showing');
   await shoot('eye-7-arrived-elsewhere', true);
   await js(`document.querySelector('#pages ol button[data-page="${elsewhere.page}"]').click()`);
-  await wait(async () => !(await dot()) && (await shown(far)), 4000);
+  await wait(async () => !(await farButton())?.arrived && (await shown(farBlock)), 4000);
   // The user turns back, and the window has said so (the host's page showing is that one again).
   await js(`document.querySelector('#pages ol button[data-page="${home.page}"]').click()`);
   await wait(async () => (await call('canvas.geometry', {})).measured && (await call('page.list', {})).find((item) => item.current)?.number === home.page, 4000);
   await delay(300);
-  // Back as it was: the page showing, without the added paragraphs.
-  for (let attempt = 0; ; attempt++) {
-    doc = await call('canvas.read', {});
-    const canvas = strip(doc);
-    canvas.blocks = canvas.blocks.filter((block) => !added.includes(block.id) && !String(block.id).startsWith('check-fill-'));
-    try { await call('canvas.save', { baseRevision: doc.revision, canvas }); break; }
-    catch (error) { if (attempt >= 4 || !/conflict|revision/i.test(error.message)) throw error; await delay(150); }
-  }
-  await wait(async () => !(await shown(own)) && !(await shown(far)), 4000);
+  // Back as it was: the blocks added erased (the page made for the far one goes with it).
+  await call('canvas.erase', { nodeIds: added });
+  await wait(async () => !(await shown(own)) && !(await shown(farBlock)), 4000);
   console.log('PASS arrivals: a tool\'s paragraph is marked and looked at, the user\'s own is not, another page is marked in the strip until turned to');
 }
 
@@ -287,12 +273,17 @@ async function verifyPointing({ js, call, shoot, blockId }) {
   console.log('PASS pointing: marked with a tick on the card, held while the voice speaks, let go after it stops, and on its own when nothing is said');
 }
 
-// The page text around the widget, at several places and Show levels.
+// A page of text in a chapter of its own, for the eye to look at: text blocks across the page.
+// (The card floats over the page: no text goes round it any more.)
 async function verifyVoiceWrap({ window, js, call, keepChapter = false }) {
-  // A chapter of its own: the check's text is the whole of it (voice-wrap-assert.mjs showWrapPage).
   const chapter = await ownChapter(call, js);
   try {
-    await wrapAround({ window, js });
+    await sizeWindow(window);
+    for (let i = 1; i <= 4; i++) window.webContents.send('voice:event', { kind: 'mark', label: 'Helper answered · Eye check reply ' + i + '.' });
+    const prose = 'Writing beside a floating object is the oldest problem in setting type: the lines must come as close as the shape allows and no closer. ';
+    for (const [x, y] of [[-0.45, -0.45], [0.05, -0.45], [-0.45, 0], [0.05, 0]]) await call('canvas.write', { markdown: prose.repeat(3), x, y, width: 0.4 });
+    await wait(() => js(`document.querySelectorAll('#canvas .node .block').length >= 4`));
+    console.log('PASS a page of text blocks for the eye to look at');
   } finally {
     if (!keepChapter) await chapter.end();
   }
@@ -312,44 +303,6 @@ async function ownChapter(call, js) {
       await call('chapter.delete', { chapterId: own });
     },
   };
-}
-
-async function wrapAround({ window, js }) {
-  const shots = process.env.ADAM_SHOTS;
-  if (shots) fs.mkdirSync(shots, { recursive: true });
-  const wrap = await import(pathToFileURL(path.join(__dirname, 'voice-wrap-assert.mjs')).href);
-  const blocks = wrap.wrapPageBlocks();
-  const show = (options) => js(`(${wrap.showWrapPage})(${JSON.stringify({ ...options, blocks })})`);
-  const report = () => js(`(${wrap.wrapReport})()`);
-  // The log has lines, so the stem is there.
-  // An ordinary window size, so the page's columns are full around the widget.
-  await sizeWindow(window);
-  // The log has lines it shows at every level (replies are essential), so the stem is there.
-  for (let i = 1; i <= 4; i++) window.webContents.send('voice:event', { kind: 'mark', label: 'Helper answered · Wrap check reply ' + i + '.' });
-  await show({});
-  const places = await js(`(()=>{const c=document.querySelector('#canvas');const b=c.getBoundingClientRect();const cols=[...c.querySelectorAll(':scope > .column')].map(n=>n.getBoundingClientRect());
-    const x=px=>(px-b.left)/c.clientWidth;const mid=cols[Math.min(1,cols.length-1)];
-    return {gutter:null, inColumn:{x:x((mid.left+mid.right)/2),y:.5}, columnEdge:{x:x(mid.left+80),y:.65}, leftEdge:{x:0,y:.4}, rightEdge:{x:1,y:.5}, top:{x:.5,y:0}, bottom:{x:.45,y:1}}})()`);
-  const failures = [];
-  const results = {};
-  for (const [name, at] of Object.entries(places)) {
-    for (const [level, logExpanded] of [['essential', false], ['none', false], ['debug', true]]) {
-      await show({ at, show: level, logExpanded });
-      // The wrap is measured from the page a moment after it changes (and again a little later):
-      // a report that is not yet in order is taken again until it is, or stays wrong.
-      let r = await report();
-      for (let tries = 0; !r.ok && tries < 20; tries++) { await delay(150); r = await report(); }
-      const key = name + '/' + level + (logExpanded ? '+expanded' : '');
-      results[key] = { ok: r.ok, beside: r.beside, clearance: r.clearance, stem: !!r.stem };
-      if (!r.ok) failures.push({ key, intersecting: r.intersecting, unmet: r.unmet, heldAway: r.heldAway, ...(process.env.ADAM_WRAP_DIAG ? { diag: await js(fs.readFileSync(process.env.ADAM_WRAP_DIAG, 'utf8')) } : {}) });
-      if (!r.stem !== (level === 'none')) failures.push({ key, stem: 'the stem is there exactly when the log shows lines' });
-      if (name === 'gutter' && !r.beside) failures.push({ key, beside: 'no text beside the widget on the gutter: the check would prove nothing' });
-      if (shots && level === 'essential') fs.writeFileSync(path.join(shots, 'wrap-' + name + '.png'), (await window.webContents.capturePage()).toPNG());
-    }
-  }
-  await show({ at: null, show: 'essential' });
-  assert.deepEqual(failures, [], 'page text and the voice widget: ' + JSON.stringify(failures, null, 1));
-  console.log('PASS voice wrap: no line meets the keyhole, none shortened that does not, none held away', JSON.stringify(results));
 }
 
 // Both checks, in a chapter of their own, leaving the book and the window as they found them: the
@@ -373,7 +326,6 @@ async function verifyVoiceWidget({ window, js, call }) {
     catch (error) { if (attempt >= 5 || !/conflict/i.test(error.message)) throw error; await delay(200); }
   }
   window.maximize();
-  await wait(() => js(`!document.querySelector('[data-block-id^="wrapcheck."]')`));
   await delay(600);
 }
 

@@ -51,10 +51,10 @@ async function setup(t) {
   const commands = new Commands({ timeoutMs: 5000 });
   const add = (...a) => commands.add(...a);
   const str = { type: 'string' };
-  const pages = [{ number: 1, blockId: 'b1', current: true, title: 'Plans' }];
+  const pages = [{ number: 1, id: 'p-1', current: true, title: 'Plans' }];
   const sourceIds = ['git', 'mail'];
   add('page.list', {}, [], () => pages);
-  add('page.read', { number: { type: 'integer' } }, [], (a) => ({ number: a.number, blocks: ['Plans for the week'] }));
+  add('page.read', { number: { type: 'integer' }, pageId: { type: 'string' } }, [], (a) => ({ number: a.number ?? (a.pageId === 'p-1' ? 1 : 0), blocks: ['Plans for the week'] }));
   add('canvas.read', {}, [], () => ({ pages }));
   add('canvas.write', { markdown: str }, ['markdown'], (a, principal) => ({ written: a.markdown, by: principal.id }));
   add('sources.list', {}, [], () => sourceIds.map((id) => ({ id })));
@@ -112,8 +112,8 @@ test('a new workspace shares nothing; a client gets only its scope inside the wo
   assert.match((await tool(mcp, 'shell.run', { command: 'ls' })).content[0].text, /Scope denied: .* may not use the tool shell\.run/, 'not shared by the workspace');
   assert.match((await tool(mcp, 'agent.sessions')).content[0].text, /Scope denied/);
   const resources = (await mcp.call('resources/list')).result.resources.map((item) => item.uri);
-  assert.deepEqual(resources, ['adam://canvas/pages/1', 'adam://sources/git']);
-  assert.deepEqual(JSON.parse((await mcp.call('resources/read', { uri: 'adam://canvas/pages/1' })).result.contents[0].text), { number: 1, blocks: ['Plans for the week'] }, 'a page resource is the page of that number');
+  assert.deepEqual(resources, ['adam://canvas/pages/p-1', 'adam://sources/git']);
+  assert.deepEqual(JSON.parse((await mcp.call('resources/read', { uri: 'adam://canvas/pages/p-1' })).result.contents[0].text), { number: 1, blocks: ['Plans for the week'] }, 'a page resource is the page of that number');
   assert.equal((await mcp.call('resources/read', { uri: 'adam://sources/mail' })).error.code, -32003);
   assert.equal((await mcp.call('resources/subscribe', { uri: 'adam://sources/git' })).error.code, -32003, 'signals are not shared');
   // Sessions are not shared: AHP is refused with a named error.

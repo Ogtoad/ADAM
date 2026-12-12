@@ -18,10 +18,12 @@ The reading tools below are held by the voice assistant and by dispatched helper
 - `browser.network { sessionId, filter?, type?, limit? }`: the requests recorded (method, address, status, type, size, time). `filter` matches part of the address; `type` is a resource type such as `Fetch`, `XHR` or `Document`.
 - `browser.request { sessionId, requestId }`: one request in full, with headers and JSON or text bodies.
 - `browser.har { sessionId }`: write the session's traffic to its HTTP Archive now and return where it is.
+- `browser.dom { sessionId, selector?, limit?, html?, styles? }`: the elements a CSS selector finds (as DevTools' Elements panel): tag, attributes, text, outer HTML, box on the page, form values, and the computed values of the `styles` named.
+- `browser.storage { sessionId }`: the page's origin, `localStorage` and `sessionStorage`, and its cookies (names and flags, never values), as DevTools' Application panel.
+- `browser.evaluate { sessionId, expression }`: run JavaScript in the page, as the DevTools console does, and get its result (JSON-like, at most 64 KB; a promise is awaited). It runs signed in as the user: read with it, and change the page only when the task asks for it. A script that throws comes back as `error`; `browser.console` has what it threw.
+- `browser.devtools { sessionId }`: open Chromium's DevTools window on the session, for the user to look at with you.
 
-Credentials, cookies and tokens are redacted in everything these return.
-
-The user can also open Chromium's own developer tools on a browser panel.
+Credentials, cookies and tokens are redacted in everything these return: by name, by shape, and by the values the wallet and the session's sign-ins know. For `browser.evaluate` that holds only as far as those recognise a secret, so do not use it to look for credentials, tokens or cookies.
 
 ## Sign in
 
@@ -48,4 +50,4 @@ Choose **Record a workflow…** from the book menu to start at an address, **Bro
 
 ## What an agent does not do
 
-There are no tools for clicking or typing in a page: the user carries out the workflow, and repeatable work is then done through an approved API contract rather than by replaying clicks. Check `access.report` for the browser tools you hold.
+Do not drive a page by script (`browser.evaluate` clicking or typing for the user): the user carries out the workflow, and repeatable work is then done through an approved API contract rather than by replaying clicks. Check `access.report` for the browser tools you hold.

@@ -17,21 +17,23 @@ test('a change is validated, stored, announced and survives a restart', (t) => {
   const events = [];
   const config = createWorkspaceConfig({ stateDir: dir, notify: (event) => events.push(event) });
   assert.deepEqual(config.read(), DEFAULTS);
-  assert.deepEqual(config.set({ columns: 2, font: 'sans', fontSize: 18 }), { ...DEFAULTS, columns: 2, font: 'sans', fontSize: 18 });
+  assert.deepEqual(config.set({ lineHeight: 1.4, font: 'sans', fontSize: 18 }), { ...DEFAULTS, lineHeight: 1.4, font: 'sans', fontSize: 18 });
   assert.equal(events.length, 1);
   assert.equal(events[0].type, 'workspace.config.changed');
-  assert.equal(events[0].payload.config.columns, 2);
-  assert.throws(() => config.set({ columns: 9 }), /columns must be/);
+  assert.equal(events[0].payload.config.lineHeight, 1.4);
+  assert.throws(() => config.set({ lineHeight: 9 }), /lineHeight must be/);
+  assert.throws(() => config.set({ columns: 2 }), /Unknown workspace setting columns/, 'a page has no columns');
+  assert.equal('columns' in DEFAULTS || 'autoColumns' in DEFAULTS || 'pageWidth' in DEFAULTS || 'pageMargin' in DEFAULTS || 'stretchLines' in DEFAULTS, false);
   assert.throws(() => config.set({ font: 'comic' }), /font must be one of/);
   assert.throws(() => config.set({ colour: 'red' }), /Unknown workspace setting/);
   assert.equal(events.length, 1, 'a rejected change announces nothing');
-  assert.equal(createWorkspaceConfig({ stateDir: dir }).read().columns, 2);
+  assert.equal(createWorkspaceConfig({ stateDir: dir }).read().lineHeight, 1.4);
   assert.deepEqual(config.reset(), DEFAULTS);
 });
 
 test('a damaged file falls back to defaults key by key', (t) => {
   const dir = stateDir(t);
-  fs.writeFileSync(path.join(dir, 'workspace-config.json'), JSON.stringify({ columns: 40, font: 'mono', extra: 1 }));
+  fs.writeFileSync(path.join(dir, 'workspace-config.json'), JSON.stringify({ lineHeight: 40, font: 'mono', extra: 1 }));
   assert.deepEqual(createWorkspaceConfig({ stateDir: dir }).read(), { ...DEFAULTS, font: 'mono' });
   fs.writeFileSync(path.join(dir, 'workspace-config.json'), 'not json');
   assert.deepEqual(createWorkspaceConfig({ stateDir: dir }).read(), DEFAULTS);
@@ -42,11 +44,10 @@ test('the configure command changes only what it is given and can reset', async 
   const commands = new Commands();
   registerWorkspaceConfig({ add: (...args) => commands.add(...args), config });
   const principal = { id: 'agent', grants: new Set(['workspace.config', 'workspace.configure']) };
-  assert.equal((await commands.call('workspace.configure', { columns: 3, justify: true }, principal)).columns, 3);
+  assert.equal((await commands.call('workspace.configure', { lineHeight: 1.6, justify: true }, principal)).lineHeight, 1.6);
   assert.equal((await commands.call('workspace.configure', { lineHeight: 1.4 }, principal)).justify, true);
-  assert.deepEqual(await commands.call('workspace.configure', { reset: true, columns: 2 }, principal), { ...DEFAULTS, columns: 2, autoColumns: false },
-    'a number of columns asked for is the number shown: the window no longer chooses it');
-  assert.equal((await commands.call('workspace.configure', { columns: 4, autoColumns: true }, principal)).autoColumns, true);
+  assert.deepEqual(await commands.call('workspace.configure', { reset: true, lineHeight: 1.4 }, principal), { ...DEFAULTS, lineHeight: 1.4 });
+  await assert.rejects(commands.call('workspace.configure', { columns: 2 }, principal), /Unknown argument columns/);
   assert.deepEqual(await commands.call('workspace.configure', { reset: true }, principal), DEFAULTS);
   await assert.rejects(commands.call('workspace.configure', { fontSize: 'big' }, principal), /Invalid/);
   // Reading also says which values the fixed lists take, so Settings offers the host's own lists.
@@ -134,22 +135,22 @@ test('the keys, the wheel, the microphone and the talk key are the person\'s at 
   let mine = null;
   const input = { read: () => mine, write: (values) => { mine = values; } };
   // A book from before keeps its keys and the microphone in the book: the computer has none yet, so it takes them.
-  books.a.set('c', { columns: 2, keys: { search: ['Mod+K'] }, voiceInput: 'hold', globalTalk: 'hold' });
+  books.a.set('c', { lineHeight: 1.4, keys: { search: ['Mod+K'] }, voiceInput: 'hold', globalTalk: 'hold' });
   const a = createWorkspaceConfig({ doc: docOf('a'), input });
   assert.deepEqual(a.read().keys, { search: ['Mod+K'] });
   assert.deepEqual([mine.voiceInput, mine.globalTalk, mine.keys], ['hold', 'hold', { search: ['Mod+K'] }]);
   // A change goes to the computer, and the book keeps only its own.
-  a.set({ layoutKey: 'alt', sizeKey: 'ctrl', columns: 3 });
+  a.set({ layoutKey: 'alt', sizeKey: 'ctrl', lineHeight: 1.6 });
   assert.equal(mine.layoutKey, 'alt');
-  assert.equal(books.a.get('c').columns, 3);
+  assert.equal(books.a.get('c').lineHeight, 1.6);
   for (const key of INPUT) assert.equal(books.a.get('c')[key], undefined, key + ' is not the book\'s');
   // Another book, with keys of its own from before: the computer's are the ones that count.
-  books.b.set('c', { columns: 5, keys: { search: ['Mod+J'] }, voiceInput: 'open' });
+  books.b.set('c', { lineHeight: 1.8, keys: { search: ['Mod+J'] }, voiceInput: 'open' });
   const b = createWorkspaceConfig({ doc: docOf('b'), input });
-  assert.deepEqual([b.read().keys, b.read().voiceInput, b.read().layoutKey, b.read().columns], [{ search: ['Mod+K'] }, 'hold', 'alt', 5]);
+  assert.deepEqual([b.read().keys, b.read().voiceInput, b.read().layoutKey, b.read().lineHeight], [{ search: ['Mod+K'] }, 'hold', 'alt', 1.8]);
   // A change of the look alone does not write the computer's settings.
   let writes = 0;
   const counted = createWorkspaceConfig({ doc: docOf('b'), input: { read: () => mine, write: (values) => { writes++; mine = values; } } });
-  counted.set({ columns: 4 });
+  counted.set({ lineHeight: 1.3 });
   assert.equal(writes, 0);
 });

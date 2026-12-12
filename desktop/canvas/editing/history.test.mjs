@@ -4,9 +4,11 @@ import { History, apply, canon, capture, describe, diff, merge, placeOf } from '
 
 const block = (id, text, extra = {}) => ({ id, kind: 'paragraph', align: 'left', runs: text ? [{ text, marks: [] }] : [], ...extra });
 const doc = () => ({
-  blockId: null,
-  blocks: [block('a', 'Alpha'), block('b', 'Beta'), block('c', 'Gamma'), block('d', 'Delta')],
-  panels: [{ id: 'w', kind: 'widget', config: { title: 'W' }, placement: { kind: 'page', blockId: 'a', column: 1, top: 0 } }],
+  pageId: 'p1',
+  pages: [{ id: 'p1', number: 1 }],
+  nodes: [{ id: 'n', type: 'text', page: 'p1', x: -0.4, y: -0.4, width: 0.4, height: 0.2 }, { id: 'w', type: 'widget', page: 'p1', x: 0.1, y: -0.4, width: 0.3, height: 0.2 }],
+  blocks: [block('a', 'Alpha', { node: 'n' }), block('b', 'Beta', { node: 'n' }), block('c', 'Gamma', { node: 'n' }), block('d', 'Delta', { node: 'n' })],
+  panels: [{ id: 'w', kind: 'widget', config: { title: 'W' }, placement: { kind: 'page' } }],
 });
 // Run an operation on a state and give back the change it made, as main.mjs does around queueOperation.
 const change = (state, operation) => { const before = capture(state); operation(state); return diff(before, capture(state)); };
@@ -25,16 +27,23 @@ test('an edit is undone and redone from what it did to the model', () => {
   same(state, edited);
 });
 
-test('a canvas\'s layout is undone and redone, and named so', () => {
-  const state = { ...doc(), canvases: { '': { columns: 3 } } };
-  const step = change(state, s => { s.canvases = { '': { columns: 2, separate: true }, x: { columns: 1 } }; });
-  assert.equal(describe(step), 'canvas layout');
-  assert.deepEqual(apply(state, step, 'before'), { ok: true });
-  assert.deepEqual(state.canvases, { '': { columns: 3 } });
-  assert.deepEqual(apply(state, step, 'after'), { ok: true });
-  assert.deepEqual(state.canvases, { '': { columns: 2, separate: true }, x: { columns: 1 } });
-  state.canvases[''] = { columns: 4 };
-  assert.deepEqual(apply(state, step, 'before'), { ok: false, reason: 'layout' }, 'changed since: refused');
+test('where blocks stand and the order of the pages are undone and redone, and named so', () => {
+  const state = doc();
+  const moved = change(state, s => { s.nodes[0] = { ...s.nodes[0], x: -0.2, y: 0 }; });
+  assert.equal(describe(moved), 'move');
+  const sized = change(state, s => { s.nodes[0] = { ...s.nodes[0], width: 0.3 }; });
+  assert.equal(describe(sized), 'resize');
+  assert.deepEqual(apply(state, sized, 'before'), { ok: true });
+  assert.deepEqual(apply(state, moved, 'before'), { ok: true });
+  assert.deepEqual([state.nodes[0].x, state.nodes[0].y, state.nodes[0].width], [-0.4, -0.4, 0.4]);
+  const paged = change(state, s => { s.pages.push({ id: 'p2' }); s.pages.reverse(); });
+  assert.equal(describe(paged), 'page order');
+  assert.deepEqual(apply(state, paged, 'before'), { ok: true });
+  assert.deepEqual(state.pages.map(page => page.id), ['p1']);
+  assert.deepEqual(apply(state, paged, 'after'), { ok: true });
+  assert.deepEqual(state.pages.map(page => page.id), ['p2', 'p1']);
+  state.nodes[0].x = 0.1;
+  assert.deepEqual(apply(state, moved, 'after'), { ok: false, reason: 'layout' }, 'changed since: refused');
 });
 
 test('a kind of change it has never heard of is undone all the same', () => {
@@ -52,8 +61,8 @@ test('split, join, delete, insert and moves are put back in place', () => {
     delete: s => s.blocks.splice(1, 1),
     insert: s => s.blocks.splice(2, 0, block('n', '')),
     move: s => s.blocks.push(...s.blocks.splice(0, 1)),
-    'panel move': s => { s.panels[0] = { ...s.panels[0], placement: { ...s.panels[0].placement, column: 3, top: 0.5 } }; },
-    'panel resize': s => { s.panels[0] = { ...s.panels[0], placement: { ...s.panels[0].placement, columnSpan: 2 } }; },
+    'panel move': s => { s.panels[0] = { ...s.panels[0], placement: { kind: 'workspace', x: 0.1, y: 0.2 } }; },
+    'panel resize': s => { s.panels[0] = { ...s.panels[0], placement: { ...s.panels[0].placement, padding: 8 } }; },
     'close panel': s => s.panels.splice(0, 1),
     'add panel': s => s.panels.push({ id: 'x', kind: 'source', config: {}, placement: { kind: 'workspace' } }),
   };
@@ -70,17 +79,13 @@ test('split, join, delete, insert and moves are put back in place', () => {
   }
 });
 
-test('undoing what made the reader\'s block goes back to the start; a change shows at its first block', () => {
+test('a change shows on the page of its first block', () => {
   const state = doc();
-  const edit = change(state, s => { s.blocks.push(block('z', '')); s.blockId = 'z'; });
-  apply(state, edit, 'before');
-  assert.equal(state.blockId, null);
-  assert.equal(placeOf(edit, 'after'), 'z');
+  const edit = change(state, s => { s.nodes.push({ id: 'm', type: 'text', page: 'p2', x: 0, y: 0, width: 0.2, height: 0.1 }); s.pages.push({ id: 'p2' }); s.blocks.push(block('z', '', { node: 'm' })); });
+  assert.deepEqual(placeOf(edit, 'after'), { page: 'p2' });
   assert.equal(placeOf(edit, 'before'), null);
-  // A change to a panel on the text shows at the block the panel is anchored to.
-  const moved = change(state, s => { s.panels[0] = { ...s.panels[0], placement: { ...s.panels[0].placement, blockId: 'c' } }; });
-  assert.equal(placeOf(moved, 'after'), 'c');
-  assert.equal(placeOf(moved, 'before'), 'a');
+  const typed = change(state, s => { s.blocks[1] = { ...s.blocks[1], runs: [{ text: 'Beta!', marks: [] }] }; });
+  assert.deepEqual(placeOf(typed, 'after'), { block: 'b', node: 'n' });
 });
 
 test('a change made since by someone else to what the step touched refuses the step', () => {
@@ -179,11 +184,11 @@ test('the stack is bounded and belongs to one book and chapter', () => {
 test('merging steps that cancel out leaves nothing, and key order does not matter', () => {
   const a = capture(doc());
   const reordered = doc();
-  reordered.blocks[0] = { runs: [{ marks: [], text: 'Alpha' }], align: 'left', kind: 'paragraph', id: 'a' };
+  reordered.blocks[0] = { node: 'n', runs: [{ marks: [], text: 'Alpha' }], align: 'left', kind: 'paragraph', id: 'a' };
   assert.equal(diff(a, capture(reordered)).blocks.size, 0);
   const state = doc();
-  const there = change(state, s => { s.blocks[0] = block('a', 'X'); });
-  const back = change(state, s => { s.blocks[0] = block('a', 'Alpha'); });
+  const there = change(state, s => { s.blocks[0] = block('a', 'X', { node: 'n' }); });
+  const back = change(state, s => { s.blocks[0] = block('a', 'Alpha', { node: 'n' }); });
   assert.equal(merge(there, back).blocks.size, 0);
 });
 

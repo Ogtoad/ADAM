@@ -5,8 +5,7 @@
 // under the line, inside the head, and leaves the circle where the circle is as wide as the stem;
 // that join is the keyhole's neck, and the head's shoulders standing out past the stem are what
 // make the two parts read as one object rather than a circle and a box. Neither part has an
-// edge: both are as black as the page, and the text wrapping around them (voice-wrap.mjs) is
-// what draws the contour. Expanded, the stem grows wider and several times taller, still
+// edge of its own: both are as black as the page they float over. Expanded, the stem grows wider and several times taller, still
 // narrower than the head so the shoulders stay.
 
 // Proportions, as fractions of the circle's diameter. The compact stem is about three quarters

@@ -1,95 +1,60 @@
-/* Layout containers: page width and margins, column gap and padding, wide panels, the
-   column-snapped resize handle, and the outlines shown while Ctrl is held. --gutter,
-   --page-margin and --column-padding come from the workspace config (layout.mjs). */
-#canvas { padding-inline: var(--page-margin, var(--gutter)); justify-self: center; }
-.column { padding-inline: var(--column-padding, 0); }
+/* The layout of the page's blocks while it is being changed: the outlines shown while the layout
+   key is held, the grips that size a block by its sides, the guides it comes to rest on, what is
+   selected, and the page as a drag or a resize would leave it. */
 
 /* a panel's padding (from its placement); its height is its content's */
 .panel { padding: var(--panel-padding, 0); }
 
-/* a panel wider than one column sits over the columns it spans; each keeps an empty slot of
-   its height (.panel-space) at the same place, so text in all of them flows around it */
-#canvas > .panel:not(.voice), #canvas > .block:not([data-wide]) { position: absolute; z-index: var(--layer-panel); margin: 0; }
-/* a block that spans its page keeps the room below it: its slots are as tall as it and that room */
-#canvas > .block[data-wide] { position: absolute; z-index: var(--layer-panel); margin-top: 0; margin-inline: 0; }
-/* a block of text taller than a column: in two columns across its page, half in each, set to the
-   same measure as the page's own columns */
-.panel-space { margin: 0 0 calc(1.1em * var(--stretch, 1)); pointer-events: none; }
-
-/* The page is drawn at a scale (--page-scale, main.mjs fitPage): what is grabbed or read on it
-   keeps its size on the screen, so a grip is as easy to hit on a page drawn small. */
-#canvas { --on-screen: calc(1 / var(--page-scale, 1)); }
-
-/* The layout key held (outlines.mjs 'move'): the page, its columns, and every block and panel
-   as the box it is, fitting around its content; each can be grabbed anywhere and resized by its
-   sides (edges.mjs). */
-body.layout-outlines #canvas { box-shadow: inset 0 0 0 calc(1px * var(--on-screen)) var(--line-strong); }
-body.layout-outlines .column { box-shadow: inset 0 0 0 calc(1px * var(--on-screen)) var(--line); }
-body.layout-outlines :is(#canvas .block, .panel:not(.voice)) { outline: calc(1px * var(--on-screen)) dashed var(--line); outline-offset: calc(2px * var(--on-screen)); border-radius: var(--radius-xs); }
-body.layout-outlines .panel-space { box-shadow: inset 0 0 0 calc(1px * var(--on-screen)) var(--hairline); }
-/* a panel's content takes no press while the key is held: the panel itself is grabbed */
-body.layout-outlines .panel:not(.voice) > .panel-body { pointer-events: none; }
+/* The layout key held (outlines.mjs 'move'): the page and every block on it as the box it is,
+   fitting around its content; each can be grabbed anywhere and resized by its sides (edges.mjs). */
+body.layout-outlines #canvas { box-shadow: inset 0 0 0 1px var(--line-strong); }
+body.layout-outlines :is(#canvas > .node, #canvas > .panel[data-pinned="true"]) { outline: 1px dashed var(--line); outline-offset: 2px; border-radius: var(--radius-xs); }
+/* a widget's content takes no press while the key is held: the block itself is grabbed */
+body.layout-outlines #canvas .panel:not(.voice) > .panel-body { pointer-events: none; }
 /* …what can be grabbed shows it (drag.mjs, moves.mjs) */
-body.layout-outlines :is(#canvas .block, .panel:not(.voice), #pages ol button[data-page]:not([data-blank]), .menu [data-entry^="chapter:"]:not([data-entry="chapter:new"])) { cursor: grab; }
-/* …the box under the pointer stands out, with what would come with it: a heading's part of the
-   text, the items under a list item, the selection (move-set.mjs) */
-body.layout-outlines :is(#canvas .block, .panel:not(.voice))[data-edge-box="true"] { outline: calc(1.5px * var(--on-screen)) solid var(--ink-soft); background: var(--veil-faint); }
-body.layout-outlines #canvas .block[data-move-with="true"] { outline-style: solid; outline-color: var(--quiet); background: var(--veil-faint); }
-/* its sides are grips: dragged, it is made wider or narrower by whole columns */
-.edge-grip { position: absolute; z-index: var(--layer-ghost); width: calc(12px * var(--on-screen)); margin-left: calc(-6px * var(--on-screen)); cursor: ew-resize; touch-action: none; user-select: none; }
-.edge-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(4.5px * var(--on-screen)); width: calc(3px * var(--on-screen)); border-radius: var(--radius-round); background: var(--ink-soft); opacity: .55; transition: opacity var(--motion-fast); }
+body.layout-outlines :is(#canvas > .node, #canvas > .panel[data-pinned="true"], #pages ol button[data-page-id], .menu [data-entry^="chapter:"]:not([data-entry="chapter:new"])) { cursor: grab; }
+/* …the block under the pointer stands out */
+body.layout-outlines #canvas > .node[data-edge-box="true"] { outline: 1.5px solid var(--ink-soft); background: var(--veil-faint); }
+/* its sides are grips: dragged, it is made wider or narrower */
+.edge-grip { position: absolute; z-index: var(--layer-ghost); width: 12px; margin-left: -6px; cursor: ew-resize; touch-action: none; user-select: none; }
+.edge-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4.5px; width: 3px; border-radius: var(--radius-round); background: var(--ink-soft); opacity: .55; transition: opacity var(--motion-fast); }
 .edge-grip:hover::after, body.resizing .edge-grip::after { opacity: 1; }
-/* A free node (main.mjs layFree): a block or a panel put somewhere on the page stands there, over
-   the text and the columns: across (left, width) and down (top), set by the layout. */
-#canvas > [data-free="true"] { position: absolute; margin: 0; min-width: 0; box-sizing: border-box; z-index: var(--layer-panel); }
-#canvas > .block[data-free="true"] { background: var(--paper, transparent); }
-/* A text block of several blocks: a box that holds them, in order. Its text is set as it comes,
-   or (data-paged) in pages of the box's height, side by side, of which the box shows one. */
-#canvas > .text-block { background: var(--paper, transparent); }
-#canvas > .text-block[data-paged="true"] { overflow: clip; }
-#canvas > .text-block > .text-flow > .block:first-child { padding-top: 0; }
-/* The lines a node that is moved or sized comes to rest on (canvas/layout/guides.mjs): the page's
-   and the soft grid's across the whole page, a neighbour's along the two of them. */
-/* The text block as a node (canvas/views/frame.mjs), with the layout key held: its outline, a tab
-   to move it by and a grip on each side to size it. */
-.text-frame { position: absolute; pointer-events: none; z-index: var(--layer-guides); box-sizing: border-box; outline: calc(1px * var(--on-screen)) dashed var(--line-strong); outline-offset: calc(3px * var(--on-screen)); }
-.text-frame-tab { position: absolute; z-index: var(--layer-ghost); transform: translateY(-100%); padding: 0 calc(6px * var(--on-screen)); font: var(--size-micro, 10px)/1.6 var(--ui-font); letter-spacing: .06em; text-transform: uppercase;
-  color: var(--paper); background: var(--ink-soft); border-radius: var(--radius-xs) var(--radius-xs) 0 0; cursor: grab; user-select: none; touch-action: none; }
-.text-frame-grip { position: absolute; z-index: var(--layer-ghost); touch-action: none; }
-.text-frame-grip:is([data-side="left"], [data-side="right"]) { width: calc(12px * var(--on-screen)); margin-left: calc(-6px * var(--on-screen)); cursor: ew-resize; }
-.text-frame-grip:is([data-side="top"], [data-side="bottom"]) { height: calc(12px * var(--on-screen)); margin-top: calc(-6px * var(--on-screen)); cursor: ns-resize; }
-.text-frame-grip::after { content: ""; position: absolute; background: var(--ink-soft); opacity: .45; border-radius: var(--radius-xs); }
-.text-frame-grip:is([data-side="left"], [data-side="right"])::after { top: 0; bottom: 0; left: calc(4.5px * var(--on-screen)); width: calc(3px * var(--on-screen)); }
-.text-frame-grip:is([data-side="top"], [data-side="bottom"])::after { left: 0; right: 0; top: calc(4.5px * var(--on-screen)); height: calc(3px * var(--on-screen)); }
-.text-frame-grip:hover::after, body.resizing .text-frame-grip::after { opacity: 1; }
+/* The corner that scales a block with what it holds (edges.mjs). */
+.edge-grip.corner-grip { width: 14px; height: 14px; margin: -7px 0 0 -7px; cursor: nwse-resize; }
+.edge-grip.corner-grip::after { top: 3px; left: 3px; bottom: auto; width: 8px; height: 8px; border-radius: var(--radius-xs); }
+/* Something new being sized from New ▸ (main.mjs startSizing, sizeThen): its outline, as it follows
+   the pointer until a click sets it. */
+#canvas > .node[data-sizing="true"], #canvas > .new-box { outline: 1.5px dashed var(--ink-soft); outline-offset: 2px; border-radius: var(--radius-xs); background: var(--veil-faint); }
+#canvas > .new-box { position: absolute; z-index: var(--layer-ghost); pointer-events: none; box-sizing: border-box; }
+body.sizing-new, body.sizing-new * { cursor: nwse-resize !important; }
+/* The lines a block that is moved or sized comes to rest on (canvas/layout/guides.mjs): the
+   page's across the whole page, a neighbour's along the two of them. */
 .guide-layer { position: absolute; inset: 0; pointer-events: none; z-index: var(--layer-guides); }
 .guide-line { position: absolute; background: var(--hue-blue); opacity: .85; }
-.guide-line[data-axis="x"] { width: calc(1px * var(--on-screen)); }
-.guide-line[data-axis="y"] { height: calc(1px * var(--on-screen)); }
-.guide-line[data-of="grid"] { opacity: .45; }
+.guide-line[data-axis="x"] { width: 1px; }
+.guide-line[data-axis="y"] { height: 1px; }
 .guide-line[data-of="page"] { background: var(--hue-red); }
 
-/* Nodes selected on the canvas (node-selection.mjs), and the rectangle that selects them. */
-#canvas :is(.block, .panel)[data-selected="true"] { outline: calc(2px * var(--on-screen)) solid var(--ink); outline-offset: calc(3px * var(--on-screen)); border-radius: var(--radius-xs); }
-.select-band { position: absolute; z-index: var(--layer-ghost); pointer-events: none; border: calc(1px * var(--on-screen)) solid var(--ink-soft); background: var(--veil-faint); }
+/* Blocks selected on the page (node-selection.mjs), and the rectangle that selects them. */
+#canvas > .node[data-selected="true"] { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: var(--radius-xs); }
+.select-band { position: absolute; z-index: var(--layer-ghost); pointer-events: none; border: 1px solid var(--ink-soft); background: var(--veil-faint); }
 body.selecting, body.selecting * { user-select: none; cursor: crosshair !important; }
 
 /* The page as it would be, while a drag or a resize is under way (main.mjs previewLayout): what
-   moves or changes stands where it would land, outlined; nothing is stored until it is let go. */
-#canvas[data-preview="true"] [data-previewed="true"] { opacity: 1 !important; outline: calc(2px * var(--on-screen)) solid var(--ink-soft) !important; outline-offset: calc(2px * var(--on-screen)); border-radius: var(--radius-xs); background: var(--veil-faint); }
+   moves stands where it would land, outlined, and marked where it cannot go; the blocks that
+   would make way glide to where they would go, and those that would go on to the next page fade
+   and say so. Nothing is stored until it is let go. */
+#canvas[data-preview="true"] > .node { transition: left var(--motion-fast) ease-out, top var(--motion-fast) ease-out, opacity var(--motion-fast) ease-out; }
+#canvas[data-preview="true"] > .node[data-previewed="true"] { transition: none; }
+#canvas[data-preview="true"] [data-previewed="true"] { opacity: 1 !important; outline: 2px solid var(--ink-soft) !important; outline-offset: 2px; border-radius: var(--radius-xs); background: var(--veil-faint); }
+#canvas[data-preview="true"] [data-previewed="true"][data-invalid="true"] { outline-color: var(--bad) !important; }
+#canvas[data-preview="true"] > .node[data-making-way="true"] { outline: 1px dashed var(--quiet); outline-offset: 2px; }
+#canvas[data-preview="true"] > .node[data-leaving="true"] { opacity: .3; outline: 1px dashed var(--quiet); outline-offset: 2px; }
+#canvas[data-preview="true"] > .node[data-leaving="true"]::before { content: 'to the next page →'; position: absolute; right: 0; top: -1.6em; padding: 0 6px; font: var(--size-small)/1.5 var(--ui-font); color: var(--ink-soft); background: var(--paper); border-radius: var(--radius-xs); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { #canvas[data-preview="true"] > .node { transition: none; } }
 
-/* The size key held (outlines.mjs 'size'): the region the wheel would change is marked, with
-   what it is and how much beside the pointer. */
-body.layout-sizing #canvas { box-shadow: inset 0 0 0 calc(1px * var(--on-screen)) var(--line); }
-body.layout-sizing .column { box-shadow: inset 0 0 0 calc(1px * var(--on-screen)) var(--hairline), inset 0 0 0 var(--column-padding, 0) var(--veil); }
-body.layout-sizing [data-layout-target="true"] { box-shadow: inset 0 0 0 1px var(--dim) !important; }
-body.layout-sizing #canvas[data-layout-target="true"] { box-shadow: inset 0 0 0 1px var(--dim), inset 0 0 0 9999px var(--veil-faint) !important; }
-/* The room around content that the wheel would change (outlines.mjs mark): a band over it. */
-.layout-region { position: absolute; z-index: var(--layer-guides); pointer-events: none; box-sizing: border-box; border: 0 solid var(--veil); outline: calc(1px * var(--on-screen)) solid var(--dim); }
-.layout-region[data-fill="true"] { background: var(--veil); }
-.layout-guides { position: absolute; inset: 0; pointer-events: none; z-index: var(--layer-guides); }
-.layout-guides i { position: absolute; top: 14px; bottom: 10px; width: calc(1px * var(--on-screen)); background: var(--line-strong); }
+/* The size key held (outlines.mjs 'size'): the room at a widget's edge the wheel would change,
+   with what it is and how much beside the pointer. */
+body.layout-sizing #canvas { box-shadow: inset 0 0 0 1px var(--line); }
+.layout-region { position: absolute; z-index: var(--layer-guides); pointer-events: none; box-sizing: border-box; border: 0 solid var(--veil); outline: 1px solid var(--dim); }
 .layout-readout { position: fixed; z-index: var(--layer-readout); pointer-events: none; padding: 3px var(--space-4); border-radius: var(--radius-s); background: var(--overlay); border: var(--rule); color: var(--ink-soft); font: var(--size-label)/var(--leading-ui) var(--ui-font); font-variant-numeric: tabular-nums; white-space: pre; }
-/* What the block's own node holds of a paragraph cut between columns but shows elsewhere
-   (main.mjs settleSplits). */
-#canvas .block > .split-hidden { display: none; }

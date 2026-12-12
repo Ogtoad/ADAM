@@ -3,8 +3,8 @@ Adam is a book of pages with a voice assistant and background helpers that read,
 
 ## The pieces
 
-- **The book.** Everything you see belongs to the open book: its chapters, their pages, the text on them and the panels and widgets placed among the text. A book is one file (`.librorum`). See `books`.
-- **The canvas.** The window shows one page of one chapter, laid out in columns. Text is made of blocks (title, headings, paragraphs, list items, tables, code, maths, images); every block and every panel has a stable id.
+- **The book.** Everything you see belongs to the open book: its chapters, their pages, and the text, panels and widgets on them. A book is one file (`.librorum`). See `books`.
+- **The canvas.** The window shows one page of one chapter. A page is a canvas of blocks, each standing where it was put, none over another: text blocks (titles, headings, paragraphs, list items, code), pictures, tables, formulas and widgets. Every block and every panel has a stable id. See `chapters-and-pages`.
 - **Panels and widgets.** A panel is a box on the page that shows something live: a source (files, Git, processes), a terminal, a browser, a running command, or a widget. A widget is a panel an agent or the user composed: fields, buttons, tables, drawings.
 - **Sources.** Things that change by themselves (the project folder, Git, running work, a feed, a mailbox) are registered sources. Panels and widgets show them and agents can read and watch them.
 - **The project folder.** The folder the workspace works in. Commands run there and the files and Git sources read it.

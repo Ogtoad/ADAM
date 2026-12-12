@@ -29,7 +29,7 @@ A client connects in one of two ways:
 - through the local socket, by running the bridge that ships with Adam: `mcp-client.cjs --socket=<path>` with its token in the environment variable `ADAM_TOKEN`;
 - if the user turned it on, through an HTTP endpoint on this machine only, `http://127.0.0.1:<port>/mcp`, with `Authorization: Bearer <token>`.
 
-A client sees the shared data as tools and as resources (`adam://canvas/pages/<number>` (a page as the user's window numbers it now), `adam://sources/<id>`, `adam://sessions`). Clients that only call tools follow changes with `signals.poll`. Anything outside a client's scope answers `Scope denied: …`.
+A client sees the shared data as tools and as resources (`adam://canvas/pages/<number>` (a page of the chapter showing, by its number in the footer), `adam://sources/<id>`, `adam://sessions`). Clients that only call tools follow changes with `signals.poll`. Anything outside a client's scope answers `Scope denied: …`.
 
 There is no remote access. Reaching Adam from another machine needs a tunnel the user sets up.
 

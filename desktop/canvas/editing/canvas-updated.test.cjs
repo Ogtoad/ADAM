@@ -34,6 +34,7 @@ async function workspaceFor(t, type = 'canvas.updated') {
 
 test('canvas.updated names what a save added and changed, and who made it', async (t) => {
   const { workspace, last, count } = await workspaceFor(t);
+  await workspace.call('template.default', { name: 'Blank' });
   // A tool's save, with nobody behind the call but the host, is the host's doing.
   const written = await workspace.call('canvas.write', { markdown: 'First line.\n\nSecond line.' });
   assert.deepEqual(last().by, { kind: 'host' });
@@ -52,7 +53,7 @@ test('canvas.updated names what a save added and changed, and who made it', asyn
   await workspace.call('canvas.save', { baseRevision: doc.revision, canvas: doc }, { window: true });
   assert.equal(count(), before + 1);
   assert.deepEqual(last().by, { kind: 'user' });
-  assert.deepEqual(last().changed, { blocks: [block.id], panels: [] });
+  assert.deepEqual(last().changed, { blocks: [block.id], panels: [], nodes: [] });
   assert.equal(last().added, undefined);
 });
 

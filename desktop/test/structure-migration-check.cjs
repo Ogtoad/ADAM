@@ -42,7 +42,7 @@ async function verifyStructureMigration({ window, workspace, call, js, wait }) {
   await call('canvas.revise', { edits: [{ blockId, find: 'is here', with: 'survives reopening' }] });
   await wait(() => js('document.querySelector("#canvas").textContent.includes("The migration passage survives reopening.")'));
 
-  const checklist = await call('widget.create', { title: 'Migration checklist', column: 1, pinned: true,
+  const checklist = await call('widget.create', { title: 'Migration checklist', pinned: true, place: { x: 0.1, y: -0.45, width: 0.35 },
     spec: { elements: [{ kind: 'checklist', key: 'checks', items: [{ id: 'checked', label: 'Verified' }] }] } });
   const checkbox = '[data-panel-id="' + checklist.panelId + '"] input[type="checkbox"]';
   await wait(() => js('!!document.querySelector(' + JSON.stringify(checkbox) + ')'));
@@ -73,11 +73,8 @@ async function verifyStructureMigration({ window, workspace, call, js, wait }) {
   assert.deepEqual(duringActivity.blocks, beforeActivity.blocks);
   await js('document.querySelector("#dialog").close()');
 
-  // Force a new measured layout before closing the original chapter.
-  const geometry = await call('canvas.geometry', {});
-  const columns = geometry.columns?.length === 2 ? 4 : 2;
-  await call('workspace.configure', { columns });
-  await wait(async () => (await call('canvas.geometry', {})).columns?.length === columns);
+  // The window has measured the page before the original chapter is closed.
+  await wait(async () => (await call('canvas.geometry', {})).measured);
   const next = await call('chapter.create', { title: 'Migration destination' });
   assert.equal((await call('canvas.read', {})).chapterId, next.chapterId);
   const password = 'migration-check-only';
@@ -88,6 +85,13 @@ async function verifyStructureMigration({ window, workspace, call, js, wait }) {
   await call('chapter.open', { chapterId: firstChapter });
   assert.equal((await call('read.block', { blockId })).text, 'The migration passage survives reopening.');
   assert.deepEqual((await call('widget.read', { panelId: checklist.panelId })).values.checks, ['checked']);
+  // The book as format 9 has it: the passage in a text node on a stored page, the checklist pinned over every page.
+  const reopened = await call('canvas.read', {});
+  const holder = reopened.nodes.find((node) => node.id === reopened.blocks.find((block) => block.id === blockId)?.node);
+  assert(holder?.type === 'text' && reopened.pages.some((page) => page.id === holder.page), 'the passage is in a text node on a stored page: ' + JSON.stringify(holder));
+  const pinned = reopened.panels.find((panel) => panel.id === checklist.panelId)?.placement;
+  assert(pinned?.kind === 'workspace' && Number.isFinite(pinned.x) && Number.isFinite(pinned.width), 'the checklist is pinned with a place in page units: ' + JSON.stringify(pinned));
+  assert(!reopened.nodes.some((node) => node.id === checklist.panelId), 'a pinned widget is no node of a page');
   await wait(() => js('document.querySelector(' + JSON.stringify(checkbox) + ')?.checked === true'));
   const retained = (await call('context.list', {})).links.find(item => item.id === link.id);
   assert.equal(retained.path, contextFile);
@@ -96,7 +100,7 @@ async function verifyStructureMigration({ window, workspace, call, js, wait }) {
   const recalled = await call('memory.recall', {});
   assert(recalled.notes.some(item => item.id === note.id && item.text === note.text));
   assert.deepEqual(recalled.conversation, memory.conversation);
-  console.log('PASS linked context, authored note and call history after reflow and book reopen');
+  console.log('PASS linked context, authored note and call history after book reopen');
   console.log('PASS passage editing, widget action, shell approval, chapter change, book lock and retained content after reopening');
 }
 

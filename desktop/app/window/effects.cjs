@@ -44,9 +44,8 @@ function registerWindowEffects({ add, sources, user, canvas, scope, viewId }) {
         scope,
         target: { ...args.target, viewId: args.target.viewId || viewId },
         // Where the reader is as the effect is asked for, and the document's revision (a locked
-        // book has neither to read): the block they are at (at the chapter's start, its first),
-        // or '#blank' on the empty page after the last.
-        ...(() => { try { const now = canvas.read(); const page = now.blank ? '#blank' : now.blockId ?? now.blocks[0]?.id; return { ...(page ? { page } : {}), revision: now.revision }; } catch { return {}; } })(),
+        // book has neither to read): the page showing (its id).
+        ...(() => { try { const now = canvas.read(); return { ...(now.pageId ? { page: now.pageId } : {}), revision: now.revision }; } catch { return {}; } })(),
       });
     },
     'Mark something on the page so the user sees which thing is meant. action: point keeps it marked while it is talked about, highlight flashes it once, select selects a block\'s text, show only scrolls to it, focus puts the cursor there. Two ids are enough. target.canvasId is the canvasId that canvas.overview (workspace_layout for the voice) returns; it is not a page id. target.element is { kind: "block" or "panel", id }: for a heading or paragraph just written, id is its block id, which canvas.write (write_canvas) returns in blockIds; canvas.overview lists every block and panel with its id. The page is found from the block, so no page id is given, and viewId can be left out. Without target.element the canvas itself is the target.',

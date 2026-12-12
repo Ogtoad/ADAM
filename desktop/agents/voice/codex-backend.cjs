@@ -55,7 +55,6 @@ const WORKERS = 12
 const TURN_BYTES = 40000
 // What a turn is given of the book: the most text of the page in view, and the most sections of the outline.
 const PAGE_CHARS = 12000
-const SECTIONS = 30
 const STOP_GRACE_MS = 1000
 // What the voice is told when it hands something over on a call that has nobody to think for it.
 const ALONE = 'Nothing on this machine can do work for this call yet, so what you handed over was not done. Tell the user that now, briefly, in your own words: you can talk, but to do things in the workspace a model must be chosen in Settings, under Coordination (Claude Code or Codex installed and signed in, or an endpoint with a key).'
@@ -343,7 +342,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
   // (page.context): with it a session acts on what the user sees without a step to read it.
   async function bookNow() {
     try {
-      const seen = await callWorkspaceTool('page_context', { room: PAGE_CHARS, sections: SECTIONS })
+      const seen = await callWorkspaceTool('page_context', { room: PAGE_CHARS })
       if (!seen || !Array.isArray(seen.open)) return undefined
       // What the user has selected comes with the turn: "this", "that paragraph" is then known without a call to ask.
       const selection = await Promise.resolve(callWorkspaceTool('read_selection', {})).catch(() => null)

@@ -1,4 +1,5 @@
 const test = require('node:test');
+const bare = (blocks) => blocks.map(({ node: _node, ...block }) => block);
 const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
 const { BookStore } = require('../../books/book-store.cjs');
@@ -32,21 +33,23 @@ test('v1 overflow migrates to one chapter of blocks, keeping the reader and the 
   assert.equal(rows.length,2);
   assert.deepEqual(JSON.parse(rows[0].body), block('root','Before. After.'));
   assert.equal(JSON.parse(rows[1].body).widgetId,'panel');
-  // Format 6 (run by the store on a database in an older shape): the marks and the widget row go.
+  // Format 9 (run by the store on a database in an older shape): the marks go, a page of blocks
+  // is made, and the widget is a block of it.
   const store = new BookStore(db);
   noPages(db);
-  const {blocks, chapter, panels} = store.view();
-  assert.deepEqual(blocks, [block('root','Before. After.')]);
-  assert.equal(chapter.blockId,'root','the reader was on the page that began in that paragraph');
-  assert.equal(chapter.blocks,1);
-  assert.deepEqual(panels.map((panel) => [panel.id, panel.placement]), [['panel',{kind:'page',blockId:'root'}]]);
+  const {blocks, chapter, panels, nodes} = store.view();
+  assert.deepEqual(bare(blocks), [block('root','Before. After.')]);
+  assert.equal(chapter.pageId, nodes.find((node) => node.id === blocks[0].node).page, 'the reader is at the page of the block they were at');
+  assert.equal(chapter.pages,1);
+  assert.deepEqual(panels.map((panel) => [panel.id, panel.placement]), [['panel',{kind:'page'}]]);
+  assert.equal(nodes.find((node) => node.id === 'panel').type, 'widget');
   assert.equal(db.prepare("SELECT chapter_id FROM widget WHERE id='panel'").get().chapter_id,'ch');
   assert.deepEqual(store.locate('root'),{chapterId:'ch'});
   assert.deepEqual(store.locate('panel'),{chapterId:'ch'});
   assert.equal(store.locate('tail'),null,'the fragment id is gone with the pages');
   assert.deepEqual(store.states().get('panel'),{value:7});
-  store.transaction(() => store.writeChapter('ch', blocks, null, [{...panels[0],placement:{kind:'workspace'}}]));
-  assert.equal(store.view().chapter.blockId,null);
+  store.transaction(() => store.writeChapter('ch', { pages: store.pages('ch'), nodes: nodes.filter((node) => node.id !== 'panel'), blocks, viewPage: null, panels: [{...panels[0],placement:{kind:'workspace'}}] }));
+  assert.equal(store.view().chapter.pageId,null);
   assert.equal(db.prepare("SELECT chapter_id FROM widget WHERE id='panel'").get().chapter_id,null,'pinned: in no chapter');
   assert.deepEqual(store.states().get('panel'),{value:7});
   db.close();
@@ -92,30 +95,22 @@ test('format 4 to 6: each widget is anchored to a block of its own chapter; empt
   widget.run('pin','voice',null,6,JSON.stringify({kind:'workspace',column:3}),'{}',null,null);
   const store = new BookStore(db);
   noPages(db);
-  assert.deepEqual(store.blocks('c1'), [block('a','first'), block('b','second'), block('c','third')], 'the same text, in order');
-  assert.deepEqual(store.blocks('c2'), [block('d','other chapter')]);
-  const blank = store.blocks('c3');
-  assert.equal(blank.length,1,'a chapter keeps a line to write on');
-  assert.equal(blank[0].runs[0].text,'');
-  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.blockId, chapter.blocks]),
-    [['c1','b',3], ['c2',null,1], ['c3',null,1]], 'the reader at a block of their own chapter, or at its start');
+  assert.deepEqual(bare(store.blocks('c1')), [block('a','first'), block('b','second'), block('c','third')], 'the same text, in order');
+  assert.deepEqual(bare(store.blocks('c2')), [block('d','other chapter')]);
+  assert.deepEqual(store.blocks('c3').map((item) => item.runs.map((run) => run.text).join('')), [''], 'a chapter with a widget and no text keeps its empty line, on the widget\'s page');
+  const pageOf = (chapterId, blockId) => store.nodes(chapterId).find((node) => node.id === store.blocks(chapterId).find((item) => item.id === blockId).node).page;
+  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.pageId, chapter.pages]),
+    [['c1',pageOf('c1','b'),2], ['c2',pageOf('c2','d'),1], ['c3',store.pages('c3')[0].id,1]], 'the reader at the page of their block, or the first; widgets with no room go on to a page after');
   const placed = Object.fromEntries(db.prepare('SELECT id, chapter_id, placement FROM widget').all().map((item) => [item.id, [item.chapter_id, JSON.parse(item.placement)]]));
-  assert.deepEqual(placed, {
-    w1: ['c1', {kind:'page',column:1,top:0.5,blockId:'c'}],
-    w2: ['c1', {kind:'page',column:2,blockId:'c'}],
-    w3: ['c1', {kind:'page',blockId:'b',column:1}],
-    w4: ['c2', {kind:'page',blockId:'d',column:1}],
-    w5: ['c1', {kind:'page',column:1,blockId:'b'}],
-    w6: ['c3', {kind:'page',column:1}],
-    w7: ['c1', {kind:'page',column:1,blockId:'c'}],
-    w8: ['c1', {kind:'page',blockId:'b',column:1}],
-    pin: [null, {kind:'workspace',column:3}],
-  });
+  assert.deepEqual(placed, { w1: ['c1', {kind:'page'}], w2: ['c1', {kind:'page'}], w3: ['c1', {kind:'page'}], w4: ['c2', {kind:'page'}], w5: ['c1', {kind:'page'}],
+    w6: ['c3', {kind:'page'}], w7: ['c1', {kind:'page'}], w8: ['c1', {kind:'page'}], pin: [null, {kind:'workspace'}] });
+  for (const [id, [chapterId]] of Object.entries(placed)) if (chapterId) assert.equal(store.nodes(chapterId).find((node) => node.id === id)?.type, 'widget', id + ' is a block of a page of its chapter');
   assert.deepEqual(store.view().panels.map((panel) => panel.id).sort(), ['pin','w1','w2','w3','w5','w7','w8']);
   assert.deepEqual(store.panels('c2').map((panel) => panel.id).sort(), ['pin','w4']);
   // Writing again changes nothing of the shape.
-  store.transaction(() => store.writeChapter('c1', store.blocks('c1'), 'c', store.view().panels));
-  assert.equal(store.chapters()[0].blockId,'c');
+  const contents = store.contents('c1');
+  store.transaction(() => store.writeChapter('c1', { ...contents, viewPage: contents.pages[0].id, panels: store.view().panels }));
+  assert.equal(store.chapters()[0].pageId, contents.pages[0].id);
   noPages(db);
   db.close();
 });

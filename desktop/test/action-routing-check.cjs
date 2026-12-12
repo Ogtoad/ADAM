@@ -1,22 +1,32 @@
 const assert = require('node:assert/strict');
 
-async function verifyActionRouting({ js, call, wait }) {
+async function verifyActionRouting({ window, js, call, wait }) {
   const block = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
-  // A chapter of its own: its text is replaced whole.
+  // A chapter of its own, its one page written whole: a text block of two paragraphs, a table, a
+  // formula and an image, each a node of the page.
   await call('chapter.create', { title: 'Action routing' });
   const doc = await call('canvas.read', {});
-  const page = doc;
-  page.blocks = [
-    block('action-first', 'Select this passage.'),
-    block('action-second', 'Paragraph outside the selection.'),
-    { ...block('action-table', ''), kind: 'table', runs: [], rows: [
+  const pageId = doc.pageId ?? 'p-action-routing';
+  doc.pageId = pageId;
+  const node = (id, type, x, y, width, height) => ({ id, type, page: pageId, x, y, width, height });
+  doc.pages = [{ id: pageId }];
+  doc.nodes = [
+    node('n-action-text', 'text', -0.45, -0.45, 0.4, 0.12), node('n-action-table', 'table', 0.05, -0.45, 0.4, 0.15),
+    node('n-action-math', 'math', -0.45, -0.2, 0.3, 0.08), node('n-action-image', 'image', 0.05, -0.2, 0.1, 0.1),
+  ];
+  const inNode = (id, item) => ({ ...item, node: id });
+  doc.blocks = [
+    inNode('n-action-text', block('action-first', 'Select this passage.')),
+    inNode('n-action-text', block('action-second', 'Paragraph outside the selection.')),
+    { ...block('action-table', ''), node: 'n-action-table', kind: 'table', runs: [], rows: [
       [[{ text: 'Name', marks: [] }], [{ text: 'Status', marks: [] }]], [[], []], [[], []],
     ] },
-    { ...block('action-math', 'e^{i\\pi}+1=0'), kind: 'math' },
-    { ...block('action-image', ''), kind: 'image', runs: [], alt: 'Tiny test image',
+    { ...block('action-math', 'e^{i\\pi}+1=0'), node: 'n-action-math', kind: 'math' },
+    { ...block('action-image', ''), node: 'n-action-image', kind: 'image', runs: [], alt: 'Tiny test image',
       src: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' },
   ];
-  await call('canvas.save', { baseRevision: doc.revision, canvas: doc });
+  const { book, chapters, bookId, locked, ...canvas } = doc;
+  await call('canvas.save', { baseRevision: doc.revision, canvas });
   const byId = id => '#canvas [data-block-id="action-' + id + '"]';
   const get = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
   const menu = () => js(`[...document.querySelectorAll('#context button')].map(button => ({
@@ -47,13 +57,16 @@ async function verifyActionRouting({ js, call, wait }) {
   await wait(() => js(`!!${get(byId('first'))}`));
   await js(`${get(byId('first'))}.click()`);
   assert.equal(await js(`document.getElementById('context').hidden`), true, 'primary click never opens the page menu');
+  // (The click selected the block as a block of the page; a click on bare page lets it go.)
+  await js(`document.getElementById('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))`);
+  await wait(() => js(`!document.querySelector('#canvas .node[data-selected]')`));
   await select('first', 0, 'first', 6);
   assert((await rightClick(byId('second'))).includes('Copy text'), 'clicking outside a selection targets the clicked paragraph');
-  const deleteFromMenu = (await menu()).find(item => item.label === 'Delete');
+  const deleteFromMenu = (await menu()).find(item => item.label === 'Delete paragraph');
   assert(deleteFromMenu && !deleteFromMenu.disabled);
   await call('canvas.revise', { edits: [{ blockId: 'action-second', find: 'outside', with: 'beside' }] });
   await wait(() => js(`${get(byId('second'))}.textContent.includes('beside')`));
-  await pick('Delete');
+  await pick('Delete paragraph');
   await wait(() => js(`document.getElementById('message').textContent.includes('changed')`));
   assert(await stored('second'), 'a stale Delete does not remove a concurrently edited block');
   const inside = await rightClick(byId('first'), 'getSelection().getRangeAt(0).getBoundingClientRect().left + 1, getSelection().getRangeAt(0).getBoundingClientRect().top + 2');
@@ -100,10 +113,11 @@ async function verifyActionRouting({ js, call, wait }) {
   await key('#canvas', { key: 'Escape' });
   await select('first', 0, 'second', 9);
   assert((await rightClick(byId('first'), 'getSelection().getRangeAt(0).getClientRects()[0].left + 1, getSelection().getRangeAt(0).getClientRects()[0].top + 2')).includes('Bold'));
-  const { blockIds: [inserted] } = await call('canvas.write', { after: 'action-first', markdown: 'Concurrent insertion' });
+  // An agent writes while the menu is open: Bold acts on the selection, never on what it wrote.
+  const { blockIds: [inserted] } = await call('canvas.write', { markdown: 'Concurrent insertion' });
   await wait(() => js(`!!document.querySelector('[data-block-id="' + ${JSON.stringify(inserted)} + '"]')`));
   await pick('Bold');
-  await wait(() => js(`document.getElementById('message').textContent.includes('changed')`));
+  await new Promise((resolve) => setTimeout(resolve, 800));
   const insertedBlock = (await call('canvas.read', {})).blocks.find(block => block.id === inserted);
   assert(insertedBlock.runs.every(run => !run.marks.includes('bold')));
   await select('second', 0, 'table', 4);
@@ -112,15 +126,21 @@ async function verifyActionRouting({ js, call, wait }) {
   await key('#canvas', { key: 'Escape' });
   console.log('PASS table cell, formula and image expose their applicable actions, and a rebound key shares the formatting action');
 
-  const empty = await rightClick('#canvas > .column:last-of-type', 'r.right - 10, r.bottom - 20');
-  assert(!empty.includes('Write here') && empty.includes('Insert here') && !empty.includes('Terminal'));
+  // Bare page: its menu makes things there; a double click there begins a text block at the point.
+  const empty = await rightClick('#canvas', 'r.left + r.width * 0.3, r.bottom - 60');
+  assert(!empty.includes('Write here') && empty.includes('New') && !empty.includes('Terminal'), JSON.stringify(empty));
   await key('#canvas', { key: 'Escape' });
-  await js(`(() => { const column = document.querySelector('#canvas > .column:last-of-type'), r = column.getBoundingClientRect();
-    column.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.right - 10, clientY: r.bottom - 20 })); })()`);
-  await wait(() => js('document.getElementById("canvas").isContentEditable'));
-  await js(`document.execCommand('insertText', false, 'Written from clicked position')`);
-  await wait(async () => (await call('canvas.read', {})).blocks.some(block => block.runs.some(run => run.text.includes('Written from clicked position'))));
-  console.log('PASS a primary click starts an edit at the captured empty-column position');
+  await js(`document.getElementById('context').hidden || document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  const bare = await js(`(() => { const r = document.getElementById('canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width * 0.2), y: Math.round(r.top + r.height * 0.6) }; })()`);
+  const across = await js(`Math.round(document.getElementById('canvas').getBoundingClientRect().width * 0.3)`);
+  const send = (event) => window.webContents.sendInputEvent(event);
+  window.webContents.focus();
+  // (New ▸ Text where it was right-clicked, sized across by the pointer and set with a click.)
+  await require('./new-text.cjs').newText({ send, js, wait }, bare, { x: bare.x + across, y: bare.y + 10 });
+  for (const keyCode of 'Written from clicked position') send({ type: 'char', keyCode });
+  const written = await wait(async () => { const d = await call('canvas.read', {}); const b = d.blocks.find(block => block.runs?.some(run => run.text.includes('Written from clicked position'))); return b && d.nodes.find(item => item.id === b.node); }).catch(async (error) => { throw Error(error.message.slice(0, 40) + ' ' + JSON.stringify(await js(`({ editing: document.getElementById('canvas').dataset.editing, active: document.activeElement?.id || document.activeElement?.tagName, focus: document.hasFocus(), menu: !document.getElementById('context').hidden, dialog: document.getElementById('dialog').open, caret: getSelection().anchorNode?.parentElement?.closest('.node')?.dataset.nodeId ?? null, text: getSelection().anchorNode?.parentElement?.closest('.node')?.textContent ?? null, message: document.getElementById('message').textContent })`))); });
+  assert(Math.abs(written.y - 0.1) < 0.02 && Math.abs(written.width - 0.3) < 0.02, 'the block begins where the page was right-clicked: ' + JSON.stringify(written));
+  console.log('PASS New ▸ Text begins a text block where the page was right-clicked, sized by the pointer');
 
   await rightClick(byId('math'));
   await pick('Edit formula…');

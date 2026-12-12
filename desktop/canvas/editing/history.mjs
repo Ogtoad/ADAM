@@ -1,10 +1,10 @@
 // Undo and redo of the user's own changes to the document (main.mjs hooks it into queueOperation).
 //
 // A step is not a list of operation kinds: it is what an operation did to the model, found by
-// comparing the model before and after it (capture, diff). Every block and panel the operation
-// touched is kept as { before, after }: where it was (the block before it; for a panel its index)
-// and what it was (its JSON), or null where
-// it did not exist. So a kind of change this file has never heard of (a list level, a table) is
+// comparing the model before and after it (capture, diff). Every block, node and panel the
+// operation touched is kept as { before, after }: where it was (the block before it; for a node
+// or a panel its index) and what it was (its JSON), or null where it did not exist; and the
+// chapter's pages, their order, when that changed. So a kind of change this file has never heard of (a list level, a table) is
 // undone the same way as typing.
 //
 // Rules:
@@ -37,17 +37,19 @@ export function canon(value) {
 }
 
 // What the document is now, as far as undo cares: every block with its place (the block before
-// it) and JSON, every panel with its index and JSON, and the layout of each canvas (canvases.mjs)
-// by its id. The block the reader is at (blockId) is where the user is looking, not a change of theirs.
+// it) and JSON, every node (nodes.mjs) and every panel with its index and JSON, and the pages in
+// their order. The page showing (pageId) is where the user is looking, not a change of theirs.
+const pagesOf = state => canon((state.pages ?? []).map(({ id, settings }) => ({ id, ...(settings ? { settings } : {}) })));
 export function capture(state) {
   const blocks = new Map();
   const panels = new Map();
-  const canvases = new Map(Object.entries(state.canvases ?? {}).map(([id, layout]) => [id, { json: canon(layout) }]));
+  const nodes = new Map();
   state.blocks.forEach((block, at) => blocks.set(block.id, {
     prev: state.blocks[at - 1]?.id ?? null, next: state.blocks[at + 1]?.id ?? null, json: canon(block),
   }));
+  (state.nodes ?? []).forEach((node, index) => nodes.set(node.id, { index, json: canon(node) }));
   state.panels.forEach((panel, index) => panels.set(panel.id, { index, json: canon(panel) }));
-  return { blocks, panels, canvases };
+  return { blocks, panels, nodes, pages: new Map([['order', { json: pagesOf(state) }]]) };
 }
 
 const placed = (a, b, keys) => keys.every(key => a[key] === b[key]);
@@ -68,10 +70,11 @@ export function diff(before, after) {
   return {
     blocks: compare(before.blocks, after.blocks, ['prev']),
     panels: compare(before.panels, after.panels, []),
-    canvases: compare(before.canvases ?? new Map(), after.canvases ?? new Map(), []),
+    nodes: compare(before.nodes ?? new Map(), after.nodes ?? new Map(), []),
+    pages: compare(before.pages ?? new Map(), after.pages ?? new Map(), []),
   };
 }
-const isEmpty = change => !change.blocks.size && !change.panels.size && !change.canvases?.size;
+const isEmpty = change => !change.blocks.size && !change.panels.size && !change.nodes?.size && !change.pages?.size;
 
 // A then B as one change: each thing from where A found it to where B left it.
 export function merge(first, second) {
@@ -89,7 +92,8 @@ export function merge(first, second) {
   return {
     blocks: join(first.blocks, second.blocks, ['prev']),
     panels: join(first.panels, second.panels, []),
-    canvases: join(first.canvases ?? new Map(), second.canvases ?? new Map(), []),
+    nodes: join(first.nodes ?? new Map(), second.nodes ?? new Map(), []),
+    pages: join(first.pages ?? new Map(), second.pages ?? new Map(), []),
   };
 }
 
@@ -98,8 +102,18 @@ export function describe(change) {
   const entries = map => [...map.values()];
   const panels = entries(change.panels);
   const blocks = entries(change.blocks);
-  if (change.canvases?.size && !panels.length && !blocks.length) return 'canvas layout';
-  if (panels.length && !blocks.length) {
+  const nodes = entries(change.nodes ?? new Map());
+  if (change.pages?.size && !panels.length && !blocks.length && !nodes.length) return 'page order';
+  // Only where blocks stand on the page: moved, sized, turned (what they hold is as it was).
+  if (nodes.length && !panels.length && !blocks.length) {
+    if (nodes.some(entry => !entry.before)) return 'insert';
+    if (nodes.some(entry => !entry.after)) return 'delete';
+    const keys = nodes.map(({ before, after }) => { const b = JSON.parse(before.json), a = JSON.parse(after.json); return Object.keys({ ...b, ...a }).filter(key => canon(b[key]) !== canon(a[key])); }).flat();
+    if (keys.every(key => ['width', 'height'].includes(key))) return 'resize';
+    if (keys.every(key => ['turn', 'flip'].includes(key))) return 'turn';
+    return 'move';
+  }
+  if (panels.length && !blocks.length && !nodes.some(entry => !entry.before || !entry.after)) {
     if (panels.some(entry => !entry.before)) return 'add panel';
     if (panels.some(entry => !entry.after)) return 'close panel';
     // Only its placement changed: resized when only its size did, otherwise moved.
@@ -109,12 +123,14 @@ export function describe(change) {
       return canon(restB) === canon(restA) ? Object.keys({ ...pb, ...pa }).filter(key => canon(pb[key]) !== canon(pa[key])) : null;
     });
     if (placements.some(keys => !keys)) return 'panel change';
-    return placements.flat().every(key => ['columnSpan', 'width', 'height'].includes(key)) ? 'panel resize' : 'panel move';
+    return placements.flat().every(key => ['width', 'height', 'padding', 'scale'].includes(key)) ? 'panel resize' : 'panel move';
   }
   const added = blocks.filter(entry => !entry.before).length;
   const removed = blocks.filter(entry => !entry.after).length;
   const edited = blocks.filter(entry => entry.before && entry.after && entry.before.json !== entry.after.json);
   if (!added && !removed && !edited.length && blocks.length) return 'move';
+  if (!blocks.length && nodes.some(entry => !entry.before)) return 'add panel';
+  if (!blocks.length && nodes.some(entry => !entry.after)) return 'close panel';
   if (added === 1 && !removed && edited.length === 1) return 'split';
   if (removed && !added && edited.length === 1) return removed === 1 ? 'join' : 'delete';
   if (removed && !edited.length) return 'delete';
@@ -166,10 +182,13 @@ export function apply(state, change, side) {
     if (!entry[from]) { if (panel) return refuse('panel'); continue; }
     if (!panel || canon(panel) !== entry[from].json) return refuse('panel');
   }
-  for (const [id, entry] of change.canvases ?? []) {
-    const layout = state.canvases?.[id];
-    if (!entry[from]) { if (layout) return refuse('layout'); continue; }
-    if (!layout || canon(layout) !== entry[from].json) return refuse('layout');
+  for (const [id, entry] of change.nodes ?? []) {
+    const node = (state.nodes ?? []).find(item => item.id === id);
+    if (!entry[from]) { if (node) return refuse('layout'); continue; }
+    if (!node || canon(node) !== entry[from].json) return refuse('layout');
+  }
+  for (const entry of (change.pages ?? new Map()).values()) {
+    if (entry[from] && pagesOf(state) !== entry[from].json) return refuse('pages');
   }
 
   // Take out everything the change touched, then put back what the other side has, each after
@@ -204,28 +223,23 @@ export function apply(state, change, side) {
     const at = state.blocks.findIndex(item => item.id === target.next);
     state.blocks.splice(at === -1 ? state.blocks.length : at, 0, value);
   }
-  for (const [id, entry] of change.panels) {
-    const index = state.panels.findIndex(item => item.id === id);
-    if (index !== -1) state.panels.splice(index, 1);
-    if (entry[side]) state.panels.splice(Math.min(entry[side].index, state.panels.length), 0, JSON.parse(entry[side].json));
+  for (const [kind, map] of [['panels', change.panels], ['nodes', change.nodes ?? new Map()]]) {
+    const list = state[kind] ??= [];
+    for (const [id, entry] of map) {
+      const index = list.findIndex(item => item.id === id);
+      if (index !== -1) list.splice(index, 1);
+      if (entry[side]) list.splice(Math.min(entry[side].index, list.length), 0, JSON.parse(entry[side].json));
+    }
   }
-  if (change.canvases?.size) {
-    const all = { ...(state.canvases ?? {}) };
-    for (const [id, entry] of change.canvases) { if (entry[side]) all[id] = JSON.parse(entry[side].json); else delete all[id]; }
-    state.canvases = all;
-  }
-  if (state.blockId && !state.blocks.some(block => block.id === state.blockId)) state.blockId = null;
+  for (const entry of (change.pages ?? new Map()).values()) if (entry[side]) state.pages = JSON.parse(entry[side].json);
   return { ok: true };
 }
 
-// Where a change shows, on its given side: its first block, else the block its first panel on
-// the text is anchored to. null when it has none there.
+// Where a change shows, on its given side: the page of its first node, else of the node its first
+// block is in. null when it has none there.
 export function placeOf(change, side) {
-  for (const [id, entry] of change.blocks) if (entry[side]) return id;
-  for (const entry of change.panels.values()) {
-    const placement = entry[side] && JSON.parse(entry[side].json).placement;
-    if (placement?.kind === 'page' && placement.blockId) return placement.blockId;
-  }
+  for (const entry of (change.nodes ?? new Map()).values()) if (entry[side]) return { page: JSON.parse(entry[side].json).page };
+  for (const [id, entry] of change.blocks) if (entry[side]) return { block: id, node: JSON.parse(entry[side].json).node ?? null };
   return null;
 }
 
@@ -285,13 +299,13 @@ export class History {
   // changed is carried into every state the steps remember of that block or panel, so a step still
   // finds things as it left them and puts them back with the app's change kept.
   absorb(change) {
-    for (const kind of ['blocks', 'panels']) {
-      for (const [id, { before, after }] of change[kind]) {
+    for (const kind of ['blocks', 'panels', 'nodes']) {
+      for (const [id, { before, after }] of change[kind] ?? []) {
         if (!before || !after || before.json === after.json) continue;
         const from = JSON.parse(before.json);
         const to = JSON.parse(after.json);
         for (const step of [...this.done, ...this.undone]) {
-          const entry = step.change[kind].get(id);
+          const entry = step.change[kind]?.get(id);
           if (!entry) continue;
           for (const side of ['before', 'after']) {
             if (entry[side]) entry[side] = { ...entry[side], json: canon(carry(from, to, JSON.parse(entry[side].json))) };

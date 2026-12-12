@@ -153,35 +153,29 @@ test('a helper run still working when its book closes is cancelled and recorded 
   assert.match(ended.error, /was closed: the workspace switched to "Next"/);
 });
 
-test('page references hold the request chapter and the window\'s pages across a delayed helper read', async t => {
+test('page references hold the request chapter and its pages across a delayed helper read', async t => {
   const { books, made } = app();
   t.after(() => books.close());
   await books.start();
   const ws = made[0].workspace;
-  const doc = await ws.call('canvas.read', {});
-  const line = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
-  doc.blocks = [line('intro', 'Earlier.'), line('para', 'Visible sentence. More.')];
-  doc.blockId = 'para';
-  await ws.call('canvas.save', { canvas: doc, baseRevision: doc.revision });
-  const { revision } = await ws.call('canvas.read', {});
-  // The window shows the chapter as two pages; the second, showing, has part of its paragraph in view.
-  await ws.call('canvas.measure', { revision, blockId: 'para', pages: [{ first: 'intro' }, { first: 'para' }], columns: [{ column: 1,
-    items: [{ id: 'para', start: 0, end: 17, visible: true }] }] });
+  // (Blank pages: this is not about templates.)
+  await ws.call('template.default', { name: 'Blank' });
+  // Two pages; the second shows.
+  await ws.call('canvas.write', { markdown: 'Earlier.' });
+  await ws.call('page.new', {});
+  await ws.call('canvas.write', { markdown: 'Visible sentence. More.' });
+  const { revision, pageId } = await ws.call('canvas.read', {});
   ws.captureVoiceView();
   ws.agents.modelEnabled = true;
   ws.agents.workerTools.complete = async run => {
     const read = (operation, args) => ws.agents.broker({ attemptId: run.runId, operation, args });
     const page = (await read('read', { seen: true, pages: [2] })).seen[0];
-    assert.equal(page.layout, 'measured');
     assert.equal(page.revision, revision);
-    assert.equal(page.blockId, 'para');
-    assert.ok(!('pageId' in page));
-    assert.deepEqual(page.items[0], { blockId: 'para', kind: 'paragraph',
-      start: 0, end: 17, text: 'Visible sentence.', column: 1 });
+    assert.equal(page.pageId, pageId);
+    assert.deepEqual({ ...page.items[0], nodeId: undefined }, { blockId: page.items[0].blockId, kind: 'paragraph', start: 0, end: 23, text: 'Visible sentence. More.', nodeId: undefined });
     const full = (await read('read', { seen: true, blocks: [page.items[0].blockId] })).blocks[0];
     assert.equal(full.text, 'Visible sentence. More.');
     const first = (await read('read', { seen: true, pages: [1] })).seen[0];
-    assert.equal(first.layout, 'chapter-page');
     assert.deepEqual(first.items.map(item => item.text), ['Earlier.']);
     return { text: 'Read captured chapter' };
   };
@@ -191,7 +185,7 @@ test('page references hold the request chapter and the window\'s pages across a 
     () => ws.call('chapter.create', { title: 'Elsewhere' }));
   assert.equal(run.state, 'complete');
   const captured = await ws.callAsVoice('read.page', {});
-  assert.deepEqual([captured.number, captured.blockId, captured.chapterTitle], [2, 'para', 'Chapter 1']);
+  assert.deepEqual([captured.number, captured.pageId, captured.chapterTitle], [2, pageId, 'Chapter 1']);
   assert.equal((await ws.call('read.page', {})).chapterTitle, 'Elsewhere');
   await assert.rejects(ws.call('read.page', { number: 2 }), /Unknown page/);
 });

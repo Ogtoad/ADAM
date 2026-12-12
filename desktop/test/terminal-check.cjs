@@ -9,7 +9,15 @@ async function verifyTerminal({ window, call, wait }) {
   const { sessionId } = await call('terminal.open', {});
   const { book, chapters, bookId, locked, ...canvas } = await call('canvas.read', {});
   const terminal = { id: 'terminal.activity-check', kind: 'terminal', config: { sessionId, interactive: true },
-    placement: { kind: 'page', column: 1, top: 0 } };
+    placement: { kind: 'page' } };
+  // A panel on a page is a block of it: a widget node with the panel's id, in free room on the page showing.
+  const { freeSpot } = await import('../canvas/blocks/nodes.mjs');
+  const pageId = canvas.pageId ?? canvas.pages[0]?.id ?? 'p-terminal-check';
+  canvas.pageId = pageId;
+  if (!canvas.pages.some((page) => page.id === pageId)) canvas.pages.push({ id: pageId });
+  const spot = freeSpot(canvas.nodes.filter((node) => node.page === pageId), { width: 0.5, height: 0.4 });
+  assert(spot, 'room for the terminal on the page showing');
+  canvas.nodes.push({ id: terminal.id, type: 'widget', page: pageId, ...spot, width: 0.5, height: 0.4 });
   canvas.panels.push(terminal);
   await call('canvas.save', { baseRevision: canvas.revision, canvas });
   const surface = `document.querySelector('[data-panel-id="${terminal.id}"] .terminal-surface')`;

@@ -182,7 +182,8 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
       window.__call={ listen(){ if(!ticker) ticker=setInterval(tick,25); tick() }, speak(ms){ until=performance.now()+ms; this.listen() }, hear(ms){ heardUntil=performance.now()+ms; this.listen() },
         end(){ clearInterval(ticker); ticker=null; until=0; probe().end() } } })()`);
   const before = await call('workspace.config', {});
-  const look = async (columns, fontSize = 17) => { await call('workspace.configure', { columns, fontSize }); await pause(500); };
+  // (columns: what the scene was shot with when the page had columns; the page has none now.)
+  const look = async (_columns, fontSize = 17) => { await call('workspace.configure', { fontSize }); await pause(500); };
   await js('__call.listen()');
 
   // 1. Widgets and live panels: a checklist made from a description and used with the pointer, a
@@ -206,7 +207,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
     await place(WIDTH * .62, HEIGHT * .9);
     await film('widgets', undefined, async () => {
       await pause(1000);
-      await step('checklist', () => call('widget.create', { title: 'Release checklist', panelId: 'panel.widget.readme-release', column: 3, top: 0.02, pinned: true, spec: { elements: [
+      await step('checklist', () => call('widget.create', { title: 'Release checklist', panelId: 'panel.widget.readme-release', place: { x: 0.006, y: -0.48, width: 0.238 }, pinned: true, spec: { elements: [
         { kind: 'text', key: 'note', text: 'Three steps left.' },
         { kind: 'checklist', key: 'steps', items: [{ id: 'tests', label: 'Tests pass' }, { id: 'notes', label: 'Release notes written' }, { id: 'tag', label: 'Tag pushed' }] },
         { kind: 'progress', key: 'done', value: 0, label: 'Done' },
@@ -222,12 +223,12 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
       }
       // Off the widget, so its controls go again.
       await glide(WIDTH * .34, HEIGHT * .72, 600);
-      await step('processes', async () => opened.push((await call('panel.open', { sourceId: 'workspace.processes', title: 'Commands', column: 4, top: 0.02, pinned: true, fields: ['label', 'runState'] })).panelId ?? 'panel.processes'));
+      await step('processes', async () => opened.push((await call('panel.open', { sourceId: 'workspace.processes', title: 'Commands', x: 0.256, y: -0.48, width: 0.238, pinned: true, fields: ['label', 'runState'] })).panelId ?? 'panel.processes'));
       await pause(700);
       for (const [title, command] of [['Unit tests', 'sleep 4'], ['Linux package', 'sleep 9']])
         await step(title, () => call('shell.run', { command, title }));
       await pause(1600);
-      await step('git', () => call('widget.create', { title: 'Changed files', panelId: 'panel.widget.readme-git', column: 4, top: 0.23, pinned: true, spec: { elements: [
+      await step('git', () => call('widget.create', { title: 'Changed files', panelId: 'panel.widget.readme-git', place: { x: 0.256, y: -0.27, width: 0.238 }, pinned: true, spec: { elements: [
         { kind: 'table', columns: ['File', 'Change'], bind: { sourceId: 'workspace.git', entryKinds: ['changedFile'], fields: ['path', 'change'], order: [{ field: 'path' }], limit: 8 } },
       ] } }));
       opened.push('panel.widget.readme-git');
@@ -235,7 +236,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
       const linked = await step('feed', () => call('connections.connect', { kind: 'feed', id: 'changes', url: `http://127.0.0.1:${feed.address().port}/feed.xml` }));
       if (process.env.ADAM_README_DEBUG) console.log('readme-media: feed', JSON.stringify(linked), JSON.stringify(await call('connections.list', {})));
       const sourceId = linked?.sourceId ?? (await call('connections.list', {})).find((item) => item.id === 'changes')?.sourceId;
-      if (sourceId) await step('feed panel', async () => opened.push((await call('panel.open', { sourceId, title: 'Adam changes', column: 3, top: 0.44, pinned: true, fields: ['title'] })).panelId));
+      if (sourceId) await step('feed panel', async () => opened.push((await call('panel.open', { sourceId, title: 'Adam changes', x: 0.006, y: -0.06, width: 0.238, pinned: true, fields: ['title'] })).panelId));
       await pause(1200);
       await glide(WIDTH * .5, HEIGHT * .93, 700);
       await pause(4200);
@@ -322,7 +323,7 @@ async function record({ window, call, out, only = (process.env.ADAM_README_ONLY 
   await js('__call.end()');
   await call('chapter.open', { chapterId: home }).catch(() => {});
   for (const chapterId of made) await call('chapter.delete', { chapterId }).catch(() => {});
-  await call('workspace.configure', { columns: before.columns, fontSize: before.fontSize });
+  await call('workspace.configure', { fontSize: before.fontSize });
   console.log('PASS readme media in ' + out);
 }
 

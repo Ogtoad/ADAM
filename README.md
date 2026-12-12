@@ -121,7 +121,7 @@ Adam only uses the two command-line tools; it does not sign in for you outside t
 
 1. Start Adam. It opens an empty book in a private folder. To work in a project folder, start it with `--workspace=/absolute/path`, or choose the folder in Settings › Workspace.
 2. **Click the voice card** in the middle of the window. If you are not signed in yet it offers *Sign in*, otherwise *Start voice*. Speak; the assistant answers aloud and acts on the page. Click the card again for *Mute microphone* and *End call*.
-3. **Double-click a paragraph** to edit it in place. **Right-click empty space** for *New ▸ Text* or *Image…* (written where you right-clicked; a click on empty space makes nothing new), *Widget ▸*, *Text in 1 column* (or 2, 3, 4), *Insert here › Browser…* and context actions. Use the book menu in the footer to import or start a workflow recording. Press **Ctrl+F** to search the book or **Ctrl+Shift+P** to open Activity. Turn the mouse wheel over a part of the page that does not scroll to turn a page. See the [keys and gestures guide](desktop/guide/keys-and-gestures.md).
+3. **Double-click a paragraph** to edit it in place. **Right-click empty space** for *New ▸ Text*, *Image…* or *Widget ▸* (begun where you right-clicked and sized by the pointer; a click on empty space makes nothing new), *Browser…* (opens over the window) and context actions. Right-click a paragraph for *Table below* or *Formula below…*. Use the book menu in the footer to import or start a workflow recording. Press **Ctrl+F** to search the book or **Ctrl+Shift+P** to open Activity. Turn the mouse wheel over a part of the page that does not scroll to turn a page. See the [keys and gestures guide](desktop/guide/keys-and-gestures.md).
 4. **The footer** holds the book's title (the book menu: new book, open a book file, save a copy, password, lock), the chapter showing (the chapter list) and the page numbers.
 5. **The cog** in the top bar opens Settings. Its sections follow how Adam works: the call (Voice, Coordination); where work is done (Canvas, Widgets, Web apps and connections, System); what comes from outside (Extensions, Sharing); and what is yours (Wallet, Accounts, Input, Diagnostics). Secrets are typed only in the Wallet; other sections name its entries.
 
@@ -161,37 +161,25 @@ Set `ADAM_STATE_DIR` to run a separate instance with its own folder.
 
 ## Holding Ctrl or Alt: move, resize and size things
 
-Two keys change the page itself rather than what is written on it. **Ctrl** (Cmd on macOS) moves nodes, resizes them by their sides and, with the wheel, scales what they hold. **Alt** (Option on macOS) with the wheel changes the canvas's layout: its columns, gaps and margins. Either can be another key, and so can the shortcuts: Settings, *Keys*. Nothing below needs a settings dialog; you do it where you are looking.
+A page is a canvas of blocks: text, pictures, tables, formulas and widgets, each standing where it was put, none over another: what is in the way makes way. Two keys change the page itself rather than what is written on it. **Ctrl** (Cmd on macOS) moves blocks, resizes them by their sides and, with the wheel, scales what they hold. **Alt** (Option on macOS) with the wheel changes a panel's padding. Either can be another key, and so can the shortcuts: Settings, *Keys*. Nothing below needs a settings dialog; you do it where you are looking.
 
-**Hold Ctrl and the layout shows itself.** After a moment, the page, its columns and every block and panel show as boxes that fit around their content. The one under the pointer is outlined, with grips on its two sides. Release Ctrl and they are gone; without it nothing can be moved or resized by accident.
+**Hold Ctrl and the layout shows itself.** After a moment, every block and panel shows as a box that fits around its content. The one under the pointer is outlined, with grips on its two sides. Release Ctrl and they are gone; without it nothing can be moved or resized by accident.
 
 **Hold Ctrl and drag to move things:**
 
 | Drag | To |
 |---|---|
-| A paragraph or any other block | Another place on the page, or onto a page number in the footer to send it to that page |
-| A panel, from anywhere on it | Another place in the text |
+| A block or a panel, from anywhere on it | Another place on the page, or onto a page number in the footer to send it to that page |
 | A page number in the footer | Another position, to reorder the pages |
 | A chapter in the chapter list | Another position, to reorder the chapters |
 
-While you drag a block or a panel, the page is laid out as it would be if you let go there: the text makes room, and the thing stands, outlined, where it will land. Press Esc or release Ctrl to cancel, and the page goes back. Every one of these is a single step for Ctrl+Z.
+While you drag a block or a panel, the place it would land is outlined, and it is drawn to the page's edges and middle and to the edges of the other blocks. Let it go anywhere on the page: the blocks in its way move to the nearest room, on the same page or the next. Press Esc or release Ctrl to cancel, and the page goes back. Every one of these is a single step for Ctrl+Z.
 
-**Hold Ctrl and drag a side to resize.** A block is one column wide or spans both columns of its page; a panel is one column up to the page's width. The page is laid out at the new width as you drag. Heights are never dragged: every box fits around its content, and a panel taller than its column scrolls inside.
+**Hold Ctrl and drag a side to resize.** Only the width is dragged: a block's height is its content's, so a narrower block of text is taller, and what it grows over makes way.
 
-**Hold Ctrl and turn the wheel over a node to scale what it holds:** a paragraph, a table, a picture, a widget. Its place and width stay as they are, and a readout says by how much.
+**Hold Ctrl and turn the wheel over a block to scale what it holds:** a paragraph, a table, a picture, a widget. Its place and width stay as they are, and a readout says by how much.
 
-**Hold Alt and turn the wheel to change the canvas's layout.** The region under the pointer is marked and a small readout shows its value as it changes:
-
-| Pointer over | The wheel changes |
-|---|---|
-| A column | How many columns the canvas has |
-| The room beside the page | The scale the page is drawn at |
-| A column's inner edge | The padding inside columns |
-| Between two columns | The gap between them |
-| The page's margin | The margin |
-| A panel's edge | The panel's inner padding |
-
-Each canvas keeps its own layout; what it has not changed is the book's (Settings, *Layout*, where the text size is set too). The change is saved with the book a moment after you stop, Ctrl+Z takes it back, and Ctrl+wheel never zooms the page.
+**The page fits the window.** The page is the window's view, and every block keeps its share of it. Type is set smaller on a small window and never larger than its size. A text block grows downwards as you type, moving what is under it, and typing stops at the foot of the page. A panel pinned to the view stands over every page, and blocks make way for it. Right-click and choose *New ▸ Text* to start a block there (move the pointer to size it, click to write), drag a block to move it, or `+` in the footer for a new page.
 
 ## Widgets made on the fly
 
@@ -204,7 +192,7 @@ A widget is not something you pick from a catalogue or fill in a form to get. Yo
 What happens:
 
 1. **The assistant writes a description of the widget**, not a program: a list of parts. The parts are text, input fields, a select, a single choice, a checklist, a table, a list, a progress bar, action buttons, and free markup or SVG.
-2. **Adam builds the panel from that description** and places it on the page, where it takes real space among the text. It looks like the rest of the page because it is drawn with the page's own styles and follows the theme.
+2. **Adam builds the panel from that description** and places it on the page as a block of its own, where there is room. It looks like the rest of the page because it is drawn with the page's own styles and follows the theme.
 3. **It stays live.** The assistant can update values, rows, text and progress without redrawing it. A table or checklist can instead be bound to a source, and then fills and refreshes itself: your files, Git status, running processes, or a utility built from a web app.
 4. **What you do in it goes back to the assistant.** Tick a box, choose an option or press a button, and the assistant is told, in the call or the next time it looks. Buttons can also be wired straight to actions ("go to this page", "run this utility") so they work with no model in the loop.
 5. **For anything the built-in parts cannot do**, the assistant can give a widget a script. It runs in a sealed frame with no network and no storage, draws freely, and reaches the workspace only through the tools of whoever wrote it. It can use charting or diagram libraries, but only ones you approved once in Settings › Libraries, loaded from the book and checked against their hash.

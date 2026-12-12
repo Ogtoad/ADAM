@@ -1,14 +1,14 @@
 // Real-app checks for the page's tables and nested lists, the segmented scrollbar, a widget taller
-// than its column and the drag ghost, driven by the window's own mouse and keyboard
-// (sendInputEvent): a wide table spans two columns with the text flowing above and below it and a
+// than the page and the drag ghost, driven by the window's own mouse and keyboard
+// (sendInputEvent): a table is a block of its own between the text blocks written with it, and a
 // cell is written in by a double click; list items are nested and lifted with Tab and Shift+Tab
-// and drawn with branches in 1930s; a tall widget stays within its column and scrolls inside, its
-// segmented scrollbar following the wheel and jumping on a click; a panel Ctrl-dragged by its header shows
-// a ghost outside its column while it stays where it is. Each step works in a chapter of its own
+// and drawn with branches in 1930s; a tall widget stops at the page's foot and scrolls inside, its
+// segmented scrollbar following the wheel and jumping on a click; the wheel turns stored pages; a
+// panel Ctrl-dragged by its header shows a ghost while the page shows it where it lands. Each step works in a chapter of its own
 // (deleted at the end) and closes its widgets, so the check passes again on the same state. With
 // ADAM_SHOTS set, each thing is photographed in dark and 1930s there.
 const assert = require('node:assert/strict');
-const { MOD } = require('./mod.cjs');
+const { MOD, MOD_KEY } = require('./mod.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -53,15 +53,15 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   const settled = async () => {
     let last = '';
     await wait(async () => {
-      const now = await js(`JSON.stringify([...document.querySelectorAll('#canvas > *')].map(n => [n.className, n.dataset.blockId ?? n.dataset.panelId ?? '', ...[...n.children].map(c => c.dataset.blockId ?? c.dataset.panelId ?? c.dataset.spaceFor ?? '')].join()))`);
+      const now = await js(`JSON.stringify([...document.querySelectorAll('#canvas > *')].map(n => [n.className, n.dataset.nodeId ?? n.dataset.panelId ?? '', n.style.left, n.style.top, n.style.width, Math.round(n.getBoundingClientRect().height)].join()))`);
       const same = now === last;
       last = now;
       if (!same) await pause(350);
       return same;
     });
   };
-  // A chapter of its own for a step: its text starts on its own page 1, with nothing else in the
-  // book laid out with it. They are all deleted at the end.
+  // A chapter of its own for a step: what is written there is on its own page 1 (a new chapter
+  // has no page until something is written). They are all deleted at the end.
   const made = [];
   const freshChapter = async (title, markdown) => {
     const { chapterId } = await call('chapter.create', { title });
@@ -75,7 +75,7 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
     return chapterId;
   };
   // The page the window shows, as the footer numbers it.
-  const shownPage = () => js(`document.getElementById('canvas').dataset.sheet`);
+  const shownPage = () => js(`document.querySelector('#pages ol button[aria-current="page"]')?.dataset.page ?? null`);
   // The page the host has as the one showing (the window's page report for its revision).
   const hostPage = async () => {
     await wait(async () => (await call('canvas.geometry', {})).measured === true);
@@ -87,55 +87,51 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   };
   const showing = (await doc()).chapterId;
   const startTheme = (await call('workspace.config', {})).theme;
-  const config = await call('workspace.config', {});
-  if (config.columns < 3) await call('workspace.configure', { columns: 4 });
   for (const id of ['panel.widget.tall', 'panel.widget.ghost']) await call('panel.close', { panelId: id }).catch(() => {});
   window.focus();
   contents.focus();
   await theme('dark');
 
-  // ---------- a table wider than a column spans two, the text around it ----------
+  // ---------- a table is a block of its own, between the text written with it ----------
   const cell = (n) => 'measured content ' + n + ' that wants room';
-  const intro = 'Table check: a short paragraph above the table, then the table, then text that flows on below it.';
+  const intro = 'Table check: a short paragraph above the table, then the table, then text below it.';
   const tableMarkdown = '| ' + ['Name', 'Kind', 'Where', 'When', 'Who', 'Notes'].join(' | ') + ' |\n| --- | --- | --- | --- | --- | ---: |\n' +
     [1, 2, 3, 4].map((n) => '| ' + [cell(n), cell(n + 10), cell(n + 20), cell(n + 30), cell(n + 40), String(n * 1000)].join(' | ') + ' |').join('\n');
-  const after = Array.from({ length: 8 }, (_, n) => 'Following paragraph ' + n + ' of the table check, long enough to wrap over a few lines in a column.').join('\n\n');
-  const tableChapter = await freshChapter('Table check', intro + '\n\n' + tableMarkdown + '\n\n' + after);
+  const after = Array.from({ length: 3 }, (_, n) => 'Following paragraph ' + n + ' of the table check, long enough to wrap over a few lines.').join('\n\n');
+  const tableChapter = await freshChapter('Table check');
+  await call('canvas.write', { markdown: intro + '\n\n' + tableMarkdown + '\n\n' + after, x: -0.45, y: -0.45, width: 0.9 });
   const projectedTable = async () => {
     const table = (await doc()).blocks.find((block) => block.kind === 'table' && text(block.rows[0][0]) === 'Name');
     return table && { table };
   };
   const initialTable = await wait(projectedTable);
   const { id: tableId } = initialTable.table;
-  // The page that holds it (the first, unless the window has no room for it after the paragraph).
-  await pause(1500);
-  const tablePage = (await call('canvas.goto', { blockId: tableId })).page;
+  // The stored page that holds it: turned to by canvas.goto, numbered as page.list numbers it.
+  const tableNode = initialTable.table.node;
+  const tablePageId = (await doc()).nodes.find((node) => node.id === tableNode).page;
+  const tablePage = (await call('page.list', {})).find((page) => page.id === tablePageId).number;
+  await call('canvas.goto', { blockId: tableId });
   await wait(async () => (await shownPage()) === String(tablePage));
   await settled();
   console.log('TABLE_LOCATION ' + JSON.stringify({ tableChapter, tablePage, tableId, viewport: await js('[innerWidth, innerHeight]') }));
-  const why = () => js(`(() => { const t = document.querySelector('#canvas .block[data-kind="table"]'); const c = document.querySelector('#canvas > .column');
-    return JSON.stringify({ parent: t?.parentElement?.className, wants: t?.dataset.wants, span: t?.dataset.span, width: t?.getBoundingClientRect().width, column: c?.clientWidth, columns: document.querySelectorAll('#canvas > .column').length, inner: innerWidth }); })()`);
   const layout = await wait(() => js(`(()=>{
     const canvas = document.getElementById('canvas');
-    const table = canvas.querySelector('.block[data-kind="table"]');
-    if (!table || table.parentElement !== canvas) return null;
-    const columns = [...canvas.querySelectorAll(':scope > .column')].map(c => c.getBoundingClientRect());
-    const box = table.getBoundingClientRect();
-    const covered = columns.map((c, i) => ({ i, c })).filter(({ c }) => c.right > box.left + 4 && c.left < box.right - 4).map(({ i }) => i);
-    const blocks = [...canvas.querySelectorAll(':scope > .column > .block')].map(b => ({ text: b.textContent.slice(0, 30), r: b.getBoundingClientRect(), column: Number(b.closest('.column').dataset.column) - 1 }));
-    const inCovered = blocks.filter(b => covered.includes(b.column));
-    return { span: Number(table.dataset.span), width: box.width, column: columns[0].width, covered,
-      above: inCovered.filter(b => b.r.bottom <= box.top + 1).map(b => b.text),
-      below: inCovered.filter(b => b.r.top >= box.bottom - 1).map(b => b.text),
-      overlapping: inCovered.filter(b => b.r.bottom > box.top + 1 && b.r.top < box.bottom - 1).map(b => b.text),
-      tables: canvas.querySelectorAll('table').length };
-  })()`)).catch(async (error) => { throw Error(error.message.slice(0, 80) + ' ' + await why()); });
-  assert(layout.span >= 2, 'the table spans ' + layout.span + ' columns');
-  assert(layout.width > layout.column * 1.5, 'it is wider than a column: ' + JSON.stringify(layout));
+    const holder = canvas.querySelector('.node[data-node-id="${tableNode}"]');
+    const table = holder?.querySelector('.block[data-kind="table"]');
+    if (!table) return null;
+    const c = canvas.getBoundingClientRect(), box = holder.getBoundingClientRect();
+    const others = [...canvas.querySelectorAll(':scope > .node')].filter(n => n !== holder).map(n => ({ text: n.textContent.slice(0, 30), r: n.getBoundingClientRect() }));
+    return { width: box.width / c.width, type: holder.dataset.type, tables: canvas.querySelectorAll('table').length,
+      above: others.filter(o => o.r.bottom <= box.top + 1).map(o => o.text),
+      below: others.filter(o => o.r.top >= box.bottom - 1).map(o => o.text),
+      overlapping: others.filter(o => o.r.bottom > box.top + 1 && o.r.top < box.bottom - 1 && o.r.right > box.left + 1 && o.r.left < box.right - 1).map(o => o.text) };
+  })()`));
+  assert.equal(layout.type, 'table', 'the table is a block of the page of its own');
+  assert(layout.width > 0.85, 'as wide as it was written: ' + JSON.stringify(layout));
   assert.equal(layout.tables, 1, 'one continuous table');
-  assert.deepEqual(layout.overlapping, [], 'no text under the table');
-  if (tablePage === 1) assert(layout.above.some((line) => line.startsWith('Table check')), 'the paragraph before it is above it');
-  assert(layout.below.some((line) => line.startsWith('Following paragraph')), 'text flows on below it: ' + JSON.stringify(layout));
+  assert.deepEqual(layout.overlapping, [], 'nothing lies over the table');
+  assert(layout.above.some((line) => line.startsWith('Table check')), 'the paragraph before it is above it: ' + JSON.stringify(layout));
+  assert(layout.below.some((line) => line.startsWith('Following paragraph')), 'the text after it is below it: ' + JSON.stringify(layout));
   if (geometryOnly) {
     console.log('TABLE_BOUNDS ' + JSON.stringify(layout));
     const { tallChapter } = await verifyTallBounds();
@@ -149,19 +145,20 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   key('End');
   type(' edited');
   key('Enter');
-  const edited = await wait(async () => { const current = await projectedTable(); return current?.table.id === tableId && text(current.table.rows[1][0]).endsWith('edited') && current; });
+  await wait(async () => { const current = await projectedTable(); return current?.table.id === tableId && text(current.table.rows[1][0]).endsWith('edited') && current; });
   const read = await call('page.read', {});
-  assert.match(read.blocks.find((block) => block.kind === 'table').markdown, /^\| Name \| Kind \| Where \| When \| Who \| Notes \|\n\| --- \| --- \| --- \| --- \| --- \| ---: \|/);
+  const readTable = read.nodes.flatMap((node) => node.blocks ?? []).find((block) => block.kind === 'table');
+  assert.match(readTable.markdown, /^\| Name \| Kind \| Where \| When \| Who \| Notes \|\n\| --- \| --- \| --- \| --- \| --- \| ---: \|/);
   await shot('table-dark');
   await theme('1930s');
   await settled();
-  await wait(async () => Number(await js(`document.querySelector('.block[data-kind="table"]').dataset.span`)) >= 2).catch(async (error) => { throw Error('1930s: ' + error.message.slice(0, 60) + ' ' + await why()); });
+  await wait(() => js(`document.querySelectorAll('#canvas table').length === 1`));
   await shot('table-1930s');
   await theme('dark');
-  console.log('PASS a table wider than a column spans ' + layout.span + ' columns as one table, text above and below it; a cell is written in by a double click');
+  console.log('PASS a table is a block of the page of its own, as one table, the text written with it above and below; a cell is written in by a double click');
 
   // ---------- nested list items, by Tab and Shift+Tab ----------
-  const listChapter = await freshChapter('List check', 'List check\n\n- first item\n- second item, which runs on long enough to wrap onto a second line in its column\n- third item\n- fourth item');
+  const listChapter = await freshChapter('List check', 'List check\n\n- first item\n- second item, which runs on long enough to wrap onto a second line in its block\n- third item\n- fourth item');
   const levels = async () => (await doc()).blocks.filter((block) => block.kind === 'listItem').map((block) => block.level ?? 0);
   const item = (start) => `() => [...document.querySelectorAll('#canvas .block[data-kind="listItem"]')].find(node => node.textContent.startsWith(${JSON.stringify(start)}))`;
   const caretIn = async (start) => {
@@ -180,7 +177,7 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   key('Tab');
   await wait(async () => JSON.stringify(await levels()) === '[0,1,1,0]');
   key('Tab');
-  await wait(async () => JSON.stringify(await levels()) === '[0,1,2,0]').catch(async (error) => { throw Error(error.message + ' — ' + JSON.stringify(await levels()) + ' ' + await js(`JSON.stringify({ editing: document.getElementById('canvas').dataset.editing, caret: getSelection().anchorNode?.parentElement?.closest('.block')?.textContent ?? String(getSelection().anchorNode?.nodeName), connected: !!getSelection().anchorNode?.isConnected, active: document.activeElement?.id || document.activeElement?.tagName, page: document.getElementById('canvas').dataset.sheet, cols: [...document.querySelectorAll('#canvas > .column')].map(c => c.querySelectorAll(':scope > .block').length) })`)); });
+  await wait(async () => JSON.stringify(await levels()) === '[0,1,2,0]').catch(async (error) => { throw Error(error.message + ' — ' + JSON.stringify(await levels()) + ' ' + await js(`JSON.stringify({ editing: document.getElementById('canvas').dataset.editing, caret: getSelection().anchorNode?.parentElement?.closest('.block')?.textContent ?? String(getSelection().anchorNode?.nodeName), connected: !!getSelection().anchorNode?.isConnected, active: document.activeElement?.id || document.activeElement?.tagName })`)); });
   key('Tab');
   await pause(300);
   assert.deepEqual(await levels(), [0, 1, 2, 0], 'never two below the item before');
@@ -221,7 +218,7 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   await theme('dark');
   console.log('PASS list items nest with Tab and lift with Shift+Tab (never two below their parent); 1930s draws circles and square branches');
 
-  // ---------- a widget taller than the page stays in its column and scrolls inside ----------
+  // ---------- a widget taller than the page stops at its foot and scrolls inside ----------
   const { tallChapter, panel, sizes } = await verifyTallBounds();
   const bar = `${panel}.querySelector(':scope > .h-scrollbar')`;
   assert.equal(await js(`getComputedStyle(${bar}).display`), 'none', 'dark keeps the native scrollbar');
@@ -238,59 +235,45 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   for (let n = 0; n < 4; n++) { send({ type: 'mouseWheel', x: body.x, y: body.y, deltaX: 0, deltaY: -120 }); await pause(60); }
   const scrolled = await wait(async () => { const value = await lit(); return value.top > 0 && value.from > 0 && value; });
   assert(scrolled.from > atTop.from, 'the highlight moved down with the scroll');
-  // The wheel's scroll is animated: it has come to rest before the next step moves the view, or
-  // what is left of it would be added to that.
+  // The wheel's scroll is animated: it has come to rest before the next step moves the view.
   await wait(async () => { const before = (await lit()).top; await pause(200); return (await lit()).top === before; });
   // A click near the foot of the track jumps there.
   const track = await at(`() => ${bar}`);
   click({ x: track.x, y: track.bottom - 4 });
   const jumped = await wait(async () => { const value = await lit(); return value.to === value.count - 1 && value; }).catch(async (error) => {
-    throw Error(error.message + ' — ' + JSON.stringify(await js(`(() => { const t = ${bar}; const r = t.getBoundingClientRect(); const p = ${panel}.getBoundingClientRect(); const b = ${panel}.querySelector('.panel-body');
-      const at = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.bottom - 4));
-      return { viewport: [innerWidth, innerHeight], track: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], panel: [Math.round(p.top), Math.round(p.bottom)], body: [b.scrollTop, b.clientHeight, b.scrollHeight], over: at && at.tagName + '.' + at.className, click: ${JSON.stringify('x')} }; })()`)) + ' lit=' + JSON.stringify(await lit()) + ' clicked=' + JSON.stringify(track));
+    throw Error(error.message + ' — lit=' + JSON.stringify(await lit()) + ' clicked=' + JSON.stringify(track));
   });
   assert(jumped.top > scrolled.top, 'the click took the view to the end');
   // The keyboard: the track has focus after the click; Home goes back to the top.
   assert(await js(`document.activeElement === ${bar}`));
   key('Home');
   await wait(async () => (await lit()).top === 0);
-  // A column itself never scrolls and has no scrollbar.
-  assert.equal(await js(`[...document.querySelectorAll('#canvas > .column')].some(column => column.dataset.scrollbar || getComputedStyle(column).overflowY !== 'clip')`), false);
   await shot('tall-1930s');
   await theme('dark');
-  console.log('PASS a widget taller than its column is capped there and scrolls inside (' + Math.round(sizes.content) + 'px in ' + Math.round(sizes.body) + 'px); in 1930s its segmented scrollbar follows the wheel, jumps on a click and takes Home');
+  console.log('PASS a widget taller than the page stops at its foot and scrolls inside (' + Math.round(sizes.content) + 'px in ' + Math.round(sizes.body) + 'px); in 1930s its segmented scrollbar follows the wheel, jumps on a click and takes Home');
 
   // ---------- the wheel turns pages where nothing scrolls ----------
-  // The wheel moves by a spread. Draw one two-column sheet at a time for the adjacent-page checks.
-  await call('workspace.configure', { autoColumns: false, columns: 2 });
-  await wait(() => js("document.getElementById('canvas').dataset.columns === '2'"));
-  // The tall widget's chapter is given a second page: text that goes on past its first. (New page
-  // is no page to turn to with the wheel: it is an empty view after the last, holding nothing.)
-  const filler = 'More text of the tall widget\'s chapter, so that it goes on to a second page. ';
-  let paragraphs = 0;
-  while ((await call('page.list', {})).length < 2) {
-    assert.ok(paragraphs < 120, 'the text never took a second page');
-    await call('canvas.write', { markdown: 'Wheel para ' + (++paragraphs) + '. ' + filler.repeat(2) });
-    await wait(async () => (await call('canvas.geometry', {})).measured === true);
-  }
-  // Each write shows where it wrote: they are all done before the view is turned back to page 1.
-  await pause(1500);
-  await settled();
+  // The tall widget's chapter is given a second stored page, written there.
+  await call('canvas.write', { markdown: 'On the second page of the tall widget\'s chapter.', page: 2 });
+  await wait(async () => (await call('page.list', {})).filter((page) => !page.new).length === 2);
   await call('page.show', { number: 1 });
   await wait(async () => (await shownPage()) === '1');
   await settled();
   const tallPage = '1', nextPage = '2';
-  assert(await js(`!!${panel}`), 'the tall widget is on page 1');
+  await wait(() => js(`!!${panel}`), 6000).catch(async () => {
+    const d = await call('canvas.read', {});
+    throw Error('the tall widget is on page 1: ' + JSON.stringify({ showing: d.pageId, pages: d.pages.map((page) => page.id), widgets: d.nodes.filter((node) => node.type === 'widget').map(({ id, page, y, height }) => ({ id, page, y, height })) }));
+  });
   const wheelAt = (point, deltaY) => send({ type: 'mouseWheel', x: point.x, y: point.y, deltaX: 0, deltaY });
   // sendInputEvent's deltaY is the scroll offset: negative is the wheel turned down.
-  // A column that holds no panel, whatever number of columns the window has room for: the first
-  // (the tall widget is in the second, and the first holds text, which does not scroll).
-  const emptyColumn = `() => document.querySelector('#canvas > .column[data-column="1"]')`;
-  // Over an empty column, down goes to the next page and up back.
-  wheelAt(await at(emptyColumn), -120);
-  await wait(async () => (await shownPage()) === nextPage).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ shown: await shownPage(), columns: await js(`document.getElementById('canvas').dataset.columns`), auto: (await call('workspace.config', {})).autoColumns, pages: (await call('page.list', {})).map((page) => page.number) })); });
+  // A part of the page no block stands on: the left half (the tall widget is on the right).
+  const bare = await js(`(() => { const c = document.getElementById('canvas').getBoundingClientRect(); for (const fy of [.6, .8, .4, .9]) for (const fx of [.2, .1, .3]) { const x = Math.round(c.left + c.width * fx), y = Math.round(c.top + c.height * fy); const at = document.elementFromPoint(x, y); if (at && (at.id === 'canvas' || !at.closest('#canvas .node, #canvas .panel'))) return { x, y }; } return null; })()`);
+  assert(bare, 'some of page 1 is bare');
+  // Over bare page, down goes to the next page and up back.
+  wheelAt(bare, -120);
+  await wait(async () => (await shownPage()) === nextPage).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify({ shown: await shownPage(), pages: (await call('page.list', {})).map((page) => page.number) })); });
   await pause(450);
-  wheelAt(await at(emptyColumn), 120);
+  wheelAt(bare, 120);
   await wait(async () => (await shownPage()) === tallPage);
   await wait(() => js(`!!${panel}?.querySelector('.panel-body')`));
   await settled();
@@ -302,13 +285,7 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
       if (body.contains(document.elementFromPoint(x, y))) return { x, y };
     }
     return null; })()`);
-  assert(tallBody, 'some part of the tall widget is not covered: ' + JSON.stringify(await js(`(() => { const body = ${panel}?.querySelector('.panel-body'); const r = body?.getBoundingClientRect();
-    const name = (n) => n ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (n.className && typeof n.className === 'string' ? '.' + n.className.trim().split(/\\s+/).join('.') : '') : null;
-    const top = r && document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
-    const chain = []; for (let n = top; n && chain.length < 6; n = n.parentElement) chain.push(name(n));
-    const p = ${panel}; const pr = p?.getBoundingClientRect(); const ps = p && getComputedStyle(p); const bs = body && getComputedStyle(body);
-    const cols = [...document.querySelectorAll('#canvas > .column')].map(c => { const q = c.getBoundingClientRect(); const cs = getComputedStyle(c); return [c.dataset.column, Math.round(q.left), Math.round(q.right), cs.paddingLeft, cs.paddingRight]; });
-    return { cols, panel: pr && [Math.round(pr.left), Math.round(pr.right), ps.paddingLeft, ps.paddingRight, ps.width, p.style.cssText.slice(0, 200), JSON.stringify(p.dataset)], bodyStyle: bs && [bs.width, bs.paddingLeft, bs.paddingRight, bs.display, bs.minWidth], kids: [...p.children].map(k => k.className + ':' + Math.round(k.getBoundingClientRect().width)), viewport: [innerWidth, innerHeight], body: r && [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], page: document.getElementById('canvas').dataset.sheet, over: chain }; })()`)));
+  assert(tallBody, 'some part of the tall widget is not covered');
   const scrollOf = () => js(`${panel}?.querySelector('.panel-body')?.scrollTop ?? 0`);
   const scrollBefore = await scrollOf();
   for (let n = 0; n < 3; n++) { wheelAt(tallBody, -120); await pause(60); }
@@ -322,10 +299,11 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   // An agent writes on another page and points at what it wrote: the window goes there, and so
   // does the host's current page, so a tool asked "where is the user" answers with what they see.
   assert.equal(await hostPage(), tallPage, 'the host and the window start on the same page');
-  const lastBlock = (await doc()).blocks.filter((block) => text(block.runs)).at(-1).id;
-  const written = await call('canvas.write', { markdown: 'Written by an agent on the other page', after: lastBlock });
+  const written = await call('canvas.write', { markdown: 'Written by an agent on the other page', page: 2 });
+  assert.equal(await shownPage(), tallPage, 'writing on another page by number does not turn the page');
   await call('ui.effect', { action: 'highlight', target: { canvasId: 'workspace', element: { kind: 'block', id: written.blockIds[0] } } });
-  await wait(async () => (await shownPage()) === nextPage);
+  // (ui.effect turns to the page of what it points at, as canvas.goto does.)
+  await wait(async () => (await shownPage()) === nextPage, 6000).catch((error) => { throw Error(error.message.slice(0, 60) + ': ui.effect highlight on a block of page ' + nextPage + ' left the window on page ' + tallPage); });
   await wait(async () => (await hostPage()) === nextPage);
   // Back by the footer, as the user turns pages: the host follows that too.
   await pause(1500);
@@ -333,35 +311,13 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   await wait(async () => (await shownPage()) === tallPage && (await hostPage()) === tallPage);
   console.log('PASS the page an agent brings the window to becomes the current page for the host, as a page the user turns to does');
 
-  // ---------- a widget placed by itself keeps clear of the voice card ----------
-  // At 1024×720 the voice card can occupy both columns of a two-column view.
-  // Provide empty columns so there is a real choice, and read the measured geometry used for placement.
-  await call('workspace.configure', { autoColumns: false, columns: 4 });
-  await freshChapter('Voice clear check');
-  const voiceGeometry = await wait(async () => {
-    const current = await doc();
-    const view = await call('canvas.geometry', {});
-    return view.measured && view.revision === current.revision && view.columns.length === 4 && view;
-  });
-  const covered = voiceGeometry.columns.filter(c => c.items.some(item => item.id === 'panel.voice')).map(c => c.column);
-  assert(covered.length && covered.length < voiceGeometry.columns.length, 'the voice card leaves some columns clear: ' + JSON.stringify(covered));
-  const overviewNow = await call('canvas.overview', {});
-  assert(overviewNow.view.columns.filter((c) => covered.includes(c.column)).every((c) => c.items.some((item) => item.id === 'panel.voice')), 'the overview lists the voice card in the columns it covers');
-  const auto = await call('widget.create', { title: 'Placed by itself', panelId: 'panel.widget.auto', spec: { elements: [{ kind: 'text', text: 'No column asked for.' }] } });
-  const placedIn = (await call('canvas.read', {})).panels.find((item) => item.id === auto.panelId).placement.column;
-  assert(!covered.includes(placedIn), 'placed in column ' + placedIn + ', clear of the voice card in ' + covered.join(', '));
-  await call('widget.close', { panelId: auto.panelId });
-  console.log('PASS a widget placed without a column goes clear of the voice card, which the overview lists in the columns it covers');
-
-  await call('workspace.configure', { autoColumns: false, columns: 2 });
-
   // ---------- a scripted widget shows whole, in a panel as tall as its content ----------
   await freshChapter('Frame fit check', 'Frame fit check');
-  const fit = await call('widget.create', { title: 'Frame fit', panelId: 'panel.widget.fit', column: 1, top: 0.2, spec: { elements: [{ kind: 'html', height: 100,
+  const fit = await call('widget.create', { title: 'Frame fit', panelId: 'panel.widget.fit', place: { x: -0.45, y: -0.2, width: 0.4 }, spec: { elements: [{ kind: 'html', height: 100,
     html: '<div id="tall" style="height:320px">content taller than the height asked for</div>', script: 'adam.resize();' }] } });
   const fitPanel = `document.querySelector('.panel[data-panel-id="${fit.panelId}"]')`;
   const fitFrame = await wait(() => contents.mainFrame.framesInSubtree.find((item) => item.url.startsWith('adam-widget://frame/' + fit.panelId + '/')));
-  // In the page's own pixels (offsetHeight), which is what the content's 320 is in: the page is drawn at a scale.
+  // In the page's own pixels (offsetHeight), which is what the content's 320 is in.
   const frameBox = () => js(`${fitPanel}.querySelector('iframe.widget-html').offsetHeight`);
   const inner = () => fitFrame.executeJavaScript('({ content: document.documentElement.scrollHeight, shown: document.documentElement.clientHeight })', true);
   const bodyScrolls = () => js(`(() => { const body = ${fitPanel}.querySelector(':scope > .panel-body'); return body.scrollHeight > body.clientHeight + 2; })()`);
@@ -373,69 +329,71 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   console.log('PASS a scripted widget is as tall as its content whatever height its spec asks for, and its panel is as tall as that');
   await call('widget.close', { panelId: fit.panelId });
 
-  // ---------- dragging a panel shows its ghost outside the column ----------
-  const created = await call('widget.create', { title: 'Ghost check', panelId: 'panel.widget.ghost', column: 1, top: 0.4, spec: { elements: [{ kind: 'html',
+  // ---------- dragging a panel shows its ghost, and the page with the panel where it lands ----------
+  const created = await call('widget.create', { title: 'Ghost check', panelId: 'panel.widget.ghost', place: { x: -0.45, y: -0.3, width: 0.3 }, spec: { elements: [{ kind: 'html',
     html: '<p id="out" class="h-text">running</p>', script: 'root.querySelector("#out").textContent = "started " + Math.random();' }] } });
   const frameOf = () => contents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/' + created.panelId + '/'));
   const frame = await wait(frameOf);
   const started = await wait(() => frame.executeJavaScript('document.querySelector("#out")?.textContent', true).then((value) => value?.startsWith('started') && value).catch(() => null));
   await settled();
   const ghostPanel = `document.querySelector('.panel[data-panel-id="${created.panelId}"]')`;
+  const ghostNode = `document.querySelector('#canvas .node[data-node-id="${created.panelId}"]')`;
+  // (Its place: its height is its content's, which a theme changes.)
+  const nodeOf = async () => { const { x, y, width, page } = (await doc()).nodes.find((node) => node.id === created.panelId); return { x, y, width, page }; };
+  const startNode = await nodeOf();
   const before = await at(`() => ${ghostPanel}`);
-  const columnBox = await at(`() => ${ghostPanel}.closest('.column')`);
   const grip = await at(`() => ${ghostPanel}.querySelector('.panel-head .panel-title, .panel-head')`);
-  // To the other column of the panel's own page (a page is two columns).
-  const cameFrom = Number(await js(`${ghostPanel}.closest('.column').dataset.column`));
-  const goesTo = String(cameFrom % 2 ? cameFrom + 1 : cameFrom - 1);
-  const third = await at(`() => document.querySelector('#canvas > .column[data-column="${goesTo}"]')`);
+  const canvasBox = await at(`() => document.getElementById('canvas')`);
+  // To the right half of the page, lower down: bare page.
+  const goal = { x: Math.round(canvasBox.left + canvasBox.width * 0.7), y: Math.round(canvasBox.top + canvasBox.height * 0.6) };
   send({ type: 'mouseMove', x: before.x, y: before.y });
-  send({ type: 'mouseMove', x: grip.x, y: grip.y });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+  send({ type: 'mouseMove', x: grip.x, y: grip.y, modifiers: [MOD] });
   send({ type: 'mouseDown', x: grip.x, y: grip.y, button: 'left', clickCount: 1, modifiers: [MOD] });
   await pause(60);
-  const goal = { x: third.x, y: third.top + 80 };
   for (let i = 1; i <= 12; i++) {
     send({ type: 'mouseMove', x: Math.round(grip.x + (goal.x - grip.x) * i / 12), y: Math.round(grip.y + (goal.y - grip.y) * i / 12), button: 'left', modifiers: ['leftButtonDown', MOD] });
     await pause(30);
   }
-  const mid = await js(`(() => { const ghost = document.querySelector('.drag-ghost'); const panel = ${ghostPanel}; const r = ghost?.getBoundingClientRect(); const p = panel.getBoundingClientRect();
-    return ghost && { ghost: { left: r.left, right: r.right, top: r.top }, frames: ghost.querySelectorAll('iframe').length, box: !!ghost.querySelector('.drag-ghost-frame'),
-      layer: Number(getComputedStyle(ghost).zIndex), previewed: document.getElementById('canvas').dataset.preview === 'true' && panel.dataset.previewed === 'true', opacity: Number(getComputedStyle(panel).opacity) }; })()`);
+  await wait(() => js(`!!document.querySelector('.drag-ghost') && document.getElementById('canvas').dataset.preview === 'true'`), 3000).catch(() => {});
+  const mid = await js(`(() => { const ghost = document.querySelector('.drag-ghost'); const node = ${ghostNode}; const r = ghost?.getBoundingClientRect(); const p = node.getBoundingClientRect();
+    return ghost && { ghost: { left: r.left, top: r.top }, node: { left: p.left, top: p.top }, frames: ghost.querySelectorAll('iframe').length, box: !!ghost.querySelector('.drag-ghost-frame'),
+      layer: Number(getComputedStyle(ghost).zIndex), previewed: document.getElementById('canvas').dataset.preview === 'true' && node.dataset.previewed === 'true', opacity: Number(getComputedStyle(node).opacity) }; })()`);
   await shot('ghost-dark');
   assert(mid, 'a ghost follows the pointer');
-  assert(mid.ghost.left > columnBox.right || mid.ghost.right < columnBox.left, 'the ghost is outside the column it came from: ' + JSON.stringify({ mid, columnBox }));
   assert.equal(mid.frames, 0, 'the ghost loads no frame of its own');
   assert(mid.box, 'it shows the frame as a box');
   assert(mid.layer >= 20, 'above menus');
-  // The page is laid out as it would be: the panel stands, outlined and not dimmed, where it lands.
-  assert(mid.previewed && mid.opacity === 1, 'the page shows the panel where it lands before it is let go: ' + JSON.stringify(mid));
-  send({ type: 'mouseUp', x: goal.x, y: goal.y, button: 'left', clickCount: 1 });
-  // Dropped, it is a box in the text, after the text that comes before the drop: where it then
-  // stands is the layout's to say, and no column is kept.
-  await wait(async () => await js(`!document.querySelector('.drag-ghost')`) &&
-    (await call('canvas.read', {})).panels.find((panel) => panel.id === created.panelId)?.placement.flow === 'after');
+  // The page is drawn as it would be: the panel stands, outlined and not dimmed, where it lands.
+  assert(mid.previewed && mid.opacity === 1 && mid.node.left > before.x, 'the page shows the panel where it lands before it is let go: ' + JSON.stringify({ mid, before }));
+  assert.deepEqual(await nodeOf(), startNode, 'nothing is kept before the drop');
+  send({ type: 'mouseUp', x: goal.x, y: goal.y, button: 'left', clickCount: 1, modifiers: [MOD] });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
+  const dropped = await wait(async () => { const now = await nodeOf(); return await js(`!document.querySelector('.drag-ghost')`) && now.x > startNode.x + 0.2 && now.y > startNode.y + 0.2 && now; });
   assert.equal(frameOf(), frame, 'the widget\'s frame was moved, not reloaded');
   assert.equal(await frame.executeJavaScript('document.querySelector("#out").textContent', true), started, 'its script did not start over');
-  const dropped = JSON.stringify((await doc()).panels.find((item) => item.id === created.panelId).placement);
   // The ghost in 1930s, and Escape: nothing moves.
   await theme('1930s');
   await settled();
   const grip3 = await at(`() => ${ghostPanel}.querySelector('.panel-head .panel-title, .panel-head')`);
-  send({ type: 'mouseMove', x: grip3.x, y: grip3.y });
+  send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] });
+  send({ type: 'mouseMove', x: grip3.x, y: grip3.y, modifiers: [MOD] });
   send({ type: 'mouseDown', x: grip3.x, y: grip3.y, button: 'left', clickCount: 1, modifiers: [MOD] });
-  for (let i = 1; i <= 8; i++) { send({ type: 'mouseMove', x: grip3.x - i * 40, y: grip3.y + i * 10, button: 'left', modifiers: ['leftButtonDown', MOD] }); await pause(30); }
+  for (let i = 1; i <= 8; i++) { send({ type: 'mouseMove', x: grip3.x - i * 40, y: grip3.y - i * 20, button: 'left', modifiers: ['leftButtonDown', MOD] }); await pause(30); }
   await wait(() => js(`!!document.querySelector('.drag-ghost')`));
   await shot('ghost-1930s');
-  key('Escape');
+  key('Escape', [MOD]);
   await wait(() => js(`!document.querySelector('.drag-ghost') && !document.body.classList.contains('dragging')`));
-  send({ type: 'mouseUp', x: grip3.x - 320, y: grip3.y + 80, button: 'left', clickCount: 1 });
-  await pause(200);
-  assert.equal(JSON.stringify((await doc()).panels.find((item) => item.id === created.panelId).placement), dropped, 'a cancelled drag moves nothing');
+  send({ type: 'mouseUp', x: grip3.x - 320, y: grip3.y - 160, button: 'left', clickCount: 1, modifiers: [MOD] });
+  send({ type: 'keyUp', keyCode: MOD_KEY });
+  await pause(300);
+  assert.deepEqual(await nodeOf(), dropped, 'a cancelled drag moves nothing');
   await theme('dark');
   assert.equal(await js(`document.getElementById('canvas').dataset.preview`), 'false', 'cancelled, the page is as it was');
-  console.log('PASS dragging a panel shows a ghost above everything outside its column, and the page laid out with the panel where it lands (its frame kept running) until the drop; Esc puts it back');
+  console.log('PASS dragging a panel shows a ghost above everything, and the page with the panel where it lands (its frame kept running) until the drop; Esc puts it back');
 
   for (const id of ['panel.widget.tall', 'panel.widget.ghost']) await call('panel.close', { panelId: id }).catch(() => {});
-  await call('workspace.configure', { theme: startTheme, columns: config.columns, autoColumns: config.autoColumns });
+  await call('workspace.configure', { theme: startTheme });
   await cleanUp();
   return { tableChapter, listChapter, tallChapter };
 
@@ -444,34 +402,31 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
     // steps are about the widget under the pointer, so the card lets the pointer through meanwhile.
     await js(`(() => { const card = document.querySelector('#canvas > .voice'); if (card) card.style.pointerEvents = 'none'; return true; })()`);
     const tallChapter = await freshChapter('Tall widget check', 'Tall widget check');
-    // Capping runs on an animation frame. A hidden BrowserWindow can mount the panel but
-    // pauses that frame, so check the same visible surface the user can see.
     window.focus();
     await wait(() => js("document.visibilityState === 'visible'"));
     const rows = Array.from({ length: 180 }, (_, n) => ['Row ' + (n + 1), String(n * 7)]);
-    await call('widget.create', { title: 'Tall widget', panelId: 'panel.widget.tall', column: 2, top: 0, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
+    await call('widget.create', { title: 'Tall widget', panelId: 'panel.widget.tall', place: { x: 0.05, y: -0.45, width: 0.4 }, spec: { elements: [{ kind: 'table', key: 'rows', columns: ['Item', 'Value'], rows }] } });
     const panel = `document.querySelector('.panel[data-panel-id="panel.widget.tall"]')`;
     const widgetBounds = () => js(`(() => {
-      const canvas = document.getElementById('canvas');
+      const canvas = document.getElementById('canvas').getBoundingClientRect();
       const p = ${panel};
-      const column = p?.closest('.column');
+      const node = p?.closest('.node');
       const body = p?.querySelector('.panel-body');
-      return { viewport: [innerWidth, innerHeight], visibility: document.visibilityState, sheet: canvas.dataset.sheet,
-        capped: p?.dataset.capped, panel: p?.getBoundingClientRect().height,
-        column: column?.getBoundingClientRect().height, columnScrolls: column && column.scrollHeight > column.clientHeight + 3,
+      return { viewport: [innerWidth, innerHeight], visibility: document.visibilityState,
+        canvasBottom: canvas.bottom, nodeBottom: node?.getBoundingClientRect().bottom, panelBottom: p?.getBoundingClientRect().bottom, clipped: node?.dataset.clipped ?? null,
         body: body?.clientHeight, content: body?.scrollHeight };
     })()`);
-    const tallPlacement = async () => (await doc()).panels.find(p => p.id === 'panel.widget.tall')?.placement;
+    const tallNode = async () => (await doc()).nodes.find(p => p.id === 'panel.widget.tall');
     await settled();
     const sizes = await wait(async () => {
       const measured = await widgetBounds();
-      return measured.capped === 'true' && measured;
+      return measured.content > measured.body + 100 && measured.panelBottom <= measured.canvasBottom + 1 && measured;
     }).catch(async error => {
-      throw Error(error.message + ' ' + JSON.stringify({ tallChapter, placement: await tallPlacement(), focused: window.isFocused(), ...(await widgetBounds()) }));
+      throw Error(error.message.slice(0, 60) + ' ' + JSON.stringify({ tallChapter, node: await tallNode(), focused: window.isFocused(), ...(await widgetBounds()) }));
     });
-    console.log('TALL_WIDGET ' + JSON.stringify({ tallChapter, placement: await tallPlacement(), ...sizes }));
-    assert(sizes.panel <= sizes.column + 1, 'the panel fits its column: ' + JSON.stringify(sizes));
-    assert.equal(sizes.columnScrolls, false, 'the column does not scroll');
+    const stored = await tallNode();
+    console.log('TALL_WIDGET ' + JSON.stringify({ tallChapter, node: stored, ...sizes }));
+    assert(stored.y + stored.height <= 0.5 + 0.001, 'the block does not run past the page\'s foot: ' + JSON.stringify(stored));
     assert(sizes.content > sizes.body + 100, 'its body holds the rest and scrolls: ' + JSON.stringify(sizes));
     return { tallChapter, panel, sizes };
   }

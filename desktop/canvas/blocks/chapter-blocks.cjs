@@ -1,5 +1,5 @@
 // SQLite owns the chapter: one row per block, in order. Nothing else about a chapter's text is
-// stored: a page is what the window shows at once, worked out there (window-pages.cjs), and a
+// stored here: where a block stands is its node's (to-nodes.cjs, nodes.mjs), and a
 // panel in the text is anchored to a block (placement.blockId).
 const { decodeAddress } = require('../layout/chapter-flow.mjs');
 

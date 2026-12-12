@@ -1,8 +1,8 @@
 // The book format migration calls this in its own transaction. Earlier books store one
 // definition with each placement. Their placement ID is the original resource ID.
+// A widget's definition stays in the book when its last view is closed (format 10 dropped the
+// triggers that released it), so it can be placed again from New ▸ Widget (widget.mount).
 const resourceId = "coalesce(json_extract(extra, '$.widgetId'), id)";
-const releaseUnused = `DELETE FROM widget_resource WHERE id=coalesce(json_extract(OLD.extra,'$.widgetId'),OLD.id)
-  AND NOT EXISTS (SELECT 1 FROM widget WHERE kind='widget' AND ${resourceId}=widget_resource.id);`;
 const schema = `
   CREATE TABLE IF NOT EXISTS widget_resource (
     id TEXT PRIMARY KEY, definition TEXT, settings TEXT NOT NULL
@@ -15,16 +15,6 @@ const schema = `
       p.state, p.extra
     FROM widget p LEFT JOIN widget_resource r
       ON p.kind='widget' AND r.id=coalesce(json_extract(p.extra, '$.widgetId'), p.id);
-  CREATE TRIGGER IF NOT EXISTS release_widget_resource AFTER DELETE ON widget WHEN OLD.kind='widget'
-    BEGIN
-      ${releaseUnused}
-    END;
-  CREATE TRIGGER IF NOT EXISTS release_changed_widget_resource AFTER UPDATE OF kind,extra ON widget
-    WHEN OLD.kind='widget' AND (NEW.kind!='widget' OR
-      coalesce(json_extract(OLD.extra,'$.widgetId'),OLD.id) != coalesce(json_extract(NEW.extra,'$.widgetId'),NEW.id))
-    BEGIN
-      ${releaseUnused}
-    END;
 `;
 
 function migrateResources(db) {

@@ -1,11 +1,22 @@
 # Writing on the canvas
-Text goes onto a page as Markdown; blocks can then be replaced, erased or moved by id.
+Text goes onto a page as Markdown, as a block with a place of its own; blocks can then be revised, replaced, erased, placed and moved by id.
+
+## Blocks and their ids
+
+Everything on a page is a block with a place (see `chapters-and-pages`): a text block, a picture or a widget. A text block holds paragraphs, headings, list items, code, tables and displayed formulas, one under another, each with an id of its own: a table or a formula is text, not a block of its own. (A book written before may still have a table or a formula standing as a block of its own.) `page.read` gives both: each block on the page with its id and place, and inside a text block what it holds, with their ids. `blockIds` name what a block holds (a paragraph, a heading, a table, a formula, a picture); `nodeIds` name whole blocks on the page. Where a tool takes either, a picture can be named by either id.
 
 ## Write
 
-`canvas.write { markdown, after?, before?, replace?, align?, column?, span?, at? }`
+`canvas.write { markdown, page? | pageId?, x?, y?, width?, columns?, fontSize?, replace? }`
 
-By default the text goes to the end of what the page showing shows (where the text goes on after that page, just before the next page's first block). It goes into the canvas that page is of: on a new canvas (New page, `page.new`), into it. Give `after` or `before` (a block id) to insert there, `replace` (a block id) to swap out one block, `align` (`left`, `center`, `right`) for the alignment. `column`, `span` and `at` make what is written a node of its own, standing there (see *Writing for the layout* below). It returns the ids of the new blocks, the canvas and its `layout`.
+- **With no place,** what is written goes in free room on the page showing (or on `page` / `pageId`): under the block it follows when there is room there, otherwise the highest free place, then the leftmost. When the page has no room for it, it goes on to the next page, which is made if there is none.
+- **With `x` and `y`,** its top-left corner is put there, in the page's own units: −0.5 to 0.5 across and down, 0 the middle of the page. `width` is how wide it is, a share of the page's width. Left out, running text gets a reading measure: the widest of the whole page, a half, a third, a quarter, a fifth or a sixth of it whose lines hold at most about 75 letters (`page.read` gives it as `type.readingWidth`). On a wide screen that is a narrower share of the page. The blocks it would lie over make way: each moves to the nearest place on the page with room for it, or on to the next page. A place off the page is refused.
+- `fontSize` sets a text block in a size of its own, in pixels (8 to 96), instead of the book's; headings in it keep their proportion to it. It is for a title, a pull quote, a caption or small print: running text stays at the book's size. `canvas.place { nodeId, fontSize }` changes it afterwards (0: the book's again), and the user has *Font size* in the block's menu, and scales a block with its text by dragging its corner (which sets its font size).
+- `replace` (a block id) says one block anew where it stands, keeping its place.
+
+It returns the ids of the new blocks, the page and the place they were put, and which other blocks moved to make way, and where to. One write makes one text block of its paragraphs, headings, lists and code.
+
+**What does not fit on the page is not written.** A block grows downwards only. It may grow down to the foot of the page, and what is under it makes way, but it never grows past the foot. A write puts in as much as fits above the foot, cut at the end of a word, and returns the rest as `notWritten: { markdown, chars, room }`: the Markdown left over, how many characters that is, and the room there was. Write the rest as a new block (`canvas.write` with that Markdown and no place goes in free room, or on the next page). Sizing the text before writing avoids the cut: see *Writing for the layout*.
 
 The Markdown it takes:
 
@@ -14,55 +25,67 @@ The Markdown it takes:
 | `# Title`, `## Heading` | a title, a heading |
 | a blank line between paragraphs | paragraphs |
 | `- item`, indented under the item before to nest (up to four levels) | lists |
-| a pipe table (`| a | b |`, then `| --- | ---: |`, then rows) | a table; one wider than a column spans the adjacent columns |
+| a pipe table (`| a | b |`, then `| --- | ---: |`, then rows) | a table |
 | `**bold**`, `*italic*`, `<u>underline</u>`, `` `code` ``, `[text](https://…)` | inline formatting; these nest |
 | `[text]{color=red}` | coloured text. The names are `red`, `orange`, `green`, `blue`, `purple`, `grey`; an unknown name is an error that lists them |
 | `$…$` or `\(…\)` in a line; `$$…$$` or `\[…\]` on its own line | maths, typeset with KaTeX |
 | a fenced block (three backticks, an optional language) | code, kept verbatim |
-| `![description](data:image/…)` on its own line, or a raw `<svg>…</svg>` | an image, shown inline and scaled to fit |
+| `![description](data:image/…)` on its own line, or a raw `<svg>…</svg>` | an image, scaled to the width of its block |
 
 Example:
 
 ```
-canvas.write { "markdown": "## Findings\n\n- The build takes [**nine minutes**]{color=red}\n  - most of it in tests\n\n| Step | Time |\n| --- | ---: |\n| compile | 2:10 |\n| test | 6:40 |" }
+canvas.write { "markdown": "## Findings\n\n- The build takes [**nine minutes**]{color=red}\n  - most of it in tests\n\n| Step | Time |\n| --- | ---: |\n| compile | 2:10 |\n| test | 6:40 |",
+               "x": -0.45, "y": -0.4, "width": 0.4 }
 ```
-
-To change a block, read it (`page.read` gives its Markdown), then write the new text with `replace`.
 
 Inside a line: `**bold**`, `_italic_`, `<u>underline</u>`, `` `code` ``, `[a link](https://…)`, `$maths$`, and text set apart as `[text]{color=red size=large font=sans}`, with any of the three and in any order. Colours are the palette's names; sizes are `small`, `large`, `larger` and `huge` (of the text around it); fonts are `serif`, `sans`, `mono`, `rounded`, `slab` and `hand`. They are for a word or a phrase that should stand out: a heading is `#` or `##`, not big text, and a whole piece in another face is the book's font (`workspace.configure`), not a font on every paragraph. The user sets them from the page menu on selected text (*Text colour*, *Text size*, *Font*).
 
-## Erase and move
+## Change text where it stands
 
-- `canvas.erase { blockIds: [...] }`: remove blocks.
-- `canvas.move { blockIds | panelId, toPage | after | before, show? }`: move blocks (kept in their document order) or one panel within the chapter. `toPage` is a page number (blocks go at the end of its text, a panel is anchored to the block it begins with); `after` and `before` name a block. `show: true` also turns to them. To another chapter: `page.move`.
+`canvas.revise { edits: [{ blockId, find?, with }] }` changes text already on the page: a wording, a sentence worked into a paragraph, a paragraph or heading said anew. `find` is the text to change exactly as the block has it (its Markdown as `page.read` gives it), and must occur once in that block; `with` is what stands there instead. Leave `find` out to say the whole block anew. The block keeps its id, its kind and its place. Blocks under it make way as it grows, but an edit that would make it grow past the foot of the page is refused: write the longer text as a new block. An edit stays inside its block: a new paragraph, heading or displayed formula is written with `canvas.write`.
+
+To replace a picture, a table or a formula, write it anew with `canvas.write { replace }`. The user puts a table or a formula under a paragraph from its menu (*Table below*, *Formula below…*).
+
+## Erase, place and move
+
+- `canvas.erase { blockIds | nodeIds }`: remove what a block holds (`blockIds`) or whole blocks (`nodeIds`). A text block left with nothing in it goes. A widget is closed with `widget.close`.
+- `canvas.place { blockId | nodeId | panelId, x?, y?, width?, columns?, fontSize?, rotate?, mirror?, page? }`: put a block or a widget somewhere else on its page, or on another `page` of the chapter, or make it wider or narrower. Give only what changes. What it would lie over makes way, as for a write, and the result says which blocks moved. A place off the page is refused. `rotate` turns it about its middle (degrees clockwise); `mirror` is `h`, `v`, `hv` or `none`.
+- `canvas.move { blockIds | nodeIds, page | pageId, chapter | chapterId, show? }`: move blocks to another page, in this chapter or another. Each goes in free room there, and on to a new page after it when there is none. `show: true` also turns to them.
 
 ## Writing for the layout
 
-A page holds nodes. Its text is one of them, the **text block**: it fills the page unless it was put somewhere, sets its text in columns, and goes on in the same block on the next page. Read first: `page.read` gives the page's `textBlock` and the `place` of every node that stands by itself.
+Read the page first. `page.read` gives each block's place (`x`, `y`, `width`, `height`), the free room on the page as rectangles (the room under pinned panels is not free), and the type: how many letters a line holds across the whole page's width, and how tall a line is as a share of the page's height. From these you can tell how tall a text will be at a width: its letters divided by the letters a line of that width holds gives its lines, and its lines times the line height (plus a little between paragraphs) gives its height. Write what fits where you put it, and the cut and `notWritten` stay a safety net.
 
-**Long text: an essay, a report, notes, a chapter.** Write it into the text block, and the window sets it: it fills the block's columns, goes on to the next page by itself, keeps a heading with what follows it, and is set anew when the window, the settings or the block change. So:
+**Long text: an essay, a report, notes, a chapter.**
 
-- Write the whole piece in one `canvas.write`, as Markdown, with no `column`, `span` or `at`: one `# ` title, `## ` for each section, a blank line between paragraphs, lists and tables where the content is one. Paragraphs of a few sentences read better than one long block.
-- Do not start a page for each section, and do not place its paragraphs: a page is full when the window says so, not when you decide.
+- Write it in pieces that fit: a section, or a few paragraphs, to a block. Paragraphs of a few sentences read better than one long block.
+- Leave the place out for the next piece: it goes under the piece before when there is room, and on to the next page when there is not. When a write returns `notWritten`, write that Markdown next in the same way.
+- Line length: a line of running text is comfortable at about 45 to 75 letters. The width a text block gets when none is given keeps to that. Type is drawn at its size on a page of 1600 by 1000 pixels or more and smaller on a smaller page, never larger, so a wide screen holds more letters to a line, not larger ones: check with the type `page.read` gives, and on a wide page put blocks of text side by side rather than one that spans it.
 - To work on text that is there, change it where it stands (`canvas.revise`, or `canvas.write { replace }`).
-- Line length: a column of text is comfortable at about 45 to 75 characters. If the text block is wide and its lines are long, give it more columns (`canvas.layout { textColumns: 3 }`); if a picture or a note is to stand beside the text, make the block narrower (`canvas.layout { textBlock: { column: 1, span: 8 } }`) and put the node in the room that leaves (`column: 9, span: 4`).
 
-**Pieces beside the text, or a page of pieces** (a picture beside a paragraph, a pull quote, a caption, a summary beside a chart, a board, a dashboard of widgets). Each piece is a node of its own with a place, `{ column, span, at }`, on a page measured in twelve columns:
+**Pieces side by side, or a page of pieces** (a picture beside a paragraph, a pull quote, a caption, a summary beside a chart, a board, a dashboard of widgets). Each piece is a block of its own with a place:
 
-- One idea to a piece: a heading with its few paragraphs, a picture, a table, a widget. Write each piece with its own `canvas.write { column, span }`; the blocks of one write stand under each other there.
-- A title across the top: `column: 1, span: 12, at: 0`.
-- Widths that read: give running text 4 to 6 of the twelve columns, a picture or a table 4 to 12; never 1 or 2 for text. A wide piece of running text (8 or more) reads better set in two or three columns of its own: `canvas.place { blockId, textColumns: 2 }`.
-- Symmetry: keep to whole columns (1, 4, 7, 10 for four pieces of 3; 1 and 7 for two of 6), give pieces that belong side by side the same `at`, and leave the same room between them. That is what the user's own alignment guides do.
-- Leave `at` out unless a piece must start at a certain height: without it a piece stands under the one before it, so the page fills from the top and nothing needs measuring.
-- Free nodes stand on the page where they are put, and the text makes way for them: its lines go beside a node that leaves room in the column and pass below one that does not, and what no longer fits goes on to the next column or page. So a picture set in a column of text is wrapped by it. For a page of pieces with the text kept apart from them, make the text block narrower or shorter and put the pieces in the room that leaves. On a page that is all pieces, the text block has nothing in it and is no matter.
-- What the user has put somewhere stays there: add beside or under it, and move their things only when asked.
+- One idea to a piece: a heading with its few paragraphs, a picture, a table, a widget. Write each with its own `canvas.write { x, y, width }`.
+- A title across the top: `x: -0.45, y: -0.45, width: 0.9`.
+- Halves, thirds and quarters of the page read well. Leave the same small gap between pieces (about 0.01 to 0.02) and the same margin at the page's edges.
+- Give pieces that belong side by side the same `y`, and line up the edges of pieces above each other. That is what the user's own alignment guides do.
+- What the user has put somewhere stays there: put new pieces in free room beside or under it. A place given over the user's things moves them out of the way, so give one only when you mean to, and move their things only when asked.
 - A label down the side of the page, or a stamp at an angle: `canvas.place { blockId, rotate: -90 }` turns a piece about its middle where it stands (`mirror: "h"` flips it). Keep running text upright.
-- Then read the page again (`page.read`): each `place` is where it stands. `canvas.place` moves one piece, and `automatic: true` puts it back into the text.
+- Then read the page again (`page.read`): each place is where the piece stands.
 
-**A short addition** (a note, an answer, a list of a few lines) goes where the user is looking, with no place given: into the text block, at the end of what the page shows.
+**A short addition** (a note, an answer, a list of a few lines) goes where the user is looking, with no place given: in free room on the page showing.
+
+## Design templates
+
+A design template is where a page's text blocks stand and how each is set: its font size, columns, alignment and the kind of its first line, with a hint of what goes in it, and nothing written. `template.list` gives them: the app's own (*Zine*: two sheets of √2:1, a cover with an opening and an inside spread; *Article*; *Spread*: two sheets of 1:√2 as an open book; *Board*) and those the user saved from a page (*Save page as template…* in the page menu). A template is laid out on sheets of a ratio (width to height; `sheets` says it, as `2 × √2:1`), never a size: made into a page, its sheets are fitted whole to the canvas as it is, keeping their shape, so `template.list` and `page.new` give each block's box on this canvas.
+
+The book has a default template (Article unless the user chose another under *Default template ▸* in the page menu, or Blank): a new page (`page.new`, the footer's `+`) and the first page of a chapter are made of it, so writing starts in blocks that are already placed. `canvas.write` without `x` and `y` on such a page fills its next empty block where it stands, as it is set: the result says which (`filled`), what is still empty (`stillEmpty`) and what did not fit (`notWritten`: write it again and it goes into the next). A place of your own is refused while blocks are empty: erase the ones the piece does not need. The page in view, as a helper is handed it, lists them as `toFill`.
+
+`page.new { template }` makes a page of a given template after the page showing and turns to it (`Blank`: an empty page). Its blocks are empty, and `page.read` marks each with `empty: true` and its `hint`. Fill each with `canvas.write { markdown, replace: its blockId }`: it keeps its place, size, font size, columns and alignment. Write what the hint asks, sized to the box (its width and height, and the letters a line holds at its font size: what does not fit comes back as `notWritten`), leave none empty, and add no blocks of your own unless asked. For several pages laid out alike, make each with `page.new { template }`.
 
 ## What the user does
 
-Click a paragraph to edit in place; Enter starts writing at the end of the page; Tab and Shift+Tab nest a list item; double-click a table cell to edit it. The right-click menu on selected text has formatting and text colour; a table is made with `canvas.write` (a pipe table). Undo is the user's (Ctrl+Z).
+A click selects a block and a double click edits it in place; *New ▸ Text* in the page menu begins a text block where the page was right-clicked, sized by the pointer and set with a click, then written in; a drag on a block moves it, and a drag on empty page selects. Tab and Shift+Tab nest a list item; double-click a table cell to edit it. As a block grows, what is under it makes way; typing past the foot of the page does not go in, and a paste puts in what fits and says the rest did not. The right-click menu on selected text has formatting and text colour; a table is made with `canvas.write` (a pipe table). Undo is the user's (Ctrl+Z).
 
 Edits by the user and by agents go through the same host and are serialised. If the text you read has changed since, your change may be refused with the current state: read again and resubmit rather than forcing it.

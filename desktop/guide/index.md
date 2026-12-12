@@ -18,9 +18,9 @@ The book and its pages:
 | Topic | What it covers |
 |---|---|
 | `books` | Books as files: listing, renaming, and everything that is the user's alone. |
-| `chapters-and-pages` | Chapters and pages: listing, opening, creating, moving. |
+| `chapters-and-pages` | Chapters and pages, what a page is, where blocks go: listing, opening, creating, moving. |
 | `reading` | Reading the canvas: overview, pages, selection, search, content references. |
-| `writing` | Writing rich text from Markdown, erasing and moving it. |
+| `writing` | Writing rich text from Markdown as blocks that fit the page; revising, erasing, placing and moving them. |
 | `export` | Exporting a page, a chapter or the book as Markdown, HTML or PDF. |
 
 What sits on a page:
@@ -32,7 +32,7 @@ What sits on a page:
 | `widget-scripts` | The script API inside an html element: `adam.call`, `adam.on`, `adam.state`, `adam.resize`. |
 | `widget-libraries` | External libraries for scripted widgets and their approval. |
 | `sources` | Live sources: files, Git, processes, feeds, mail; reading, watching, connecting. |
-| `themes` | Appearance: columns, type, density, themes and the approval of a new theme. |
+| `themes` | Appearance: type, spacing, density, themes and the approval of a new theme. |
 
 Doing things:
 

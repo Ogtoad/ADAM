@@ -487,7 +487,7 @@ test('a turn of the helper is given what is new once: the request the voice hand
   assert.equal(asked.length, 1);
   // With it, the page in view in full and the book in outline, within a budget (page.context).
   assert.deepEqual(ctx(asked[0]), { turn: 'turn-1', transcript: ['User: Write about owls'], owed: true,
-    book: { revision: 7, page: 1, pages: 2, open: [{ id: 'b1', kind: 'paragraph', text: 'An owl.' }], elsewhere: [], asked: { room: 12000, sections: 30 } } });
+    book: { revision: 7, page: 1, pages: 2, open: [{ id: 'b1', kind: 'paragraph', text: 'An owl.' }], elsewhere: [], asked: { room: 12000 } } });
   assert.equal(asked[0].record.some((part) => /Write about owls/.test(part)), false, 'what the request holds is not in the record as well');
 });
 

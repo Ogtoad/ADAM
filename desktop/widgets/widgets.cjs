@@ -16,22 +16,20 @@ const LIMITS = { elements: 40, options: 40, rows: 200, columns: 12, text: 4000, 
 const ELEMENT_KINDS = ['text', 'field', 'select', 'choice', 'checklist', 'table', 'progress', 'actions', 'html', 'list'];
 const { checkOn, checkMethods, runBinding, EVENTS: WIDGET_EVENTS } = require('./widget-actions.cjs');
 const { checkClasses, shared: sharedClasses } = require('../ui/style-classes.cjs');
-// A new panel on the text: anchored to the reader's block, or after the last text on the empty page (window-pages.cjs anchorOf).
-const anchoredAt = (doc) => { const id = require('../canvas/layout/window-pages.cjs').anchorOf(doc); return id ? { blockId: id } : {}; };
-// A widget made or placed with a place stands free there on its page, a node of its own
-// (canvas-places.cjs): place { x, y, width, height }, in hundredths of the page's width and height.
-// Like every node, it is not put over another (the tool is refused, and told where there is
-// room); seen: the window's measure. Returns how to work out its box once it is in the document.
-function placedOn(tool, doc, panel, a, seen) {
-  if (a.place === undefined) return () => ({});
-  if (!a.place || typeof a.place !== 'object') throw Error(tool + ': place is { x, y, width, height }');
-  if (panel.placement.kind !== 'page') throw Error(tool + ': a pinned widget is the view\'s; one with a place is on the page');
-  const { askedPlace, boxNow, canvasOfPanel, pageFor, putAt } = require('../canvas/layout/canvas-places.cjs');
-  const canvasId = canvasOfPanel(doc, panel);
-  putAt(tool, doc, 'panel', panel, canvasId, askedPlace(tool, a.place), pageFor(doc, panel.placement.blockId, seen));
-  return () => boxNow(doc, canvasId, 'panel', panel, seen, a.place);
-}
+// A widget on a page is a block of that page (canvas-places.cjs): placed at place { x, y, width }
+// (its top-left corner and width, as shares of the page with (0, 0) at its centre), where the
+// blocks in its way make way, or where there is room on the page showing, on the next page when
+// that one has none.
+// Pinned, it floats over every page: { kind: 'workspace', x?, y?, width? }.
+const P = require('../canvas/layout/canvas-places.cjs');
 const { held } = require('../agents/helpers/tool-feedback.cjs');
+function placedOn(tool, doc, panel, a) {
+  if (a.place !== undefined && (!a.place || typeof a.place !== 'object')) throw Error(tool + ': place is { x, y, width } (' + P.UNITS + ')');
+  if (a.pinned) { panel.placement = P.pinnedPlacement(tool, panel.placement, a.place ?? {}); const madeWay = P.makeWayForPinned(doc); return { pinned: true, ...(madeWay.length ? { madeWay } : {}) }; }
+  const node = P.placeWidget(tool, doc, panel, a.place ?? {}, { pageId: P.pageOf(tool, doc, a.place ?? {}) });
+  if (node.page !== doc.pageId && a.place?.page === undefined && a.place?.pageId === undefined) doc.pageId = node.page;
+  return { page: doc.pages.findIndex((item) => item.id === node.page) + 1, pageId: node.page, rect: P.rectOf(node), ...(node.madeWay?.length ? { madeWay: node.madeWay } : {}) };
+}
 const RETRY_WINDOW_MS = 60_000;
 const FIELD_TYPES = ['text', 'number', 'date', 'multiline'];
 const VALUE_KINDS = ['field', 'select', 'choice', 'checklist'];
@@ -426,12 +424,6 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
       values: live.values, progress: live.progress ?? {}, rows: live.rows ?? {}, text: live.text ?? {},
       status: live.status, responses: live.responses ?? [], updatedAt: live.updatedAt };
   };
-  function roomiest(doc) {
-    const g = geometry();
-    if (!g || g.revision !== doc.revision || !Array.isArray(g.columns) || !g.columns.length) return { column: 1, top: 0 };
-    const best = g.columns.reduce((a, b) => (b.available > a.available ? b : a));
-    return { column: best.column, top: Math.min(0.95, Math.round((best.occupied / Math.max(1, g.height || best.height || 1)) * 1000) / 1000) };
-  }
   function setLive(panel, patch) {
     const current = entries().get(widgetIdOf(panel)) ?? freshEntry(panel);
     const next = mergeEntry(current, patch);
@@ -448,7 +440,7 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
   }
   add(
     'widget.create',
-    { title: str, spec: obj, column: int, top: num, place: obj, panelId: str, pinned: { type: 'boolean' } },
+    { title: str, spec: obj, place: obj, panelId: str, pinned: { type: 'boolean' } },
     ['title', 'spec'],
     async (a, principal) => {
       if (!isText(a.title)) throw Error('Widget title is too long');
@@ -476,21 +468,9 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
         if (twin) return { panel: twin, already: true, unchanged: true };
         if (w && viewsForRun(all, w.runId).length >= LIMITS.perRun)
           throw Error('This assignment already has ' + LIMITS.perRun + ' widgets');
-        const fit = a.column === undefined ? roomiest(doc) : { column: a.column, top: a.top ?? 0 };
-        const column = Math.min(8, Math.max(1, fit.column));
-        const top = Math.min(1, Math.max(0, a.top ?? fit.top));
-        const panel = { id, widgetId: id, kind: 'widget', config: { title: a.title, spec, ...stamp },
-          // On the page the user's window shows: at the column and height asked for, or, with
-          // none asked for, after that page's text (a box in the text, window-pages.cjs).
-          placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', ...anchoredAt(doc), column, top,
-            ...(a.column === undefined ? require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry()?.pages) : {}) } };
-        const box = placedOn('widget.create', doc, panel, a, geometry());
-        const limits = [...held('column', a.column, a.column === undefined ? undefined : column, 'a view has columns 1 to 8'), ...held('top', a.top, a.top === undefined ? undefined : top, 'top is a share of the column\'s height, 0 to 1')];
+        const panel = { id, widgetId: id, kind: 'widget', config: { title: a.title, spec, ...stamp }, placement: { kind: 'page' } };
         doc.panels.push(panel);
-        // Made while the window is on the empty page: it turns to where the widget is.
-        if (!a.pinned) delete doc.blank;
-        const placed = box();
-        return { panel, box: { ...placed, ...(limits.length || placed.changes ? { changes: [...limits, ...(placed.changes ?? [])] } : {}) } };
+        return { panel, box: placedOn('widget.create', doc, panel, a) };
       }, (result) => result.unchanged);
       if (result.already) return existing(result.panel);
       createdAt.set(result.panel.id, Date.now());
@@ -506,17 +486,17 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
       }
       return created;
     },
-    'Show an interactive widget on the user\'s canvas (for something live or interactive: values that update, a form, a chart, buttons; a report, a summary or any text for the user to read is not a widget: write it on the page with canvas.write): text, input fields, a select, a single choice, a checklist, a table, a progress bar, action buttons, and html (markup or SVG; with a script, it runs in an isolated frame and calls the workspace with its author\'s tools). Give nothing inside an html element a height limit with its own scrolling (max-height with overflow): the frame is as tall as its content and the panel is what the user resizes and scrolls. Give text, table and progress elements a key to update them later with widget.set. A table or checklist may instead carry bind: { sourceId, fields, entryKinds?, where?, order?, limit? } to fill itself live from a registered source (see sources.list). A list element is a navigation list of items { id, label, indent, data }. For anything beyond the built-in elements, an html element may carry script: JavaScript that runs in that element\'s own frame, draws there freely and calls workspace tools with await adam.call(name, args), using your own tools (see widget.actions). A scripted widget can use external libraries for charts, graphs, diagrams and other visualisations: give the spec libraries: ["name@version", …] naming installed libraries exactly (library.list; ask for a new one with library.request, which the user approves once). They are loaded from Adam before your script runs, with no network: a classic (UMD) script defines its global as usual, an ES module is imported, a stylesheet applies, and the script also receives them as its third argument, libraries[name] (the module namespace, so .default for a default export, or the global the script defined). Draw into root, size to root.clientWidth and follow width changes with a ResizeObserver, since the panel can be resized; call adam.resize() after drawing. Libraries that fetch their own files at run time (fonts, workers, lazy chunks) or use eval cannot load them. Behaviour without script: spec.methods names lists of steps ({ call: a workspace action, args }, { set: the widget\'s own state }, { report: an action id }), and any element, list or button binds events to them with on: { click: "method" } (or change, for fields), or directly to a step. A step\'s args may use $item.…, $event.…, $state.… and $result.…; widget.actions describes steps, scripts and the tools available, and widget.classes the shared CSS classes an element can carry in class. Returns the panelId and created: true. It is safe to retry: give panelId (your own id, such as panel.widget.index) and a second call with the same title and spec returns the existing widget with created: false; without an id, an identical widget made in the last minute is returned the same way. If a call ever fails, widget.list shows what exists. Where it goes: with nothing given, after the text of the page showing. Give place { x, y, width, height } to stand it free on the page, as a node of its own: its top left corner, how wide and how tall, in hundredths of the page\'s width and height (height left out: as tall as its content). Like every node it is not put over another: the call fails and says what stands on the page and where there is room. The answer has its rect, and changes when it is not where it was asked. canvas.place moves it later. Adam reports what the user does in it (ADAM_WIDGET notes for the voice agent; the widget.responded signal for everyone else).',
+    'Show an interactive widget on the user\'s canvas (for something live or interactive: values that update, a form, a chart, buttons; a report, a summary or any text for the user to read is not a widget: write it on the page with canvas.write): text, input fields, a select, a single choice, a checklist, a table, a progress bar, action buttons, and html (markup or SVG; with a script, it runs in an isolated frame and calls the workspace with its author\'s tools). Give nothing inside an html element a height limit with its own scrolling (max-height with overflow): the frame is as tall as its content and the panel is what the user resizes and scrolls. Give text, table and progress elements a key to update them later with widget.set. A table or checklist may instead carry bind: { sourceId, fields, entryKinds?, where?, order?, limit? } to fill itself live from a registered source (see sources.list). A list element is a navigation list of items { id, label, indent, data }. For anything beyond the built-in elements, an html element may carry script: JavaScript that runs in that element\'s own frame, draws there freely and calls workspace tools with await adam.call(name, args), using your own tools (see widget.actions). A scripted widget can use external libraries for charts, graphs, diagrams and other visualisations: give the spec libraries: ["name@version", …] naming installed libraries exactly (library.list; ask for a new one with library.request, which the user approves once). They are loaded from Adam before your script runs, with no network: a classic (UMD) script defines its global as usual, an ES module is imported, a stylesheet applies, and the script also receives them as its third argument, libraries[name] (the module namespace, so .default for a default export, or the global the script defined). Draw into root, size to root.clientWidth and follow width changes with a ResizeObserver, since the panel can be resized; call adam.resize() after drawing. Libraries that fetch their own files at run time (fonts, workers, lazy chunks) or use eval cannot load them. Behaviour without script: spec.methods names lists of steps ({ call: a workspace action, args }, { set: the widget\'s own state }, { report: an action id }), and any element, list or button binds events to them with on: { click: "method" } (or change, for fields), or directly to a step. A step\'s args may use $item.…, $event.…, $state.… and $result.…; widget.actions describes steps, scripts and the tools available, and widget.classes the shared CSS classes an element can carry in class. Returns the panelId and created: true. It is safe to retry: give panelId (your own id, such as panel.widget.index) and a second call with the same title and spec returns the existing widget with created: false; without an id, an identical widget made in the last minute is returned the same way. If a call ever fails, widget.list shows what exists. Where it goes: it is a block of the page. With nothing given, where there is room on the page showing (the next page when it has none), ' + P.DEFAULT_WIDTH.widget + ' wide. Give place { x, y, width } (' + P.UNITS + '; also page or pageId) to put it there: the blocks in its way make way (madeWay says which moved and where to); a place past the page\'s edge or over a pinned widget is refused. pinned true floats it over every page instead (place x, y, width optional), and the blocks under it make way on every page. The answer has its page and rect. canvas.place moves it later. Adam reports what the user does in it (ADAM_WIDGET notes for the voice agent; the widget.responded signal for everyone else).',
   );
-  add('widget.mount', { panelId: str, newPanelId: str, pinned: { type: 'boolean' }, column: int, top: num, place: obj, placement: obj }, ['panelId'], async (a, principal) => {
-    // A place in the text, as the window works one out (a box after or before a block): { blockId, flow, rank? }.
-    const asked = a.placement;
-    if (asked !== undefined && (!asked || typeof asked.blockId !== 'string' || !['after', 'before'].includes(asked.flow) || (asked.rank !== undefined && !Number.isFinite(asked.rank))))
-      throw Error('widget.mount: placement is { blockId, flow: after or before, rank? }');
+  add('widget.mount', { panelId: str, widgetId: str, newPanelId: str, pinned: { type: 'boolean' }, place: obj }, [], async (a, principal) => {
+    if (!a.panelId === !a.widgetId) throw Error('widget.mount: give panelId (a view of the widget) or widgetId (any widget of the book, widget.list { book: true }), one of them');
     const id = a.newPanelId ?? 'panel.widget.' + randomUUID();
     const result = await change((doc) => {
-      const original = findPanel(doc, a.panelId);
-      assertOwner(original, principal);
+      // (A widget whose views were all closed is still the book's: its definition is kept.)
+      const kept = a.widgetId ? (canvas.widgetResources?.() ?? []).find((item) => item.widgetId === a.widgetId) : null;
+      if (a.widgetId && !kept) throw Error('widget.mount: the book has no widget ' + a.widgetId + ' (widget.list { book: true } lists them)');
+      const original = a.panelId ? findPanel(doc, a.panelId) : { kind: 'widget', id: a.widgetId, widgetId: a.widgetId, config: kept.config };
+      if (a.panelId) assertOwner(original, principal);
       const widgetId = widgetIdOf(original);
       const all = canvas.panels?.() ?? doc.panels;
       const taken = all.find((panel) => panel.id === id);
@@ -527,23 +507,12 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
       const w = worker(principal);
       if (w && viewsForRun(widgets({ panels: all }), w.runId).length >= LIMITS.perRun)
         throw Error('This assignment already has ' + LIMITS.perRun + ' widgets');
-      const fit = roomiest(doc);
-      const column = Math.min(8, Math.max(1, a.column ?? fit.column));
-      const top = Math.min(1, Math.max(0, a.top ?? fit.top));
-      const placement = asked ? { kind: 'page', blockId: asked.blockId, flow: asked.flow, ...(asked.rank !== undefined ? { rank: asked.rank } : {}) }
-        : a.pinned ? { kind: 'workspace', column, top }
-        : { kind: 'page', column, top,
-          ...(doc.blockId && { blockId: doc.blockId }),
-          ...(a.column === undefined ? require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry()?.pages) : {}) };
-      const panel = { id, widgetId, ...(w && { mountedByRunId: w.runId }), kind: 'widget', config: structuredClone(original.config), placement };
-      const box = asked ? () => ({}) : placedOn('widget.mount', doc, panel, a, geometry());
-      const limits = [...held('column', a.column, a.column === undefined ? undefined : column, 'a view has columns 1 to 8'), ...held('top', a.top, a.top === undefined ? undefined : top, 'top is a share of the column\'s height, 0 to 1')];
+      const panel = { id, widgetId, ...(w && { mountedByRunId: w.runId }), kind: 'widget', config: structuredClone(original.config), placement: { kind: 'page' } };
       doc.panels.push(panel);
-      const placed = box();
-      return { panelId: id, widgetId, created: true, ...placed, ...(limits.length || placed.changes ? { changes: [...limits, ...(placed.changes ?? [])] } : {}) };
+      return { panelId: id, widgetId, created: true, ...placedOn('widget.mount', doc, panel, a) };
     }, (found) => !found.created);
     return result;
-  }, 'Place another view of an existing widget on the current page, or pin it to the workspace. panelId identifies an existing view. The new panelId has its own layout and shares the original widgetId, definition and live values. place { x, y, width, height } (hundredths of the page) stands it free somewhere (as widget.create). Give newPanelId to retry safely.');
+  }, 'Place another view of an existing widget on the current page, or pin it to the workspace. panelId identifies an existing view; or give widgetId for any widget of the book, a closed one too (widget.list { book: true }). The new panelId has its own layout and shares the original widgetId, definition and live values. place { x, y, width } puts it at a place on the page, where what is in its way makes way, as widget.create; without, where there is room on the page showing. Give newPanelId to retry safely.');
 
   // widget.set, widget.read and widget.replace mean "this widget" unless they name another.
   const aboutItself = (name, args, panel) => (['widget.set', 'widget.read', 'widget.replace'].includes(name) && args?.panelId === undefined ? { ...args, panelId: panel.id } : args ?? {});
@@ -643,19 +612,24 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
     'Read a widget: its spec, placement, live values, progress, rows, text, status and the most recent responses.');
   add('widget.list', { book: { type: 'boolean' } }, [], (a = {}) => {
     const live = entries();
-    // book: every widget the book has, in any chapter, once each (by widgetId).
-    const seen = new Set();
-    const list = a.book ? (canvas.panels?.() ?? canvas.read().panels).filter((panel) => panel.kind === 'widget' && !seen.has(widgetIdOf(panel)) && seen.add(widgetIdOf(panel)))
-      : widgets(canvas.read());
-    return list.map(panel => ({
+    if (a.book) {
+      // Every widget the book has, once each: placed in any chapter, or with no view left (closed).
+      const views = (canvas.panels?.() ?? canvas.read().panels).filter((panel) => panel.kind === 'widget');
+      const kept = canvas.widgetResources?.() ?? views.map((panel) => ({ widgetId: widgetIdOf(panel), config: panel.config }));
+      return kept.map((item) => {
+        const view = views.find((panel) => widgetIdOf(panel) === item.widgetId);
+        return { widgetId: item.widgetId, ...(view ? { panelId: view.id } : { placed: false }), title: item.config?.title, status: live.get(item.widgetId)?.status ?? '' };
+      });
+    }
+    return widgets(canvas.read()).map(panel => ({
       panelId: panel.id, widgetId: widgetIdOf(panel), title: panel.config.title, status: live.get(widgetIdOf(panel))?.status ?? '',
     }));
-  }, 'List widget IDs, titles and status: of the chapter showing, or with book true every widget of the book, once each. Use widget.read for the spec, placement, live values and responses; widget.mount places another view of one.');
+  }, 'List widget IDs, titles and status: of the chapter showing, or with book true every widget of the book, once each, including those whose views were all closed (placed: false; no panelId). Use widget.read for the spec, placement, live values and responses; widget.mount places another view of one (by widgetId for one with no view).');
   add('widget.close', { panelId: str }, ['panelId'], async (a, principal) => {
     assertOwner(findPanel(canvas.read(), a.panelId), principal);
     await change((doc) => {
       findHere(doc, a.panelId);
-      doc.panels = doc.panels.filter((p) => p.id !== a.panelId);
+      P.removePanel(doc, a.panelId);
     });
     reconcile();
     return { closed: a.panelId };

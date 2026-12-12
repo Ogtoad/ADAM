@@ -1,5 +1,11 @@
 # The canvas: blocks laid out, nothing placed
 
+> **Superseded (2026-12-12).** The block canvas (format 9) replaces what this note describes: a
+> page is a stored canvas of blocks, each with a place of its own, and there are no columns and no
+> text that flows. The model is in
+> [dev_docs/block-canvas-contract.md](../../dev_docs/block-canvas-contract.md). This note is kept
+> as a record of what came before.
+
 > **Since then (2026-12-10).** This note is the first stage, and still holds for a canvas whose
 > text flows. A chapter is now one or more canvases, and a canvas may instead have separate
 > columns or a grid, where a thing *is* put somewhere and that is stored: the column it starts

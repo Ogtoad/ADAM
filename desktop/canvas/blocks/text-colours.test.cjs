@@ -73,6 +73,7 @@ test('agents write colour with canvas.write and canvas.edit, read it back from p
   await assert.rejects(call('canvas.write', { markdown: 'a [b]{color=teal}' }), /Unknown text colour "teal". Colours: red, orange, green, blue, purple, grey/);
 
   const page = await call('page.read', {});
+  page.blocks = page.nodes.flatMap((node) => node.blocks ?? []);
   const read = page.blocks.find((block) => block.id === id);
   assert.equal(read.text, 'The quick brown fox', 'text stays plain');
   assert.equal(read.markdown, 'The [quick brown]{color=orange} fox');
@@ -83,8 +84,8 @@ test('agents write colour with canvas.write and canvas.edit, read it back from p
 
   const doc = canvas.read();
   const overview = overviewOf(doc, null, null, 'view', {});
-  assert.equal(overview.pages[0].blocks.find((block) => block.id === id).markdown, 'The [quick brown]{color=orange} fox');
-  assert.equal(overviewOf(doc, null, null, 'view', { preview: 8 }).pages[0].blocks.find((block) => block.id === id).markdown, 'The [qui]{color=orange}…', 'cut to the preview, still valid');
+  assert.equal(overview.pages[0].nodes.flatMap((node) => node.blocks ?? []).find((block) => block.id === id).markdown, 'The [quick brown]{color=orange} fox');
+  assert.equal(overviewOf(doc, null, null, 'view', { preview: 8 }).pages[0].nodes.flatMap((node) => node.blocks ?? []).find((block) => block.id === id).markdown, 'The [qui]{color=orange}…', 'cut to the preview, still valid');
 
   const edited = await call('canvas.edit', { baseRevision: doc.revision, block: { id, kind: 'paragraph', align: 'left', markdown: '[all blue]{color=blue}' } });
   assert.ok(edited.revision > doc.revision);
@@ -97,7 +98,9 @@ test('the canvas store keeps a colour across a reload and refuses one that is no
   const db = new DatabaseSync(':memory:');
   const canvas = new Canvas(db);
   const doc = canvas.read();
-  doc.blocks = [{ id: 'b', kind: 'paragraph', align: 'left', runs: [run('red', ['italic'], { color: 'red' }), run(' plain')] }];
+  doc.pages = [{ id: 'p' }]; doc.pageId = 'p';
+  doc.nodes = [{ id: 'n', type: 'text', page: 'p', x: -0.4, y: -0.4, width: 0.4, height: 0.1 }];
+  doc.blocks = [{ id: 'b', node: 'n', kind: 'paragraph', align: 'left', runs: [run('red', ['italic'], { color: 'red' }), run(' plain')] }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   assert.deepEqual(new Canvas(db).read().blocks[0].runs, [run('red', ['italic'], { color: 'red' }), run(' plain')]);
   const bad = canvas.read();
@@ -108,7 +111,9 @@ test('the canvas store keeps a colour across a reload and refuses one that is no
 test('exports keep the colour: inline HTML in Markdown, a class per colour in HTML with print and dark values', async () => {
   const canvas = new Canvas(new DatabaseSync(':memory:'));
   const doc = canvas.read();
-  doc.blocks = [{ id: 'b', kind: 'paragraph', align: 'left', runs: [run('Say '), run('stop', ['bold'], { color: 'red' }), run(' now', [], { color: 'red' }), run(' and '), run('go', [], { color: 'green', link: 'https://example.com/' })] }];
+  doc.pages = [{ id: 'p' }]; doc.pageId = 'p';
+  doc.nodes = [{ id: 'n', type: 'text', page: 'p', x: -0.4, y: -0.4, width: 0.4, height: 0.1 }];
+  doc.blocks = [{ id: 'b', node: 'n', kind: 'paragraph', align: 'left', runs: [run('Say '), run('stop', ['bold'], { color: 'red' }), run(' now', [], { color: 'red' }), run(' and '), run('go', [], { color: 'green', link: 'https://example.com/' })] }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   const red = palette().find((entry) => entry.name === 'red');
   const green = palette().find((entry) => entry.name === 'green');

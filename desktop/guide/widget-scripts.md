@@ -33,7 +33,7 @@ adam.resize();
 | `adam.on(topic, listener)` | Follows something. Returns a function that stops following. |
 | `adam.state` | This widget's live state as last received (values, status, text, rows, progress). Kept up to date once you follow `"state"`. |
 | `adam.setState(patch)` | Shorthand for `adam.call('widget.set', patch)` on this widget. |
-| `adam.resize(height?)` | Fits the frame to the content, or to a given height in pixels. Call it after drawing. The frame is always as tall as its content (up to 4000 px), so nothing in it scrolls; the element's `height` is the least it gets, not a limit. The panel is as tall as the frame; when that is taller than its column, the panel is capped there and scrolls around the frame, with the theme's scrollbar. Size what you draw to `root.clientWidth` and follow changes with a `ResizeObserver`. Give nothing inside the widget a height limit with scrolling of its own (`max-height` with `overflow: auto`, a fixed-height list): that inner scrollbar stays however tall the panel is. Let the content be as tall as it is; the panel is what scrolls. |
+| `adam.resize(height?)` | Fits the frame to the content, or to a given height in pixels. Call it after drawing. The frame is always as tall as its content (up to 4000 px), so nothing in it scrolls; the element's `height` is the least it gets, not a limit. The panel is as tall as the frame, and what is under it on the page makes way; at the foot of the page it stops and scrolls around the frame, with the theme's scrollbar. Size what you draw to `root.clientWidth` and follow changes with a `ResizeObserver`. Give nothing inside the widget a height limit with scrolling of its own (`max-height` with `overflow: auto`, a fixed-height list): that inner scrollbar stays however tall the panel is. Let the content be as tall as it is; the panel is what scrolls. |
 | `adam.fail(error)` | Shows a problem in the app's status line. Uncaught errors and rejected promises do this by themselves. |
 | `adam.panelId` | This widget's panel id. |
 
@@ -57,7 +57,7 @@ const stop = adam.on('source:workspace.processes', ({ entries }) => {
 
 ## Drawing well
 
-- Size to `root.clientWidth` and follow width changes with a `ResizeObserver`: the panel can be resized and moved between one and two columns.
+- Size to `root.clientWidth` and follow width changes with a `ResizeObserver`: the panel can be made wider or narrower, and it grows and shrinks with the window.
 - Use the shared classes (`widget.classes {}`) and the design tokens as CSS variables, for example `var(--ink)`, `var(--quiet)`, `var(--space-4)`, `var(--mono)`. They follow the theme, and the frame is restyled live when the user switches themes. Do not hard-code colours.
 - The frame is transparent over the page. Keep to text and hairlines; avoid heavy boxes.
 - Canvas drawings do not follow the theme by themselves: read colours with `getComputedStyle(root).getPropertyValue('--ink')` and redraw on a state or resize change.

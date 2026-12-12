@@ -2,16 +2,16 @@
 // tables. main.mjs renders the page and owns the document; these take what they need from it.
 import { actionOf } from '../../ui/keys.mjs';
 import { levelOf, nextLevel } from './lists.mjs';
-import { pageRect } from '../layout/scale.mjs';
 
 // Nest the list items (nodes) one level deeper (step 1) or shallower (-1). An item never goes
-// more than one level below the item before it.
+// more than one level below the item before it in its block of text (the node it is in).
 export function indentItems(nodes, step, { model, findBlock, changeBlock, readRuns, render }) {
   let changed = false;
   for (const node of nodes) {
     const found = findBlock(model, node.dataset.blockId);
     if (!found.block || found.block.kind !== 'listItem') continue;
-    const before = found.index > 0 ? levelOf(found.list[found.index - 1]) : -1;
+    const prior = found.list.slice(0, found.index).findLast(block => block.node === found.block.node);
+    const before = prior ? levelOf(prior) : -1;
     const level = nextLevel(levelOf(found.block), step, before);
     if (level === levelOf(found.block)) continue;
     changeBlock(node, readRuns(node), { level });
@@ -23,15 +23,12 @@ export function indentItems(nodes, step, { model, findBlock, changeBlock, readRu
 
 // ---------- tables ----------
 // A table block: { kind: 'table', rows: [[runs per cell]] (the first row its header), aligns }.
-// It is an island in the text: its cells are edited one at a time (double-click a cell; Enter or
-// leaving keeps, Escape puts it back, Tab and Shift+Tab go on to the next cell), its rows and
-// columns from the page menu. Its width comes from its content: each cell may take up to a
-// comfortable measure (CELL_MEASURE_EM, canvas.css), and a table that then needs more than a
-// column spans as many adjacent columns as it needs (render() in main.mjs, spanFor in layout.mjs).
-const CELL_MEASURE_EM = 16;
+// It is a block of its own on the page: its cells are edited one at a time (double-click a cell;
+// Enter or leaving keeps, Escape puts it back, Tab and Shift+Tab go on to the next cell), its rows
+// and columns from the page menu. Each cell may take up to a comfortable measure (canvas.css); a
+// table wider than its block scrolls sideways in it.
 const keyOf = block => JSON.stringify([block.rows, block.aligns ?? null]);
 const widthOf = rows => Math.max(1, ...rows.map(row => row.length));
-const textLength = runs => (runs ?? []).reduce((sum, run) => sum + run.text.length, 0);
 
 export function renderTable(node, block, { element, writeRuns }) {
   node.contentEditable = 'false';
@@ -64,37 +61,6 @@ export function renderTable(node, block, { element, writeRuns }) {
   });
   node.replaceChildren(table);
   return node;
-}
-
-// How wide the table wants to be before it is measured: its longest cell per column, in letters
-// of the page's text, each at most the cell measure, plus the space between cells.
-export function estimateTableWidth(block, fontSize) {
-  const rows = block.rows ?? [];
-  let total = 0;
-  for (let c = 0; c < widthOf(rows); c++) {
-    const letters = Math.max(1, ...rows.map(row => textLength(row[c])));
-    total += Math.min(letters * fontSize * .5, CELL_MEASURE_EM * fontSize) + fontSize * .8;
-  }
-  return Math.ceil(total);
-}
-
-export function estimateTableHeight(block, width, fontSize, lineHeight) {
-  const rows = block.rows ?? [];
-  const cell = Math.max(40, width / widthOf(rows));
-  const lines = rows.map(row => Math.max(1, ...row.map(runs => Math.ceil(textLength(runs) * fontSize * .5 / cell))));
-  return Math.ceil(lines.reduce((sum, n) => sum + n * fontSize * lineHeight * .9 + 8, 0) + fontSize);
-}
-
-// The table's width as its content asks: each column as wide as its content wants (up to the
-// cell measure), whatever the column it sits in.
-export function measureTable(node) {
-  const table = node.querySelector(':scope > table');
-  if (!table) return null;
-  const before = table.style.width;
-  table.style.width = 'max-content';
-  const natural = pageRect(table).width;
-  table.style.width = before;
-  return Math.ceil(natural);
 }
 
 // Edits of a table: one cell's runs, or a row or column added or taken away.

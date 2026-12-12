@@ -1,15 +1,15 @@
 /* Adam renderer stylesheet: base elements, the shared components, then each surface.
    Every value comes from tokens.css; DESIGN.md describes the system.
    Document tree:
-     body > header#bar (status line + settings cog) | main#canvas (the column grid) | footer#strip | menu#context | dialog
-     #canvas > section.column* > (div.block | aside.panel)*  +  aside.panel.voice (floating)
+     body > header#bar (status line + settings cog) | main#canvas (the page) | footer#strip | menu#context | dialog
+     #canvas > div.node* > (div.block* | aside.panel)  +  aside.panel[data-pinned]*  +  aside.panel.voice (floating)
      aside.panel > header.panel-head (h2.panel-title + menu.panel-tools) + .panel-body [+ footer.panel-foot]
    Button rows are <menu> lists; status lines are <p class="panel-status"> inside a panel footer.
 */
 
 /* ---------- base ---------- */
 html { font: var(--weight-regular) var(--root-size)/var(--leading-ui) var(--ui-font); background: var(--paper); color: var(--ink); }
-body { margin: 0; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 a { color: inherit; }
 [hidden] { display: none !important; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -93,9 +93,6 @@ button:disabled { cursor: default; opacity: .55; }
 #pages ol { display: flex; gap: var(--space-1); flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
 #pages button { position: relative; min-width: var(--control-h); height: var(--control-h); padding: 0 var(--space-3); font-variant-numeric: tabular-nums; color: var(--quiet); }
 #pages button[aria-current="page"] { color: var(--ink); background: var(--selected); }
-/* the screens of one canvas stand together; the next canvas stands apart (canvases.mjs) */
-#pages li:has(> button[data-canvas-start="true"]):not(:first-child) { margin-left: var(--space-4); }
-#pages button[data-page]:not([data-canvas-start]) { min-width: 0; padding: 0 var(--space-2); }
 #pages [data-active="true"]::before { content: ""; position: absolute; left: var(--space-3); right: var(--space-3); bottom: 3px; height: 1px; background: var(--quiet); }
 #pages [data-finished="true"]::after { content: ""; position: absolute; top: var(--space-2); right: var(--space-2); width: 3px; height: 3px; border-radius: 50%; background: var(--ink-soft); }
 /* A page that got something new while another was showing: a mark under its number until it is turned to. */
@@ -107,64 +104,50 @@ button:disabled { cursor: default; opacity: .55; }
 .book-locked p { margin: 0; }
 .book-locked .h-button-quiet { font-size: inherit; padding: var(--space-2) var(--space-4); }
 
-/* ---------- canvas: the column grid ---------- */
-#canvas {
-  --columns: 4;
-  position: relative; min-width: 0; width: 100%; padding: 14px var(--gutter) var(--space-5); caret-color: var(--ink);
-  display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: var(--space-8) var(--gutter); align-items: start;
-  min-height: var(--column-height, calc(100dvh - 148px));
-}
-/* The fixed page: two columns of the document's own size to a page, as many pages across as the
-   window shows, laid out at that size and drawn at the scale that fits (main.mjs fitPage). */
-#canvas[data-fixed="true"] { width: max-content; max-width: none !important; grid-template-columns: repeat(var(--columns), var(--column-width)); min-height: 0;
-  justify-self: start; align-self: start; transform-origin: 0 0; }
-#canvas[data-fixed="true"] > .column { height: var(--column-height); }
-/* The page keeps its size whatever its text block's (main.mjs sets its least width and height),
-   and the block's columns stand in it where the block was put (--frame-x, --frame-y). */
-#canvas[data-fixed="true"] { align-content: start; justify-content: start; }
-#canvas[data-fixed="true"] > .column { left: var(--frame-x, 0px); top: var(--frame-y, 0px); }
-/* Its spacing is its own, not the window's: a gutter that grew with the window would make the
-   page another size in another window. Pages side by side stand a gutter further apart. */
-#canvas[data-fixed="true"] { --gutter-base: 27px; }
-#canvas[data-fixed="true"] > .column[data-page-start="true"] { margin-left: calc(var(--gutter) + var(--page-gap, 0px)); }
+/* ---------- canvas: the page ---------- */
+/* The page is the viewport: the canvas fills the room between the bar and the strip, and each
+   block of it (a node, nodes.mjs) stands where it was put, in shares of it (main.mjs nodeElement).
+   Type is drawn at the book's size (or a text block's own, node.fontSize) on a page of 1600 by
+   1000 pixels or more, and smaller on a smaller page, by the side it is smaller on (--text-size,
+   --type-scale, main.mjs paintType). */
+#canvas { position: relative; min-width: 0; min-height: 0; overflow: hidden; caret-color: var(--ink); }
 #canvas:focus { outline: none; }
 #canvas[data-editing="false"] { caret-color: transparent; }
-/* The caret shows only in a block being written in: never in a column's empty space, between
-   blocks, or in a copy of a cut paragraph (a panel's own fields keep theirs). */
-#canvas > .column, #canvas .block-echo { caret-color: transparent; }
-#canvas[data-editing="true"] > .column > .block:not(.block-echo), #canvas[data-editing="true"] > .block { caret-color: var(--ink); }
+/* The caret shows only in a block being written in, never on the bare page (a panel's own fields
+   keep theirs). */
+#canvas[data-editing="true"] .node .block { caret-color: var(--ink); }
 #canvas .panel :is(input, textarea, [contenteditable="true"]) { caret-color: var(--ink); }
 #canvas[data-editing="false"]:focus-visible { box-shadow: inset 0 0 0 1px var(--dim); }
 #canvas[data-editing="false"] .block:empty { cursor: text; }
-/* A column never scrolls: what does not fit a page goes to the next one (main.mjs handleOverflow)
-   and a panel is fitted to the room it has (capPanel). Anything still past the end is cut off. */
-.column { position: relative; min-width: 0; min-height: min(var(--column-height, 200px), 100%); max-height: var(--column-height, calc(100dvh - 148px)); overflow-x: visible; overflow-y: clip; }
-.column[data-overflow="true"], .scrolling[data-overflow="true"] { mask-image: linear-gradient(#000 0%, #000 calc(100% - 20px), transparent); }
-
-/* Text wraps around the voice widget: each column it reaches into has one invisible float at its
-   edge, pushed down by a spacer to where the widget is and shaped to its outline (voice-wrap.mjs). */
-.voice-wrap-spacer { width: 0; pointer-events: none; }
-.voice-wrap { pointer-events: none; user-select: none; }
-/* drop target line while a panel is dragged over a column */
-:is(.column, .menu)[data-drop]::after { content: ""; position: absolute; left: 0; right: 0; top: var(--drop-at, 0); height: 2px; margin-top: -1px; border-radius: var(--radius-xs); background: var(--ink-soft); box-shadow: 0 0 0 3px var(--paper); z-index: var(--layer-drop); pointer-events: none; }
+/* An empty page says how to begin. */
+#canvas[data-empty="true"]:not([data-editing="true"])::before { content: 'Double-click anywhere to write'; position: absolute; left: 50%; top: 45%; transform: translateX(-50%); color: var(--dim); font-style: italic; pointer-events: none; }
+/* A block of the page: as wide as it was made, as tall as what it holds (its height is measured
+   and kept, main.mjs measurePage). One that would pass the page's foot in this window's shape is
+   drawn clipped at its height, with a mark at its foot. */
+#canvas > .node { position: absolute; box-sizing: border-box; margin: 0; min-width: 0; z-index: var(--layer-panel); }
+/* A block moves when dragged (a widget by its head), the caret goes in with a double click
+   (main.mjs, moves.mjs); a drag on bare page selects. */
+#canvas[data-editing="false"] > .node:not([data-type="widget"]), #canvas > .node .panel-head { cursor: grab; }
+#canvas > .node .panel-body, #canvas > .node .panel-foot { cursor: auto; }
+#canvas > .node > .block:last-child, #canvas > .node > .panel { margin-bottom: 0; }
+#canvas > .node > .block:first-child { padding-top: 0; }
+#canvas > .node[data-clipped="true"] { overflow: hidden; box-shadow: inset 0 -2px 0 0 var(--dim); }
+#canvas > .node[data-clipped="true"]::after { content: '…'; position: absolute; right: 2px; bottom: 0; padding: 0 4px; font: var(--size-small)/1.4 var(--ui-font); color: var(--quiet); background: var(--paper); }
+/* drop target line (a menu, the page strip) */
+.menu[data-drop]::after { content: ""; position: absolute; left: 0; right: 0; top: var(--drop-at, 0); height: 2px; margin-top: -1px; border-radius: var(--radius-xs); background: var(--ink-soft); box-shadow: 0 0 0 3px var(--paper); z-index: var(--layer-drop); pointer-events: none; }
 
 /* ---------- blocks (rich text): sized by the workspace config through --text-* ---------- */
-/* --stretch (main.mjs fitPage, scale.mjs): the line spacing stretched so a page fills the window's
-   height. Every height in a column is that many times its own: text by its line height and the
-   room around it. What has a height of its own (an image, a formula, a table, a panel) cannot
-   be made lower, so it is as tall as it is at the tightest stretch and has room added around it
-   above that: --room times its height as measured (--box), half above it and half below. */
 .block {
-  --leading: calc(var(--text-leading) * var(--stretch, 1));
-  margin: 0 0 calc(var(--block-gap) * var(--stretch, 1)); min-height: calc(1.5em * var(--stretch, 1));
+  --leading: var(--text-leading);
+  margin: 0 0 var(--block-gap); min-height: 1.5em;
   font: var(--weight-regular) var(--text-size) / var(--leading) var(--body-font, var(--text-font));
   font-kerning: normal; font-variant-numeric: oldstyle-nums proportional-nums; text-rendering: optimizeLegibility;
   hyphens: auto; -webkit-hyphens: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none;
 }
-.block[data-kind="heading1"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.6125 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: calc(1.14 * var(--stretch, 1)); letter-spacing: var(--title-tracking, -.012em); text-transform: var(--title-case, none); text-align: var(--title-align, start); font-variant-numeric: lining-nums; padding-top: calc(.32em * var(--stretch, 1)); margin-bottom: calc(.55em * var(--stretch, 1)); text-wrap: balance; hyphens: manual; }
-.block[data-kind="heading2"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.1437 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: calc(1.28 * var(--stretch, 1)); letter-spacing: var(--title-tracking, -.006em); text-transform: var(--title-case, none); text-align: var(--title-align, start); padding-top: calc(.75em * var(--stretch, 1)); margin-bottom: calc(.4em * var(--stretch, 1)); text-wrap: balance; hyphens: manual; }
+.block[data-kind="heading1"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.6125 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: 1.14; letter-spacing: var(--title-tracking, -.012em); text-transform: var(--title-case, none); text-align: var(--title-align, start); font-variant-numeric: lining-nums; padding-top: .32em; margin-bottom: .55em; text-wrap: balance; hyphens: manual; }
+.block[data-kind="heading2"] { font-family: var(--title-font, var(--heading-font)); font-size: calc(var(--text-size) * 1.1437 * var(--heading-scale) * var(--title-scale, 1)); font-weight: var(--weight-medium); line-height: 1.28; letter-spacing: var(--title-tracking, -.006em); text-transform: var(--title-case, none); text-align: var(--title-align, start); padding-top: .75em; margin-bottom: .4em; text-wrap: balance; hyphens: manual; }
 .block[data-kind="heading1"]:first-child, .block[data-kind="heading2"]:first-child { padding-top: 0; }
-.block[data-kind="heading1"] + .block[data-kind="heading2"] { padding-top: calc(.2em * var(--stretch, 1)); }
+.block[data-kind="heading1"] + .block[data-kind="heading2"] { padding-top: .2em; }
 /* A list item sits one step in per level (--level, lists.mjs); wrapped lines align with its text.
    Its gap below is padding, not margin, so the branches a theme draws (--branch-width) run on
    unbroken from item to item: --rail-<d> through the whole item for each depth that goes on below
@@ -173,13 +156,13 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-kind="listItem"] {
   --level: 0; --stem: 0; --rail-1: 0; --rail-2: 0; --rail-3: 0; --rail-4: 0;
   --list-step: var(--list-indent, 1.25em); --branch-w: var(--branch-width, 0px); --branch-ink: var(--branch-colour, currentColor); --mark-x: .4em; --rail-x: calc(var(--mark-x) - var(--branch-w) / 2); --mark-y: calc(var(--leading) * .5em);
-  position: relative; padding-inline-start: calc(var(--list-step) * (var(--level) + 1)); margin-bottom: 0; padding-bottom: calc(.3em * var(--stretch, 1));
+  position: relative; padding-inline-start: calc(var(--list-step) * (var(--level) + 1)); margin-bottom: 0; padding-bottom: .3em;
   background-image: linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink)), linear-gradient(var(--branch-ink), var(--branch-ink));
   background-repeat: no-repeat;
   background-size: var(--branch-w) calc(var(--rail-1) * 100%), var(--branch-w) calc(var(--rail-2) * 100%), var(--branch-w) calc(var(--rail-3) * 100%), var(--branch-w) calc(var(--rail-4) * 100%), var(--branch-w) calc(var(--stem) * 100%);
   background-position: var(--rail-x) 0, calc(var(--rail-x) + var(--list-step)) 0, calc(var(--rail-x) + 2 * var(--list-step)) 0, calc(var(--rail-x) + 3 * var(--list-step)) 0, calc(var(--rail-x) + var(--level) * var(--list-step)) var(--mark-y);
 }
-.block[data-kind="listItem"] + .block:not([data-kind="listItem"]) { padding-top: calc(.45em * var(--stretch, 1)); }
+.block[data-kind="listItem"] + .block:not([data-kind="listItem"]) { padding-top: .45em; }
 .block[data-kind="listItem"]::after {
   content: var(--list-marker, "–"); position: absolute; left: calc(.15em + var(--level) * var(--list-step)); color: var(--list-mark-colour, var(--quiet));
   /* a theme may draw the marker as a circle instead of a glyph */
@@ -199,25 +182,14 @@ button:disabled { cursor: default; opacity: .55; }
 /* A theme may set the body blocks in from the headings (--block-indent), like a listing's statements under its labels. */
 #canvas .block:is([data-kind="paragraph"], [data-kind="listItem"], [data-kind="code"], [data-kind="math"], [data-kind="table"]) { margin-inline-start: var(--block-indent, 0); }
 #canvas[data-hyphenate="false"] .block { hyphens: manual; -webkit-hyphens: manual; }
-/* an image block: scaled to the column, never taller than it, flowing with the text */
-.block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { position: relative; top: calc(var(--room, 0) * var(--box, 0px) / 2); margin-bottom: calc(var(--block-gap) * var(--stretch, 1) + var(--room, 0) * var(--box, 0px)); }
-#canvas > .block:is([data-kind="image"], [data-kind="math"], [data-kind="table"]) { position: absolute; }
-/* (The block is as wide as its picture, so its box fits around it; aligned in the column.) */
-.block[data-kind="image"] { min-height: 0; line-height: 0; white-space: normal; user-select: none; width: fit-content; max-width: 100%; }
-.column > .block[data-kind="image"][data-align="center"] { margin-inline: auto; }
-.column > .block[data-kind="image"][data-align="right"] { margin-inline-start: auto; }
-.block[data-kind="image"] img { display: block; max-width: min(100%, calc(var(--column-width, 442px) * var(--block-scale, 1))); max-height: calc(var(--column-height, 80vh) / var(--stretch, 1) / (1 + var(--room, 0)) - 24px); height: auto; object-fit: contain; }
-/* A picture given a size of its own: its box is that size (in its column), so it can be aligned there. */
-.column > .block[data-kind="image"][style*="--block-scale"] { width: min(100%, calc(var(--column-width, 442px) * var(--block-scale))); }
-/* Any other block, and a panel's content, scaled as a whole (Ctrl and the wheel): its text, its
-   maths, its table; as wide as its column all the same. */
+/* a picture: as wide as its block, which its sides and the wheel size; as tall as that makes it */
+.block[data-kind="image"] { min-height: 0; line-height: 0; white-space: normal; user-select: none; margin: 0; }
+.block[data-kind="image"] img { display: block; width: 100%; height: auto; object-fit: contain; }
+.block:is([data-kind="math"], [data-kind="table"]) { margin-bottom: 0; }
+/* Any other block, and a panel's content, scaled as a whole (the layout key and the wheel): its
+   text, its maths, its table; as wide as its block of the page all the same. */
 #canvas .block:not([data-kind="image"])[style*="--block-scale"] { zoom: var(--block-scale); }
 .panel[style*="--panel-scale"] > .panel-body { zoom: var(--panel-scale); }
-#canvas > .block[data-kind="image"] { max-width: none; }
-/* A free block of text set in columns of its own (a block's `columns`). */
-#canvas .block[style*="column-count"] { column-gap: 1.6em; }
-/* A free picture is as wide as its box, which its sides and the wheel size. */
-#canvas > .block[data-free="true"][data-kind="image"] img { width: 100%; max-width: 100%; }
 .block[data-kind="image"][data-align="center"] img { margin-inline: auto; }
 .block[data-kind="image"][data-align="right"] img { margin-inline-start: auto; }
 /* maths, typeset by KaTeX: inline as a unit in the line, displayed as a block of its own */
@@ -242,8 +214,8 @@ button:disabled { cursor: default; opacity: .55; }
 #canvas .panel:not(.voice) > .panel-body { --fade: max(6px, var(--panel-padding, 0px)); padding-inline: 6px; padding-bottom: 6px; }
 .block[data-kind="code"] { box-shadow: var(--code-block-shadow, inset 0 0 .45em .25em var(--paper)); }
 .block[data-kind="code"] {
-  position: relative; padding: calc(.7em * var(--stretch, 1)) .9em; border-radius: var(--radius-s); background: var(--code-block-surface, var(--well)); color: var(--ink-soft);
-  font: var(--weight-regular) calc(var(--text-size) * .8) / calc(var(--leading-text) * var(--stretch, 1)) var(--mono); font-variant-numeric: normal; font-kerning: none;
+  position: relative; padding: .7em .9em; border-radius: var(--radius-s); background: var(--code-block-surface, var(--well)); color: var(--ink-soft);
+  font: var(--weight-regular) calc(var(--text-size) * .8) / var(--leading-text) var(--mono); font-variant-numeric: normal; font-kerning: none;
   white-space: pre-wrap; overflow-wrap: anywhere; hyphens: manual; -webkit-hyphens: manual; tab-size: 2; text-align: left;
 }
 /* syntax colours: few and quiet, in keeping with the page */
@@ -258,8 +230,6 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-align="center"] { text-align: center; }
 .block[data-align="right"] { text-align: right; }
 .block:empty::after { content: attr(data-placeholder); position: static; color: var(--dim); font-style: italic; pointer-events: none; }
-/* The empty page after the last (New page) holds no block: it says how to begin, as a blank one does. */
-#canvas[data-blank="true"]:not([data-editing="true"]) > .column[data-column="1"]::before { content: 'Click to write'; color: var(--dim); font-style: italic; pointer-events: none; }
 .block strong { font-weight: var(--weight-bold); }
 .block em { font-style: italic; }
 .block u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .14em; text-decoration-color: var(--quiet); }
@@ -279,8 +249,8 @@ button:disabled { cursor: default; opacity: .55; }
 .block [data-font="slab"] { font-family: var(--slab); }
 .block [data-font="hand"] { font-family: var(--hand); }
 .block code { font: var(--weight-medium) .84em / 1 var(--mono); color: var(--ink-soft); background: var(--code-surface, var(--well)); padding: .12em .38em; border-radius: var(--radius-xs); font-variant-numeric: normal; }
-/* a table: an island in the text, in the page's type; each cell takes up to a comfortable measure
-   (CELL_MEASURE_EM, page-blocks.mjs), and a table that needs more spans adjacent columns */
+/* a table: a block of its own, in the page's type; each cell takes up to a comfortable measure,
+   and a table wider than its block scrolls sideways in it */
 .block[data-kind="table"] { white-space: normal; hyphens: manual; -webkit-hyphens: manual; overflow-x: auto; overflow-y: hidden; padding-bottom: .1em; }
 .block[data-kind="table"] .h-table { width: 100%; font: inherit; font-size: .9em; line-height: var(--leading-text); font-variant-numeric: lining-nums tabular-nums; }
 .block[data-kind="table"] .h-table th { font-weight: var(--weight-medium); }
@@ -290,10 +260,9 @@ button:disabled { cursor: default; opacity: .55; }
 .block[data-kind="table"] td:last-child, .block[data-kind="table"] th:last-child { padding-right: 0; }
 
 /* ---------- panels: chrome ---------- */
-/* A panel is laid out beside the voice widget's wrap float only while a usable width is left
-   there; with less it goes below the float. (With no least width it would take whatever is
-   left, down to nothing.) */
-.panel { position: relative; display: flow-root; min-width: min(100%, var(--panel-min-width)); top: calc(var(--room, 0) * var(--box, 0px) / 2); margin: 0 0 calc(1.1em * var(--stretch, 1) + var(--room, 0) * var(--box, 0px)); font-variant-numeric: tabular-nums; }
+/* A widget fills its block of the page; one pinned to the view floats over the page where it was put. */
+.panel { position: relative; display: flow-root; min-width: 0; margin: 0; font-variant-numeric: tabular-nums; }
+#canvas > .panel[data-pinned="true"] { position: absolute; z-index: var(--layer-voice); box-sizing: border-box; background: var(--paper); box-shadow: var(--shadow-popover); border-radius: var(--radius-s); }
 .panel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-tools { flex-shrink: 0; opacity: 0; transition: opacity var(--motion-fast); }
 .panel:is(:hover, :focus-within) .panel-tools, .panel[data-preview="true"] .panel-tools { opacity: 1; }
@@ -321,9 +290,9 @@ button:disabled { cursor: default; opacity: .55; }
   100% { background-color: transparent; box-shadow: -3px 0 0 0 transparent; }
 }
 
-/* A panel never grows past its column: past the column's height it is capped there, and its body
-   scrolls (main.mjs capPanel), so the page never scrolls because of one widget. */
-.panel[data-capped="true"] { display: flex; flex-direction: column; max-height: calc(var(--panel-room, var(--column-height, 80vh)) - 1.1em * var(--stretch, 1)); --box: 0px !important; }
+/* A widget never grows past the room it has on its page: there it is held, and its body scrolls
+   (main.mjs measurePage, layout.mjs capPanel). */
+.panel[data-capped="true"] { display: flex; flex-direction: column; max-height: var(--panel-room, 80vh); }
 .panel[data-capped="true"] > .panel-body { flex: 1 1 auto; min-height: 0; height: auto; overflow-y: auto; scrollbar-gutter: stable; }
 .panel[data-capped="true"] > :is(.panel-head, .panel-foot) { flex: none; }
 
@@ -339,7 +308,7 @@ button:disabled { cursor: default; opacity: .55; }
 /* dragging a panel */
 .panel[data-dragging="true"] { opacity: .5; z-index: var(--layer-drag); pointer-events: none; transition: none; }
 /* dragging anything else (drag.mjs): it dims where it is, the drop line shows where it goes */
-:is(.block, #pages button, .menu button)[data-dragging="true"] { opacity: .4; }
+:is(.node, #pages button, .menu button)[data-dragging="true"] { opacity: .4; }
 /* what is dragged follows the pointer as a ghost above everything (drag.mjs): a still copy, the
    real thing stays where it is until the drop */
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: var(--layer-lift); pointer-events: none; margin: 0; opacity: .85; transform-origin: 0 0; box-shadow: var(--shadow-popover); background: var(--paper); border-radius: var(--radius-s); contain: layout paint; }
@@ -441,8 +410,7 @@ pre.output { padding: var(--space-4) var(--space-5); color: var(--ink-soft); }
 .widget-list .h-nav-item:is(.h-indent-1, .h-indent-2, .h-indent-3) { font-size: var(--size-ui); color: var(--quiet); }
 
 /* ---------- the voice card ---------- */
-/* A keyhole opening in the text, with no edge of its own: the columns wrap around it and that
-   is what draws it. The round head holds the call state above, the oscilloscope's line through
+/* A round card that floats over the page where it was put (nothing makes way for it). The round head holds the call state above, the oscilloscope's line through
    its exact centre (which opens into an eye while the voice listens, voice-eye.mjs), and the top
    of the log; the log goes on down out of the head as a narrower rectangular stem, so the head's
    shoulders stand clear of it. Its measurements (--voice-size, --voice-log-top, --voice-tail,
@@ -454,7 +422,7 @@ pre.output { padding: var(--space-4) var(--space-5); color: var(--ink-soft); }
   border-radius: 50%; background: var(--voice-surface, var(--paper)); cursor: context-menu;
   -webkit-backdrop-filter: var(--voice-blur, none); backdrop-filter: var(--voice-blur, none);
 }
-/* floating: centred on the canvas, over the middle gutter */
+/* floating: centred on its place over the page (main.mjs placeVoice) */
 .voice[data-floating="true"] { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; z-index: var(--layer-voice); touch-action: none; }
 /* it moves while Ctrl is held, like everything on the page */
 body.layout-outlines .voice[data-floating="true"] { cursor: grab; }
@@ -616,10 +584,8 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
 .search-result[data-kind^="heading"] .search-excerpt { color: var(--ink); font-weight: var(--weight-medium); }
 .search-excerpt mark { background: none; color: var(--ink); text-decoration: underline; text-decoration-color: var(--quiet); text-underline-offset: 3px; }
 
-/* ---------- narrow windows: one column, everything in flow ---------- */
+/* ---------- narrow windows ---------- */
 @media (max-width: 680px) {
-  #canvas { grid-template-columns: minmax(0, 1fr); gap: var(--space-7); }
-  .column { min-height: 0; max-height: none; overflow: visible; }
   .settings-head { flex-direction: column; align-items: flex-start; }
   .settings-main { grid-template-columns: minmax(0, 1fr); }
   .settings-tabs { flex-direction: row; flex-wrap: wrap; height: auto; border-right: 0; padding-right: 0; }

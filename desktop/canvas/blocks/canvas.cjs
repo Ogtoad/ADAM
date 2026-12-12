@@ -7,14 +7,8 @@ const { widgetIdOf } = require('../../widgets/widget-identity.cjs');
 const { checkColour } = require('./text-colours.cjs');
 const { checkFont, checkSize } = require('./text-styles.mjs');
 const { validTable } = require('./tables.cjs');
-const { MAX_CANVAS_ID, MAX_REGION, MAX_TEXT_ID, cellRefusal, layoutRefusal, settleCanvases, settleTexts } = require('./canvases.mjs');
+const N = require('./nodes.mjs');
 
-// A free node turned and mirrored (placements.mjs).
-const validTurn = (holder) => (holder.turn === undefined || (Number.isInteger(holder.turn) && holder.turn >= -179 && holder.turn <= 180)) && (holder.flip === undefined || ['h', 'v', 'hv'].includes(holder.flip));
-// Where a free node stands across the page (placements.mjs): { x, w }, shares of its width,
-// and h, its height as a share of the page's, when it was given one.
-const validPlace = (place) => place && typeof place === 'object' && Object.keys(place).every((key) => key === 'x' || key === 'w' || key === 'h') &&
-  [place.x, place.w, ...(place.h === undefined ? [] : [place.h])].every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1) && place.w > 0 && (place.h === undefined || place.h > 0);
 // Rich text: runs of text with marks, a colour that is a palette name (tokens.css; an unknown
 // one is named, with the palette), and a size and a font by name (text-styles.mjs).
 const validRuns = (runs) => {
@@ -29,6 +23,9 @@ const validRuns = (runs) => {
 const canonical = (value) => JSON.stringify(value, (key, item) => (item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map((name) => [name, item[name]])) : item));
 
+// What a block no longer has: its place is its node's (nodes.mjs), and nothing sets it in columns.
+const GONE = ['columns', 'span', 'at', 'cell', 'region', 'place', 'canvas', 'text', 'turn', 'flip', 'column', 'top'];
+
 function validate(canvas) {
   const ids = new Set();
   const identify = (value) => {
@@ -36,72 +33,53 @@ function validate(canvas) {
       throw Error('Invalid or duplicate canvas identity');
     ids.add(value.id);
   };
-  if (!Array.isArray(canvas.blocks) || !canvas.blocks.length || !Array.isArray(canvas.panels))
-    throw Error('Invalid canvas');
-  // The layout of each canvas, by its id ('' for the first): canvases.mjs.
-  if (canvas.canvases !== undefined) {
-    if (!canvas.canvases || typeof canvas.canvases !== 'object' || Array.isArray(canvas.canvases)) throw Error('Invalid canvas layouts');
-    for (const [id, layout] of Object.entries(canvas.canvases)) {
-      if (id.length > MAX_CANVAS_ID) throw Error('Invalid canvas id');
-      const why = layoutRefusal(layout);
-      if (why) throw Error('Invalid canvas layout: ' + why);
-    }
+  if (!Array.isArray(canvas.blocks) || !Array.isArray(canvas.nodes) || !Array.isArray(canvas.pages) || !Array.isArray(canvas.panels))
+    throw Error('Invalid canvas: a canvas has pages, nodes, blocks and panels');
+  for (const block of canvas.blocks) {
+    identify(block);
+    if (
+      !['paragraph', 'heading1', 'heading2', 'listItem', 'image', 'math', 'code', 'table'].includes(block.kind) ||
+      !['left', 'center', 'right'].includes(block.align)
+    )
+      throw Error('Invalid block format');
+    const old = GONE.find((key) => block[key] !== undefined);
+    if (old) throw Error('Invalid block: ' + old + ' is not kept. A block stands where its node is (x, y, width), and nothing is set in columns');
+    if (block.kind === 'image' && !validImage(block)) throw Error('Invalid image block');
+    // The scale of its content (Ctrl and the wheel).
+    if (block.scale !== undefined && (typeof block.scale !== 'number' || !Number.isFinite(block.scale) || block.scale < 0.2 || block.scale > 4))
+      throw Error('Invalid block scale: a number from 0.2 to 4');
+    if (block.lang !== undefined && (block.kind !== 'code' || typeof block.lang !== 'string' || !/^[A-Za-z0-9+#._-]{0,40}$/.test(block.lang)))
+      throw Error('Invalid code block language');
+    // A list item's level: 0 (top) to 4.
+    if (block.level !== undefined && (!Number.isInteger(block.level) || block.level < 0 || block.level > 4))
+      throw Error('Invalid list level');
+    if (block.kind === 'table' && !validTable(block, validRuns)) throw Error('Invalid table block');
+    if (!validRuns(block.runs)) throw Error('Invalid rich text');
+    // What goes in a block made from a design template (templates.mjs), shown until it is written in.
+    if (block.hint !== undefined && (typeof block.hint !== 'string' || block.hint.length > 120)) throw Error('Invalid block hint: at most 120 characters');
   }
-  {
-    for (const block of canvas.blocks) {
-      identify(block);
-      if (
-        !['paragraph', 'heading1', 'heading2', 'listItem', 'image', 'math', 'code', 'table'].includes(block.kind) ||
-        !['left', 'center', 'right'].includes(block.align)
-      )
-        throw Error('Invalid block format');
-      if (block.kind === 'image' && !validImage(block)) throw Error('Invalid image block');
-      // The scale of its content (any block: a picture's 1 is at most a column wide). Ctrl and the wheel.
-      if (block.columns !== undefined && (!Number.isInteger(block.columns) || block.columns < 2 || block.columns > 4)) throw Error('Invalid block columns: 2 to 4 (left out: its text in one column)');
-      if (block.scale !== undefined && (typeof block.scale !== 'number' || !Number.isFinite(block.scale) || block.scale < 0.2 || block.scale > 4))
-        throw Error('Invalid block scale: a number from 0.2 to 4');
-      if (block.lang !== undefined && (block.kind !== 'code' || typeof block.lang !== 'string' || !/^[A-Za-z0-9+#._-]{0,40}$/.test(block.lang)))
-        throw Error('Invalid code block language');
-      // A list item's level: 0 (top) to 4.
-      if (block.level !== undefined && (!Number.isInteger(block.level) || block.level < 0 || block.level > 4))
-        throw Error('Invalid list level');
-      // Where a block stands is not kept (chapter-blocks.cjs): a column or height sent by an older
-      // window is dropped when the block is written.
-      if (block.span !== undefined && (!Number.isInteger(block.span) || block.span < 1 || block.span > 8))
-        throw Error('Invalid block column span');
-      // Where a free node's top is: a share of the page's height, 0 to 1 (placements.mjs).
-      if (block.at !== undefined && (typeof block.at !== 'number' || !Number.isFinite(block.at) || block.at < 0 || block.at > 1))
-        throw Error('Invalid block place: at is a share of the page\'s height, from 0 to 1');
-      // The cell an older canvas that was a grid had it in (canvases.mjs).
-      if (block.cell !== undefined) { const why = cellRefusal(block.cell); if (why) throw Error('Invalid block cell: ' + why); }
-      if (!validTurn(block)) throw Error('Invalid block turn or flip: turn is whole degrees from -179 to 180, flip is h, v or hv');
-      if (block.place !== undefined && !validPlace(block.place)) throw Error('Invalid block place: { x, w } are shares of the page\'s width, 0 to 1');
-      // The column an older canvas with separate columns had it in (canvases.mjs).
-      if (block.region !== undefined && (!Number.isInteger(block.region) || block.region < 1 || block.region > MAX_REGION))
-        throw Error('Invalid block region');
-      // The canvas it is in (canvases.mjs): an id, or none for the chapter's first.
-      if (block.canvas !== undefined && (typeof block.canvas !== 'string' || !block.canvas || block.canvas.length > MAX_CANVAS_ID))
-        throw Error('Invalid block canvas');
-      // The text block it is in (canvases.mjs): an id shared with the blocks it is with; none: one of its own or the canvas's.
-      if (block.text !== undefined && (typeof block.text !== 'string' || !block.text || block.text.length > MAX_TEXT_ID))
-        throw Error('Invalid block text: the id of the text block it is in');
-      if (block.kind === 'table' && !validTable(block, validRuns)) throw Error('Invalid table block');
-      if (!validRuns(block.runs)) throw Error('Invalid rich text');
-    }
-  }
-  // The block the reader is at, when the window has said: any block's id, or none.
-  if (canvas.blockId != null && typeof canvas.blockId !== 'string') throw Error('Invalid current block');
+  for (const node of canvas.nodes) identify(node);
+  // The page showing: one of the chapter's, or a new one (not kept until something is put on it).
+  if (canvas.pageId != null && (typeof canvas.pageId !== 'string' || !canvas.pageId || canvas.pageId.length > N.MAX_ID)) throw Error('Invalid current page');
+  const why = N.documentRefusal(canvas);
+  if (why) throw Error('Invalid canvas: ' + why);
+  const widgets = new Set(canvas.nodes.filter((node) => node.type === 'widget').map((node) => node.id));
+  const seen = new Set();
   for (const panel of canvas.panels) {
-    identify(panel);
-    if (!panel.placement || typeof panel.kind !== 'string') throw Error('Invalid panel');
-    // Where it stands as a free node (placements.mjs), as a block's.
-    const { at, cell, region, place } = panel.placement;
-    if (!validTurn(panel.placement)) throw Error('Invalid panel turn or flip: turn is whole degrees from -179 to 180, flip is h, v or hv');
-    if (place !== undefined && !validPlace(place)) throw Error('Invalid panel place: { x, w } are shares of the page\'s width, 0 to 1');
-    if (at !== undefined && (typeof at !== 'number' || !Number.isFinite(at) || at < 0 || at > 1)) throw Error('Invalid panel place: at');
-    if (cell !== undefined) { const why = cellRefusal(cell); if (why) throw Error('Invalid panel cell: ' + why); }
-    if (region !== undefined && (!Number.isInteger(region) || region < 1 || region > MAX_REGION)) throw Error('Invalid panel region');
+    // (A widget on a page shares its id with its node; any other panel id is the panel's alone.)
+    if (!panel || typeof panel.id !== 'string' || !panel.id || seen.has(panel.id)) throw Error('Invalid or duplicate canvas identity');
+    seen.add(panel.id);
+    if (!widgets.has(panel.id)) identify(panel);
+    if (!panel.placement || typeof panel.kind !== 'string' || !['page', 'workspace'].includes(panel.placement.kind)) throw Error('Invalid panel');
+    // A widget on a page is a node of the page, with the panel's id; one pinned to the view is none.
+    if (panel.placement.kind === 'page' && !widgets.has(panel.id)) throw Error('Invalid panel ' + panel.id + ': a panel on a page is a block of type widget with its id');
+    if (panel.placement.kind === 'workspace' && widgets.has(panel.id)) throw Error('Invalid panel ' + panel.id + ': a pinned panel is on no page');
+    for (const key of ['x', 'y', 'width']) {
+      const value = panel.placement[key];
+      if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < -0.5 || value > 1)) throw Error('Invalid panel ' + key);
+    }
   }
+  for (const id of widgets) if (!seen.has(id)) throw Error('Invalid canvas: block ' + id + ' is a widget with no panel');
 }
 
 const LIMIT = 8 * 1024 * 1024;
@@ -118,11 +96,12 @@ const title = (value, what) => {
 };
 
 // The canvas: the document of the workspace's book. read() and save() are the surface every caller
-// has used: read() gives the chapter showing as one document (its blocks in order, the panels on
-// its text and the workspace-pinned panels), and save() writes such a document back as rows,
-// with the same revision check. There are no pages in it: a page is what the window shows at
-// once (window-pages.cjs). The rows (book-store.cjs) are in the book's own file, beside everything else the
-// book owns (librorum-file.cjs); which book is open, and its password, are the app's (library.cjs).
+// has used: read() gives the chapter showing as one document (its pages in order, the nodes on
+// them with the blocks they hold, the widgets on its pages and those pinned to the view), and
+// save() writes such a document back as rows, with the same revision check. A page is a canvas of
+// nodes (nodes.mjs): it is stored, numbered by its place in the chapter, and kept only while
+// something is on it. The rows (book-store.cjs) are in the book's own file, beside everything else
+// the book owns (librorum-file.cjs); which book is open, and its password, are the app's (library.cjs).
 class Canvas {
   // file: the book's database (or a file name for one). describe(): the book as the library
   // knows it, { id, title, protected }; without one, the book row's own id and title.
@@ -136,16 +115,20 @@ class Canvas {
   }
   open() { return this.store; }
   viewOf(store) {
-    const { book, chapter, blocks, panels, canvases } = store.view();
+    const { book, chapter, pages, nodes, blocks, panels } = store.view();
     const entry = this.describe();
+    // The page showing: the chapter's, or a new one the window turned to (page.new, the + in the
+    // footer), which is a place in the view until something is put on it.
+    const pending = this.pending?.chapterId === chapter.id ? this.pending.pageId : null;
+    const pageId = pending ?? (pages.some((page) => page.id === chapter.pageId) ? chapter.pageId : pages[0]?.id ?? null);
     return {
-      id: 'workspace', revision: book.revision, blockId: blocks.some((block) => block.id === chapter.blockId) ? chapter.blockId : null,
-      // The window is on the empty page after the chapter's last (page.new, New page): a place in
-      // the view, not in the text, so it is kept while the book is open and nowhere else.
-      ...(this.blank === chapter.id ? { blank: true } : {}),
-      blocks, panels, canvases, bookId: entry.id, chapterId: chapter.id,
+      id: 'workspace', revision: book.revision, pageId,
+      // The revision at which the page showing was last chosen (turned to by the user or asked for).
+      ...(this.turnedAt ? { turnedAt: this.turnedAt } : {}),
+      pages: pages.map((page, index) => ({ ...page, number: index + 1 })), nodes, blocks, panels,
+      bookId: entry.id, chapterId: chapter.id,
       book: { id: entry.id, title: entry.title, protected: Boolean(entry.protected) },
-      chapters: store.chapters().map(({ id, title, number, blocks: count }) => ({ id, title, number, blocks: count, current: id === chapter.id })),
+      chapters: store.chapters().map(({ id, title, number, pages: count }) => ({ id, title, number, pages: count, current: id === chapter.id })),
     };
   }
   read() { return this.viewOf(this.store); }
@@ -155,13 +138,9 @@ class Canvas {
     checkpoint();   // a cancelled command writes nothing more
     const store = this.open();
     validate(canvas);
-    // Each block's canvas as it is, written out (canvases.mjs).
-    settleCanvases(canvas.blocks);
-    // Each text block as it is: its box with its first block, kept when that block went.
-    if (canvas.blocks.some((block) => block.text !== undefined)) settleTexts(canvas.blocks, this.read().blocks);
     if (!Number.isSafeInteger(baseRevision) || canvas.id !== 'workspace')
       throw Error('Invalid document revision');
-    if (Buffer.byteLength(JSON.stringify({ blocks: canvas.blocks, panels: canvas.panels })) > LIMIT) throw Error('Canvas exceeds document limit');
+    if (Buffer.byteLength(JSON.stringify({ nodes: canvas.nodes, blocks: canvas.blocks, panels: canvas.panels })) > LIMIT) throw Error('Canvas exceeds document limit');
     const result = { ...canvas, revision: baseRevision + 1 };
     return store.transaction(() => {
       const book = store.book();
@@ -169,7 +148,6 @@ class Canvas {
       if (book.revision !== baseRevision || (canvas.bookId !== undefined && canvas.bookId !== this.describe().id) ||
         (canvas.chapterId !== undefined && canvas.chapterId !== book.chapterId))
         throw Error('Revision conflict. Reload current canvas.');
-      // Checked once the document is known to be of the open chapter (a stale one is a conflict, above).
       // A panel id belongs to one panel in the whole book: one that another chapter holds is not
       // taken over by a panel saved here under the same id.
       const shown = new Set(store.view().panels.map((panel) => panel.id));
@@ -179,7 +157,8 @@ class Canvas {
       if (clash) throw Object.assign(Error('A panel with id ' + clash.id + ' already exists in another chapter of the book. Nothing was saved; use another id.'), { code: 'PANEL_ID_TAKEN' });
       const widgets = allPanels.filter((panel) => panel.kind === 'widget');
       const placements = new Map(widgets.map((panel) => [panel.id, panel]));
-      const resources = new Map(widgets.map((panel) => [widgetIdOf(panel), panel.config]));
+      const resources = new Map(store.widgetResources().map((item) => [item.widgetId, item.config]));
+      for (const panel of widgets) resources.set(widgetIdOf(panel), panel.config);
       const changes = new Map();
       for (const panel of canvas.panels) {
         if (panel.kind !== 'widget') continue;
@@ -198,33 +177,16 @@ class Canvas {
       for (const panel of canvas.panels) {
         if (panel.kind === 'widget' && changes.has(widgetIdOf(panel))) panel.config = changes.get(widgetIdOf(panel));
       }
-      // A panel on the text is anchored to a block (placement.blockId) and is on the page that
-      // shows that block, wherever the block has gone. When its block is gone, it is anchored to
-      // the block that stood before it; with none, it is at the chapter's start.
-      const before = store.blocks(book.chapterId).map((block) => block.id);
-      const here = new Set(canvas.blocks.map((block) => block.id));
-      // Where each panel is stored now: a window that saves again before it has read back its last
-      // save still names the block that save took away, which is gone from the stored text as well.
-      const stored = new Map(store.view().panels.map((panel) => [panel.id, panel.placement]));
-      for (const panel of canvas.panels) {
-        const placement = panel.placement;
-        if (placement.kind !== 'page' || !placement.blockId || here.has(placement.blockId)) continue;
-        const kept = stored.get(panel.id);
-        if (!before.includes(placement.blockId) && kept?.kind === 'page' && kept.blockId && here.has(kept.blockId)) {
-          panel.placement = { ...placement, blockId: kept.blockId, ...(kept.flow ? { flow: kept.flow } : {}) };
-          continue;
-        }
-        let at = before.indexOf(placement.blockId);
-        let anchor;
-        while (at > 0 && !anchor) if (here.has(before[--at])) anchor = before[at];
-        panel.placement = { ...placement, blockId: anchor };
-        if (!anchor) delete panel.placement.blockId;
-        // A box in the text (renderer/anchors.mjs) that stood before the block that is gone
-        // comes after the one it is anchored to now, which is the same place in the text.
-        else if (placement.flow === 'before') panel.placement.flow = 'after';
-      }
-      store.writeChapter(book.chapterId, canvas.blocks, here.has(canvas.blockId) ? canvas.blockId : null, canvas.panels, canvas.canvases);
-      this.blank = canvas.blank ? book.chapterId : null;
+      const was = this.viewOf(store).pageId;
+      // A page of another chapter is not one this chapter can show: the page showing stays.
+      const foreign = canvas.pageId && !canvas.pages.some((page) => page.id === canvas.pageId) && (store.pageChapter(canvas.pageId) ?? book.chapterId) !== book.chapterId;
+      const pageId = foreign ? was : canvas.pageId ?? null;
+      result.pageId = pageId;
+      store.writeChapter(book.chapterId, { pages: canvas.pages.map(({ id, settings }) => ({ id, ...(settings ? { settings } : {}) })), nodes: canvas.nodes, blocks: canvas.blocks, viewPage: pageId, panels: canvas.panels });
+      // The page showing, when it is a new one with nothing on it yet: the view's, not the book's.
+      const kept = new Set(canvas.nodes.map((node) => node.page));
+      if (!foreign) this.pending = pageId && !kept.has(pageId) ? { chapterId: book.chapterId, pageId } : null;
+      if (pageId && pageId !== was) this.turnedAt = result.revision;
       store.bump(result.revision);
       return result;
     });
@@ -246,7 +208,7 @@ class Canvas {
   chapters() {
     const store = this.open();
     const { chapterId } = store.book();
-    return store.chapters().map((chapter) => ({ chapterId: chapter.id, number: chapter.number, title: chapter.title, blocks: chapter.blocks, current: chapter.id === chapterId }));
+    return store.chapters().map((chapter) => ({ chapterId: chapter.id, number: chapter.number, title: chapter.title, pages: chapter.pages, current: chapter.id === chapterId }));
   }
   createChapter({ title: name, open = true, position } = {}) {
     const text = title(name ?? 'Chapter ' + (this.open().chapters().length + 1), 'chapter');
@@ -282,20 +244,45 @@ class Canvas {
     return this.change((store) => {
       current(store, baseRevision);
       const chapter = store.chapter(chapterId);
-      const { blocks, panels } = store.deleteChapter(chapter.id);
-      return { chapterId: chapter.id, title: chapter.title, blocks, panels, showing: store.book().chapterId };
+      const { pages, blocks, panels } = store.deleteChapter(chapter.id);
+      return { chapterId: chapter.id, title: chapter.title, pages, blocks, panels, showing: store.book().chapterId };
     }, 'chapter.delete');
   }
-  // Blocks (with the widgets anchored to them) into another chapter, or to another place in
-  // their own: before a block, or at the end. show: the book turns to them.
-  moveBlocks({ blockIds, chapterId, before = null, show = false, baseRevision }) {
+  // Turn to a page of the chapter showing (pageId), or to a new page after the one showing
+  // (pageId: a new id, with nothing on it: not kept until something is put on it).
+  showPage({ pageId }) {
+    const store = this.open();
+    const chapterId = store.book().chapterId;
+    const known = store.pages(chapterId).some((page) => page.id === pageId);
+    if (!known && store.pageChapter(pageId)) throw Error('That page is in another chapter: open the chapter first.');
+    const result = this.change((rows) => {
+      if (known) { rows.showPage(chapterId, pageId); this.pending = null; }
+      else this.pending = { chapterId, pageId };
+      return { pageId, chapterId, new: !known };
+    }, 'page.show');
+    this.turnedAt = result.revision;
+    return result;
+  }
+  // Blocks (nodes, with what they hold, widgets too) to a page of a chapter (pageId), or to a new
+  // page at its end; each goes where there is room (nodes.mjs freeSpot), and on to a new page
+  // after when there is none. show: the book turns to them.
+  moveNodes({ nodeIds, chapterId, pageId = null, show = false, baseRevision }) {
     return this.change((store) => {
       current(store, baseRevision);
-      const moved = store.moveBlocks(blockIds, chapterId, before);
-      if (show) {
-        store.showChapter(moved.chapterId);
-        store.db.prepare('UPDATE chapter SET block_id = ? WHERE id = ?').run(moved.blockIds[0] ?? null, moved.chapterId);
-      }
+      // (Widgets pinned over the page take their room on every page.)
+      const pinned = store.allPanels().filter((panel) => panel.placement?.kind === 'workspace' && [panel.placement.x, panel.placement.y, panel.placement.width, panel.placement.height].every(Number.isFinite))
+        .map((panel) => ({ id: panel.id, x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: panel.placement.height }));
+      const moved = store.moveNodes(nodeIds, chapterId, { pageId, place: (here, node) => N.freeSpot([...pinned, ...here], node) });
+      if (show) { store.showChapter(moved.chapterId); store.showPage(moved.chapterId, moved.pageIds[0] ?? null); this.pending = null; }
+      return { ...moved, chapter: store.chapter(moved.chapterId).number };
+    }, 'page.move');
+  }
+  // A page, with all that is on it, to a chapter (it may be its own) at a 1-based position.
+  movePage({ pageId, chapterId, position, show = false, baseRevision }) {
+    return this.change((store) => {
+      current(store, baseRevision);
+      const moved = store.movePage(pageId, chapterId ?? store.pageChapter(pageId), position);
+      if (show) { store.showChapter(moved.chapterId); store.showPage(moved.chapterId, pageId); this.pending = null; }
       return { ...moved, chapter: store.chapter(moved.chapterId).number };
     }, 'page.move');
   }
@@ -310,6 +297,8 @@ class Canvas {
   locate(id) { return this.store.locate(id); }
   // Every panel of the book, whatever chapter it is in.
   panels() { return this.store.allPanels(); }
+  // Every widget of the book, placed or not (book-store.cjs widgetResources).
+  widgetResources() { return this.open().widgetResources(); }
   widgetStates() { return this.store.states(); }
   clearWidgetStates() { this.store.clearWidgetStates(); }
   close() {

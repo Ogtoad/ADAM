@@ -7,7 +7,7 @@ const { checkpoint } = require('../../runtime/cancel.cjs');
 const { palette, known } = require('../blocks/text-colours.cjs');
 const { TEXT_FONTS, TEXT_SIZES, knownFont, knownSize } = require('../blocks/text-styles.mjs');
 const { tableMarkdown } = require('../blocks/tables.cjs');
-const { windowPages } = require('../layout/window-pages.cjs');
+const N = require('../blocks/nodes.mjs');
 const { selectionBlocks } = require('./selection.mjs');
 const levelOf = (block) => (block.kind === 'listItem' ? Math.max(0, Math.min(4, Number(block.level) || 0)) : -1);
 
@@ -32,12 +32,19 @@ const typeCss = ({ size, font }) => [size ? 'font-size: ' + TEXT_SIZES[size] + '
 const printColour = (name) => palette().find((entry) => entry.name === name)?.print;
 
 // ---------- what is exported ----------
-// { title, what, book, chapters: [{ id, title, blocks }] }. A page is one of the window's pages
-// (window-pages.cjs): by its number in the chapter showing, or the page showing.
-function collect(canvas, { what = 'chapter', page, chapterId, chapter, selection } = {}, reported = null) {
+// { title, what, book, chapters: [{ id, title, pages: [{ id, blocks }], blocks }] }: a chapter is
+// read page by page, each page in reading order (top to bottom, then left to right: nodes.mjs
+// readingOrder), each text block's blocks in their order. A widget exports nothing. A page is one
+// of the chapter showing, by its number, or the page showing.
+function pagesOf(chapter) {
+  return (chapter.pages ?? []).map((page) => ({ id: page.id,
+    blocks: N.readingOrder(N.nodesOn(chapter, page.id)).flatMap((node) => N.blocksOf(chapter, node.id)) }));
+}
+function collect(canvas, { what = 'chapter', page, chapterId, chapter, selection } = {}) {
   const doc = canvas.read();
   if (doc.locked) throw Error('The book "' + doc.locked.title + '" is locked; unlock it before exporting.');
-  const whole = canvas.whole ? canvas.whole() : { book: { title: 'Document' }, chapterId: doc.chapterId, chapters: [{ id: doc.chapterId, title: '', blocks: doc.blocks }] };
+  const whole = canvas.whole ? canvas.whole() : { book: { title: 'Document' }, chapterId: doc.chapterId, chapters: [{ id: doc.chapterId, title: '', pages: doc.pages, nodes: doc.nodes, blocks: doc.blocks }] };
+  const shape = (item) => { const pages = pagesOf(item); return { id: item.id, title: item.title, pages, blocks: pages.flatMap((one) => one.blocks) }; };
   const showing = whole.chapters.find((item) => item.id === whole.chapterId) ?? whole.chapters[0];
   const pick = () => {
     if (chapterId !== undefined || chapter !== undefined) {
@@ -47,27 +54,27 @@ function collect(canvas, { what = 'chapter', page, chapterId, chapter, selection
     }
     return showing;
   };
-  const strip = ({ id, title, blocks }) => ({ id, title, blocks });
   if (selection !== undefined && what !== 'selection') throw Error('Use what: selection to export a text range.');
   if (what === 'selection') {
     if (selection?.bookId !== undefined && selection.bookId !== doc.bookId)
       throw Error('The selection belongs to another book.');
     if (selection?.revision !== undefined && selection.revision !== doc.revision)
       throw Error('The document changed. Capture the selection again.');
-    const { id, title, blocks } = pick();
-    return { what, title: (title || whole.book.title) + ' selection', book: whole.book.title,
-      chapters: [{ id, title, blocks: selectionBlocks(blocks, selection) }] };
+    const found = shape(pick());
+    const blocks = selectionBlocks(found.blocks, selection);
+    return { what, title: (found.title || whole.book.title) + ' selection', book: whole.book.title,
+      chapters: [{ id: found.id, title: found.title, pages: [{ id: null, blocks }], blocks }] };
   }
-  if (what === 'book') return { what, title: whole.book.title, book: whole.book.title, chapters: whole.chapters.map(strip) };
-  if (what === 'chapter') { const found = pick(); return { what, title: found.title || whole.book.title, book: whole.book.title, chapters: [strip(found)] }; }
+  if (what === 'book') return { what, title: whole.book.title, book: whole.book.title, chapters: whole.chapters.map(shape) };
+  if (what === 'chapter') { const found = pick(); return { what, title: found.title || whole.book.title, book: whole.book.title, chapters: [shape(found)] }; }
   if (what !== 'page') throw Error('Export what: selection, page, chapter or book');
-  // Page numbers are the window's, of the chapter showing.
+  // A page is one of the chapter showing.
   if ((chapterId !== undefined || chapter !== undefined) && pick() !== showing)
     throw Error('A page is one of the chapter showing: open that chapter first (chapter.open), or export what: chapter.');
-  const pages = windowPages(doc, reported);
-  const found = page !== undefined ? pages[page - 1] : pages.find((item) => item.current) ?? pages[0];
-  if (!found) throw Error('Unknown page ' + page + '. The chapter showing has ' + pages.length + ' pages; use page.list.');
-  return { what, title: pageTitle(found) || showing.title || whole.book.title, book: whole.book.title, chapters: [{ id: showing.id, title: showing.title, blocks: found.blocks }] };
+  const pages = pagesOf(showing);
+  const found = page !== undefined ? pages[page - 1] : pages.find((item) => item.id === doc.pageId) ?? pages[0];
+  if (!found) throw Error('Unknown page ' + (page ?? '') + '. The chapter showing has ' + pages.length + ' pages; use page.list.');
+  return { what, title: pageTitle(found) || showing.title || whole.book.title, book: whole.book.title, chapters: [{ id: showing.id, title: showing.title, pages: [found], blocks: found.blocks }] };
 }
 const plain = (block) => (block.runs ?? []).map((run) => run.text).join('');
 const pageTitle = (page) => plain(page.blocks.find((block) => block.kind.startsWith('heading') && plain(block)) ?? { runs: [] }).slice(0, 120);
@@ -126,7 +133,7 @@ function toMarkdown(doc) {
   const pages = (chapter) => {
     let out = '';
     let previous = null;
-    for (const block of chapter.blocks) {
+    for (const block of chapter.blocks ?? []) {
       const text = markdownBlock(block);
       if (!text.trim()) continue;
       out += (out ? (previous === 'listItem' && block.kind === 'listItem' ? '\n' : '\n\n') : '') + text;
@@ -230,7 +237,8 @@ function toHtml(doc) {
     close(-1);
     return out;
   };
-  const chapter = (item) => '<section class="page">\n' + page(item.blocks) + '</section>';
+  // Each page of the book a section of its own, and a page break between them in print.
+  const chapter = (item) => (item.pages ?? [{ blocks: item.blocks }]).filter((one) => one.blocks.length).map((one) => '<section class="page">\n' + page(one.blocks) + '</section>').join('\n<hr class="page">\n');
   const body = doc.what === 'book'
     ? doc.chapters.map((item) => '<article class="chapter">\n<h1 class="chapter">' + escapeHtml(item.title) + '</h1>\n' + chapter(item) + '\n</article>').join('\n')
     : '<article>\n' + chapter(doc.chapters[0]) + '\n</article>';
@@ -250,14 +258,13 @@ const FORMATS = {
 async function build(canvas, { format = 'markdown', ...options }, context = {}) {
   const kind = FORMATS[format];
   if (!kind) throw Error('Unknown export format ' + format + '. Formats: ' + Object.keys(FORMATS).join(', '));
-  const doc = collect(canvas, options, context.pages ?? null);
+  const doc = collect(canvas, options);
   const bytes = await kind.render(doc, context);
   return { doc, bytes, format, extension: kind.extension, label: kind.label };
 }
 
 // choose({ title, extension, label }): the path the user picked in a save dialog, or null.
-// geometry(): the window's last measurements, whose `pages` say where its pages begin.
-function registerExport({ add, canvas, choose, printToPDF, geometry = () => null }) {
+function registerExport({ add, canvas, choose, printToPDF }) {
   const str = { type: 'string' }, int = { type: 'integer' };
   const point = { type: 'object', additionalProperties: false, required: ['blockId', 'offset'],
     properties: { blockId: str, offset: int } };
@@ -266,7 +273,7 @@ function registerExport({ add, canvas, choose, printToPDF, geometry = () => null
   add('document.export', { what: { type: 'string', enum: ['page', 'chapter', 'book', 'selection'] },
     format: { type: 'string', enum: Object.keys(FORMATS) }, page: int, chapterId: str, chapter: int, selection }, ['format'],
     async (a) => {
-      const built = await build(canvas, a, { printToPDF, pages: geometry()?.pages });
+      const built = await build(canvas, a, { printToPDF });
       if (!choose) throw Error('Exporting needs the desktop app\'s save dialog');
       const target = await choose({ title: built.doc.title, extension: built.extension, label: built.label });
       if (!target) return { cancelled: true, what: built.doc.what, format: built.format, note: 'The user closed the save dialog; nothing was written.' };
@@ -275,7 +282,7 @@ function registerExport({ add, canvas, choose, printToPDF, geometry = () => null
       return { saved: target, what: built.doc.what, format: built.format, bytes: built.bytes.length, title: built.doc.title,
         chapters: built.doc.chapters.length };
     },
-    'Export a selection, page, chapter or the whole book as Markdown, standalone HTML (maths as MathML, code and images inline), or PDF. what defaults to chapter. A selection gives start and end logical blockId and UTF-16 offset, optionally guarded by bookId and revision. Choose chapterId or chapter number, defaulting to the current chapter. A page is one of the chapter showing, by its number in the footer, defaulting to the page showing. The user picks the file in a save dialog. Returns the path or cancelled.',
+    'Export a selection, page, chapter or the whole book as Markdown, standalone HTML (maths as MathML, code and images inline), or PDF. what defaults to chapter. A selection gives start and end logical blockId and UTF-16 offset, optionally guarded by bookId and revision. Choose chapterId or chapter number, defaulting to the current chapter. A page is one of the chapter showing, by its number, defaulting to the page showing; a chapter or the book is exported page by page, each page in reading order (top to bottom, then left to right); widgets are not exported. The user picks the file in a save dialog. Returns the path or cancelled.',
     { timeoutMs: 600_000 });
 }
 

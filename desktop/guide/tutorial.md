@@ -20,7 +20,7 @@ The assistant answers aloud. Click the card again for **Mute microphone** and **
 
 ## 2. Write on a page
 
-You can write yourself: right-click the page and choose **Write** (or press Enter), and type. Click any paragraph to edit it in place. Select text and right-click for formatting, text colour, a link, and to turn a paragraph into a heading or a list item.
+You can write yourself: right-click where you want the text to begin and choose *New ▸ Text*, move the pointer to make it as wide (and at least as tall) as it should be, click, and type. Drag a block to move it. Everything on a page is a block that stands where it was put, and none lies over another. A click selects a block; a double click edits it in place. Select text and right-click for formatting, text colour, a link, and to turn a paragraph into a heading or a list item.
 
 Or ask:
 
@@ -28,7 +28,7 @@ Or ask:
 
 The text appears on the page as you watch.
 
-*(The assistant calls `canvas.write { markdown: "## Trip to Lisbon\n\n- Passport\n- …" }` and gets back the ids of the new blocks. To change a line later it reads the page with `page.read` and writes again with `replace`.)*
+*(The assistant calls `canvas.write { markdown: "## Trip to Lisbon\n\n- Passport\n- …" }` and gets back the ids of the new blocks; with no place given, they go in free room on the page. To change a line later it reads the page with `page.read` and revises it with `canvas.revise`.)*
 
 Try a correction:
 

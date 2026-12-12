@@ -79,17 +79,22 @@ async function verifyLibraries({ window, call, workspace, wait }) {
   assert.equal(await inFrame(treeFrame, 'document.querySelectorAll("svg path").length'), 5);
   // The frame has no network: the policy only lets in library files from Adam.
   assert.equal(await inFrame(plotFrame, 'fetch("http://127.0.0.1:9/").then(() => "fetched", () => "blocked")'), 'blocked');
-  // Resizing the panel redraws both at the new width. A column is as wide as the page makes it,
-  // whatever the window or the number of columns shown, so the panels are made two columns wide.
+  // Resizing the panel redraws both at the new width: each pinned panel is made narrower
+  // (canvas.place width), then put back.
   const widths = async () => [await inFrame(plotFrame, 'Number(document.getElementById("root").dataset.width)'), await inFrame(treeFrame, 'Number(document.getElementById("root").dataset.width)')];
   const before = await wait(() => widths().then((list) => list.every((width) => width > 100) && list));
-  const wide = (columnSpan) => Promise.all(['panel.widget.uplot', 'panel.widget.d3'].map((panelId) => call('panel.arrange', { panelId, columnSpan })));
-  await wide(2);
+  const ids = ['panel.widget.uplot', 'panel.widget.d3'];
+  const was = Object.fromEntries((await call('canvas.read', {})).panels.filter((panel) => ids.includes(panel.id)).map((panel) => [panel.id, panel.placement.width ?? 0.3]));
+  const wide = (width) => Promise.all(ids.map((panelId) => call('canvas.place', { panelId, width: width ?? was[panelId] })));
+  await wide(0.3);
   try {
-    await wait(async () => { const after = await widths().catch(() => before); return after.every((width, i) => width > 100 && Math.abs(width - before[i]) > 20); }, 15000);
+    await wait(async () => { const after = await widths().catch(() => before); return after.every((width, i) => width > 100 && Math.abs(width - before[i]) > 20); }, 15000).catch(async (error) => {
+      throw Error(error.message.slice(0, 60) + ' ' + JSON.stringify({ before, now: await widths().catch(() => null), was, placements: (await call('canvas.read', {})).panels.filter((panel) => ids.includes(panel.id)).map((panel) => panel.placement),
+        drawn: await window.webContents.executeJavaScript(`[...document.querySelectorAll('.panel[data-panel-id^="panel.widget."]')].map(p => [p.dataset.panelId, Math.round(p.getBoundingClientRect().width), p.style.width])`, true) }));
+    });
     const canvasWidth = await inFrame(plotFrame, 'document.querySelector(".uplot canvas").getBoundingClientRect().width');
     assert.ok(Math.abs(canvasWidth - (await widths())[0]) < 4, 'the chart canvas follows the panel width');
-  } finally { await wide(1); }
+  } finally { await wide(); }
   const report = (await widths()).join(', ');
   // Settings lists both, with Remove; an optional folder keeps screenshots for a person to look at.
   const shots = process.env.ADAM_CHECK_SHOTS;

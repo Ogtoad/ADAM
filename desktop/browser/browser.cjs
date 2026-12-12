@@ -2,7 +2,32 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { WebContentsView, session } = require('electron');
 const { setTimeout: delay } = require('node:timers/promises');
-const { Recorder } = require('./browser-devtools.cjs');
+const { Recorder, MARK, redactJson, redactKnown } = require('./browser-devtools.cjs');
+
+// The elements a selector finds in a page, as browser.dom gives them: tag, attributes (a password
+// field's value never), text, outer HTML (cut), box on the page and the computed styles asked for.
+const DOM_SCRIPT = String(({ selector, limit, html, styles }) => {
+  const all = [...document.querySelectorAll(selector)];
+  const secret = (el, name) => name === 'value' && (el.type === 'password' || el.type === 'hidden');
+  return { url: location.href, count: all.length, elements: all.slice(0, limit).map((el) => {
+    const r = el.getBoundingClientRect();
+    const style = styles.length ? getComputedStyle(el) : null;
+    return {
+      tag: el.tagName.toLowerCase(),
+      attributes: Object.fromEntries([...el.attributes].map((a) => [a.name, secret(el, a.name) ? '[redacted]' : a.value.slice(0, 1000)])),
+      text: String(el.innerText ?? el.textContent ?? '').slice(0, 2000),
+      html: el.outerHTML.slice(0, html),
+      box: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
+      ...(style ? { styles: Object.fromEntries(styles.map((name) => [name, style.getPropertyValue(name)])) } : {}),
+      ...(el.matches('input, textarea, select') && !['password', 'hidden'].includes(el.type) ? { value: String(el.value).slice(0, 1000) } : {}),
+    };
+  }) };
+});
+const STORAGE_SCRIPT = `(() => {
+  const read = (store) => { const out = {}; try { for (let i = 0; i < store.length; i++) { const key = store.key(i); out[key] = String(store.getItem(key)).slice(0, 4000); } } catch {} return out; };
+  return { origin: location.origin, localStorage: read(localStorage), sessionStorage: read(sessionStorage) };
+})()`;
+const EVALUATE_LIMIT = 64 * 1024;
 const { browserUse } = require('../wallet/wallet.cjs');
 const { createRecordings, inspect: inspectRecording } = require('./browser-recordings.cjs');
 const { within } = require('../books/librorum-file.cjs');
@@ -570,9 +595,48 @@ class Browsers {
       '({url:location.href,title:document.title,text:document.body.innerText.slice(0,12000),headings:[...document.querySelectorAll("h1,h2,h3")].slice(0,40).map(e=>e.textContent.slice(0,200))})',
     );
   }
+  // The DevTools window of a session, on the user's screen (an agent's own reading is browser.dom,
+  // browser.storage, browser.evaluate, browser.console and browser.network).
   devtools(owner, id) {
-    this.resolve(owner, id).webContents.openDevTools({ mode: 'detach' });
+    this.session(id).view.webContents.openDevTools({ mode: 'detach' });
     return true;
+  }
+
+  // ----- developer tools for agents: the page's elements, its storage, and scripts run in it.
+  // What they give is redacted as console and network output are (browser-devtools.cjs): by name,
+  // by shape and by the values the wallet and the session's sign-ins know. A script's result is
+  // redacted only as far as those recognise what it holds.
+  redacted(record, value) {
+    const known = [...(record.secrets ?? []), ...(this.wallet?.knownValues?.() ?? [])];
+    const text = redactKnown(JSON.stringify(redactJson(value ?? null)), known);
+    try { return JSON.parse(text); } catch { return text; }
+  }
+  async dom(id, { selector = 'body', limit = 20, html = 4000, styles = [] } = {}) {
+    const record = this.session(id);
+    const options = { selector: String(selector), limit: Math.max(1, Math.min(100, limit)), html: Math.max(0, Math.min(20000, html)), styles: Array.isArray(styles) ? styles.slice(0, 40).map(String) : [] };
+    try { return this.redacted(record, await record.view.webContents.executeJavaScript('(' + DOM_SCRIPT + ')(' + JSON.stringify(options) + ')')); }
+    catch (error) { throw Error('browser.dom: ' + (error.message || 'the selector could not be read') + ' (a CSS selector, such as "main h2" or "#login input")'); }
+  }
+  async storage(id) {
+    const record = this.session(id);
+    const wc = record.view.webContents;
+    const stores = await wc.executeJavaScript(STORAGE_SCRIPT);
+    // (A cookie's value is never given: the wallet keeps a site's session.)
+    const cookies = await wc.session.cookies.get({ url: wc.getURL() }).catch(() => []);
+    return this.redacted(record, { ...stores, cookies: cookies.map((cookie) => ({ name: cookie.name, value: MARK, domain: cookie.domain, path: cookie.path,
+      httpOnly: cookie.httpOnly, secure: cookie.secure, sameSite: cookie.sameSite, expires: cookie.expirationDate ?? null })) });
+  }
+  async evaluate(id, { expression }) {
+    const record = this.session(id);
+    if (typeof expression !== 'string' || !expression.trim()) throw Error('browser.evaluate: give expression, JavaScript to run in the page');
+    let value;
+    try { value = await record.view.webContents.executeJavaScript(expression, true); }
+    catch (error) { return { error: String(error?.message ?? error).slice(0, 2000), see: 'browser.console has the error the page threw, with its line' }; }
+    let text;
+    try { text = JSON.stringify(value === undefined ? null : value); } catch { text = JSON.stringify(String(value)); }
+    const cut = text.length > EVALUATE_LIMIT;
+    const result = this.redacted(record, cut ? text.slice(0, EVALUATE_LIMIT) : JSON.parse(text));
+    return { result, ...(cut ? { cut: true, note: 'The result was longer than ' + EVALUATE_LIMIT + ' characters and was cut: return less (a part, a count, a summary).' } : {}) };
   }
   close(owner, id) {
     // A browser a recording closed itself is already gone when its panel follows.

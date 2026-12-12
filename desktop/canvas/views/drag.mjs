@@ -5,7 +5,8 @@
 //
 //   - a press only becomes a drag once the pointer has moved a few pixels (THRESHOLD), so a click,
 //     or a plain Ctrl press, moves nothing;
-//   - pointer capture, so the drag follows the pointer anywhere in the window;
+//   - pointer capture once the press is a drag, so the drag follows the pointer anywhere in the
+//     window (a click or a double click still goes to what was pressed);
 //   - the drop indicator: a line where the thing will go ([data-drop] with --drop-at, as the
 //     columns have had for panels; data-drop="x" for a row such as the page strip), or the thing it
 //     will be dropped onto ([data-drop-target]); a target may also open something when the pointer
@@ -223,6 +224,7 @@ export function installDrag({ kinds }) {
       origin,
       resolve: point => resolveDrop(kind.targets, source, point),
       start: point => {
+        try { node.setPointerCapture(active.pointerId); } catch {}
         document.body.classList.add('dragging');
         lift();
         follow(point);
@@ -256,9 +258,9 @@ export function installDrag({ kinds }) {
       },
     });
     active = { kind, source, drag, pointerId: event.pointerId, ctrl: layoutHeld(event), point: origin, frame: 0 };
-    // No text selection, native drag or focus change from this press; its click still comes.
+    // No text selection, native drag or focus change from this press; its click still comes, to
+    // what was pressed (the pointer is held only once the press is a drag: start).
     event.preventDefault();
-    try { node.setPointerCapture(event.pointerId); } catch {}
     document.addEventListener('pointermove', onMove, true);
     document.addEventListener('pointerup', onUp, true);
     document.addEventListener('pointercancel', onCancel, true);

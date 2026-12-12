@@ -1,5 +1,11 @@
 # Plan: a chapter is one text, pages are computed
 
+> **Superseded (2026-12-12).** The block canvas (format 9) replaces what this note describes: a
+> page is a stored canvas of blocks, each with a place of its own, and there are no columns and no
+> text that flows. The model is in
+> [dev_docs/block-canvas-contract.md](../../dev_docs/block-canvas-contract.md). This note is kept
+> as a record of what came before.
+
 Written 2026-12-07. Steps 1 and 2 are built, the storage half of step 3, and the window's half of step 4; each says below what it did and what it left.
 
 ## Why

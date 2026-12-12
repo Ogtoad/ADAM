@@ -1,4 +1,3 @@
-const { suggestedPlacement } = require('../canvas/layout/panel-layout.cjs');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const { AsyncLocalStorage } = require('node:async_hooks');
@@ -27,8 +26,8 @@ const { createWallet, registerWallet } = require('../wallet/wallet.cjs');
 const { createApis, registerApis } = require('../api-programs/api.cjs');
 const { registerRecordings } = require('../browser/browser-recordings.cjs');
 const { documents, files: keptFiles, within } = require('../books/librorum-file.cjs');
-// A new panel on the text: anchored to the reader's block, or after the last text on the empty page (window-pages.cjs anchorOf).
-const anchoredAt = (doc) => { const id = require('../canvas/layout/window-pages.cjs').anchorOf(doc); return id ? { blockId: id } : {}; };
+// A panel put on the page showing: a block of that page where there is room (canvas-places.cjs).
+const places = require('../canvas/layout/canvas-places.cjs');
 const scope = { workspaceId: 'workspace' };
 const host = { id: 'node-host', kind: 'host' },
   user = { id: 'local-owner', kind: 'user' };
@@ -71,9 +70,13 @@ const publicTools = [
   'panel.close',
   'panel.arrange',
   'page.new',
+  'template.list',
+  'template.save',
+  'template.delete',
+  'template.default',
   'page.show',
-  'canvas.layout',
   'canvas.place',
+  'canvas.align',
   'workspace.config',
   'workspace.configure',
   'theme.list',
@@ -93,6 +96,10 @@ const publicTools = [
   'browser.network',
   'browser.request',
   'browser.har',
+  'browser.dom',
+  'browser.storage',
+  'browser.evaluate',
+  'browser.devtools',
   'browser.signIn',
   'browser.record',
   'browser.stopRecording',
@@ -141,8 +148,8 @@ const publicTools = [
 // Tools a dispatched helper may call through its run-bound broker. Ownership and caps are
 // enforced per command.
 const workerTools = [
-  // The book is read with one tool (read): pages, sections, blocks, the outline, a search, the
-  // selection and the layout are its options, any number of them in one call.
+  // The book is read with one tool (read): pages, blocks, the outline, a search, the selection
+  // and the layout are its options, any number of them in one call.
   'read',
   'call.report',
   'source.put',
@@ -174,8 +181,12 @@ const workerTools = [
   'shell.stop',
   'shell.list',
   'canvas.move',
-  // Where a free node stands on its page (canvas-places.cjs).
+  // Where a block stands on its page (canvas-places.cjs).
   'canvas.place',
+  'canvas.align',
+  // A page of a design template (templates.mjs), to fill block by block.
+  'template.list',
+  'page.new',
   'chapter.move',
   'operation.status',
   'result.read',
@@ -185,15 +196,21 @@ const workerTools = [
   'mcp.tools',
   'mcp.call',
   'cache.metrics',
-  // Reading the embedded browser, so a helper can see what a page it was asked about shows and
-  // does (credentials, cookies and tokens are redacted before any agent reads them). Nothing here
-  // opens, navigates, signs in or records: those stay with the user and the voice assistant.
+  // The embedded browser's developer tools, so a helper can see what a page it was asked about
+  // shows and does: its text, console, network, elements and storage, and scripts run in it as in
+  // the DevTools console (credentials, cookies and tokens are redacted before any agent reads
+  // them). Nothing here opens, navigates, signs in or records: those stay with the user and the
+  // voice assistant. (browser.devtools opens the DevTools window for the user to look at.)
   'browser.sessions',
   'browser.page',
   'browser.console',
   'browser.network',
   'browser.request',
   'browser.har',
+  'browser.dom',
+  'browser.storage',
+  'browser.evaluate',
+  'browser.devtools',
   'browser.recordings',
   'browser.recording',
   // The browser worker's (call-roles.cjs SCOPES.browser): signing in and recording a workflow, what a
@@ -458,13 +475,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     browser.placeKept = async ({ sessionId, url }) => {
       const doc = canvas.read();
       const id = 'panel.browser.' + sessionId;
-      await call('canvas.placePanel', {
-        baseRevision: doc.revision,
-        panel: {
-          id, kind: 'browser', config: { url, sessionId },
-          placement: { kind: 'page', ...anchoredAt(doc), column: 1, top: 0 },
-        },
-      });
+      // On the page showing, where there is room (the next page when it has none).
+      await call('canvas.placePanel', { baseRevision: doc.revision, panel: { id, kind: 'browser', config: { url, sessionId }, placement: { kind: 'page' } } });
       return id;
     };
   }
@@ -657,8 +669,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     if (processIds.length) stopped.push(...await shell.end(processIds, reason).catch(() => []));
     return stopped;
   };
-  const bookCommands = require('../books/books-commands.cjs').registerBookCommands({ add, canvas, books, endProcesses, geometry: () => geometry });
-  require('../canvas/export/export.cjs').registerExport({ add, canvas, choose: exporter.choose, printToPDF: exporter.printToPDF, geometry: () => geometry });
+  const bookCommands = require('../books/books-commands.cjs').registerBookCommands({ add, canvas, books, endProcesses });
+  require('../canvas/export/export.cjs').registerExport({ add, canvas, choose: exporter.choose, printToPDF: exporter.printToPDF });
   const watching = require('../agents/voice/source-watch.cjs').registerSourceWatch({ add, sources, user, scope, voice });
   // Triggers wake the assistant from approved connectors: connections and enabled programs.
   const { createTriggers, registerTriggers } = require('../agents/triggers/triggers.cjs');
@@ -692,15 +704,16 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   registerContextLinks({ add, links: contextLinks, voice, pick: pickPaths, root: settings.root });
   const workspaceSnapshot = () => {
     const doc = canvas.read();
-    const title = (page) => (page.blocks.find((block) => block.runs?.some((run) => run.text))?.runs.map((run) => run.text).join('') ?? '').slice(0, 80);
-    // Pages as the user's window shows and numbers them now.
-    const pages = require('../canvas/layout/window-pages.cjs').windowPages(doc, geometry?.pages);
-    const current = Math.max(0, pages.findIndex((page) => page.current));
+    const title = (page) => places.titleOf(doc, page.id).slice(0, 80);
+    // The pages of the chapter showing, in order (a new page the window shows is the last).
+    const pages = [...doc.pages, ...(doc.pageId && !doc.pages.some((page) => page.id === doc.pageId) ? [{ id: doc.pageId }] : [])];
+    if (!pages.length) pages.push({ id: '' });
+    const current = Math.max(0, pages.findIndex((page) => page.id === doc.pageId));
     const linked = connections.list().map((item) => item.id + ' (' + (item.sourceId ?? item.status) + ')');
     return [
       'Folder: ' + settings.root,
       ...(['Book "' + doc.book.title + '", chapter ' + (doc.chapters.findIndex((chapter) => chapter.current) + 1) + ' of ' + doc.chapters.length + ' "' + (doc.chapters.find((chapter) => chapter.current)?.title ?? '') + '"']),
-      pages.length + (pages.length === 1 ? ' page' : ' pages') + ' in the window; showing page ' + (current + 1) + (title(pages[current]) ? ' "' + title(pages[current]) + '"' : ''),
+      pages.length + (pages.length === 1 ? ' page' : ' pages') + ' in this chapter; showing page ' + (current + 1) + (title(pages[current]) ? ' "' + title(pages[current]) + '"' : ''),
       ...(pages.length > 1 ? ['Pages: ' + pages.map((page, index) => (index + 1) + ' "' + (title(page) || 'empty') + '"').join(', ').slice(0, 600)] : []),
       ...(linked.length ? ['Connections: ' + linked.join(', ')] : []),
       'Time now: ' + new Date().toISOString(),
@@ -781,7 +794,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // read: the one tool a session reads the book with. What it reads is said by its options, any
   // number of them in one call, so a session has one definition to know instead of seven, and
   // reads everything a piece of work needs at once.
-  add('read', { pages: { type: 'array', maxItems: 20 }, sections: { type: 'array', maxItems: 20 }, blocks: { type: 'array', maxItems: 60 }, outline: { type: 'boolean' },
+  add('read', { pages: { type: 'array', maxItems: 20 }, pageIds: { type: 'array', maxItems: 20 }, blocks: { type: 'array', maxItems: 60 }, outline: { type: 'boolean' },
     pageList: { type: 'boolean' }, chapter: { type: 'integer' }, search: { type: 'string', maxLength: 200 }, kinds: { type: 'array' }, selection: { type: 'boolean' }, layout: { type: 'boolean' }, seen: { type: 'boolean' },
     find: { type: 'object' }, hits: { type: 'array', maxItems: 20 }, history: { type: 'object' }, sources: { type: 'boolean' }, source: { type: 'array', maxItems: 10 } }, [],
   async (a, principal) => {
@@ -798,7 +811,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       return { seen, ...(whole.length ? { blocks: whole } : {}) };
     }
     const beyond = a.find || wants(a.hits) || a.history || a.sources || wants(a.source);
-    if (!wants(a.pages) && !wants(a.sections) && !wants(a.blocks) && !a.outline && !a.pageList && !searching && !a.selection && !a.layout && !beyond) return { page: await call('page.read', {}) };
+    if (!wants(a.pages) && !wants(a.pageIds) && !wants(a.blocks) && !a.outline && !a.pageList && !searching && !a.selection && !a.layout && !beyond) return { page: await call('page.read', {}) };
     const out = {};
     // What the book keeps besides its pages: found and read as the caller, with what a reader may read.
     const reader = { ...principal, grants: new Set([...(principal?.grants ?? []), ...READS_AS]) };
@@ -807,16 +820,17 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     if (a.history) out.history = await cmds.call('sessions.history', a.history, reader);
     if (a.sources) out.sources = await cmds.call('sources.list', {}, reader);
     if (wants(a.source)) { out.source = []; for (const sourceId of a.source) out.source.push(await cmds.call('sources.snapshot', { sourceId }, reader)); }
-    if (wants(a.pages) || wants(a.sections) || wants(a.blocks))
-      Object.assign(out, await call('page.read', { numbers: a.pages ?? [], sections: a.sections ?? [], blocks: a.blocks ?? [] }));
+    if (wants(a.pages) || wants(a.blocks))
+      Object.assign(out, await call('page.read', { numbers: a.pages ?? [], blocks: a.blocks ?? [] }));
+    if (wants(a.pageIds)) { out.pages = out.pages ?? []; for (const pageId of a.pageIds) out.pages.push(await call('page.read', { pageId })); }
     if (a.outline) Object.assign(out, await call('page.context', { all: true, ...(a.chapter === undefined ? {} : { chapter: a.chapter }) }));
     if (searching) out.hits = await call('canvas.search', { text: a.search ?? '', ...(wants(a.kinds) ? { kinds: a.kinds } : {}), ...(a.chapter === undefined ? {} : { chapter: a.chapter }) });
-    // The pages as the user's window shows them now: its numbers, which one is showing, what each begins with.
+    // The pages of the chapter showing: number, id, which one is showing, title.
     if (a.pageList) out.pageList = await call('page.list', {});
     if (a.selection) out.selection = await call('canvas.selection', {});
     if (a.layout) out.layout = await call('canvas.overview', { preview: 0 });
     return out;
-  }, 'Read the book: everything you need in one call, by any of these together. With nothing: the page the user is looking at, in full. pageList true: the pages of the chapter showing as the user\'s window numbers them now (number, which is showing, the block each begins with, its first line); a page is what the user sees, laid out by the window, so take page numbers from here. pages: pages of the chapter showing by number, each in full (every block with its id, kind and whole text, as Markdown where it has formatting; its panels; where its text block and free nodes stand). sections: whole sections of any chapter, each named by the id of the block it begins with (a section\'s blockId in the outline, or a heading): the heading and everything under it up to the next heading of its level. blocks: single blocks of any chapter by id, whole. outline true: every section of the book in order (chapter, page in the chapter showing, heading, the block it begins with, size, lastEditedAt; open marks those on the page in view); with chapter, of that chapter only. search: words to find in every chapter (all of them, any order), with kinds to keep only blocks of those kinds (kinds alone lists them) and chapter to look in one; answers hits with block ids. selection true: what the user has selected. layout true: where every node of every page stands and how each page is set, without the text. seen true: the page as it was in the user\'s window when they asked (with pages, those pages), each item with the part of its block that was in view, for when "this here" means what was on screen; blocks with seen gives those blocks whole as they were then. find { text, scopes, limit }: search what the book keeps, by words: scopes are pages (the default), resources, sessions, conversation, changes and results; each hit in found has a ref. hits: refs from found, each read in full. history { text, of, id, limit }: what is no longer there: what the page said before a change, and what sessions of this and earlier calls were given, wrote and did (of: all, changes or sessions; id: one change or session in full, a change as Markdown you can write back). sources true: the data sources the book keeps (mail, orders, readings and the like). source: source ids, each read now with its entries and status. A page number is where something is in the window now and changes with its size; a block id is the lasting address.');
+  }, 'Read the book: everything you need in one call, by any of these together. With nothing: the page the user is looking at, in full. A page is a canvas of blocks, each a box on it: x, y (its top-left corner), width and height as shares of the page with (0, 0) at its centre, from -0.5 to 0.5. A page read in full gives every block in reading order (top to bottom, then left to right) with its id, box and what it holds (every paragraph, heading, list item, table, image and formula with its id, kind and whole text, as Markdown where it has formatting), its free room (where a new block fits) and the type (letters per line at a width, line height), so that what you write is sized to fit. pageList true: the pages of the chapter showing (number, id, which is showing, title, how many blocks). pages: pages of the chapter showing by number, each in full. pageIds: pages of any chapter by id, each in full. blocks: single blocks of any chapter by id, whole, with their page. outline true: every page of the book in order (chapter, page number and id, title, how many blocks, lastEditedAt; open marks the page in view); with chapter, of that chapter only. search: words to find in every chapter (all of them, any order), with kinds to keep only blocks of those kinds (kinds alone lists them, as kinds ["heading1", "heading2"] lists the headings) and chapter to look in one; answers hits with block ids and their page. selection true: what the user has selected. layout true: every page of the chapter showing with where its blocks stand and its free room, without the text. seen true: the page as it was when the user asked (with pages, those pages), for when "this here" means what was on screen; blocks with seen gives those blocks whole as they were then. find { text, scopes, limit }: search what the book keeps, by words: scopes are pages (the default), resources, sessions, conversation, changes and results; each hit in found has a ref. hits: refs from found, each read in full. history { text, of, id, limit }: what is no longer there: what the page said before a change, and what sessions of this and earlier calls were given, wrote and did (of: all, changes or sessions; id: one change or session in full, a change as Markdown you can write back). sources true: the data sources the book keeps (mail, orders, readings and the like). source: source ids, each read now with its entries and status. Page numbers are places in the chapter and change when pages are moved; page and block ids are lasting.');
   const finishers = new Map();
   // The tool attachments of sessions that go on over several runs (below), and how long one is
   // kept after its session's last turn: a little longer than the provider keeps the process.
@@ -919,7 +933,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       const scope = callRoles.SCOPES[helpers.dispatch(run.origin)?.scope];
       const handed = managedWorker(run) || (onCall && !forCall);
       if (handed && scope?.book && !run.continues) {
-        try { prompt = 'The book as it is now (open: the page the user is looking at, each block with its id and whole text; elsewhere: the rest in outline, the section edited last first; selection: what the user has selected, when anything):\n' + JSON.stringify({ ...(await call('page.context', { room: 12000, sections: 30 })), selection: (await call('canvas.selection', {}).catch(() => null)) ?? undefined }) + '\n\nYour assignment:\n' + prompt; } catch {}
+        try { prompt = 'The book as it is now (open: the page the user is looking at, its blocks in reading order, each with its box and the blocks it holds with their ids and whole text; freeRoom: where there is room on it; units, viewport and type: the canvas\'s shape and the letters a line holds at a width, with readingWidth, the width running text gets, to size what you write; pages: the pages of the chapter, by title; selection: what the user has selected, when anything):\n' + JSON.stringify({ ...(await call('page.context', { room: 12000 })), selection: (await call('canvas.selection', {}).catch(() => null)) ?? undefined }) + '\n\nYour assignment:\n' + prompt; } catch {}
       }
       const notes = (managedWorker(run) ? '\n' + callRoles.WORKER : onCall && !forCall ? '\n' + callRoles.SPLIT : '')
         + (handed && (scope ? scope.style : true) ? '\n\n' + callRoles.PAGE_STYLE : '')
@@ -1000,14 +1014,11 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     canvas,
     save: (args) => call('canvas.save', args),
     geometry: () => geometry,
-    toChapter: (args) => call('page.move', args),
-    // The window measures a chapter a moment after it opens; until then its pages are unknown.
-    measured: async () => {
-      const chapterId = canvas.read().chapterId;
-      // (No window has measured at all: there is nothing to wait for.)
-      for (let tries = 0; tries < 30 && geometry && geometry.chapterId !== chapterId; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
-    },
+    // The book's type, for sizing what is written (workspace-config.cjs).
+    config: () => workspaceConfig.read(),
     catalog: () => sources.list(user, scope),
+    // The design templates the user saved (the app's own are in templates.mjs).
+    templates: docOf('design-templates'),
     // Bring what was just written or opened into view; the effect is best-effort.
     effect: (element, action) => {
       Promise.resolve()
@@ -1049,8 +1060,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     for (let attempt = 0; ; attempt++) {
       const doc = canvas.read();
       if (doc.panels.some((panel) => panel.id === panelId)) return panelId;
-      const where = suggestedPlacement(geometry?.revision === doc.revision ? geometry : null) ?? { column: 2, top: 0 };
-      doc.panels.push({ id: panelId, kind: 'shell', config, placement: { kind: 'page', ...anchoredAt(doc), ...where, ...require('../canvas/layout/window-pages.cjs').boxAfterText(doc, geometry?.pages) } });
+      const panel = { id: panelId, kind: 'shell', config, placement: { kind: 'page' } };
+      doc.panels.push(panel);
+      places.placeWidget('shell.run', doc, panel);
       try { await call('canvas.save', { baseRevision: doc.revision, canvas: doc }); return panelId; }
       catch (error) { if (attempt >= 3 || !/conflict|revision/i.test(error.message)) throw error; }
     }

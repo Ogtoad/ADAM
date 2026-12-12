@@ -3,7 +3,9 @@ How to see what is on the pages, what the user has selected, and where things ar
 
 ## The whole picture
 
-`canvas.overview { page?, kinds?, preview? }` describes the canvas as the user sees it: every page with its blocks (kind, position, a text preview, and Markdown when the block has formatting) and panels. For the page showing it also gives each column's items with their top offset and height, the free space per column, and a suggested placement for something new, plus the current selection.
+`canvas.overview { page?, kinds?, preview? }` describes the chapter showing as the user sees it: every page with its blocks in reading order (kind, place, a text preview, and Markdown when the block has formatting) and its panels. For the page showing it also gives the free room as rectangles and the current selection.
+
+Places are in the page's own units: `x`, `y` (the top-left corner), `width` and `height`, as shares of the page, with (0, 0) the middle of the page and the page running from −0.5 to 0.5 across and down (see `chapters-and-pages`).
 
 On a large book ask for less:
 
@@ -16,13 +18,19 @@ canvas.overview { "kinds": ["heading1", "heading2"], "preview": 0 }
 
 Use `read.page { "number": 3 }` when the user says “page 3”, or `read.page {}` for “this page”. Numbers start at one in the chapter the user was viewing. Reading a reference leaves their view in place. In a voice request or helper assignment the reference is captured for that request, so subsequent edits and page turns do not change the answer.
 
-The result includes the book ID, chapter ID and title, page number, the block the page begins with, revision, ordered `items`, and a separate `pinned` list. Text items contain the visible text, its `blockId`, and a half-open `[start, end)` range in UTF-16 units. Use `read.block { "blockId": "…" }` for the whole block. Tables have cell rows, images have alt text, and widget entries identify the widget for further inspection.
+The result includes the book ID, chapter ID and title, page number and `pageId`, revision, `items` in reading order (top to bottom, then left to right), and a separate `pinned` list. Text items contain the visible text, its `blockId`, and a half-open `[start, end)` range in UTF-16 units. Use `read.block { "blockId": "…" }` for the whole block. Tables have cell rows, images have alt text, and widget entries identify the widget for further inspection.
 
-`layout: "measured"` uses the displayed page's column order and measured text bounds. For other pages, or before the window reports a matching revision, `layout: "chapter-page"` gives the page's blocks in document order followed by the panels anchored to them. Only the displayed page has live measurements. Standalone owner calls read the current view at invocation. Voice tools are named `read_view_page` and `read_view_block`.
+Every page is stored, so any page of the chapter can be read the same way. Heights are those the window last measured, or estimated from the type for a block it has not drawn yet. Standalone owner calls read the current view at invocation. Voice tools are named `read_view_page` and `read_view_block`.
 
 ## One page in full
 
-`page.read { number }` returns every block with its id, kind and whole text, plus `markdown` when the block has formatting, written the way `canvas.write` takes it. A table's Markdown is the whole pipe table; a nested list item carries its level. It also lists the page's panels. With no argument it reads the page showing.
+`page.read { number | pageId }` returns the page's blocks in reading order. Each has its id, type and place (`x`, `y`, `width`, `height`), with `rotate` and `mirror` when it is turned or mirrored. A text block lists what it holds, each with its id, kind and whole text, plus `markdown` when it has formatting, written the way `canvas.write` takes it. A table's Markdown is the whole pipe table; a nested list item carries its level. A widget block is the panel, by its id. It also gives:
+
+- `freeRoom`: the room on the page where nothing stands, as rectangles in the same units;
+- the type: how many letters a line holds across the page's whole width, and how tall a line is as a share of the page's height, so you can tell how tall a text will be before you write it (see `writing`);
+- the pinned panels, which stand over every page and are no part of it; the room under them is not free.
+
+With no argument it reads the page showing.
 
 ## What the user selected
 
@@ -34,9 +42,9 @@ The result includes the book ID, chapter ID and title, page number, the block th
 
 - `text`: all the words, in any order, case ignored.
 - `kinds`: only blocks of those kinds. With `kinds` and no `text` it lists every such block, so `{ "kinds": ["heading1", "heading2"] }` is the outline.
-- `chapter` limits the search to one chapter. `page` searches one page of the chapter showing (page numbers are the window's, so another chapter has none until it is open). A page-scoped search includes panels placed on that page. Search without `page` also finds workspace pins.
+- `chapter` limits the search to one chapter. `page` searches one page of the chapter showing. A page-scoped search includes panels placed on that page. Search without `page` also finds pinned panels.
 
-Results carry the page number (for the chapter showing), IDs and a snippet. For a text match, call `canvas.goto` with its `blockId` and, when present, its `chapterId`: this opens the page that holds it whatever the window has done since. For a panel match, pass its `panelId` and, when present, its `chapterId` to open the chapter and highlight the panel.
+Every result carries its chapter and page number, IDs and a snippet. For a text match, call `canvas.goto` with its `blockId` and, when present, its `chapterId`: this opens the page that holds it. For a panel match, pass its `panelId` and, when present, its `chapterId` to open the chapter and highlight the panel.
 
 The user's own search is Ctrl+F.
 
@@ -55,9 +63,7 @@ The user's own search is Ctrl+F.
 
 ## The raw document
 
-`canvas.read {}` returns the active chapter, its blocks in order and its panels, with its revision. `canvas.geometry {}` returns the last layout the window measured. Most work does not need them: prefer `canvas.overview` and `page.read`, and use the revision from `canvas.read` only for tools that take `baseRevision`.
-
-`canvas.read {}` returns the active chapter as currently paginated, with its revision. `canvas.geometry {}` returns the last layout the window measured. Most work does not need them: prefer `canvas.overview` and `page.read`, and use the revision from `canvas.read` only for tools that take `baseRevision`.
+`canvas.read {}` returns the chapter showing with its revision: its pages in order, the blocks on them (`nodes`, each with its page and place), what the blocks hold (`blocks`, each naming its `node`), its panels, and `pageId`, the page showing. `canvas.geometry {}` returns what the window last measured: the size of its view, the type, and each block's height. Most work does not need them: prefer `canvas.overview` and `page.read`, and use the revision from `canvas.read` only for tools that take `baseRevision`.
 
 ## Find records throughout the book
 

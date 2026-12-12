@@ -49,6 +49,8 @@ const MIGRATIONS = [
   { version: 6, what: 'pages go: a chapter is its blocks, a widget is anchored to a block', up: (db) => BookStore.toBlocks(db) },
   { version: 7, what: 'canvases: a chapter keeps the layout of each of its canvases', up: (db) => BookStore.toCanvases(db) },
   { version: 8, what: 'a block keeps when it was made and when its content last changed', up: (db) => BookStore.toBlockTimes(db) },
+  { version: 9, what: 'pages of blocks: each page a canvas of boxes with places of their own; no columns, no flowing text', up: (db) => BookStore.toNodes(db) },
+  { version: 10, what: 'a widget stays in the book when its last view is closed', up: (db) => db.exec('DROP TRIGGER IF EXISTS release_widget_resource; DROP TRIGGER IF EXISTS release_changed_widget_resource;') },
 ];
 const FORMAT = MIGRATIONS.at(-1).version;
 

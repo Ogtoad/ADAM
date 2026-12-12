@@ -58,21 +58,27 @@ test('a successful create reports the panel id, and the widget and its live stat
   assert.equal((await w.call('widget.read', { panelId: made.panelId })).title, 'Workspace index');
 });
 
-test('a widget made with a place stands free there on its page; with none it is in the text', async (t) => {
+test('a widget made with a place is a block of the page there, where what is in its way makes way; with none it goes where there is room', async (t) => {
   const w = workspace(t);
-  const made = await w.call('widget.create', { title: 'Workspace index', spec: index, place: { x: 50, y: 25, width: 50 } });
-  const placement = (id) => w.panels().find((panel) => panel.id === id).placement;
-  assert.deepEqual([placement(made.panelId).kind, placement(made.panelId).place, placement(made.panelId).at], ['page', { x: .5, w: .5 }, .25]);
-  await assert.rejects(w.call('widget.create', { title: 'Too wide', spec: index, place: { x: 75, width: 50 } }), /x 75 and width 50 reach past the right edge of the page \(100\)/);
-  await assert.rejects(w.call('widget.create', { title: 'By column', spec: index, place: { column: 7, span: 6 } }), /a place is a box: x, y, width and height, in hundredths of the page's width and height \(not column\)/);
+  const made = await w.call('widget.create', { title: 'Workspace index', spec: index, place: { x: 0, y: -0.25, width: 0.4 } });
+  const nodeOf = (id) => w.canvas.read().nodes.find((node) => node.id === id);
+  assert.deepEqual(w.panels().find((panel) => panel.id === made.panelId).placement, { kind: 'page' });
+  assert.deepEqual([nodeOf(made.panelId).x, nodeOf(made.panelId).y, nodeOf(made.panelId).width], [0, -0.25, 0.4]);
+  assert.deepEqual(made.rect, { x: 0, y: -0.25, width: 0.4, height: 0.25 });
+  await assert.rejects(w.call('widget.create', { title: 'Too wide', spec: index, place: { x: 0.3, y: 0, width: 0.5 } }), /reach past the right edge/);
+  await assert.rejects(w.call('widget.create', { title: 'Hundredths', spec: index, place: { x: 50, y: 25 } }), /x is from -0.5 to 0.5/);
   assert.equal(w.panels().length, 1, 'refused: nothing made');
-  // Another view of it, elsewhere on the page.
-  const again = await w.call('widget.mount', { panelId: made.panelId, place: { x: 0, y: 50, width: 25 } });
-  assert.deepEqual([placement(again.panelId).kind, placement(again.panelId).place, placement(again.panelId).at], ['page', { x: 0, w: .25 }, .5]);
-  // With no place: a box in the text, as before.
-  const plain = await w.call('widget.create', { title: 'In the text', spec: index });
-  assert.equal(placement(plain.panelId).place, undefined);
-  await assert.rejects(w.call('widget.create', { title: 'Pinned', spec: index, pinned: true, place: { x: 0 } }), /pinned widget is the view/);
+  // Another view of it, over the first: the first makes way. (The window's New ▸ Widget gives x and y alone.)
+  const again = await w.call('widget.mount', { panelId: made.panelId, place: { x: 0.05, y: -0.2 } });
+  assert.deepEqual(again.madeWay.map((item) => item.id), [made.panelId]);
+  assert.equal(require('../canvas/blocks/nodes.mjs').pageRefusal(w.canvas.read().nodes), '');
+  // With no place: where there is room on the page showing.
+  const plain = await w.call('widget.create', { title: 'Where there is room', spec: index });
+  assert.equal(nodeOf(plain.panelId).page, w.canvas.read().pageId);
+  // Pinned: over every page, at a place it is given at once.
+  const pinned = await w.call('widget.create', { title: 'Pinned', spec: index, pinned: true });
+  assert.equal(w.panels().find((panel) => panel.id === pinned.panelId).placement.kind, 'workspace');
+  assert.equal(nodeOf(pinned.panelId), undefined);
 });
 
 test('an invalid spec leaves the canvas and the live state untouched', async (t) => {

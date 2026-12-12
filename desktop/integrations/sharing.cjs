@@ -6,8 +6,9 @@
 //
 // Data comes in four kinds, each bringing the read tools and resources that show it:
 //   canvas    the pages: page.list, page.read, canvas.read, canvas.overview, canvas.search,
-//             content.read of pages and blocks; resources adam://canvas/pages/<number> (the
-//             pages of the chapter showing, as the user's window numbers them now)
+//             content.read of pages and blocks; resources adam://canvas/pages/<page id> (any
+//             page; the pages of the chapter showing are listed) and
+//             adam://canvas/chapters/<number>/pages/<number> (a page by its place in the book)
 //   sources   the chosen registered sources: sources.list, sources.snapshot;
 //             resources adam://sources/<sourceId>
 //   signals   what changes in those sources, as it happens: signals.poll (a cursor and a wait,
@@ -30,7 +31,7 @@ const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:c
 
 const DATA = ['canvas', 'sources', 'signals', 'sessions'];
 const DATA_TOOLS = {
-  canvas: ['book.search', 'book.readHit', 'canvas.read', 'canvas.overview', 'page.list', 'page.read', 'canvas.search', 'content.read'],
+  canvas: ['book.search', 'book.readHit', 'canvas.read', 'canvas.overview', 'page.list', 'page.read', 'page.context', 'canvas.search', 'content.read'],
   sources: ['book.search', 'book.readHit', 'sources.list', 'sources.snapshot'],
   signals: ['book.search', 'book.readHit', 'signals.poll', 'changes.search'],
   sessions: ['book.search', 'book.readHit', 'agent.status', 'agent.sessions', 'agent.follow', 'agent.logs', 'agent.diagnose', 'content.read'],
@@ -228,11 +229,11 @@ function createExposure({ sharing, commands, pages, sourcesList, sessions, owner
     return result;
   }
 
-  // The pages are the window's, which page.list may wait a moment for (just after a chapter opens).
+  // The pages of the chapter showing, by id (page.list).
   async function resources(client) {
     const scope = scopeOf(client);
     const list = [];
-    if (scope.canvas) for (const page of await pages()) list.push({ uri: 'adam://canvas/pages/' + page.number, name: 'Page ' + page.number + (page.title ? ': ' + page.title : ''), mimeType: 'application/json' });
+    if (scope.canvas) for (const page of await pages()) if (!page.new) list.push({ uri: 'adam://canvas/pages/' + encodeURIComponent(page.id), name: 'Page ' + page.number + (page.title ? ': ' + page.title : ''), mimeType: 'application/json' });
     for (const source of sourcesList()) if (sourceAllowed(scope, source.id))
       list.push({ uri: 'adam://sources/' + source.id, name: 'Source ' + source.id, mimeType: 'application/json', ...(scope.signals ? { description: 'Subscribe for updates when it changes.' } : {}) });
     if (scope.sessions) {
@@ -247,9 +248,16 @@ function createExposure({ sharing, commands, pages, sourcesList, sessions, owner
     const json = (value) => ({ contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(value ?? null) }] });
     const owner = { id: 'client:' + client, kind: 'client', clientId: client, grants: new Set(IMPLIED) };
     let match;
-    if ((match = /^adam:\/\/canvas\/pages\/(\d+)$/.exec(uri))) {
+    if ((match = /^adam:\/\/canvas\/pages\/([^/]+)$/.exec(uri))) {
       if (!scope.canvas) throw denied(client, 'read the canvas');
-      return json(await invoke('page.read', { number: Number(match[1]) }, owner));
+      return json(await invoke('page.read', { pageId: decodeURIComponent(match[1]) }, owner));
+    }
+    if ((match = /^adam:\/\/canvas\/chapters\/(\d+)\/pages\/(\d+)$/.exec(uri))) {
+      if (!scope.canvas) throw denied(client, 'read the canvas');
+      const { outline } = await invoke('page.context', { all: true, chapter: Number(match[1]) }, owner);
+      const found = outline.find((page) => page.page === Number(match[2]));
+      if (!found) throw Object.assign(Error('Unknown resource ' + uri + ': chapter ' + match[1] + ' has no page ' + match[2]), { rpcCode: -32002 });
+      return json(await invoke('page.read', { pageId: found.pageId }, owner));
     }
     if ((match = /^adam:\/\/sources\/([^/]+)$/.exec(uri))) {
       const id = decodeURIComponent(match[1]);
@@ -272,7 +280,7 @@ function createExposure({ sharing, commands, pages, sourcesList, sessions, owner
     const source = /^adam:\/\/sources\/([^/]+)$/.exec(uri);
     if (source) return scope.signals && sourceAllowed(scope, decodeURIComponent(source[1]));
     if (uri === 'adam://sessions' || uri.startsWith('adam://sessions/')) return scope.sessions;
-    if (uri.startsWith('adam://canvas/pages/')) return scope.canvas;
+    if (uri.startsWith('adam://canvas/pages/') || uri.startsWith('adam://canvas/chapters/')) return scope.canvas;
     return false;
   }
 

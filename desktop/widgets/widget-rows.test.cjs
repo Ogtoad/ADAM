@@ -49,13 +49,13 @@ test('a widget is a row: its definition, placement, settings and state are kept 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-widget-rows-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   let w = open(dir);
-  const made = await w.call('widget.create', { title: 'Plan', spec, column: 3, top: 0.25 });
+  const made = await w.call('widget.create', { title: 'Plan', spec, place: { x: 0.1, y: -0.25, width: 0.3 } });
   await w.call('widget.set', { panelId: made.panelId, values: { note: 'remember this', steps: ['b'] } });
   // The read view joins placement and resource. Live values are stored separately.
   const row = w.canvas.db.prepare('SELECT * FROM placed_widget WHERE id = ?').get(made.panelId);
   assert.equal(row.kind, 'widget');
   assert.deepEqual(JSON.parse(row.definition).elements.map((element) => element.key), ['note', 'steps']);
-  assert.equal(JSON.parse(row.placement).column, 3);
+  assert.deepEqual(JSON.parse(row.placement), { kind: 'page' });
   assert.equal(JSON.parse(row.settings).title, 'Plan');
   assert.equal(row.state, null);
   assert.equal(w.live()[0].values.note, 'remember this');
@@ -71,12 +71,12 @@ test('a widget is a row: its definition, placement, settings and state are kept 
   w = open(dir);
   const panel = w.canvas.read().panels.find((item) => item.id === made.panelId);
   assert.equal(panel.config.title, 'Plan');
-  assert.equal(panel.placement.top, 0.25);
+  assert.deepEqual(w.canvas.read().nodes.find((item) => item.id === made.panelId), { id: made.panelId, type: 'widget', page: w.canvas.read().pages[0].id, x: 0.1, y: -0.25, width: 0.3, height: 0.25 }, 'where it was');
   assert.equal(w.live().find((entry) => entry.id === made.panelId).values.note, 'changed before closing');
   w.close();
 });
 
-test('a legacy widget can gain a placement in another chapter and releases its state with the last placement', async (t) => {
+test('a legacy widget can gain a placement in another chapter; closed everywhere, it stays in the book and is placed again', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-widget-placements-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   let w = open(dir);
@@ -107,6 +107,12 @@ test('a legacy widget can gain a placement in another chapter and releases its s
   await w.call('chapter.open', { number: 2 });
   await w.call('widget.close', { panelId: mounted.panelId });
   assert.deepEqual(w.live(), []);
-  assert.deepEqual(resources(), []);
+  assert.deepEqual(resources(), [panelId], 'its definition stays in the book');
+  const listed = await w.call('widget.list', { book: true });
+  assert.deepEqual(listed.map((item) => [item.widgetId, item.title, item.placed]), [[panelId, 'Revised plan', false]]);
+  const again = await w.call('widget.mount', { widgetId: panelId, newPanelId: 'panel.widget.third' });
+  assert.equal(again.widgetId, panelId);
+  assert.equal((await w.call('widget.read', { panelId: 'panel.widget.third' })).title, 'Revised plan');
+  await assert.rejects(w.call('widget.mount', { widgetId: 'nope' }), /has no widget nope/);
   w.close();
 });

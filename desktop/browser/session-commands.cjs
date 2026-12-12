@@ -38,6 +38,12 @@ function registerBrowserSessions({ add, browser }) {
     'One recorded request in full: headers and JSON or text bodies of request and response. Credentials, cookies and tokens are redacted.');
   add('browser.har', { sessionId: str }, ['sessionId'], (a) => browser.har(a.sessionId),
     'Write the session\'s traffic to its HTTP Archive (.har) now and return the file path. The archive is kept up to date automatically, with credentials and session cookies redacted.');
+  add('browser.dom', { sessionId: str, selector: str, limit: int, html: int, styles: { type: 'array' } }, ['sessionId'], ({ sessionId, ...options }) => browser.dom(sessionId, options),
+    'The elements of a browser session\'s page a CSS selector finds (selector, default body; limit, at most 100): tag, attributes, text, outer HTML (cut at html characters, default 4000), box on the page, form values, and with styles (CSS property names) their computed values. As the Elements panel of DevTools. Password and hidden field values, credentials and tokens are redacted.');
+  add('browser.storage', { sessionId: str }, ['sessionId'], (a) => browser.storage(a.sessionId),
+    'The storage of a browser session\'s page: its origin, localStorage and sessionStorage (values redacted where they look like credentials or tokens) and its cookies (names, domain, path and flags; never values). As the Application panel of DevTools.');
+  add('browser.evaluate', { sessionId: str, expression: str }, ['sessionId', 'expression'], (a) => browser.evaluate(a.sessionId, a),
+    'Run JavaScript in a browser session\'s page, as the DevTools console does, and return its result (a promise is awaited; the result must be JSON-like, at most 64 KB). It runs in the user\'s session, signed in as they are: read with it, and change the page only when the task asks for it. What it returns is redacted by name, shape and the values the wallet knows, but only as far as those recognise a secret: do not use it to look for credentials, tokens or cookies. An error in the script comes back as error.');
   add('browser.saveSession', { sessionId: str }, ['sessionId'], (a) => browser.saveSession(a.sessionId),
     'Keep the session cookies of the site open in a browser panel in the Secrets Wallet, so web app interfaces and later panels on that site are signed in. For the user only.');
   add('browser.signIn', { sessionId: str, credential: str, submit: bool }, ['sessionId', 'credential'], (a) => browser.signIn(a.sessionId, a),

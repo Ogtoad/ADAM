@@ -71,7 +71,11 @@ test('an older format is brought up to date in place, step by step, each in a tr
 });
 
 const { formatOne } = require('../test/fixtures/format-one.cjs');
+const N = require('../canvas/blocks/nodes.mjs');
 const line = (id, text, extra = {}) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }], ...extra });
+// A block as format 9 keeps it, without the block of the page it is in.
+const bare = (blocks) => blocks.map(({ node: _node, ...block }) => block);
+const nodeOf = (store, chapterId, blockId) => { const block = store.blocks(chapterId).find((item) => item.id === blockId); return store.nodes(chapterId).find((node) => node.id === block?.node); };
 
 test('format 2: a chapter\'s page rows become its one text, cut where the pages were, and read back as they were', () => {
   const file = path.join(temp(), 'pages.librorum');
@@ -98,11 +102,12 @@ test('format 1 to 6: split paragraphs are whole, the pages go, a widget keeps it
   const db = bookFile.openBook(file);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
   const store = new BookStore(db);
-  assert.deepEqual(store.blocks('c1'), [line('a', 'first'), line('b', 'a paragraph cut in two'), line('c', 'last')]);
-  assert.deepEqual(store.blocks('c2'), [line('d', 'other chapter')]);
-  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.blockId, chapter.blocks]), [['c1', 'b', 3], ['c2', 'd', 1]], 'the reader was on the page that began in that paragraph');
+  assert.deepEqual(bare(store.blocks('c1')), [line('a', 'first'), line('b', 'a paragraph cut in two'), line('c', 'last')]);
+  assert.deepEqual(bare(store.blocks('c2')), [line('d', 'other chapter')]);
+  assert.deepEqual(store.chapters().map((chapter) => [chapter.id, chapter.pageId, chapter.pages]), [['c1', nodeOf(store, 'c1', 'b').page, 1], ['c2', nodeOf(store, 'c2', 'd').page, 1]], 'the reader is on the page of the block they were at');
   const view = store.view();
-  assert.deepEqual([view.book.revision, view.panels.map((panel) => panel.placement)], [7, [{ kind: 'page', column: 1, top: 0, blockId: 'b' }]]);
+  assert.deepEqual([view.book.revision, view.panels.map((panel) => panel.placement)], [7, [{ kind: 'page' }]]);
+  assert.equal(store.nodes('c1').find((node) => node.id === 'w').type, 'widget', 'the widget is a block of the page');
   assert.equal(db.prepare("SELECT chapter_id FROM widget WHERE id = 'w'").get().chapter_id, 'c1');
   assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('page', 'content_alias')").get(), undefined);
   assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('block') WHERE name = 'anchor'").get().n, 0);
@@ -125,16 +130,16 @@ test('a book in the ordered rows of format 4 keeps its text and reading position
   const db = bookFile.openBook(file);
   try {
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
-    assert.deepEqual(db.prepare('SELECT chapter_id, id, body FROM block ORDER BY chapter_id,position').all().map((row) => ({ ...row })), original, 'the text rows, in order');
+    assert.deepEqual(db.prepare('SELECT chapter_id, id, body FROM block ORDER BY chapter_id,position').all().map((row) => ({ ...row, body: JSON.stringify(bare([JSON.parse(row.body)])[0]) })), original, 'the text rows, in order');
     assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'content_alias'").get(), undefined);
     const store = new BookStore(db);
     const view = store.view();
-    assert.deepEqual(view.blocks, [line('root', 'First second')]);
-    assert.equal(view.chapter.blockId, 'root');
+    assert.deepEqual(bare(view.blocks), [line('root', 'First second')]);
+    assert.equal(view.chapter.pageId, nodeOf(store, 'c1', 'root').page);
     assert.deepEqual(store.locate('root'), { chapterId: 'c1' });
     assert.equal(store.locate('tail'), null);
-    assert.deepEqual(view.panels.map((panel) => [panel.id, panel.placement]), [['w', { kind: 'page', column: 1, top: 0, blockId: 'root' }]]);
-    assert.deepEqual(store.blocks('c2'), [line('other', 'Another chapter')]);
+    assert.deepEqual(view.panels.map((panel) => [panel.id, panel.placement]), [['w', { kind: 'page' }]]);
+    assert.deepEqual(bare(store.blocks('c2')), [line('other', 'Another chapter')]);
   } finally { bookFile.closeBook(db); }
 });
 
@@ -243,12 +248,58 @@ for (const version of [1, 2]) {
     try {
       const store = new BookStore(db, { readOnly: true });
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
-      assert.deepEqual(store.blocks('c1'), [line('anchor', 'Read here')], 'the empty page before it is gone');
-      assert.equal(store.blocks('c2').length, 1, 'an empty chapter keeps one line');
-      assert.equal(store.chapters()[0].blockId, 'anchor');
-      assert.equal(store.view().panels[0].placement.blockId, 'anchor');
-      assert.equal(store.view().panels[0].placement.pageId, undefined);
+      assert.deepEqual(bare(store.blocks('c1')), [line('anchor', 'Read here')], 'the empty page before it is gone');
+      assert.deepEqual([store.blocks('c2').length, store.chapters()[1].pages], [0, 0], 'an empty chapter has no page yet');
+      assert.equal(store.chapters()[0].pageId, nodeOf(store, 'c1', 'anchor').page);
+      assert.deepEqual(store.view().panels[0].placement, { kind: 'page' });
+      assert.equal(store.nodes('c1').find((node) => node.id === 'w')?.page, nodeOf(store, 'c1', 'anchor').page, 'the widget is on the page of its block');
       assert.equal(db.prepare("SELECT chapter_id FROM widget WHERE id = 'w'").get().chapter_id, 'c1');
     } finally { db.close(); }
   });
 }
+
+test('format 8 to 9: a chapter becomes pages of blocks; what stood free keeps its place; a widget is a block of its page; columns go', () => {
+  const file = path.join(temp(), 'eight.librorum');
+  formatOne(file, [['p1', 'c1', 0, JSON.stringify([line('a', 'x')])], ['p3', 'c2', 0, JSON.stringify([line('d', 'other chapter')])]]);
+  // Brought to format 8 a step at a time, as the book file does.
+  const raw = new DatabaseSync(file);
+  BookStore.toText(raw); BookStore.toFlow(raw); BookStore.toOrderedBlocks(raw);
+  if (!raw.prepare("SELECT 1 FROM pragma_table_info('chapter') WHERE name='block_id'").get()) raw.exec('ALTER TABLE chapter ADD COLUMN block_id TEXT');
+  require('../widgets/resources.cjs').migrateResources(raw); BookStore.toBlocks(raw); BookStore.toCanvases(raw); BookStore.toBlockTimes(raw);
+  // A chapter as format 8 had it: a title, a long text that flowed, and a note that stood free.
+  const long = Array.from({ length: 60 }, (_, i) => 'sentence ' + i + ' of a long text that flowed from column to column').join('. ');
+  const rows = [{ id: 'h', kind: 'heading1', align: 'left', runs: [{ text: 'Notes', marks: [] }] }, line('a', long, { columns: 2 }), line('free', 'A note', { place: { x: 0.6, w: 0.3 }, at: 0.1 })];
+  raw.prepare('DELETE FROM block WHERE chapter_id = ?').run('c1');
+  const put = raw.prepare('INSERT INTO block (chapter_id, position, id, body) VALUES (?,?,?,?)');
+  rows.forEach((row, index) => put.run('c1', index, row.id, JSON.stringify(row)));
+  raw.prepare("UPDATE block SET created_at = 111, edited_at = 222 WHERE chapter_id = 'c1'").run();
+  raw.prepare("UPDATE chapter SET block_id = 'a', canvases = ? WHERE id = 'c1'").run(JSON.stringify({ '': { columns: 3 } }));
+  raw.prepare("UPDATE widget SET chapter_id = 'c1', placement = ? WHERE id = 'w'").run(JSON.stringify({ kind: 'page', blockId: 'a', flow: 'after', column: 2, top: 0.1 }));
+  raw.exec('PRAGMA user_version = 8');
+  raw.close();
+
+  const db = bookFile.openBook(file);
+  try {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, bookFile.FORMAT);
+    const store = new BookStore(db);
+    const pages = store.pages('c1'), nodes = store.nodes('c1'), blocks = store.blocks('c1');
+    assert.ok(pages.length >= 1);
+    assert.ok(blocks.every((block) => nodes.some((node) => node.id === block.node)), 'every block is in a block of a page');
+    assert.ok(nodes.every((node) => pages.some((page) => page.id === node.page)), 'every block of a page is on a page of its chapter');
+    for (const page of pages) assert.equal(N.pageRefusal(nodes.filter((node) => node.page === page.id)), '', 'nothing overlaps, nothing is off the page');
+    for (const block of blocks) for (const key of ['columns', 'place', 'at', 'canvas', 'text']) assert.equal(block[key], undefined, key + ' is not kept on a block');
+    // The note stood free: it keeps its place, as the page's centre is (0, 0).
+    const note = nodeOf(store, 'c1', 'free');
+    assert.deepEqual([note.x, note.y, note.width], [0.1, -0.4, 0.3]);
+    // The whole text is there, in order, whatever was cut.
+    const text = blocks.filter((block) => block.id !== 'free' && block.id !== 'h').map((block) => block.runs.map((run) => run.text).join('')).join(' ').replace(/\s+/g, ' ');
+    assert.equal(text, long);
+    // Every block keeps when it was made and last edited, the parts of a cut paragraph too.
+    assert.equal(db.prepare("SELECT count(*) AS n FROM block WHERE chapter_id = 'c1' AND (created_at IS NOT 111 OR edited_at IS NOT 222)").get().n, 0);
+    // The widget is a block of its page, and its placement keeps none of the text's or the columns'.
+    assert.equal(nodes.find((node) => node.id === 'w').type, 'widget');
+    assert.deepEqual(store.view().panels.find((panel) => panel.id === 'w').placement, { kind: 'page' });
+    assert.equal(store.chapters()[0].pageId, nodeOf(store, 'c1', 'a').page, 'the reader is at the page of the block they were at');
+    for (const column of ['block_id', 'canvases']) assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('chapter') WHERE name = ?").get(column).n, 0, column + ' goes');
+  } finally { bookFile.closeBook(db); }
+});

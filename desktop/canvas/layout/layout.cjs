@@ -1,23 +1,16 @@
 const { validateNumericPlacement } = require('./panel-layout.cjs');
 
-const SAVED_FIELDS = ['column', 'columnStart', 'columnSpan', 'top', 'padding', 'scale'];
-const SAVED_ERRORS = {
-  column: 'Invalid column selection',
-  columnStart: 'Invalid column selection',
-  columnSpan: 'Invalid column selection',
-  top: 'Invalid panel offset',
-};
+// What a placement no longer holds: a panel on a page is a block of the page (its node has its
+// place), and one pinned over every page has { x, y, width }.
+const GONE = ['column', 'columnStart', 'columnSpan', 'top', 'blockId', 'flow', 'rank', 'place', 'at', 'cell', 'region'];
 
-// A panel on the text is anchored to a block (placement.blockId), or to none (the chapter's
-// start). One whose block is gone is not refused: the save anchors it to the block before
-// (canvas.cjs), as when the text it was anchored to is erased.
 function validatePanel(panel, _blocks, catalog) {
   const { kind, config, placement } = panel;
   if (!config || !placement || !['page', 'workspace'].includes(placement.kind))
     throw Error('Invalid panel placement');
-  if (placement.kind === 'page' && placement.blockId != null && typeof placement.blockId !== 'string')
-    throw Error('Invalid panel block');
-  validateNumericPlacement(placement, SAVED_FIELDS, SAVED_ERRORS);
+  const old = GONE.find((key) => placement[key] !== undefined);
+  if (old) throw Error('Invalid panel placement: ' + old + ' is not kept. A panel on a page is a block of the page (x, y, width), and nothing is set in columns');
+  validateNumericPlacement(placement);
   if (kind === 'voice') return;
   if (kind === 'widget') {
     if (typeof config.title !== 'string' || config.title.length > 200) throw Error('Invalid widget title');

@@ -37,7 +37,7 @@ async function shots({ window, call, dir, themes = ['dark', '1930s'], extra = as
   const own = (await call('chapter.create', { title: 'Shots' })).chapterId;
   const page = { chapterId: own };
   await call('canvas.write', { markdown: SAMPLE });
-  await call('widget.create', { title: 'Shot widget', panelId: 'panel.widget.shots', column: 3, top: 0.1, spec: { elements: [
+  await call('widget.create', { title: 'Shot widget', panelId: 'panel.widget.shots', place: { x: 0.05, y: -0.3, width: 0.4 }, spec: { elements: [
     { kind: 'text', text: 'A widget beside the text.', class: 'h-text' },
     { kind: 'table', key: 'rows', columns: ['Name', 'Count'], rows: [['alpha', '1'], ['beta', '22'], ['gamma', '333']] },
     { kind: 'list', label: 'Sections', items: [{ id: 'a', label: 'Overview' }, { id: 'b', label: 'Details', indent: 1 }, { id: 'c', label: 'More', indent: 1 }] },

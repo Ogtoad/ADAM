@@ -1,5 +1,6 @@
 const { tablePlain } = require('../canvas/blocks/tables.cjs');
 
+// A block or a panel of the book by id: its text, and where it is (its chapter and page).
 function readBookItem(canvas, ref) {
   const id = ref.id ?? ref.blockId;
   if (ref.kind === 'panel') {
@@ -9,14 +10,11 @@ function readBookItem(canvas, ref) {
   }
   for (const chapter of canvas.whole().chapters) {
     if (ref.chapterId && ref.chapterId !== chapter.id) continue;
-    const blocks = Array.isArray(chapter.blocks) ? chapter.blocks : chapter.pages.flatMap(page => page.blocks);
-    const target = blocks.find(block => block.id === id || block.logicalId === id);
+    const target = chapter.blocks.find(block => block.id === id);
     if (!target) continue;
-    const logicalId = target.logicalId ?? target.id;
-    const parts = blocks.filter(block => (block.logicalId ?? block.id) === logicalId);
-    const text = parts.map(block => block.kind === 'table' ? tablePlain(block) : block.kind === 'image' ? block.alt ?? '' :
-      (block.runs ?? []).map(run => run.text).join('')).join('');
-    return { chapterId: chapter.id, ...(chapter.pages && { pageId: chapter.pages.find(page => page.blocks.includes(target))?.id }), id: logicalId, kind: target.kind, text };
+    const text = target.kind === 'table' ? tablePlain(target) : target.kind === 'image' ? target.alt ?? '' : (target.runs ?? []).map(run => run.text).join('');
+    const pageId = chapter.nodes?.find(node => node.id === target.node)?.page;
+    return { chapterId: chapter.id, ...(pageId ? { pageId, page: chapter.pages.findIndex(page => page.id === pageId) + 1 } : {}), id, kind: target.kind, text };
   }
   throw Error('content.read: unknown block ' + id);
 }
@@ -71,7 +69,7 @@ function registerSourceQueries({ add, sources, user, scope, bookSources, adapter
   add('content.read', { ref: obj }, ['ref'], async ({ ref }) => {
     if (ref.kind === 'worker.result') return agents.get(ref.id)?.output;
     // A page or a block of the document can be read by reference too.
-    if (ref.kind === 'page') return call('page.read', ref.number ? { number: ref.number } : {});
+    if (ref.kind === 'page') return call('page.read', ref.pageId ? { pageId: ref.pageId } : ref.number ? { number: ref.number } : {});
     if (['block', 'panel'].includes(ref.kind)) return readBookItem(canvas, ref);
     // Anything else is a reference carried by a source entry. Nothing found is an error with
     // the kinds that can be read, not an empty answer.
@@ -79,9 +77,9 @@ function registerSourceQueries({ add, sources, user, scope, bookSources, adapter
     let reason = 'nothing is stored under it';
     try { found = bookSources.content(ref) ?? await adapters.resolveContent(user, ref); } catch (error) { reason = error.message; }
     if (found === undefined || found === null)
-      throw Error('content.read: cannot read a reference of kind ' + JSON.stringify(ref.kind ?? null) + ' (' + reason + '). Kinds: page { number }, block { id }, worker.result { id }, and the references a source entry carries (git.diff, mail.body).');
+      throw Error('content.read: cannot read a reference of kind ' + JSON.stringify(ref.kind ?? null) + ' (' + reason + '). Kinds: page { number } or { pageId }, block { id }, worker.result { id }, and the references a source entry carries (git.diff, mail.body).');
     return found;
-  }, 'Read content by reference: a page ({ kind: "page", number }, as the footer numbers it), a block ({ kind: "block", id }), a worker result, or a reference carried by a source entry such as a diff or a mail body.');
+  }, 'Read content by reference: a page ({ kind: "page", number } in the chapter showing, or { kind: "page", pageId }), a block ({ kind: "block", id }), a worker result, or a reference carried by a source entry such as a diff or a mail body.');
 }
 
 module.exports = { readBookItem, registerSourceQueries };

@@ -17,6 +17,19 @@ const { BooksHost } = require('./books-host.cjs');
 const kdf = { N: 2 ** 10, r: 8, p: 1 };
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'adam-import-'));
 const block = (id, text) => ({ id, kind: 'paragraph', align: 'left', runs: [{ text, marks: [] }] });
+// A document's blocks and page widgets laid on one page, each block in a block of the page of its own.
+function lay(doc) {
+  const page = 'page-' + doc.chapterId.slice(0, 8);
+  doc.pages = [{ id: page }];
+  doc.pageId = page;
+  doc.nodes = [];
+  doc.blocks = doc.blocks.map((item, index) => {
+    doc.nodes.push({ id: 'n-' + item.id, type: 'text', page, x: -0.488, y: -0.488 + index * 0.1, width: 0.482, height: 0.08 });
+    return { ...item, node: 'n-' + item.id };
+  });
+  doc.panels.filter((panel) => panel.placement.kind === 'page').forEach((panel, index) => doc.nodes.push({ id: panel.id, type: 'widget', page, x: 0.006, y: -0.488 + index * 0.3, width: 0.482, height: 0.25 }));
+  return doc;
+}
 // Two vaults that differ, as two books' wallets may: what one sealed, the other could not open.
 const vaultA = { encrypt: (text) => 'A:' + Buffer.from(text).toString('base64'), decrypt: (data) => Buffer.from(data.slice(2), 'base64').toString() };
 const vaultB = { encrypt: (text) => 'B:' + Buffer.from(text).toString('base64'), decrypt: (data) => { assert.ok(data.startsWith('B:'), 'sealed for this wallet'); return Buffer.from(data.slice(2), 'base64').toString(); } };
@@ -27,9 +40,9 @@ function source(file) {
   const canvas = new Canvas(db);
   const doc = canvas.read();
   doc.blocks = [block('b1', 'Methods page'), block('b2', 'Second page')];
-  doc.blockId = 'b2';
-  doc.panels = [{ id: 'panel.widget.plan', kind: 'widget', config: { title: 'Plan', spec: { type: 'checklist-type', elements: [], libraries: ['chart@1.0.0'] } }, placement: { kind: 'page', blockId: 'b1', column: 2 } },
-    { id: 'panel.widget.pinned', kind: 'widget', config: { title: 'Pinned', spec: { elements: [] } }, placement: { kind: 'workspace', column: 3 } }];
+  doc.panels = [{ id: 'panel.widget.plan', kind: 'widget', config: { title: 'Plan', spec: { type: 'checklist-type', elements: [], libraries: ['chart@1.0.0'] } }, placement: { kind: 'page' } },
+    { id: 'panel.widget.pinned', kind: 'widget', config: { title: 'Pinned', spec: { elements: [] } }, placement: { kind: 'workspace', x: 0.1, y: 0.1, width: 0.3 } }];
+  lay(doc);
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   canvas.createChapter({ title: 'Appendix' });
   db.prepare('UPDATE widget SET state = ? WHERE id = ?').run(JSON.stringify({ values: { done: true } }), 'panel.widget.plan');
@@ -64,7 +77,8 @@ function destination(file) {
   const doc = canvas.read();
   // A block and a widget whose ids the source uses too.
   doc.blocks = [block('b1', 'This book\'s own text with the same block id')];
-  doc.panels = [{ id: 'panel.widget.plan', kind: 'widget', config: { title: 'Own plan', spec: { elements: [] } }, placement: { kind: 'workspace', column: 1 } }];
+  doc.panels = [{ id: 'panel.widget.plan', kind: 'widget', config: { title: 'Own plan', spec: { elements: [] } }, placement: { kind: 'workspace' } }];
+  lay(doc);
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   return db;
 }
@@ -81,10 +95,10 @@ test('the registry lists every kind a book owns, and nothing of its history', ()
   assert.ok(!KINDS.some((kind) => kind.kind === 'page'), 'pages are not stored, so not a kind');
   const [one, two] = chapters(src);
   assert.deepEqual(kinds.find((group) => group.kind === 'chapter').items.map((item) => [item.id, item.label, item.detail, item.conflict]),
-    [[one.id, 'Chapter 1: Methods page', '2 blocks, 1 widget', undefined], [two.id, 'Appendix', '1 block, 0 widgets', undefined]]);
+    [[one.id, 'Chapter 1: Methods page', '1 page, 1 widget', undefined], [two.id, 'Appendix', '0 pages, 0 widgets', undefined]]);
   assert.deepEqual(kinds.find((group) => group.kind === 'chapter').items[0].needs.map((need) => need.kind + ':' + need.id), ['widget-type:checklist-type', 'widget-library:chart@1.0.0']);
   const widgets = kinds.find((group) => group.kind === 'widget').items;
-  assert.deepEqual(widgets.map((item) => [item.id, item.detail]), [['panel.widget.plan', 'in the text'], ['panel.widget.pinned', 'pinned']]);
+  assert.deepEqual(widgets.map((item) => [item.id, item.detail]), [['panel.widget.plan', 'on a page'], ['panel.widget.pinned', 'pinned']]);
   assert.equal(widgets[0].conflict.with, 'panel.widget.plan', 'an id this book has is a conflict to decide');
   src.close(); dst.close();
 });
@@ -104,7 +118,8 @@ test('importing two placements together remaps them to one independent widget wi
   first.config.spec.elements = [{ kind: 'checklist', key: 'jobs', bind: binding }];
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   doc.revision = canvas.read().revision;
-  doc.panels.push({ ...first, id: 'panel.widget.second', widgetId: first.id, placement: { kind: 'page', blockId: 'b2' } });
+  doc.panels.push({ ...first, id: 'panel.widget.second', widgetId: first.id, placement: { kind: 'page' } });
+  doc.nodes.push({ id: 'panel.widget.second', type: 'widget', page: doc.pageId, x: 0.006, y: 0.2, width: 0.482, height: 0.25 });
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   src.exec('CREATE TABLE live_entries (source_id TEXT, entry_id TEXT, entry TEXT)');
   src.prepare('INSERT INTO live_entries VALUES (?, ?, ?)').run('workspace.widgets', first.id, JSON.stringify({ values: { done: false } }));
@@ -113,7 +128,8 @@ test('importing two placements together remaps them to one independent widget wi
   const chapterId = result.imported[0].as;
   const placed = store.whole().find((chapter) => chapter.id === chapterId).panels;
   assert.equal(placed.length, 2);
-  assert.deepEqual(placed.map((panel) => panel.placement.blockId).sort(), ['b1', 'b2'].map((id) => texts(dst).find((item) => item.chapterId === chapterId && item.text === (id === 'b1' ? 'Methods page' : 'Second page')).id).sort(), 'each on its block, under its id here');
+  const nodes = store.whole().find((chapter) => chapter.id === chapterId).nodes;
+  assert.deepEqual(placed.map((panel) => nodes.find((node) => node.id === panel.id)?.type), ['widget', 'widget'], 'each a block of a page of the chapter, under its id here');
   assert.ok(!placed.some((panel) => panel.id === 'panel.widget.plan'), 'a placement id this book has is new');
   assert.ok(placed.some((panel) => panel.id === 'panel.widget.second'), 'one it does not have is kept');
   assert.notEqual(placed[0].widgetId, first.id);
@@ -152,10 +168,13 @@ test('each kind round-trips into another book; ids that collide are new, referen
   assert.notEqual(text[0].id, 'b1');
   assert.equal(text[1].id, 'b2', 'an id this book does not have is kept');
   assert.ok(texts(dst).some((item) => item.id === 'b1' && item.text.includes('own text')), 'this book\'s own block is untouched');
-  assert.equal(new BookStore(dst).chapters().find((chapter) => chapter.id === imported).blockId, 'b2', 'the reader\'s place came along');
+  const contents = new BookStore(dst).contents(imported);
+  assert.equal(contents.viewPage, contents.pages[0].id, 'the reader\'s page came along');
+  assert.deepEqual(contents.blocks.map((item) => contents.nodes.find((node) => node.id === item.node)?.page), [contents.pages[0].id, contents.pages[0].id], 'each block in a block of its page');
   const widget = dst.prepare('SELECT * FROM placed_widget WHERE chapter_id = ?').get(imported);
   assert.notEqual(widget.id, 'panel.widget.plan');
-  assert.deepEqual(JSON.parse(widget.placement), { kind: 'page', blockId: text[0].id, column: 2 });
+  assert.deepEqual(JSON.parse(widget.placement), { kind: 'page' });
+  assert.equal(contents.nodes.find((node) => node.id === widget.id).type, 'widget', 'its block of the page has its new id');
   assert.deepEqual(JSON.parse(widget.state), { values: { done: true } });
   assert.equal(JSON.parse(widget.definition).type, 'checklist-type');
   assert.equal(JSON.parse(dst.prepare("SELECT settings FROM placed_widget WHERE id = 'panel.widget.plan'").get().settings).title, 'Own plan', 'this book\'s own widget is untouched');
@@ -228,7 +247,8 @@ async function app() {
   const canvas = new Canvas(db);
   const doc = canvas.read();
   doc.blocks = [block('lab', 'Lab page')];
-  doc.panels = [{ id: 'panel.widget.lab', kind: 'widget', config: { title: 'Readings', spec: { elements: [] } }, placement: { kind: 'page', blockId: 'lab', column: 2 } }];
+  doc.panels = [{ id: 'panel.widget.lab', kind: 'widget', config: { title: 'Readings', spec: { elements: [] } }, placement: { kind: 'page' } }];
+  lay(doc);
   canvas.save({ baseRevision: doc.revision, canvas: doc });
   createWallet({ doc: bookFile.documents(db).of('wallet'), vault: PLAIN }).save({ name: 'Lab login', kind: 'login', username: 'lab', secret: 'lab-password-value', allow: ['browser:https://lab.example'], site: 'https://lab.example' });
   await books.call('book.setPassword', { password: 'lab-pw' });
@@ -236,6 +256,20 @@ async function app() {
   const imports = () => fs.readdirSync(runtime.dir).filter((name) => name.startsWith('import-'));
   return { books, library, home, other, imports, chapterId: doc.chapterId };
 }
+
+test('a chapter that replaces another stands where that one stood, and no two chapters share a position', () => {
+  const dir = temp();
+  const src = source(path.join(dir, 'src.librorum'));
+  const dst = destination(path.join(dir, 'dst.librorum'));
+  const { id } = chapters(src)[0];
+  apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'chapter', id }]);
+  new BookStore(dst).addChapter('Later');
+  const before = chapters(dst).map((chapter) => chapter.title);
+  apply(handle(src, vaultA), handle(dst, vaultB), 'src', [{ kind: 'chapter', id, onConflict: 'replace' }]);
+  assert.deepEqual(chapters(dst).map((chapter) => chapter.title), before, 'the order is as it was');
+  const positions = dst.prepare('SELECT position FROM chapter').all().map((row) => row.position);
+  assert.equal(new Set(positions).size, positions.length);
+});
 
 test('a protected source: a wrong password reveals nothing; no agent can import; the import folder goes on success, cancel and error', async () => {
   const { books, library, other, imports, chapterId } = await app();
@@ -260,8 +294,9 @@ test('a protected source: a wrong password reveals nothing; no agent can import;
   assert.deepEqual(imports(), []);
   const db = books.current.db;
   assert.ok(db.prepare('SELECT 1 FROM block WHERE body LIKE ?').get('%Lab page%'));
-  assert.deepEqual({ ...db.prepare("SELECT chapter_id, json_extract(placement, '$.blockId') AS blockId FROM widget WHERE id = 'panel.widget.lab'").get() },
-    { chapter_id: result.imported.find((item) => item.kind === 'chapter').as, blockId: 'lab' });
+  const into = result.imported.find((item) => item.kind === 'chapter').as;
+  assert.equal(db.prepare("SELECT chapter_id FROM widget WHERE id = 'panel.widget.lab'").get().chapter_id, into);
+  assert.equal(db.prepare("SELECT chapter_id FROM node WHERE id = 'panel.widget.lab'").get().chapter_id, into, 'on a page of the chapter');
   assert.equal(createWallet({ doc: bookFile.documents(db).of('wallet'), vault: PLAIN }).use('Lab login', 'browser:https://lab.example', { origin: 'https://lab.example' }).secret, 'lab-password-value');
   await assert.rejects(books.call('book.import', { importId: third.importId, items: [{ kind: 'chapter', id: chapterId }] }), (error) => error.code === 'IMPORT_ENDED');
   // Into a protected book: the import is sealed at once, not at its next change.

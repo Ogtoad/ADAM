@@ -20,13 +20,14 @@ function checkOffset(block, offset) {
   }
 }
 
-// blocks: the chapter's blocks in order.
+// blocks: the chapter's blocks in reading order: page by page, each page top to bottom, then left
+// to right (export.cjs pagesOf).
 export function selectionBlocks(blocks, { start, end } = {}) {
   if (!start || !end) throw Error('Exporting a selection requires a start and end.');
   const first = blocks.findIndex(block => block.id === start.blockId);
   const last = blocks.findIndex(block => block.id === end.blockId);
   if (first < 0 || last < 0) throw Error('The selection is outside the chosen chapter.');
-  if (last < first || (first === last && end.offset <= start.offset)) throw Error('Select text in chapter order.');
+  if (last < first || (first === last && end.offset <= start.offset)) throw Error('Select text in reading order.');
   checkOffset(blocks[first], start.offset);
   checkOffset(blocks[last], end.offset);
   const result = blocks.slice(first, last + 1).flatMap((block, index, range) => {

@@ -274,7 +274,7 @@ harness-workspace/
 │   │   ├── apis.md  — API contracts and utilities. A recorded workflow can become an API contract and reusable utilities that run with a saved credential,…
 │   │   ├── books.md  — Books. A book is the whole workspace in one file; agents can list and rename, and everything else about books is the user's.
 │   │   ├── browser.md  — The embedded browser. A browser panel shows a web page inside Adam; agents can read the page and its traffic, sign in with a saved lo…
-│   │   ├── chapters-and-pages.md  — Chapters and pages. A book is organised into chapters, each with its own pages; these tools list, open, create and move them.
+│   │   ├── chapters-and-pages.md  — Chapters and pages. A book is chapters, and a chapter is numbered pages; these tools list, open, create and move them, and turn the pages of the chapter showing.
 │   │   ├── commands.md  — Running commands. An agent runs a local command with `shell.run`; it appears in a shell widget on the page, where the user sees it, a…
 │   │   ├── dispatch.md  — Dispatching work to helpers. Longer work is handed to a helper: a background run with its own tools that reports back when it ends.
 │   │   ├── export.md  — Export. A page, a chapter or the whole book can be saved as Markdown, standalone HTML or PDF.
@@ -290,7 +290,7 @@ harness-workspace/
 │   │   ├── reading.md  — Reading the canvas. How to see what is on the pages, what the user has selected, and where things are.
 │   │   ├── secrets.md  — The Secrets Wallet. Credentials are kept in the book's wallet; agents refer to them by name and never see a value.
 │   │   ├── sources.md  — Sources. A source is a live set of entries (files, Git status, running work, a feed, a mailbox) that panels show and agents can read,…
-│   │   ├── themes.md  — Appearance and themes. The look of the book is a setting of the book: columns, type, spacing, density and a theme, changed live.
+│   │   ├── themes.md  — Appearance and themes. The look of the book is a setting of the book: type, spacing, density and a theme, changed live.
 │   │   ├── triggers-and-schedules.md  — Triggers and schedules. Work can start by itself: when a connected source changes (a trigger) or at a time (a schedule).
 │   │   ├── troubleshooting.md  — When something fails. What the common errors mean and what to do next, for agents and for the user.
 │   │   ├── tutorial.md  — Tutorial: a first session. A walk through one sitting with Adam: a call, a page, a widget, a command, a chapter and a protected book.
@@ -298,7 +298,7 @@ harness-workspace/
 │   │   ├── widget-libraries.md  — Widget libraries. Scripted widgets can use external libraries (charts, diagrams) that the user has approved once and that Adam then s…
 │   │   ├── widget-scripts.md  — Widget scripts. An html element of a widget can carry a script that draws freely and talks to the workspace through the `adam` object.
 │   │   ├── widgets.md  — Widgets. A widget is a panel you compose from elements: text, fields, choices, tables, progress, buttons and drawings, with live stat…
-│   │   └── writing.md  — Writing on the canvas. Text goes onto a page as Markdown; blocks can then be replaced, erased or moved by id.
+│   │   └── writing.md  — Writing on the canvas. Text goes onto a page as Markdown, as a block with a place of its own; blocks can then be revised, replaced, erased, placed and moved by id.
 │   ├── integrations/
 │   │   ├── adam-call.cjs  — Command-line client for submitting a workspace tool call to the running app.
 │   │   ├── ahp-client.cjs  — Starts the stdio bridge in AHP mode.
@@ -2082,7 +2082,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-guide-chapters-and-pages-md"></a>
 
-**[chapters-and-pages.md](../desktop/guide/chapters-and-pages.md)** — Chapters and pages. A book is organised into chapters, each with its own pages; these tools list, open, create and move them.
+**[chapters-and-pages.md](../desktop/guide/chapters-and-pages.md)** — Chapters and pages. A book is chapters, and a chapter is numbered pages; these tools list, open, create and move them, and turn the pages of the chapter showing.
 
 - Referenced by [guide/guide.cjs](#file-desktop-guide-guide-cjs) (serves topic) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
 - Read or invoked by Readers of the in-app guide.
@@ -2194,7 +2194,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-guide-themes-md"></a>
 
-**[themes.md](../desktop/guide/themes.md)** — Appearance and themes. The look of the book is a setting of the book: columns, type, spacing, density and a theme, changed live.
+**[themes.md](../desktop/guide/themes.md)** — Appearance and themes. The look of the book is a setting of the book: type, spacing, density and a theme, changed live.
 
 - Referenced by [guide/guide.cjs](#file-desktop-guide-guide-cjs) (serves topic) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
 - Read or invoked by Readers of the in-app guide.
@@ -2250,7 +2250,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-guide-writing-md"></a>
 
-**[writing.md](../desktop/guide/writing.md)** — Writing on the canvas. Text goes onto a page as Markdown; blocks can then be replaced, erased or moved by id.
+**[writing.md](../desktop/guide/writing.md)** — Writing on the canvas. Text goes onto a page as Markdown, as a block with a place of its own; blocks can then be revised, replaced, erased, placed and moved by id.
 
 - Referenced by [guide/guide.cjs](#file-desktop-guide-guide-cjs) (serves topic) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
 - Read or invoked by Readers of the in-app guide.
