@@ -4,28 +4,17 @@
 // says what did not fit; a pinned widget takes its room from the page; text typed into a block
 // stays in it; Align lines blocks up; a text block's columns are drawn; the + opens a new page.
 const assert = require('node:assert/strict');
+const { page, wait, pause } = require('./page.cjs');
 const N = require('../canvas/blocks/nodes.mjs');
-
-async function wait(check, ms = 10000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  }
-}
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function verifyBlocks({ window, call }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
+  const { js, doc } = page({ window, call });
   window.focus();
   contents.focus();
   const before = (await call('canvas.read', {})).chapterId;
   const own = (await call('chapter.create', { title: 'Blocks check' })).chapterId;
   await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Blocks check');
-  const doc = () => call('canvas.read', {});
   // Where a node is drawn, as shares of the canvas with its centre as (0, 0).
   const drawn = (id) => js(`(() => { const c = document.getElementById('canvas').getBoundingClientRect(); const n = document.querySelector('#canvas .node[data-node-id="${id}"]'); if (!n) return null; const r = n.getBoundingClientRect();
     return { x: (r.left - c.left) / c.width - .5, y: (r.top - c.top) / c.height - .5, width: r.width / c.width, height: r.height / c.height }; })()`);

@@ -11,86 +11,21 @@
 // its number, go on to the page after it. Places are in page units (nodes.mjs): the
 // origin is the middle of the page, which runs from -0.5 to 0.5 on both axes.
 const assert = require('node:assert/strict');
-const { MOD, MOD_KEY } = require('./mod.cjs');
+const { MOD } = require('./mod.cjs');
 
-async function wait(check, ms = 10000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  }
-}
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const near = (a, b, tolerance = 0.006) => Math.abs(a - b) <= tolerance;
+const { page, wait, pause, near } = require('./page.cjs');
 
 async function verifyCanvasLayout({ window, call }) {
-  const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
-  window.focus();
-  contents.focus();
-  await wait(() => js('document.hasFocus()'));
+  const { js, send, focus, key, hold, release, click, drag, view, at, rectOf: drawn, pointOn, doc, nodeOf, settled, selected: selectedNow, editing: editingNow, stopWriting, selector: sel, entry: menuButton, menuOpen, openMenu, choose } = page({ window, call });
+  await focus();
   const before = (await call('canvas.read', {})).chapterId;
   const own = (await call('chapter.create', { title: 'Canvas layout check' })).chapterId;
   await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Canvas layout check');
 
   let pages = null;   // a second chapter of the check's own (a full page, an undone removal)
-  const doc = () => call('canvas.read', {});
-  const nodeOf = async (id) => (await doc()).nodes.find((node) => node.id === id);
-  const sel = (id) => '#canvas .node[data-node-id="' + id + '"]';
-  // The page (the canvas) on the screen, and a place on it as a point of the screen.
-  const view = () => js(`(() => { const r = document.getElementById('canvas').getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()`);
-  const at = async (x, y) => { const v = await view(); return { x: Math.round(v.left + (x + 0.5) * v.width), y: Math.round(v.top + (y + 0.5) * v.height) }; };
-  // Where a block is drawn, in page units.
-  const drawn = (id) => js(`(() => { const c = document.getElementById('canvas').getBoundingClientRect(); const n = document.querySelector(${JSON.stringify(sel(id))}); if (!n) return null; const r = n.getBoundingClientRect();
-    return { x: (r.left - c.left) / c.width - .5, y: (r.top - c.top) / c.height - .5, width: r.width / c.width, height: r.height / c.height }; })()`);
-  const pointOn = (id, fx = .5) => js(`(() => { const n = document.querySelector(${JSON.stringify(sel(id))}); if (!n) return null; const r = n.getBoundingClientRect(); for (const x of [${fx}, .3, .7, .15, .85]) for (const y of [.5, .3, .7, .15, .85]) { const px = Math.round(r.left + r.width * x), py = Math.round(r.top + r.height * y); if (n.contains(document.elementFromPoint(px, py))) return { x: px, y: py }; } return null; })()`);
-  const menuButton = (label) => `[...document.querySelectorAll('#context button')].find(n => n.textContent.trim() === ${JSON.stringify(label)})`;
-  const menuOpen = () => js(`!document.getElementById('context').hidden`);
-  const openMenu = async (point) => {
-    send({ type: 'mouseMove', x: point.x, y: point.y });
-    send({ type: 'mouseDown', x: point.x, y: point.y, button: 'right', clickCount: 1 });
-    send({ type: 'mouseUp', x: point.x, y: point.y, button: 'right', clickCount: 1 });
-    await wait(menuOpen);
-  };
-  const choose = async (...labels) => {
-    for (const label of labels) {
-      await wait(() => js(`!!${menuButton(label)}`)).catch(async (error) => { throw Error(error.message + ' — the menu has ' + JSON.stringify(await js(`[...document.querySelectorAll('#context button')].map(n => n.textContent.trim())`))); });
-      await js(`${menuButton(label)}.click()`);
-    }
-  };
-  const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
   const escape = () => key('Escape');
   const undo = () => key('z', [MOD]);
-  const hold = async (also = []) => { send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD, ...also] }); await pause(120); };
-  const release = () => send({ type: 'keyUp', keyCode: MOD_KEY });
-  // A Ctrl-drag from one point to another; during: run while still held, before the drop;
-  // cancel: Esc before letting go.
-  const drag = async (from, to, { steps = 10, during, cancel = false } = {}) => {
-    await hold();
-    send({ type: 'mouseMove', x: from.x, y: from.y, modifiers: [MOD] });
-    send({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1, modifiers: [MOD] });
-    for (let i = 1; i <= steps; i++) { send({ type: 'mouseMove', x: Math.round(from.x + (to.x - from.x) * i / steps), y: Math.round(from.y + (to.y - from.y) * i / steps), button: 'left', modifiers: [MOD, 'leftButtonDown'] }); await pause(25); }
-    if (during) await during();
-    if (cancel) { send({ type: 'keyDown', keyCode: 'Escape', modifiers: [MOD] }); send({ type: 'keyUp', keyCode: 'Escape', modifiers: [MOD] }); await pause(150); }
-    send({ type: 'mouseUp', x: to.x, y: to.y, button: 'left', clickCount: 1, modifiers: [MOD] });
-    release();
-  };
-  const settled = () => wait(async () => (await call('canvas.geometry', {})).measured === true);
-  const editingNow = () => js(`document.getElementById('canvas').dataset.editing === 'true'`);
-  const selectedNow = () => js(`[...document.querySelectorAll('#canvas .node[data-selected="true"]')].map(n => n.dataset.nodeId)`);
-  const shiftClick = async (id) => {
-    const p = await wait(() => pointOn(id));
-    send({ type: 'mouseMove', x: p.x, y: p.y, modifiers: ['shift'] });
-    send({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1, modifiers: ['shift'] });
-    send({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1, modifiers: ['shift'] });
-    await pause(150);
-  };
-  const stopWriting = async () => {
-    if (await editingNow()) { escape(); await wait(async () => !(await editingNow())); }
-  };
+  const shiftClick = async (id) => { click(await wait(() => pointOn(id)), { modifiers: ['shift'] }); await pause(150); };
   // After New ▸ Text: the new block is being sized, following the pointer from where the page was
   // right-clicked. The pointer moved to x (page units), no button held, makes it that wide; a click
   // there sets it and starts writing in it.

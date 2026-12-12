@@ -1,6 +1,6 @@
 # Adam repository map
 
-Snapshot covering the 463 Git-tracked files, including this map. Installed dependencies, build output and Git internals are outside the inventory.
+Snapshot covering the 468 Git-tracked files, including this map. Installed dependencies, build output and Git internals are outside the inventory.
 
 Use the directory tree to locate a file. Its catalogue entry links to the source, names the features it exposes, and shows relationships in both directions. Each relationship carries its evidence type. A documentation link, test, file generator or license reference has a different role from a production caller. The catalogue indexes direct relative imports and loads, links between checked-in files, static tool calls and shipped guide topics.
 
@@ -148,6 +148,8 @@ harness-workspace/
 │   │   │   └── settings.mjs  — The settings dialog behind the cog.
 │   │   ├── workspace-config.cjs  — How the workspace looks: column count, typefaces, sizes and text formatting.
 │   │   ├── workspace-config.test.cjs  — Exercises 6 named cases. Examples include “a change is validated, stored, announced and survives a restart” and “a damaged file falls…
+│   │   ├── helper-runs.test.cjs  — A helper run in Adam's own process on the real workspace with a stand-in provider.
+│   │   ├── voice-results.test.cjs  — The voice's long results on the real workspace: parts that add up, search, outline and page references.
 │   │   └── workspace.cjs  — Assembles services for an open book. Registers workspace commands, routes callers to handlers and closes owned resources.
 │   ├── books/
 │   │   ├── LIBRORUM-FORMAT.md  — Book file specification covering SQLite tables, format versions, journal integrity and protected books.
@@ -260,7 +262,7 @@ harness-workspace/
 │   │       ├── settle.mjs  — What the window does when the host refuses a save for a reason other than a newer revision (a document the host will not take as it i…
 │   │       └── settle.test.mjs  — Exercises 4 named cases. Examples include “each waiting change is saved on its own: what the host takes is kept, what it refuses is g…
 │   ├── dev/
-│   │   ├── check.cjs  — Launches a real-app check in disposable state.
+│   │   ├── check.cjs  — Runs the parts of the real-app check, each in an app and state of its own, and prints a table of results, seconds and steps.
 │   │   ├── icon/
 │   │   │   ├── adam-app.png  — Rendered application tile used as a branding asset.
 │   │   │   ├── adam-mark-dark-ink.png  — Dark standalone Adam mark.
@@ -367,7 +369,7 @@ harness-workspace/
 │   │   ├── mac.cjs  — What makes Electron's macOS distribution Adam.app: the bundle's names, its Info.plist, its icon, and its signature.
 │   │   ├── packaging.test.cjs  — Exercises 16 named cases. Examples include “zip: written archives read back, are byte-identical across runs, and keep Unix modes when…
 │   │   ├── plist.cjs  — Apple's XML property lists, as far as an app bundle's Info.plist uses them: dict, array, string, true, false, integer and real.
-│   │   ├── regression-groups.cjs  — The names of the real-app check's scenarios, each run with a book and profile of its own.
+│   │   ├── regression-groups.cjs  — The parts of the real-app check a whole run takes, each run with a book and profile of its own.
 │   │   ├── release.json  — Shared product identity, platform executable names and release packaging metadata.
 │   │   └── self-check.cjs  — The release self-check: runs a packaged Adam's --verify-workspace check on throwaway state and says PASS or FAIL.
 │   ├── runtime/
@@ -437,7 +439,10 @@ harness-workspace/
 │   │   ├── connector-check.cjs  — Real-app check of a connector (a command connection): proposed, it does nothing; approved, the book runs it, what it puts lands in th…
 │   │   ├── context-check.cjs  — Real-app checks for files and folders linked to the conversation's context.
 │   │   ├── editing-check.cjs  — Real-app check of editing across blocks, driven by the window's own keyboard (sendInputEvent) and the clipboard: Ctrl+B over a select…
-│   │   ├── electron-check.cjs  — Drives the packaged application through its window and workspace and invokes the feature-specific verification routines.
+│   │   ├── electron-check.cjs  — The parts of the real-app check by name, and the one a started app runs.
+│   │   ├── headless.cjs  — The real workspace with no window, for unit tests of what the host does by itself.
+│   │   ├── page.cjs  — The page driver of the real-app check: keys, pointer, selection, menus and where nodes are drawn, as short calls.
+│   │   ├── parts.test.cjs  — Holds that every part a whole check runs is a part of the check.
 │   │   ├── fake-cache-endpoint.cjs  — A stand-in chat-completions endpoint for tests and the dry run of the measurement script.
 │   │   ├── fixtures/
 │   │   │   ├── format-one.cjs  — Writes a format-1 book for migration checks.
@@ -2505,7 +2510,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-packaging-regression-groups-cjs"></a>
 
-**[regression-groups.cjs](../desktop/packaging/regression-groups.cjs)** — The names of the real-app check's scenarios, each run with a book and profile of its own.
+**[regression-groups.cjs](../desktop/packaging/regression-groups.cjs)** — The parts of the real-app check a whole run takes, each run with a book and profile of its own.
 
 - Referenced by [dev/check.cjs](../desktop/dev/check.cjs) (imports) · [packaging/self-check.cjs](#file-desktop-packaging-self-check-cjs) (imports)
 

@@ -7,19 +7,9 @@
 // as it was saved. It works in a chapter of its own, deleted again at the end, so it can run again
 // on the same state.
 const assert = require('node:assert/strict');
+const { page: driver, wait, pause } = require('./page.cjs');
 const { isDeepStrictEqual } = require('node:util');
 const { MOD, MOD_KEY } = require('./mod.cjs');
-
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function wait(check, ms = 15000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
-    await pause(80);
-  }
-}
 
 // Ctrl-drag the block at `from` so that its top lands a little under the bottom of `below`.
 async function dragBelow(contents, from, below) {
@@ -39,10 +29,8 @@ async function dragBelow(contents, from, below) {
 
 async function verifyUndo({ window, call }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
+  const { js, send, doc, type, key, settled } = driver({ window, call });
   const text = (block) => block.runs.map((run) => run.text).join('');
-  const doc = () => call('canvas.read', {});
   const page = doc;
   // The text in reading order: the page's blocks top to bottom, then left to right.
   const { readingOrder } = await import('../canvas/blocks/nodes.mjs');
@@ -55,15 +43,12 @@ async function verifyUndo({ window, call }) {
       send({ type: 'mouseUp', x: point.x, y: point.y, button, clickCount: n, modifiers });
     }
   };
-  const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
-  const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
   const undo = () => key('z', [MOD]);
   const redo = () => key('Z', [MOD, 'shift']);
   const blockWith = (start) => `() => [...document.querySelectorAll('#canvas .block')].find(node => node.textContent.startsWith(${JSON.stringify(start)}))`;
   const entry = (start) => `[...document.querySelectorAll('#context button')].find(node => node.firstChild?.textContent?.startsWith(${JSON.stringify(start)}))`;
   const menuEntry = (start) => js(`(()=>{ const node=${entry(start)}; return node && !document.getElementById('context').hidden ? { label: node.firstChild.textContent, disabled: node.disabled } : null })()`);
   // The window has the document's revision on screen: what it shows is what was read.
-  const settled = () => wait(async () => (await call('canvas.geometry', {})).measured === true);
 
   contents.focus();
   const chapter = await call('chapter.create', { title: 'Undo check' });

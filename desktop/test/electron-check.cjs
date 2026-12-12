@@ -26,7 +26,7 @@ async function blankPages(call) {
   if (made.length) await call('canvas.erase', { nodeIds: made.map((node) => node.id) });
 }
 
-async function verify({ window, workspace, browser, stateDir, model }) {
+async function verify({ window, workspace, browser, stateDir }) {
   assert(
     process.env.ADAM_STATE_DIR,
     'Set an isolated ADAM_STATE_DIR for workspace verification',
@@ -50,90 +50,15 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   // for blank pages: the default is set to Blank, and the first page it already made is cleared.
   // (blocks-check.cjs checks templates and first init.)
   await blankPages(call);
-  if (process.env.ADAM_CHECK_ONLY === 'action-routing') {
-    await require('./action-routing-check.cjs').verifyActionRouting({ window, js, call, wait });
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'settings-review') {
-    await verifySettingsReview({ workspace, js, call, stateDir });
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'migrated-book') {
-    await verifyMigratedBook({ window, js, call, stateDir });
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'structure-migration') {
-    await require('./structure-migration-check.cjs').verifyStructureMigration({ window, workspace, call, js, wait });
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'context-copy') {
-    await call('canvas.write', { markdown: 'Durable formatted document' });
-    await verifyContextCopy(js, require('electron').clipboard);
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'themes') {
-    await verifyThemes({ window, js, call });
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'command-status') {
-    await require('./command-status-check.cjs').verifyCommandStatus({ window, workspace, call });
-    return;
-  }
-  // ADAM_CHECK_ONLY=canvas-features runs that one group (while working on it).
-  if (process.env.ADAM_CHECK_ONLY === 'book-followups') {
-    await verifyBookFollowups({window,call,js});
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'page-reference') {
-    await verifyPageReference({ call, workspace, js });
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'panel-search') {
-    await verifyPanelSearch({ window, js, call });
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'widget-placements') {
-    await verifyWidgetPlacements({ js, call, stateDir });
-    return;
-  }
-  if (process.env.ADAM_CHECK_ONLY === 'selection-export') {
-    await verifySelectionExport({ window, js, call, stateDir });
-    return;
-  }
-  if (['canvas-features', 'canvas-geometry'].includes(process.env.ADAM_CHECK_ONLY)) {
-    await require('./canvas-features-check.cjs').verifyCanvasFeatures({
-      window, call, geometryOnly: process.env.ADAM_CHECK_ONLY === 'canvas-geometry',
-    });
-    return;
-  }
-  // ADAM_CHECK_ONLY=voice-widget: the card alone (its wrap, the eye, what it looks at, arrivals).
-  if (process.env.ADAM_CHECK_ONLY === 'voice-widget') { await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call }); return; }
-  // ADAM_CHECK_ONLY=blocks: the block canvas (places, making way, pages, pinned widgets, align, columns).
-  if (process.env.ADAM_CHECK_ONLY === 'blocks') { await require('./blocks-check.cjs').verifyBlocks({ window, call }); return; }
-  // ADAM_CHECK_ONLY=moves: the footer controls and Ctrl-dragging alone.
-  if (process.env.ADAM_CHECK_ONLY === 'moves') { await require('./moves-check.cjs').verifyMoves({ window, call }); return; }
-  // ADAM_CHECK_ONLY=libraries: the widget libraries check alone.
-  if (process.env.ADAM_CHECK_ONLY === 'libraries') { await require('./libraries-check.cjs').verifyLibraries({ window, call, workspace, wait }); return; }
-  // ADAM_CHECK_ONLY=undo: the undo check alone.
-  if (process.env.ADAM_CHECK_ONLY === 'undo') { await require('./undo-check.cjs').verifyUndo({ window, call }); return; }
-  // ADAM_CHECK_ONLY=layout: the layout containers alone (widths, heights, Ctrl+wheel, the outlines).
-  if (process.env.ADAM_CHECK_ONLY === 'layout') { await require('./layout-check.cjs').verifyLayout({ window, call }); return; }
-  // ADAM_CHECK_ONLY=canvas-layout: the page as a canvas of blocks, by hand (New ▸ and Widget ▸, making way, guides, sides, columns, turning, Align, selecting).
-  if (process.env.ADAM_CHECK_ONLY === 'canvas-layout') { await require('./canvas-layout-check.cjs').verifyCanvasLayout({ window, call }); return; }
-  // ADAM_CHECK_ONLY=placements: a selection of blocks and a widget moved as one (placements.mjs).
-  if (process.env.ADAM_CHECK_ONLY === 'placements') { await require('./placements-check.cjs').verifyPlacements({ window, call }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'editing') { await require('./editing-check.cjs').verifyEditing({ window, call, clipboard: require('electron').clipboard }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'codex-session-update') { await require('./codex-session-update.cjs').tryCodexSessionUpdate({ js }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'codex-route-thinking') { await require('./codex-route-thinking.cjs').tryRouteThinking({ js, call, workspace }); return; }
-  // ADAM_CHECK_ONLY=codex-embedded: the setting for the Codex call made by Adam's own module (no call is made).
-  if (process.env.ADAM_CHECK_ONLY === 'codex-embedded') { await require('./codex-embedded-check.cjs').verifyCodexEmbedded({ js }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'voice-session') { await require('./voice-session-check.cjs').verifyVoiceSession({ window, js, call }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'xai-voice') { await require('./xai-voice-check.cjs').verifyXaiVoice({ window, js }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'keys') { await require('./keys-check.cjs').verifyKeys({ window, call }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'sessions') { await require('./sessions-check.cjs').verifySessions({ js, call, wait }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'connector') { await require('./connector-check.cjs').verifyConnector({ call, wait }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'terminal') { await require('./terminal-check.cjs').verifyTerminal({ window, call, wait }); return; }
-  if (process.env.ADAM_CHECK_ONLY === 'browser') { await require('./browser-workflow-check.cjs').verifyBrowserWorkflow({ window, workspace, browser, wait }); return; }
+  // One part runs in one app, on a book of its own (dev/check.cjs starts them one after another).
+  const name = process.env.ADAM_CHECK_ONLY ?? '';
+  const part = PARTS[name];
+  if (!part) throw Error((name ? 'No part of the check is named "' + name + '"' : 'Name a part of the check in ADAM_CHECK_ONLY') + '. The parts: ' + Object.keys(PARTS).join(', '));
+  await part({ window, workspace, browser, stateDir, js, call, wait });
+  if (process.env.ADAM_CHECK_SIZE) console.log('CONFIG ' + JSON.stringify(await call('workspace.config', {})));
+}
+
+async function verifyBasics({ window, js, call }) {
   // A new book's chapter has no page until something is put on it: a block is written first.
   if (!(await call('canvas.read', {})).blocks.length) await call('canvas.write', { markdown: 'A first line.' });
   await wait(() => js(`!!document.querySelector('#canvas .block')`));
@@ -160,67 +85,14 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     js('document.body.innerText.includes("Durable formatted document")').catch(() => false),
   );
   console.log('PASS in-place edit, stale revision rejection, renderer reload');
-  await verifyVoiceLog({ window, js, call });
-  await require('./voice-eye-check.cjs').verifyVoiceWidget({ window, js, call });
-  // The voice checks size the window themselves; a small screen's size is put back after them.
-  if (/^\d+x\d+$/.test(process.env.ADAM_CHECK_SIZE ?? '')) { window.setContentSize(...process.env.ADAM_CHECK_SIZE.split('x').map(Number)); await delay(400); }
-  const { clipboard } = require('electron');
-  await verifyContextCopy(js, clipboard);
-  await verifyTextColour({ window, js, call, clipboard });
-  await require('./undo-check.cjs').verifyUndo({ window, call });
-  if (!process.env.ADAM_SKIP_EDITING) await require('./editing-check.cjs').verifyEditing({ window, call, clipboard });
-  await verifyThemes({ window, js, call });
-  await require('./layout-check.cjs').verifyLayout({ window, call });
-  await require('./canvas-layout-check.cjs').verifyCanvasLayout({ window, call });
-  await require('./placements-check.cjs').verifyPlacements({ window, call });
-  await require('./blocks-check.cjs').verifyBlocks({ window, call });
-  await require('./keys-check.cjs').verifyKeys({ window, call });
-  if (process.env.ADAM_CHECK_SIZE) console.log('CONFIG ' + JSON.stringify(await call('workspace.config', {})));
-  await require('./canvas-features-check.cjs').verifyCanvasFeatures({ window, call });
-  await verifyHelperRuns({ workspace, call });
-  await require('./command-status-check.cjs').verifyCommandStatus({ window, workspace, call });
-  // A result too long to hand to the voice comes back in parts that can be read on, never cut short.
+}
+
+// The search bar over a long text. (That a long result reaches the voice in parts:
+// app/voice-results.test.cjs.)
+async function verifySearchBar({ window, js, call }) {
   const long = Array.from({ length: 60 }, (_, index) => '## Section ' + index + '\n\n' + 'Lorem ipsum dolor sit amet. '.repeat(12)).join('\n\n');
   // (A write puts in what fits on a page and hands back the rest: written on, on the next pages.)
   for (let rest = long; rest;) rest = (await call('canvas.write', { markdown: rest })).notWritten?.markdown ?? '';
-  const layout = await workspace.callAsVoice('canvas.overview', {});
-  assert.equal(layout.partial, true);
-  let text = layout.part;
-  for (let next = layout.next; next !== null;) {
-    const more = await workspace.callAsVoice('result.read', { resultId: layout.resultId, offset: next });
-    text += more.part;
-    next = more.next;
-  }
-  assert.equal(text.length, layout.totalChars);
-  assert.equal(JSON.parse(text).pages.flatMap((page) => page.nodes.flatMap((node) => node.blocks ?? [])).filter((block) => block.kind === 'heading2').length, 60, 'the parts add up to the whole result');
-  // The whole result is in a file; it can be searched like grep and read around a hit.
-  assert.deepEqual(JSON.parse(fs.readFileSync(layout.file, 'utf8')), JSON.parse(text));
-  const hits = await workspace.callAsVoice('result.search', { resultId: layout.resultId, pattern: 'Section 41' });
-  assert.equal(hits.matchingLines, 1);
-  const near = await workspace.callAsVoice('result.read', { resultId: layout.resultId, fromLine: hits.matches[0].line, lines: 1 });
-  assert(near.part.includes('Section 41'));
-  // The outline of the chapter just written (the book may hold other chapters by now).
-  const showingChapter = (await call('chapter.list', {})).chapters.find((chapter) => chapter.current).number;
-  const outline = await workspace.callAsVoice('canvas.search', { kinds: ['heading2'], chapter: showingChapter });
-  // In a book of one chapter the outline fits whole. With more, each hit also names its chapter
-  // (and an earlier part of the check may have left one), and it may come in parts: read whole.
-  const chapterCount = (await call('chapter.list', {})).chapters.length;
-  if (chapterCount === 1) assert.equal(outline.partial, undefined, 'the outline alone fits');
-  let outlined = outline;
-  if (outline.partial) {
-    let whole = outline.part;
-    for (let next = outline.next; next !== null;) {
-      const more = await workspace.callAsVoice('result.read', { resultId: outline.resultId, offset: next });
-      whole += more.part;
-      next = more.next;
-    }
-    outlined = JSON.parse(whole);
-  }
-  assert.equal(outlined.results.length, 60);
-  const pageRef = await workspace.callAsVoice('content.read', { ref: { kind: 'page', number: 1 } });
-  assert((pageRef.partial ? pageRef.part : JSON.stringify(pageRef)).replace(/\s/g, '').includes('"number":1'), 'a page can be read by reference');
-  await assert.rejects(workspace.callAsVoice('content.read', { ref: { kind: 'chapter', id: 'x' } }), /cannot read a reference of kind "chapter".*Kinds: page/);
-  console.log('PASS long results come in parts, outline and page references work');
   // Workspace search: Ctrl+F from anywhere opens the bar; typing lists matches from every page;
   // arrow keys and Enter open one, which turns to its page and highlights the block.
   const key = (keyCode, modifiers = []) => {
@@ -278,6 +150,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   })()`);
   assert.deepEqual(terminalKeeps, { plain: [false, false], shifted: [true, true] });
   console.log('PASS Ctrl+F search over ' + blocksSearched + ' blocks: empty state, keyboard choice opens the page and highlights the block, Escape, terminal keeps Ctrl+F');
+}
+
+async function verifyScriptedWidget({ window, workspace, js, call }) {
   // A scripted widget: its JavaScript runs in a frame of its own, draws there, and reaches the
   // workspace through the bridge with the tools of whoever made it (here, the voice assistant).
   const scripted = await workspace.callAsVoice('widget.create', { title: 'Scripted check', panelId: 'panel.widget.scripted', pinned: true, spec: { elements: [{ kind: 'html',
@@ -321,8 +196,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   assert.equal(window.webContents.mainFrame.framesInSubtree.find((frame) => frame.url.startsWith('adam-widget://frame/panel.widget.scripted/')), widgetFrame, 'the widget kept running through a re-render');
   await call('widget.close', { panelId: scripted.panelId });
   console.log('PASS scripted widget renders, calls the workspace with its author\'s tools, follows its state');
-  await require('./context-check.cjs').verifyContextLinks({ js, call, workspace, wait });
-  await require('./libraries-check.cjs').verifyLibraries({ window, call, workspace, wait });
+}
+
+async function verifyEffectAndTerminal({ call }) {
   const effect = await call('ui.effect', {
     target: { canvasId: 'workspace', element: { kind: 'panel', id: 'panel.voice' } },
     action: 'highlight',
@@ -340,6 +216,9 @@ async function verify({ window, workspace, browser, stateDir, model }) {
   await call('terminal.resize', { sessionId: terminal.sessionId, cols: 62, rows: 18 });
   await call('terminal.stop', { sessionId: terminal.sessionId });
   console.log('PASS addressed effect acknowledgement and interactive PTY');
+}
+
+async function verifyBrowser({ window, workspace, browser, call }) {
   const page = createServer((_req, res) => {
     res.setHeader('Content-Type', 'text/html');
     res.end('<title>Target</title><h1>Browser evidence</h1>');
@@ -359,16 +238,10 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     page.close();
   }
   console.log('PASS isolated browser inspection and DevTools');
-  // The browser workflow in a chapter of its own, as when it runs alone: the chapter showing is
-  // full of the long text above by now.
-  {
-    const before = (await call('canvas.read', {})).chapterId;
-    const own = (await call('chapter.create', { title: 'Browser workflow' })).chapterId;
-    await call('canvas.write', { markdown: 'Before the browser.\n\nKeep this paragraph on its page.' });
-    await require('./browser-workflow-check.cjs').verifyBrowserWorkflow({ window, workspace, browser, wait });
-    await call('chapter.open', { chapterId: before });
-    await call('chapter.delete', { chapterId: own });
-  }
+  await require('./browser-workflow-check.cjs').verifyBrowserWorkflow({ window, workspace, browser, wait });
+}
+
+async function verifyMcpStdio({ workspace }) {
   // Electron's own executable runs the bridge as Node, so a packaged app needs no Node installed.
   const client = spawn(
     process.execPath,
@@ -404,75 +277,76 @@ async function verify({ window, workspace, browser, stateDir, model }) {
     client.stdin.end();
   }
   console.log('PASS real MCP stdio round-trip and scope rejection');
-  await require('./moves-check.cjs').verifyMoves({ window, call });
-  await require('./moves-check.cjs').verifyBookDelete({ window, call, books: workspace.books });
-  await verifyBooks({ window, js, call, stateDir, workspace });
-  if (process.argv.includes('--verify-hardware')) {
-    if (process.env.ADAM_FAKE_MEDIA === '1')
-      throw Error('Hardware check requires real media devices');
-    const observation = await js(`(async()=>{
-      const stream=await navigator.mediaDevices.getUserMedia({audio:true})
-      const ctx=new AudioContext()
-      try {
-        await ctx.resume()
-        const analyser=ctx.createAnalyser()
-        ctx.createMediaStreamSource(stream).connect(analyser)
-        let peak=0
-        const wave=new Float32Array(analyser.fftSize)
-        for(let i=0;i<15;i++){
-          await new Promise(r=>setTimeout(r,40))
-          analyser.getFloatTimeDomainData(wave)
-          for(const sample of wave)peak=Math.max(peak,Math.abs(sample))
-        }
-        const tone=ctx.createOscillator(),gain=ctx.createGain()
-        gain.gain.value=0.012
-        tone.connect(gain).connect(ctx.destination);tone.start();tone.stop(ctx.currentTime+0.15)
-        await new Promise(r=>tone.onended=r)
-        return {input:stream.getAudioTracks()[0].label,peak,outputChannels:ctx.destination.channelCount,sampleRate:ctx.sampleRate}
-      } finally {stream.getTracks().forEach(t=>t.stop());await ctx.close()}
-    })()`);
-    assert(observation.peak > 0 && observation.outputChannels > 0);
-    console.log('PASS real microphone and local output path', JSON.stringify(observation));
-  }
-  await require('./mcp-check.cjs').verifyMcp({ js, workspace, call, stateDir });
-  if (model) {
-    let child;
-    const observe = (run) => {
-      if (run.role === 'worker') child = run;
-    };
-    workspace.agents.on('added', observe);
+}
+
+// With --verify-hardware: a real microphone and a real output.
+async function verifyHardware({ js }) {
+  if (process.env.ADAM_FAKE_MEDIA === '1')
+    throw Error('Hardware check requires real media devices');
+  const observation = await js(`(async()=>{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true})
+    const ctx=new AudioContext()
     try {
-      const resultPromise = workspace.coordinate('Write one brief sentence about the sky.');
-      resultPromise.catch(() => {});
-      await wait(() => child, 120000);
-      // A run works in the background; its panel opens when someone asks to see it.
-      await call('agent.show', { runId: child.runId });
-      await wait(
-        () =>
-          call('canvas.read', {}).then((d) =>
-            d.panels.some((p) => p.config?.runId === child.runId),
-          ),
-        10000,
-      );
-      // New page: an empty page after the one showing, which the window turns to.
-      const pagesBefore = await js(`document.querySelectorAll('#pages ol button[data-page]').length`);
-      await js('document.querySelector("[aria-label=\'New page\']").click()');
-      await wait(() => js(`document.querySelectorAll('#pages ol button[data-page]').length === ${pagesBefore} + 1 && document.querySelector('#pages [aria-current=page]')?.dataset.newPage === 'true'`));
-      await js(`document.activeElement?.blur?.(); true`);
-      const result = await resultPromise;
-      assert(result.output.trim().length > 0);
-      assert.equal(workspace.agents.get(result.runId).state, 'complete');
-      const snapshot = workspace.agents.snapshot(result.chatUri);
-      assert(snapshot.state.turns.length);
-      console.log(
-        'PASS a helper on the routed provider (' + (await call('models.read', {})).routes.worker.provider + ') completed: AHP output, page turn, result',
-        result.runId,
-      );
-    } finally {
-      workspace.agents.off('added', observe);
-    }
+      await ctx.resume()
+      const analyser=ctx.createAnalyser()
+      ctx.createMediaStreamSource(stream).connect(analyser)
+      let peak=0
+      const wave=new Float32Array(analyser.fftSize)
+      for(let i=0;i<15;i++){
+        await new Promise(r=>setTimeout(r,40))
+        analyser.getFloatTimeDomainData(wave)
+        for(const sample of wave)peak=Math.max(peak,Math.abs(sample))
+      }
+      const tone=ctx.createOscillator(),gain=ctx.createGain()
+      gain.gain.value=0.012
+      tone.connect(gain).connect(ctx.destination);tone.start();tone.stop(ctx.currentTime+0.15)
+      await new Promise(r=>tone.onended=r)
+      return {input:stream.getAudioTracks()[0].label,peak,outputChannels:ctx.destination.channelCount,sampleRate:ctx.sampleRate}
+    } finally {stream.getTracks().forEach(t=>t.stop());await ctx.close()}
+  })()`);
+  assert(observation.peak > 0 && observation.outputChannels > 0);
+  console.log('PASS real microphone and local output path', JSON.stringify(observation));
+}
+
+// With --verify-model: a helper run on the routed provider, for real.
+async function verifyModel({ workspace, js, call }) {
+  let child;
+  const observe = (run) => {
+    if (run.role === 'worker') child = run;
+  };
+  workspace.agents.on('added', observe);
+  try {
+    const resultPromise = workspace.coordinate('Write one brief sentence about the sky.');
+    resultPromise.catch(() => {});
+    await wait(() => child, 120000);
+    // A run works in the background; its panel opens when someone asks to see it.
+    await call('agent.show', { runId: child.runId });
+    await wait(
+      () =>
+        call('canvas.read', {}).then((d) =>
+          d.panels.some((p) => p.config?.runId === child.runId),
+        ),
+      10000,
+    );
+    // New page: an empty page after the one showing, which the window turns to.
+    const pagesBefore = await js(`document.querySelectorAll('#pages ol button[data-page]').length`);
+    await js('document.querySelector("[aria-label=\'New page\']").click()');
+    await wait(() => js(`document.querySelectorAll('#pages ol button[data-page]').length === ${pagesBefore} + 1 && document.querySelector('#pages [aria-current=page]')?.dataset.newPage === 'true'`));
+    await js(`document.activeElement?.blur?.(); true`);
+    const result = await resultPromise;
+    assert(result.output.trim().length > 0);
+    assert.equal(workspace.agents.get(result.runId).state, 'complete');
+    const snapshot = workspace.agents.snapshot(result.chatUri);
+    assert(snapshot.state.turns.length);
+    console.log(
+      'PASS a helper on the routed provider (' + (await call('models.read', {})).routes.worker.provider + ') completed: AHP output, page turn, result',
+      result.runId,
+    );
+  } finally {
+    workspace.agents.off('added', observe);
   }
 }
+
 // Click inside the rendered text so the menu receives the same target as it does from a pointer.
 async function verifyContextCopy(js, clipboard) {
   for (const [label, selected] of [['Copy', true], ['Copy text', false]]) {
@@ -581,73 +455,6 @@ async function verifyTextColour({ window, js, call, clipboard }) {
   console.log('PASS text colour: right-click a selection, pick a swatch, kept with the selection, in the document after a reload, removed with Default, read back as [text]{color=purple}');
 }
 
-async function verifyHelperRuns({ workspace, call }) {
-  const seen = { requests: 0, holding: false, aborted: false };
-  const server = createServer(async (request, response) => {
-    let body = '';
-    for await (const chunk of request) body += chunk;
-    const { messages, tools } = JSON.parse(body);
-    seen.requests += 1;
-    seen.tools = tools?.map((tool) => tool.function.name);
-    // Usage as OpenAI reports it: the second request of the loop reuses the first one's prefix.
-    seen.bodies = [...(seen.bodies ?? []), body];
-    const reused = seen.bodies.length > 1 && body.startsWith(seen.bodies.at(-2).slice(0, -2)) ? 1024 : 0;
-    const reply = (message) => response.end(JSON.stringify({ choices: [{ message }],
-      usage: { prompt_tokens: 1500, completion_tokens: 9, prompt_tokens_details: { cached_tokens: reused } } }));
-    if (messages.some((message) => message.role === 'user' && message.content.startsWith('Hold'))) {
-      seen.holding = true;
-      response.on('close', () => { if (!response.writableFinished) seen.aborted = true; });
-      return;
-    }
-    if (messages.at(-1).role === 'tool') return reply({ role: 'assistant', content: 'Wrote the line. ' + messages.at(-1).content.slice(0, 40) });
-    reply({ role: 'assistant', content: null, tool_calls: [{ id: 'call-1', type: 'function',
-      function: { name: 'canvas_write', arguments: JSON.stringify({ markdown: 'Helper line from the stand-in provider' }) } }] });
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const before = (await call('models.read', {})).routes.worker;
-  try {
-    await call('models.save', { providers: { openai: { baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1', apiKey: 'stand-in' } },
-      routes: { worker: { provider: 'openai', model: 'stand-in' } } });
-    const run = await call('agent.dispatch', { prompt: 'Write one line on the canvas.' });
-    const done = await wait(() => {
-      const current = workspace.agents.get(run.runId);
-      if (['error', 'cancelled'].includes(current.state)) throw Error('Helper run ' + current.state + ': ' + current.error);
-      return current.state === 'complete' && current;
-    }, 30000);
-    assert.match(done.output, /^Wrote the line\./);
-    assert(seen.tools.includes('canvas_write'), 'the run\'s tools reach the provider as functions');
-    assert.deepEqual(done.tools.map((tool) => [tool.toolName, tool.success]), [['workspace.recent', true], ['canvas.write', true]]);
-    const blocks = (await call('canvas.read', {})).blocks;
-    assert(JSON.stringify(blocks).includes('Helper line from the stand-in provider'), 'the tool call wrote to the canvas');
-    const events = (await call('agent.logs', { runId: run.runId, stream: 'events' })).entries.map((entry) => entry.text);
-    assert(events.some((text) => text.startsWith('Started worker in Adam\'s own process on openai')));
-    assert(events.some((text) => text.startsWith('Tool call canvas.write')));
-    assert((await call('agent.logs', { runId: run.runId, stream: 'output' })).entries.length > 0);
-    const diagnosis = await call('agent.diagnose', { runId: run.runId });
-    assert.deepEqual([diagnosis.stage, diagnosis.ranOn, diagnosis.toolCalls], ['finished', 'openai, in Adam\'s own process', 1]);
-    assert.equal('cleanup' in diagnosis, false);
-    // Each request of the loop was measured, counts only, and is readable by the cache.metrics tool.
-    const cache = (await call('cache.metrics', { route: 'openai' })).groups.find((group) => group.kind === 'tool-loop');
-    assert.deepEqual([cache.requests, cache.hits, cache.countersMissing, cache.models], [2, 1, 0, ['stand-in']]);
-    assert(!JSON.stringify(await call('cache.metrics', {})).includes('Helper line'), 'no prompt or tool text in the metrics');
-    const access = await call('access.report', { agent: 'worker' });
-    assert.match(access.description, /one run in Adam's own process, completed by the provider its model is on \(openai by default\)/);
-    assert.equal(access.tools.some((tool) => tool.tool === 'model.complete'), false);
-    // Cancelled mid-completion: the run ends at once and its request to the provider is aborted.
-    const held = await call('agent.dispatch', { prompt: 'Hold until cancelled.' });
-    await wait(() => seen.holding, 15000);
-    const stopped = await call('agent.cancelHandoff', { runId: held.runId, turnId: held.turnId });
-    assert.equal(stopped.state, 'cancelled');
-    await wait(() => seen.aborted, 5000);
-    const sessions = await call('agent.sessions', {});
-    assert(JSON.stringify(sessions).includes(held.runId));
-    console.log('PASS helper runs in the host: tool call through the broker, answer and log recorded, append-only prefix measured in cache.metrics, cancellation aborts the provider request, access report and diagnosis');
-  } finally {
-    await call('models.save', { routes: { worker: before }, providers: { openai: { apiKey: '-' } } }).catch(() => {});
-    server.close();
-  }
-}
 // The voice widget's log: oldest first with the newest at the foot, following new lines,
 // staying put while scrolled back, and expanding (kept with the widget through a reload).
 async function verifyVoiceLog({ window, js, call }) {
@@ -1402,4 +1209,62 @@ async function verifyPageReference({ call, workspace, js }) {
   console.log('PASS page 3 can be read by reference before and after navigation, with text offsets and pinned objects');
 }
 
-module.exports = { verify };
+const clipboard = () => require('electron').clipboard;
+// (Each file is required by its name where it is used: the packaged app carries the ones named.)
+// A line of text on the page, for the parts that work on one.
+async function written({ js, call }) {
+  await call('canvas.write', { markdown: 'Durable formatted document' });
+  await wait(() => js('document.querySelector("#canvas .block")?.textContent.includes("Durable formatted document")'));
+}
+// The parts of the check by name. A whole run takes the ones packaging/regression-groups.cjs
+// lists; the others are tried by hand (test/LIVE-CHECKS.md).
+const PARTS = {
+  basics: verifyBasics,
+  'voice-log': verifyVoiceLog,
+  'voice-widget': (c) => require('./voice-eye-check.cjs').verifyVoiceWidget(c),
+  'context-copy': (c) => written(c).then(() => verifyContextCopy(c.js, clipboard())),
+  'text-colour': (c) => written(c).then(() => verifyTextColour({ ...c, clipboard: clipboard() })),
+  undo: (c) => require('./undo-check.cjs').verifyUndo(c),
+  editing: (c) => require('./editing-check.cjs').verifyEditing({ ...c, clipboard: clipboard() }),
+  themes: verifyThemes,
+  layout: (c) => require('./layout-check.cjs').verifyLayout(c),
+  'canvas-layout': (c) => require('./canvas-layout-check.cjs').verifyCanvasLayout(c),
+  placements: (c) => require('./placements-check.cjs').verifyPlacements(c),
+  blocks: (c) => require('./blocks-check.cjs').verifyBlocks(c),
+  keys: (c) => require('./keys-check.cjs').verifyKeys(c),
+  moves: (c) => require('./moves-check.cjs').verifyMoves(c),
+  'book-delete': (c) => require('./moves-check.cjs').verifyBookDelete({ ...c, books: c.workspace.books }),
+  'canvas-features': (c) => require('./canvas-features-check.cjs').verifyCanvasFeatures(c),
+  'canvas-geometry': (c) => require('./canvas-features-check.cjs').verifyCanvasFeatures({ ...c, geometryOnly: true }),
+  'command-status': (c) => require('./command-status-check.cjs').verifyCommandStatus(c),
+  'search-bar': verifySearchBar,
+  'scripted-widget': (c) => written(c).then(() => verifyScriptedWidget(c)),
+  'context-links': (c) => require('./context-check.cjs').verifyContextLinks(c),
+  libraries: (c) => require('./libraries-check.cjs').verifyLibraries(c),
+  'effect-and-terminal': verifyEffectAndTerminal,
+  terminal: (c) => require('./terminal-check.cjs').verifyTerminal(c),
+  browser: verifyBrowser,
+  'mcp-stdio': verifyMcpStdio,
+  mcp: (c) => require('./mcp-check.cjs').verifyMcp(c),
+  books: (c) => written(c).then(() => verifyBooks(c)),
+  'settings-review': verifySettingsReview,
+  'action-routing': (c) => require('./action-routing-check.cjs').verifyActionRouting(c),
+  'migrated-book': verifyMigratedBook,
+  'structure-migration': (c) => require('./structure-migration-check.cjs').verifyStructureMigration(c),
+  'panel-search': verifyPanelSearch,
+  'page-reference': verifyPageReference,
+  'widget-placements': verifyWidgetPlacements,
+  'selection-export': verifySelectionExport,
+  'book-followups': verifyBookFollowups,
+  'voice-session': (c) => require('./voice-session-check.cjs').verifyVoiceSession(c),
+  'xai-voice': (c) => require('./xai-voice-check.cjs').verifyXaiVoice(c),
+  'codex-embedded': (c) => require('./codex-embedded-check.cjs').verifyCodexEmbedded(c),
+  sessions: (c) => require('./sessions-check.cjs').verifySessions(c),
+  connector: (c) => require('./connector-check.cjs').verifyConnector(c),
+  hardware: verifyHardware,
+  model: verifyModel,
+  'codex-session-update': (c) => require('./codex-session-update.cjs').tryCodexSessionUpdate(c),
+  'codex-route-thinking': (c) => require('./codex-route-thinking.cjs').tryRouteThinking(c),
+};
+
+module.exports = { verify, parts: Object.keys(PARTS) };

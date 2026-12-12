@@ -4,30 +4,18 @@
 // three back, Ctrl+Shift+Z moves them again, and the chapter opened again has them there. Then Go
 // to (Mod+P), and text of another size and font kept when written in.
 const assert = require('node:assert/strict');
+const { page, wait, pause } = require('./page.cjs');
 const { MOD, MOD_KEY } = require('./mod.cjs');
-
-async function wait(check, ms = 10000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  }
-}
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function verifyPlacements({ window, call }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
+  const { js, send, doc } = page({ window, call });
   window.focus();
   contents.focus();
   await wait(() => js('document.hasFocus()'));
   const before = (await call('canvas.read', {})).chapterId;
   const own = (await call('chapter.create', { title: 'Placements check' })).chapterId;
   await wait(async () => (await js(`document.getElementById('chapter').textContent`)) === 'Placements check');
-  const doc = () => call('canvas.read', {});
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#888"/></svg>';
   // A new chapter has no page until something is written: a text block, a picture and a widget,
   // each with a place of its own (page units, the page's centre at 0, 0).

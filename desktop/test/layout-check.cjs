@@ -7,23 +7,12 @@
 // made way for by a chapter as it opens, and given its place when it has none. Driven with real input events, in a chapter
 // of its own.
 const assert = require('node:assert/strict');
+const { page, wait, pause } = require('./page.cjs');
 const { MOD, MOD_KEY } = require('./mod.cjs');
-
-async function wait(check, ms = 10000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 160));
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  }
-}
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function verifyLayout({ window, call }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
+  const { js, send, doc } = page({ window, call });
   const focus = async () => {
     window.focus();
     contents.focus();
@@ -39,7 +28,6 @@ async function verifyLayout({ window, call }) {
   // The size key: Alt (Option on a Mac) unless the book chose another.
   const SIZE = 'alt';
   const SIZE_KEY = 'Alt';
-  const doc = () => call('canvas.read', {});
   const nodeNow = async (id) => (await doc()).nodes.find((node) => node.id === id);
   let other = null;
   try {

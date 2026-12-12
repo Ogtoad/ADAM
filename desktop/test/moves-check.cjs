@@ -7,25 +7,13 @@
 // Ctrl is let go, moving nothing; a chapter deleted with the terminal on it stopped; a book
 // deleted with its file. Its chapters and its book are deleted again at the end.
 const assert = require('node:assert/strict');
+const { page, wait, pause } = require('./page.cjs');
 const { MOD, MOD_KEY } = require('./mod.cjs');
 const fs = require('node:fs');
 
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function wait(check, ms = 15000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
-    await pause(80);
-  }
-}
-
 async function verifyMoves({ window, call }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
-  const doc = () => call('canvas.read', {});
+  const { js, send, doc, type, key, settled } = page({ window, call });
   const titles = async () => (await call('chapter.list', {})).chapters.map((chapter) => chapter.title);
   // The middle of an element, found by a script run in the page.
   const at = (finder) => js(`(()=>{const node=(${finder})(); if(!node) return null; const r=node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }})()`);
@@ -36,8 +24,6 @@ async function verifyMoves({ window, call }) {
       send({ type: 'mouseUp', x: point.x, y: point.y, button, clickCount: n, modifiers });
     }
   };
-  const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
-  const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
   const focus = async () => {
     if (await js('document.hasFocus()')) return;
     window.focus();
@@ -89,7 +75,6 @@ async function verifyMoves({ window, call }) {
     return shown;
   }
   // The window has the document's revision on screen.
-  const settled = () => wait(async () => (await call('canvas.geometry', {})).measured === true);
   const nodeEl = (id) => `() => document.querySelector('#canvas .node[data-node-id="${id}"]')`;
   const nodeOf = async (id) => (await doc()).nodes.find((node) => node.id === id);
   const pageButton = (number) => `document.querySelector('#pages ol button[data-page="${number}"]')`;
@@ -311,8 +296,7 @@ async function verifyMoves({ window, call }) {
 // that was open before opens in its place.
 async function verifyBookDelete({ window, call, books }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
+  const { js, send } = page({ window, call });
   const at = (finder) => js(`(()=>{const node=(${finder})(); if(!node) return null; const r=node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }})()`);
   const click = (point) => { send({ type: 'mouseMove', x: point.x, y: point.y }); send({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1 }); send({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1 }); };
   const entry = (label) => `() => [...document.querySelectorAll('#context button')].find((node) => node.firstChild?.textContent === ${JSON.stringify(label)} && node.offsetParent)`;

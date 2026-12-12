@@ -5,24 +5,12 @@
 // longer does, the key held to move things can be another one, and Reset keys puts all of it
 // back. It leaves the workspace's keys as the defaults.
 const assert = require('node:assert/strict');
+const { page, wait, pause } = require('./page.cjs');
 const { MOD, MOD_KEY } = require('./mod.cjs');
-
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function wait(check, ms = 15000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
-    await pause(80);
-  }
-}
 
 async function verifyKeys({ window, call }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
-  const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
+  const { js, send, key } = page({ window, call });
   const open = () => js('document.getElementById("dialog").open');
   const close = async () => { await js('document.getElementById("dialog").close()'); await wait(async () => !(await open())); };
   const row = (action) => `document.querySelector('.key-bindings [data-action="${action}"]')`;

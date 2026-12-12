@@ -8,27 +8,15 @@
 // (deleted at the end) and closes its widgets, so the check passes again on the same state. With
 // ADAM_SHOTS set, each thing is photographed in dark and 1930s there.
 const assert = require('node:assert/strict');
+const { page, wait, pause } = require('./page.cjs');
 const { MOD, MOD_KEY } = require('./mod.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function wait(check, ms = 15000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 240));
-    await pause(80);
-  }
-}
-
 async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots = process.env.ADAM_SHOTS }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
+  const { js, send, doc, key, type } = page({ window, call });
   const text = (runs = []) => runs.map((run) => run.text).join('');
-  const doc = () => call('canvas.read', {});
   const at = (finder) => js(`(()=>{const node=(${finder})(); if(!node) return null; const r=node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height) }})()`);
   const click = (point, { count = 1, button = 'left' } = {}) => {
     send({ type: 'mouseMove', x: point.x, y: point.y });
@@ -37,8 +25,6 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
       send({ type: 'mouseUp', x: point.x, y: point.y, button, clickCount: n });
     }
   };
-  const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
-  const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
   const theme = async (name) => {
     await call('workspace.configure', { theme: name });
     await wait(() => js(`document.documentElement.classList.contains('theme-${name}')`));

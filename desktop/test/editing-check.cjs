@@ -6,29 +6,16 @@
 // the page and a paste too long says the rest did not fit. It works in a chapter of its own,
 // deleted again at the end.
 const assert = require('node:assert/strict');
+const { page: driver, wait, pause } = require('./page.cjs');
 const { MOD, WORD } = require('./mod.cjs');
-
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function wait(check, ms = 15000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw Error('Timed out waiting for ' + check.toString().slice(0, 200));
-    await pause(80);
-  }
-}
 
 async function verifyEditing({ window, call, clipboard }) {
   const contents = window.webContents;
-  const js = (source) => contents.executeJavaScript(source, true);
-  const send = (event) => contents.sendInputEvent(event);
+  const { js, send, type, key } = driver({ window, call });
   const text = (block) => block.runs.map((run) => run.text).join('');
   const page = async () => await call('canvas.read', {});
   const blocks = async () => (await page()).blocks.filter((block) => text(block));
   const lines = async () => (await blocks()).map(text);
-  const type = (value) => { for (const keyCode of value) send({ type: 'char', keyCode }); };
-  const key = (keyCode, modifiers = []) => { send({ type: 'keyDown', keyCode, modifiers }); send({ type: 'keyUp', keyCode, modifiers }); };
   const blockWith = (start) => `[...document.querySelectorAll('#canvas .block')].find(node => node.textContent.startsWith(${JSON.stringify(start)}))`;
   // A selection or caret set in the page's own text: from offset a of the block starting with
   // one text to offset b of the block starting with another.
