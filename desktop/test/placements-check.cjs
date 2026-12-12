@@ -38,12 +38,12 @@ async function verifyPlacements({ window, call }) {
   await wait(() => js(`!!document.querySelector('#canvas .panel[data-panel-id="${widgetId}"]')`));
 
   // The three put somewhere on the page, free nodes from then on: the paragraph and the widget
-  // from the fourth column, the picture from the seventh (the page is twelve columns across),
-  // each three wide.
-  await call('canvas.place', { blockId: textId, column: 4, span: 3, at: .1 });
-  await call('canvas.place', { blockId: pictureId, column: 7, span: 3, at: .3 });
-  await call('canvas.place', { panelId: widgetId, column: 4, span: 3, at: .72 });
-  await call('canvas.place', { blockId: tailId, column: 10, span: 3, at: .9 });
+  // from a quarter of the way across, the picture from the middle, each a quarter of the page
+  // wide (places are in hundredths of the page: three of its twelve columns are 25).
+  await call('canvas.place', { blockId: textId, x: 25, width: 25, y: 10 });
+  await call('canvas.place', { blockId: pictureId, x: 50, width: 25, y: 30 });
+  await call('canvas.place', { panelId: widgetId, x: 25, width: 25, y: 72 });
+  await call('canvas.place', { blockId: tailId, x: 75, width: 25, y: 90 });
   const places = async () => {
     const page = await call('page.read', {});
     const of = (id) => (page.blocks.find((block) => block.id === id) ?? page.panels.find((panel) => panel.id === id)).place;
@@ -62,7 +62,7 @@ async function verifyPlacements({ window, call }) {
   await wait(async () => { const [a, b, wide] = [await boxOf(text), await boxOf(picture), await pageWide()]; return a && b && Math.abs(b.left - a.left - wide / 4) < 6; });
   await pause(600);
   const start = await places();
-  assert.deepEqual([start.text.column, start.picture.column, start.widget.column], [4, 7, 4]);
+  assert.deepEqual([start.text.x, start.picture.x, start.widget.x], [25, 50, 25]);
   console.log('PASS a paragraph, a picture and a widget each stand where they were put on the page (' + JSON.stringify(start) + ')');
 
   // (Not writing: a check before this one may have left the caret in the text, and Shift with a
@@ -89,10 +89,10 @@ async function verifyPlacements({ window, call }) {
   const hold = async () => { send({ type: 'keyDown', keyCode: MOD_KEY, modifiers: [MOD] }); await pause(120); };
   const undo = () => { send({ type: 'keyDown', keyCode: 'z', modifiers: [MOD] }); send({ type: 'keyUp', keyCode: 'z', modifiers: [MOD] }); };
   const redo = () => { send({ type: 'keyDown', keyCode: 'Z', modifiers: [MOD, 'shift'] }); send({ type: 'keyUp', keyCode: 'Z', modifiers: [MOD, 'shift'] }); };
-  // (Places compare within a sixth of a column and a little of the page's height: a node let go
+  // (Places compare within a sixth of a column (a column: a twelfth of the page, 8.33) and a little of the page's height: a node let go
   // comes to rest on the line nearest it.)
-  const near = (a, b) => ['text', 'picture', 'widget'].every((key) => Math.abs(a[key].column - b[key].column) < .17 && Math.abs((a[key].span ?? 0) - (b[key].span ?? 0)) < .17 && Math.abs((a[key].at ?? 0) - (b[key].at ?? 0)) < .035);
-  const moved = (by) => Object.fromEntries(Object.entries(start).map(([key, place]) => [key, { ...place, column: place.column + by }]));
+  const near = (a, b) => ['text', 'picture', 'widget'].every((key) => Math.abs(a[key].x - b[key].x) < 1.5 && Math.abs((a[key].width ?? 0) - (b[key].width ?? 0)) < 1.5 && Math.abs((a[key].y ?? 0) - (b[key].y ?? 0)) < 3.5);
+  const moved = (by) => Object.fromEntries(Object.entries(start).map(([key, place]) => [key, { ...place, x: place.x + by * 100 / 12 }]));
   const left = moved(-3);
   // The picture grabbed at its left, its middle and its right, and let go three columns to the
   // left: wherever it is grabbed, the three go three columns to the left, and the page shows a
@@ -140,17 +140,17 @@ async function verifyPlacements({ window, call }) {
     for (let i = 1; i <= 10; i++) { send({ type: 'mouseMove', x: Math.round(grab.x - (grab.x - edge) * i / 10), y: grab.y + 4 * i, button: 'left', modifiers: [MOD, 'leftButtonDown'] }); await pause(25); }
     send({ type: 'mouseUp', x: edge, y: grab.y + 40, button: 'left', clickCount: 1, modifiers: [MOD] });
     send({ type: 'keyUp', keyCode: MOD_KEY });
-    const now = await wait(async () => { const at = await places(); return at.picture.at > left.picture.at + .01 && at; }).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify(await places())); });
-    assert(Math.abs(now.text.column - 1) < .17 && Math.abs(now.picture.column - 4) < .17 && Math.abs(now.widget.column - 1) < .17, 'the group stops at the page\'s edge: ' + JSON.stringify(now));
-    const down = now.picture.at - left.picture.at;
-    assert(Math.abs(now.text.at - left.text.at - down) < .035 && Math.abs(now.widget.at - left.widget.at - down) < .035, 'all three went down by as much: ' + JSON.stringify([left, now]));
+    const now = await wait(async () => { const at = await places(); return at.picture.y > left.picture.y + 1 && at; }).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify(await places())); });
+    assert(Math.abs(now.text.x) < 1.5 && Math.abs(now.picture.x - 25) < 1.5 && Math.abs(now.widget.x) < 1.5, 'the group stops at the page\'s edge: ' + JSON.stringify(now));
+    const down = now.picture.y - left.picture.y;
+    assert(Math.abs(now.text.y - left.text.y - down) < 3.5 && Math.abs(now.widget.y - left.widget.y - down) < 3.5, 'all three went down by as much: ' + JSON.stringify([left, now]));
     console.log('PASS dragged past the edge the group stops at the page\'s edge, and goes down as one (' + JSON.stringify(now) + ')');
   }
 
   // The side of one of the three dragged two columns out: all three are made two columns wider,
   // the widget too, and one Ctrl+Z makes them as they were.
   {
-    const spans = async () => { const now = await places(); return [now.text.span, now.picture.span, now.widget.span]; };
+    const spans = async () => { const now = await places(); return [now.text.width, now.picture.width, now.widget.width]; };
     const was = await spans();
     await selectAll();
     const on = await wait(() => pointOn(picture, .5));
@@ -164,9 +164,9 @@ async function verifyPlacements({ window, call }) {
     for (let i = 1; i <= 10; i++) { send({ type: 'mouseMove', x: Math.round(grip.x + (to - grip.x) * i / 10), y: grip.y, button: 'left', modifiers: [MOD, 'leftButtonDown'] }); await pause(25); }
     send({ type: 'mouseUp', x: to, y: grip.y, button: 'left', clickCount: 1, modifiers: [MOD] });
     send({ type: 'keyUp', keyCode: MOD_KEY });
-    const wider = await wait(async () => { const now = await spans(); return now.every((span, at) => Math.abs(span - was[at] - 2) < .17) && now; }).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify([was, await spans()])); });
+    const wider = await wait(async () => { const now = await spans(); return now.every((span, at) => Math.abs(span - was[at] - 200 / 12) < 1.5) && now; }).catch(async (error) => { throw Error(error.message + ' ' + JSON.stringify([was, await spans()])); });
     undo();
-    await wait(async () => (await spans()).every((span, at) => Math.abs(span - was[at]) < .05)).catch(async (error) => { throw Error(error.message + ' undone: ' + JSON.stringify([was, await spans()])); });
+    await wait(async () => (await spans()).every((span, at) => Math.abs(span - was[at]) < .45)).catch(async (error) => { throw Error(error.message + ' undone: ' + JSON.stringify([was, await spans()])); });
     console.log('PASS the side of one of three selected nodes dragged two columns out makes all three two columns wider, the widget too; one Ctrl+Z makes them as they were (' + JSON.stringify(was) + ' → ' + JSON.stringify(wider) + ')');
   }
 

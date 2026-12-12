@@ -150,3 +150,18 @@ test('server settings are checked before anything is stored', async (t) => {
   await assert.rejects(mcp.add({ name: '', transport: 'stdio', command: 'a' }), /Give the server a name/);
   assert.deepEqual(mcp.list(), []);
 });
+
+test('a server takes its secrets from entries of the Secrets Wallet by name: they are allowed to it while it is there, and read when it connects', async (t) => {
+  const { script, wallet, make } = setup(t);
+  const { commands, mcp } = make();
+  await assert.rejects(mcp.add({ name: 'Missing', transport: 'stdio', command: process.execPath, args: [script], fromWallet: { env: { GREETING: 'Nowhere' } } }), /No entry named Nowhere in the Secrets Wallet/);
+  wallet.save({ name: 'Greeting key', kind: 'api-key', secret: 'from-an-entry', allow: ['shell'] });
+  const added = await mcp.add({ name: 'Named', transport: 'stdio', command: process.execPath, args: [script], fromWallet: { env: { GREETING: 'Greeting key' } } });
+  assert.equal(added.status, 'connected', added.error);
+  assert.deepEqual(added.fromWallet, { env: { GREETING: 'Greeting key' } });
+  assert.equal(await commands.call('mcp.named.echo', { text: 'hi' }, owner(commands)), 'hi from-an-entry');
+  // The entry is not copied: it stays one, now allowed to the server too.
+  assert.deepEqual(wallet.list().map((item) => [item.name, item.allow]), [['Greeting key', ['shell', 'program:mcp-named']]]);
+  mcp.remove('named');
+  assert.deepEqual(wallet.list().map((item) => [item.name, item.allow]), [['Greeting key', ['shell']]]);
+});

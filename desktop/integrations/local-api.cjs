@@ -38,6 +38,8 @@ const tokenKey=token=>createHash('sha256').update(String(token)).digest()
 const proofOf=(key,side,a,b)=>createHmac('sha256',key).update(side+'\n'+a+'\n'+b).digest('base64url')
 const NONCE=/^[A-Za-z0-9_-]{16,128}$/
 
+// Operations that change nothing, by name: what a model may ask for side by side in one step.
+const READS=/^(canvas\.(overview|selection|search|read)|page\.(read|list|context)|read\.(page|block)|book\.(search|readHit|list)|chapter\.list|widget\.(read|list)|sources\.(list|snapshot)|source\.info|shell\.(read|list)|result\.(read|search)|guide\.(list|read)|helper\.(sessions|read|history|inbox)|context\.list|library\.list|workspace\.config|access\.report|operation\.status|mcp\.tools)$/
 class LocalAPI {
   // describe(name): the descriptor of any host command, for attachments bound to a worker run,
   // whose tools are the run's own grants and not the public list.
@@ -88,7 +90,14 @@ class LocalAPI {
     fs.writeFileSync(descriptor,JSON.stringify({socket:this.socket,token}),{mode:0o600})   // private by the profile's ACL on Windows
     const grant=this.grants.get(token)
     grant.descriptors=new Map(descriptors.map(tool=>[tool.name,tool]))
-    return {descriptor,token,calls:()=>grant.calls,revoke:()=>{
+    return {descriptor,token,calls:()=>grant.calls,
+      // The attachment of a session that goes on over several runs (a provider process kept open
+      // between its turns holds it): it is the run's whose turn it is (bind), and nobody's
+      // between turns (rest: no tool, so nothing runs). The tools a process was started with
+      // are the ones it knows, so a bind is for the same tools.
+      bind:({runId,tools,descriptors=[]})=>{grant.id=runId;grant.runId=runId;grant.tools=new Set(tools);grant.descriptors=new Map(descriptors.map(tool=>[tool.name,tool]));grant.calls=0},
+      rest:()=>{grant.runId='ended';grant.tools=new Set()},
+      revoke:()=>{
       this.grants.delete(token);fs.rmSync(descriptor,{force:true})
       for(const [socket,held] of this.attached)if(held===grant)socket.destroy()
     }}
@@ -289,15 +298,16 @@ class LocalAPI {
         const alias=name=>name.replace(/[^A-Za-z0-9_-]/g,'_')
         if(m.method==='tools/list')return {tools:[...grant.tools].map(name=>{
           const d=grant.descriptors?.get(name)??this.describe(name)
-          return d&&{name:alias(name),description:d.description,inputSchema:d.inputSchema}
+          // One that only reads says so, so a client that runs such calls of one step side by side can.
+          return d&&{name:alias(name),description:d.description,inputSchema:d.inputSchema,...(READS.test(name)?{annotations:{readOnlyHint:true}}:{})}
         }).filter(Boolean)}
         if(m.method==='tools/call') {
           const name=[...grant.tools].find(tool=>tool===p.name||alias(tool)===p.name)
-          if(!name)return fail('Unknown tool '+p.name+'. Tools: '+[...grant.tools].map(alias).join(', '))
+          if(!name){try{this.agents?.log?.(grant.id,'event','Tool call refused '+String(p.name).slice(0,200)+': the run has no tool of that name')}catch{};return fail('Unknown tool '+p.name+'. Tools: '+[...grant.tools].map(alias).join(', '))}
           if(++grant.calls>grant.maxCalls)return fail('Too many tool calls in one turn; finish with what you have.')
           try {
             return {content:[{type:'text',text:text(await this.invoke(grant.id,name,p.arguments||{},grant))}]}
-          } catch(e) {return fail(name+' failed: '+e.message)}
+          } catch(e) {return fail(require('../agents/helpers/tool-feedback.cjs').failed(name,e))}
         }
         throw named('Method not found: '+m.method,-32601)
       }

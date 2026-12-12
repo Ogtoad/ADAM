@@ -181,3 +181,37 @@ test('an audit yields the workflows it shows, with a utility for each, including
   assert.deepEqual(combined.combines, ['list-tickets', 'get-tickets']);
   assert.deepEqual(combined.utility.steps[1], { call: 'get-tickets', as: 'item', params: { id: '$steps.found.results.0.id' } });
 });
+
+test('a session interface uses the site\'s kept cookies; refused, it signs in again with the account and keeps the new cookies', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-api-'));
+  const sources = new LiveSources(path.join(dir, 'live.sqlite'), { authorize: () => true });
+  t.after(() => { sources.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  const wallet = createWallet({ file: path.join(dir, 'wallet.json') });
+  const site = 'https://shop.example';
+  wallet.save({ kind: 'account', name: 'shop account', site, username: 'ada', secret: 'account-password', allow: ['api:shop'] });
+  wallet.keepCookies({ origin: site, cookies: 'sid=kept-from-the-panel' });
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), cookie: init.headers?.cookie ?? null, body: init.body ?? null });
+    if (String(url).endsWith('/login')) return { ok: true, status: 200, headers: { getSetCookie: () => ['sid=signed-in-again; Path=/; Max-Age=3600; HttpOnly'] }, text: async () => '{}' };
+    const fine = init.headers?.cookie === 'sid=signed-in-again' || (init.headers?.cookie === 'sid=kept-from-the-panel' && calls.length === 1);
+    return { ok: fine, status: fine ? 200 : 401, text: async () => JSON.stringify(fine ? { items: [] } : { error: 'signed out' }) };
+  };
+  const apis = createApis({ file: path.join(dir, 'apis.json'), wallet, sources, scope, fetchImpl });
+  apis.saveContract({ id: 'shop', name: 'Shop', baseUrl: site + '/api', auth: { type: 'session', credential: 'shop account', login: { path: '/login', method: 'POST', body: { user: '$username', pass: '$password' } } },
+    endpoints: [{ id: 'orders', method: 'GET', path: '/orders', query: [] }] });
+  apis.saveProgram({ id: 'orders', name: 'Orders', api: 'shop', call: 'orders' });
+  apis.approve('shop', true);
+  // The kept session is used: no sign-in.
+  await apis.run('orders');
+  assert.deepEqual(calls.map((call) => [call.url.replace(site, ''), call.cookie]), [['/api/orders', 'sid=kept-from-the-panel']]);
+  // The site refuses it later: the account signs in again, and the new cookies are kept for next time.
+  calls.length = 0;
+  calls.push({ url: 'seed' });
+  await apis.run('orders').catch(() => {});
+  calls.shift();
+  const order = calls.map((call) => call.url.replace(site, ''));
+  assert.ok(order.includes('/api/login'), order.join(', '));
+  assert.equal(wallet.cookiesFor(site).header, 'sid=signed-in-again');
+  assert.ok(wallet.list().find((item) => item.kind === 'cookies').expiresAt, 'it knows when they run out');
+});

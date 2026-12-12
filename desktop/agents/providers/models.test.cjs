@@ -266,7 +266,7 @@ test('providers that act for a worker get its tools: Codex and Claude over MCP, 
   const sent = posts[1].messages.filter((m) => m.role === 'tool');
   assert.deepEqual(sent.map((m) => m.tool_call_id), ['c1', 'c2', 'c3']);
   assert.equal(sent[0].content, '{"blockIds":["b1"]}');
-  assert.match(sent[1].content, /canvas\.erase failed: Unknown block x/);
+  assert.match(sent[1].content, /"outcome":"failed","tool":"canvas\.erase","because":"Unknown block x"/);
   assert.match(sent[2].content, /Unknown tool shell_run\. Tools: canvas_write, canvas_erase/);
 
   // Without tools nothing changes for the thread.
@@ -485,6 +485,16 @@ test('a route can have Adam run the steps on Claude: the provider only writes te
   assert.match(asked[0].args[asked[0].args.indexOf('--system-prompt') + 1], /^You are a helper\.[\s\S]*ADAM_TOOL \{"name"[\s\S]*- canvas\.read: Read[\s\S]*- canvas\.write: Write/);
   assert.equal(asked[0].input, 'The assignment:\nWrite the plan.');
   assert.match(asked[4].input, /1\. You called canvas\.read with \{\}\n   Result: \{"pages":1\}\n2\. You called canvas\.write[\s\S]*3\. You called \? with \{\}\n   Result: That ADAM_TOOL line was not valid JSON[\s\S]*4\. You called rm\.rf[\s\S]*Unknown tool rm\.rf/);
+  // A step may hold several calls, a line each: they run in order in that one step, and the next is asked with every result.
+  asked.length = 0; called.length = 0;
+  replies.splice(0, replies.length, 'ADAM_TOOL {"name": "canvas.read", "arguments": {"page": 1}}\nADAM_TOOL {"name": "canvas.read", "arguments": {"page": 2}}\nADAM_TOOL {"name": "canvas.write", "arguments": {"markdown": "x"}}', 'Both read, one written.');
+  const many = await models.complete({ role: 'worker', system: 'You are a helper.', prompt: 'Read both and write.', tools, workspace: '/somewhere',
+    callTool: async (name, args) => { called.push([name, args]); return { ok: true }; } });
+  assert.equal(many.text, 'Both read, one written.');
+  assert.deepEqual(called, [['canvas.read', { page: 1 }], ['canvas.read', { page: 2 }], ['canvas.write', { markdown: 'x' }]]);
+  assert.equal(asked.length, 2, 'three calls took one step');
+  assert.match(asked[0].args[asked[0].args.indexOf('--system-prompt') + 1], /A step may hold several calls/);
+  assert.match(asked[1].input, /1\. You called canvas\.read with \{"page":1\}[\s\S]*2\. You called canvas\.read with \{"page":2\}[\s\S]*3\. You called canvas\.write/);
   // The same route with the provider running its own steps is unchanged, and the endpoint never stores the choice.
   models.save({ routes: { worker: { provider: 'claude', model: 'sonnet', loop: '' } } });
   assert.deepEqual(models.read().routes.worker, { provider: 'claude', model: 'sonnet' });
@@ -799,4 +809,155 @@ test('a provider closing stdin during discovery leaves the app running and retur
   });
   const choices = await createModels({ stateDir: dir() }).helperOptions('claude');
   assert(choices.some(choice => choice.id === 'sonnet'));
+});
+
+test('a Claude session that goes on keeps its process between turns: the next turn is its next message, a stopped turn ends it, a batch that ended the run lets it finish, and it is closed with its call', async () => {
+  const opened = [];
+  const claudeStream = (given) => {
+    const one = { args: given.args, owner: given.owner, sent: [], ended: false, onMessage: given.onMessage };
+    one.closed = new Promise((resolve) => { one.close = resolve; });
+    given.signal?.addEventListener('abort', () => { one.ended = true; one.close({ code: 143, stderr: '', stray: '' }); });
+    opened.push(one);
+    return { send: (message) => one.sent.push(message.message.content), end: () => { one.ended = true; one.close({ code: 0, stderr: '', stray: '' }); }, closed: one.closed };
+  };
+  const models = createModels({ stateDir: dir(), claudeStream, claudeRunner: async () => { throw new Error('not the print mode'); } });
+  models.save({ routes: { worker: { provider: 'claude', model: 'sonnet' } } });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const answer = (one, text) => { one.onMessage({ type: 'user', isReplay: true }); one.onMessage({ type: 'result', is_error: false, result: text, session_id: 's' }); };
+  const turn = (prompt, more = {}) => models.complete({ role: 'worker', system: 'You coordinate.', coordinator: true, prompt, warmKey: 'coordinator:call-1', record: more.record, signal: more.signal });
+
+  // The coordinator of a call: its first turn starts the process, which belongs to an owner of its own, and stays.
+  const first = turn('events 1', { record: ['user: hello'] });
+  await tick();
+  assert.equal(opened.length, 1);
+  assert.ok(opened[0].owner, 'not the run\'s: kept past it');
+  assert.match(opened[0].sent[0], /user: hello[\s\S]*events 1/);
+  answer(opened[0], 'Decided 1');
+  assert.equal((await first).text, 'Decided 1');
+  assert.equal(opened[0].ended, false, 'kept open');
+  // Its second turn is the next message to the same process, told only what is new of the record.
+  const second = turn('events 2', { record: ['user: hello', 'voice: hi', 'user: move the table'] });
+  await tick();
+  assert.equal(opened.length, 1, 'no new process');
+  assert.match(opened[0].sent[1], /voice: hi[\s\S]*user: move the table[\s\S]*events 2/);
+  assert.doesNotMatch(opened[0].sent[1], /user: hello/);
+  answer(opened[0], 'Decided 2');
+  assert.equal((await second).text, 'Decided 2');
+  // A batch that carried the answer ended the run: the turn is left to end by itself, and the next waits for it.
+  const early = new AbortController();
+  const third = turn('events 3', { signal: early.signal });
+  await tick();
+  early.abort(Object.assign(Error('ended by its batch'), { drain: true }));
+  await assert.rejects(third);
+  assert.equal(opened[0].ended, false, 'not killed');
+  const fourth = turn('events 4');
+  await tick();
+  assert.equal(opened[0].sent.length, 3, 'waits for the turn before it');
+  answer(opened[0], 'Closing line of 3');
+  await tick(); await tick();
+  assert.equal(opened[0].sent[3], 'events 4');
+  answer(opened[0], 'Decided 4');
+  assert.equal((await fourth).text, 'Decided 4');
+  // A turn that is stopped takes the process with it; the next starts one.
+  const stop = new AbortController();
+  const fifth = turn('events 5', { signal: stop.signal });
+  await tick();
+  stop.abort(Error('stopped'));
+  await assert.rejects(fifth);
+  assert.equal(opened[0].ended, true);
+  const sixth = turn('events 6');
+  await tick();
+  assert.equal(opened.length, 2);
+  answer(opened[1], 'Decided 6');
+  await sixth;
+  // Other instructions: not the same session to Claude, so a process of its own.
+  const other = models.complete({ role: 'worker', system: 'Other instructions.', coordinator: true, prompt: 'x', warmKey: 'coordinator:call-1' });
+  await tick();
+  assert.equal(opened.length, 3);
+  assert.equal(opened[1].ended, true, 'the one it replaces is closed');
+  answer(opened[2], 'ok');
+  await other;
+  // The call ended: nothing of it stays open.
+  await models.cool();
+  assert.equal(opened[2].ended, true);
+  await models.close();
+});
+
+test('a kept Claude session continues in its own process: a follow-up of the same session is written to it, and forgetting the session closes it', async () => {
+  const opened = [];
+  const claudeStream = (given) => {
+    const one = { args: given.args, sent: [], ended: false, onMessage: given.onMessage };
+    one.closed = new Promise((resolve) => { one.close = resolve; });
+    given.signal?.addEventListener('abort', () => { one.ended = true; one.close({ code: 143, stderr: '', stray: '' }); });
+    opened.push(one);
+    return { send: (message) => one.sent.push(message.message.content), end: () => { one.ended = true; one.close({ code: 0, stderr: '', stray: '' }); }, closed: one.closed };
+  };
+  const models = createModels({ stateDir: dir(), claudeStream, claudeRunner: async () => { throw new Error('not the print mode'); } });
+  models.save({ routes: { worker: { provider: 'claude', model: 'sonnet' } } });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const answer = (one, text) => { one.onMessage({ type: 'user', isReplay: true }); one.onMessage({ type: 'result', is_error: false, result: text }); };
+  const a = models.complete({ role: 'worker', prompt: 'Find the receipt', keep: true });
+  await tick();
+  const id = opened[0].args[opened[0].args.indexOf('--session-id') + 1];
+  answer(opened[0], 'Found it');
+  const done = await a;
+  assert.equal(done.session.id, id);
+  assert.equal(opened[0].ended, false);
+  // The follow-up: the same session, so the same process, with no --resume of a new one.
+  const b = models.complete({ role: 'worker', prompt: 'Now total it', keep: true, resume: done.session, forkParent: true });
+  await tick();
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0].sent, ['Find the receipt', 'Now total it']);
+  answer(opened[0], 'It is 831');
+  const next = await b;
+  assert.deepEqual([next.text, next.session.id, next.session.resumed], ['It is 831', id, true]);
+  await models.close();
+  assert.equal(opened[0].ended, true);
+});
+
+test('a scope\'s workers may run on a model of their own, chosen in that scope\'s section; with none they run on the dispatch model', () => {
+  const models = createModels({ stateDir: dir() });
+  assert.equal(models.scopeSelection('page'), null);
+  models.save({ scopes: { page: { provider: 'claude', model: 'sonnet', effort: 'high' }, browser: null } });
+  assert.deepEqual(models.scopeSelection('page'), { provider: 'claude', model: 'sonnet', effort: 'high' });
+  assert.deepEqual(models.read().scopes, { page: { provider: 'claude', model: 'sonnet', effort: 'high' } });
+  assert.throws(() => models.save({ scopes: { kitchen: { provider: 'claude' } } }), /Unknown scope kitchen/);
+  assert.throws(() => models.save({ scopes: { system: { provider: 'openai', model: 'x' } } }), /Set an API key before running the system workers/);
+  models.save({ scopes: { page: null } });
+  assert.equal(models.scopeSelection('page'), null);
+});
+
+test('the endpoint\'s key is read from its store each time, so a key added or removed in the Secrets Wallet counts at once', () => {
+  let key = '';
+  const models = createModels({ stateDir: dir(), keyStore: { name: 'OpenAI-compatible endpoint', use: 'api:models', variable: 'OPENAI_API_KEY', read: () => key, write: (value) => { key = value; } } });
+  assert.deepEqual(models.read().providers.openai, { baseUrl: 'https://api.openai.com/v1', hasKey: false, keyName: 'OpenAI-compatible endpoint', keyUse: 'api:models', keyVariable: 'OPENAI_API_KEY' });
+  key = 'sk-added-in-the-wallet';
+  assert.equal(models.read().providers.openai.hasKey, true);
+  assert.equal(models.endpoint().apiKey, 'sk-added-in-the-wallet');
+  key = '';
+  assert.equal(models.endpoint().apiKey, '');
+});
+
+test('a run whose commands are not allowed outright has no shell of its provider: Claude is not given Bash, so every command goes through a shell widget', async () => {
+  const seen = [];
+  const claudeStream = (given) => {
+    seen.push(given.args);
+    let close;
+    const closed = new Promise((resolve) => { close = resolve; });
+    setImmediate(() => { given.onMessage({ type: 'user', isReplay: true }); given.onMessage({ type: 'result', is_error: false, result: 'done' }); });
+    return { send: () => {}, end: () => close({ code: 0, stderr: '', stray: '' }), closed };
+  };
+  const models = createModels({ stateDir: dir(), claudeStream, claudeRunner: async () => { throw new Error('not the print mode'); } });
+  models.save({ routes: { worker: { provider: 'claude', model: 'sonnet' } } });
+  const tools = [{ name: 'canvas.read', description: 'Read', inputSchema: { type: 'object' } }];
+  const ask = (commands) => models.complete({ role: 'worker', prompt: 'Do it', tools, mcpServer: () => ({ command: 'node', args: [] }), workspace: dir(), commands, live: { attach: () => {}, status: () => {} } });
+  await ask(true);
+  await ask(false);
+  const disallowed = (args) => args[args.indexOf('--disallowedTools') + 1];
+  const allowedTools = (args) => args[args.indexOf('--allowedTools') + 1];
+  assert.equal(disallowed(seen[0]), 'Agent');
+  assert.match(allowedTools(seen[0]), /\bBash\b/);
+  assert.equal(disallowed(seen[1]), 'Agent,Bash');
+  assert.doesNotMatch(allowedTools(seen[1]), /\bBash\b/);
+  await models.close();
 });

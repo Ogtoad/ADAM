@@ -1,4 +1,4 @@
-// A call whose audio travels through the host as PCM (voice/xai-backend.cjs): the same surface as
+// A call whose audio travels through the host as PCM (voice/port/port-server.cjs): the same surface as
 // AudioCall and PipelineCall in media.mjs, but with no peer connection. What the microphone
 // hears is handed to the host as 16-bit PCM, a chunk at a time, while the microphone is open;
 // what the service says arrives as PCM chunks (feed) and is played one after the other without

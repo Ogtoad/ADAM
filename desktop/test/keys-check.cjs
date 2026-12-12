@@ -38,7 +38,7 @@ async function verifyKeys({ window, call }) {
 
   key(',', [MOD]);
   await wait(open);
-  await js('document.querySelector("[data-tab=keys]").click()');
+  await js('document.querySelector("[data-tab=input]").click()');
   await wait(() => js(`!!${row('settings')}`));
   assert.deepEqual(await bound('settings'), ['Mod+,']);
   assert.deepEqual(await bound('redo'), ['Mod+Shift+Z', 'Mod+Y']);
@@ -73,7 +73,7 @@ async function verifyKeys({ window, call }) {
   console.log('PASS keys: a key added in Settings works at once, one that is taken or types is refused, a removed one stops');
 
   // Another key held to move and resize: the outlines follow it, and the old one shows none.
-  await js('document.querySelector("[data-tab=keys]").click()');
+  await js('document.querySelector("[data-tab=input]").click()');
   await wait(() => js(`!!${row('settings')}`));
   await js(`(() => { const input = document.querySelector('.settings-holder:not([hidden]) select'); input.value = 'alt'; input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await wait(async () => (await call('workspace.config')).layoutKey === 'alt');
@@ -93,7 +93,7 @@ async function verifyKeys({ window, call }) {
   // Reset keys: the defaults again, here and in the book.
   key('F8');
   await wait(open);
-  await js('document.querySelector("[data-tab=keys]").click()');
+  await js('document.querySelector("[data-tab=input]").click()');
   await wait(() => js(`!!${row('settings')}`));
   // Behaviour: the wheel's page turning and the microphone's mode are set here, kept with the
   // book, and the wheel obeys at once.
@@ -110,11 +110,11 @@ async function verifyKeys({ window, call }) {
   // The global talk key is offered, off unless chosen (it is not chosen here: it would take F9 from the desktop).
   assert.equal(await js(`document.querySelector('[data-setting="globalTalk"]').value`), 'off');
   assert.equal((await call('workspace.config')).globalTalkStatus.mode, 'off');
-  assert.equal(await js(`[...document.querySelectorAll('#dialog-form button')].find(node => node.textContent === 'Save').disabled`), true, 'the microphone is not waiting for Save');
+  assert.equal(await js(`[...document.querySelectorAll('#dialog-form button')].some(node => node.textContent === 'Save')`), false, 'every section applies at once: there is no Save');
   // The pane is laid out by what a call is made of, and what can be chosen follows who opens
   // the session: one Adam opens itself lets the turn's end, the voice and who thinks be chosen.
   assert.deepEqual(await js(`[...document.querySelectorAll('.settings-holder:not([hidden]) .settings-pane > .settings-group > h3')].map(node => node.textContent)`),
-    ['Session', 'Hearing', 'Speaking', 'Call', 'Memory across calls', 'Memory']);
+    ['Session', 'Hearing', 'Speaking', 'Call']);
   const shows = (setting) => js(`(() => { const node = document.querySelector('[data-setting="${setting}"]'); return !!node && !node.closest('[hidden]'); })()`);
   assert.equal(await js(`document.querySelector('[data-setting="session"]').value`), 'codex');
   assert.equal(await shows('turnDetection'), false);
@@ -131,23 +131,23 @@ async function verifyKeys({ window, call }) {
   if (process.env.ADAM_SHOTS) {
     const shot = async (name) => require('node:fs').writeFileSync(require('node:path').join(process.env.ADAM_SHOTS, name), (await contents.capturePage()).toPNG());
     await shot('settings-voice.png');
-    await js('document.querySelector("[data-tab=workspace]").click()');
+    await js('document.querySelector("[data-tab=canvas]").click()');
     await wait(() => js(`!!document.querySelector('[data-setting="layoutWheel"]')`));
     await shot('settings-workspace.png');
     await js('document.querySelector("[data-tab=voice]").click()');
   }
   // Models: the dispatched helpers' model is picked from the provider's list (typed only when the
   // provider gives none), and choosing Claude offers Claude's models.
-  await js('document.querySelector("[data-tab=helperModels]").click()');
-  await wait(() => js(`!!document.querySelector('.model-route-model')`), 40000);
-  await js(`(() => { const pick = document.querySelector('.model-route select'); pick.value = 'claude'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await wait(() => js(`[...document.querySelectorAll('.model-route-model select option')].some(option => /sonnet/i.test(option.value))`));
-  assert.equal(await js(`document.querySelector('.model-route-model input').hidden`), true, 'a provider with a list is picked from, not typed');
-  assert.deepEqual(await js(`[...document.querySelectorAll('.model-route-name strong')].map(node => node.textContent)`), ['Helper model', 'Default dispatch model']);
+  await js('document.querySelector("[data-tab=coordination]").click()');
+  await wait(() => js(`!!document.querySelector('.settings-holder:not([hidden]) .model-route-model')`), 40000);
+  await js(`(() => { const pick = document.querySelector('.settings-holder:not([hidden]) .model-route select'); pick.value = 'claude'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await wait(() => js(`[...document.querySelectorAll('.settings-holder:not([hidden]) .model-route-model select option')].some(option => /sonnet/i.test(option.value))`));
+  assert.equal(await js(`document.querySelector('.settings-holder:not([hidden]) .model-route-model input').hidden`), true, 'a provider with a list is picked from, not typed');
+  assert.deepEqual(await js(`[...document.querySelectorAll('.settings-holder:not([hidden]) .model-route-name strong')].map(node => node.textContent)`), ['Helper model', 'Default dispatch model', 'Turns nobody started by talking', 'Research workers']);
   await js('document.querySelector("[data-tab=voice]").click()');
   await call('workspace.configure', { wheelTurnsPages: true, voiceInput: 'open' });
   await wait(() => js(`document.querySelector('[data-setting="voiceInput"]').value === 'open'`));
-  await js('document.querySelector("[data-tab=keys]").click()');
+  await js('document.querySelector("[data-tab=input]").click()');
   await wait(() => js(`document.querySelector('[data-setting="wheelTurnsPages"] input').checked === true`));
   await js(`[...document.querySelectorAll('.settings-holder:not([hidden]) button')].find(node => node.textContent === 'Reset keys').click()`);
   await wait(async () => (await bound('settings')).join() === 'Mod+,');

@@ -195,6 +195,10 @@ const layoutHeldKey = (choice) => (choice === 'auto' ? (MAC ? 'meta' : 'ctrl') :
 const sizeHeldKey = (choice, layout) => (choice === 'auto' ? (layoutHeldKey(layout) === 'alt' ? (MAC ? 'meta' : 'ctrl') : 'alt') : choice);
 const sameHeldKey = (layout, size) => layoutHeldKey(layout) === sizeHeldKey(size, layout);
 
+// The settings that are the person's at this computer, not the book's (createWorkspaceConfig input).
+const INPUT = ['keys', 'layoutKey', 'sizeKey', 'wheelTurnsPages', 'voiceInput', 'globalTalk'];
+const only = (values, keys) => Object.fromEntries(keys.filter((key) => values[key] !== undefined).map((key) => [key, values[key]]));
+
 function merge(current, patch) {
   const next = { ...current };
   for (const [key, value] of Object.entries(patch)) {
@@ -214,17 +218,32 @@ function merge(current, patch) {
 // no dictionary for is refused by name.
 // globalTalk: the talk key outside the window ({ apply({ globalTalk, keys }), status() }), given
 // the book's choice the same way.
-function createWorkspaceConfig({ stateDir, doc, notify = () => {}, themes = null, spelling = null, globalTalk = null }) {
+// input: where the settings of the person at this computer are kept ({ read(), write(values) },
+// read() null when nothing is kept yet): the keys, the key held to move and resize, the wheel,
+// the microphone and the talk key (INPUT). They are the same in every book, so they are not
+// the book's; a book that still holds some gives them once, to a computer that has none yet.
+// Without input (a test, a tool), they are kept with the rest.
+function createWorkspaceConfig({ stateDir, doc, input = null, notify = () => {}, themes = null, spelling = null, globalTalk = null }) {
   const store = require('../books/librorum-file.cjs').documentOf({ doc, file: stateDir && path.join(stateDir, 'workspace-config.json') });
   let current;
-  try { current = sanitize(store.read()); }
+  let stored = null;
+  try { stored = store.read(); current = sanitize(stored); }
   catch { current = { ...DEFAULTS }; }
+  if (input) {
+    let mine = null;
+    try { mine = input.read(); } catch {}
+    if (mine && typeof mine === 'object') current = { ...current, ...only(sanitize(mine), INPUT) };
+    else { try { input.write(only(current, INPUT)); } catch {} }
+  }
   const spell = (config) => { try { spelling?.apply({ spellcheck: config.spellcheck, spellLanguages: [...config.spellLanguages] }); } catch {} };
   const talk = (config) => { try { globalTalk?.apply({ globalTalk: config.globalTalk, keys: config.keys }); } catch {} };
   spell(current);
   talk(current);
   const write = (next) => {
-    store.write(next);
+    if (input) {
+      if (INPUT.some((key) => JSON.stringify(next[key]) !== JSON.stringify(current[key]))) input.write(only(next, INPUT));
+      store.write(Object.fromEntries(Object.entries(next).filter(([key]) => !INPUT.includes(key))));
+    } else store.write(next);
     current = next;
     spell(current);
     talk(current);
@@ -284,4 +303,4 @@ function registerWorkspaceConfig({ add, config, themes = null }) {
   );
 }
 
-module.exports = { DEFAULTS, DEFAULT_KEYS, DENSITIES, KEY_ACTIONS, LAYOUT_KEYS, VOICE_INPUTS, GLOBAL_TALKS, MAX_BINDINGS, merge, createWorkspaceConfig, registerWorkspaceConfig };
+module.exports = { DEFAULTS, DEFAULT_KEYS, DENSITIES, KEY_ACTIONS, LAYOUT_KEYS, VOICE_INPUTS, GLOBAL_TALKS, MAX_BINDINGS, INPUT, merge, createWorkspaceConfig, registerWorkspaceConfig };

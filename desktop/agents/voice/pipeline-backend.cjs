@@ -10,7 +10,7 @@
 //   speaking  the answer is turned to audio by an OpenAI-compatible /audio/speech and played by
 //             the page. Opening the microphone stops the playback and whatever was under way.
 //
-// The speech services are the endpoint of Settings, Models unless settings.speechBaseUrl names
+// The speech services are the endpoint of Settings, Accounts unless settings.speechBaseUrl names
 // another, such as a local speech server on this machine; the Models key is sent only to the
 // Models endpoint's own origin. A turn ends when the page hears a pause on the microphone
 // (renderer/media.mjs TurnDetector), or, with settings.turnDetection 'none', only when the
@@ -32,7 +32,7 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
     const models = access?.() ?? null
     const own = typeof saved.speechBaseUrl === 'string' && saved.speechBaseUrl.trim() ? saved.speechBaseUrl.trim().replace(/\/+$/, '') : ''
     if (!own) {
-      if (!models?.apiKey) throw new Error('Hearing and speaking need a speech service: set an API key under Settings, Models, or name a speech server under Settings, Voice.')
+      if (!models?.apiKey) throw new Error('Hearing and speaking need a speech service: add the endpoint’s API key under Settings, Wallet, or name a speech server under Settings, Voice.')
       return { baseUrl: models.baseUrl, headers: { authorization: 'Bearer ' + models.apiKey } }
     }
     let same = false
@@ -166,7 +166,7 @@ function createPipelineBackend({ userData, bind, notify, access, fetch: fetchImp
   })
   bind('stop', () => stop())
   bind('account', async () => { try { reach(readSettings()); return true } catch { return false } })
-  bind('login', async () => { throw new Error('This session uses a speech service: set an API key under Settings, Models, or name a speech server under Settings, Voice.') })
+  bind('login', async () => { throw new Error('This session uses a speech service: add the endpoint’s API key under Settings, Wallet, or name a speech server under Settings, Voice.') })
   return { stop, close: () => stop().then(() => undefined) }
 }
 

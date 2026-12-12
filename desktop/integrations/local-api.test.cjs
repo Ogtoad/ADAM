@@ -48,7 +48,7 @@ test('a worker run gets its own MCP attachment with exactly its tools, routed as
   assert.deepEqual(ok, { content: [{ type: 'text', text: '{"pages":2}' }] });
   assert.deepEqual(invoked[0], ['run-1', 'canvas.overview', {}, 'run-1'], 'invoked under the real name, as the run');
   const failed = (await mcp.request('tools/call', { name: 'canvas_write', arguments: { markdown: 'x', page: 'p9' } })).result;
-  assert.deepEqual([failed.isError, failed.content[0].text], [true, 'canvas.write failed: Unknown page p9']);
+  assert.deepEqual([failed.isError, failed.content[0].text], [true, '{"outcome":"failed","tool":"canvas.write","because":"Unknown page p9"}']);
   const outside = (await mcp.request('tools/call', { name: 'shell_run', arguments: {} })).result;
   assert.match(outside.content[0].text, /Unknown tool shell_run\. Tools: canvas_write, canvas_overview/);
   const long = (await mcp.request('tools/call', { name: 'canvas_overview', arguments: { big: true } })).result.content[0].text;

@@ -123,7 +123,7 @@ Adam only uses the two command-line tools; it does not sign in for you outside t
 2. **Click the voice card** in the middle of the window. If you are not signed in yet it offers *Sign in*, otherwise *Start voice*. Speak; the assistant answers aloud and acts on the page. Click the card again for *Mute microphone* and *End call*.
 3. **Double-click a paragraph** to edit it in place. **Right-click empty space** for *New ▸ Text* or *Image…* (written where you right-clicked; a click on empty space makes nothing new), *Widget ▸*, *Text in 1 column* (or 2, 3, 4), *Insert here › Browser…* and context actions. Use the book menu in the footer to import or start a workflow recording. Press **Ctrl+F** to search the book or **Ctrl+Shift+P** to open Activity. Turn the mouse wheel over a part of the page that does not scroll to turn a page. See the [keys and gestures guide](desktop/guide/keys-and-gestures.md).
 4. **The footer** holds the book's title (the book menu: new book, open a book file, save a copy, password, lock), the chapter showing (the chapter list) and the page numbers.
-5. **The cog** in the top bar opens Settings, with the tabs Workspace, Voice, Models, Secrets, Connections, MCP, Sharing, Libraries and Access.
+5. **The cog** in the top bar opens Settings. Its sections follow how Adam works: the call (Voice, Coordination); where work is done (Canvas, Widgets, Web apps and connections, System); what comes from outside (Extensions, Sharing); and what is yours (Wallet, Accounts, Input, Diagnostics). Secrets are typed only in the Wallet; other sections name its entries.
 
 A fuller walk-through is in [desktop/guide/tutorial.md](desktop/guide/tutorial.md). The same guide is available to the assistant itself, so you can also ask it how to do something.
 

@@ -555,12 +555,19 @@ dialog[data-import="true"] { width: min(94vw, 560px); }
 .import-list label.setting-check { margin: 0 0 var(--space-3); }
 .import-choice { width: auto; margin-left: auto; flex-shrink: 0; }
 
-/* ---------- settings dialog: a head with tabs, then one pane ---------- */
-dialog[data-settings="true"] { width: min(94vw, 720px); padding-top: var(--space-8); }
+/* ---------- settings dialog: its sections down the side, then the one shown ---------- */
+dialog[data-settings="true"] { width: min(94vw, 940px); padding-top: var(--space-8); }
 .settings-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-7); margin-bottom: var(--space-7); padding-bottom: var(--space-6); border-bottom: var(--rule); }
 .settings-head h2 { margin: 0; }
-.settings-tabs { justify-content: flex-end; }
-.settings-content { height: min(62vh, 520px); overflow-y: auto; padding-right: var(--space-3); margin-right: calc(0px - var(--space-3)); }
+.settings-main { display: grid; grid-template-columns: 13.5em minmax(0, 1fr); gap: var(--space-8); }
+.settings-tabs { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 1px; height: min(66vh, 580px); overflow-y: auto; padding-right: var(--space-6); border-right: var(--rule); }
+.settings-tabs button { text-align: left; padding: var(--space-2) var(--space-4); }
+.settings-tabs button:focus:not(:focus-visible) { outline: none; }
+.settings-tabs-group { margin: var(--space-6) 0 var(--space-2); padding: 0 var(--space-4); font-size: var(--size-label); letter-spacing: .08em; text-transform: uppercase; color: var(--quiet); }
+.settings-tabs-group:first-child { margin-top: 0; }
+.settings-content { height: min(66vh, 580px); overflow-y: auto; padding-right: var(--space-3); margin-right: calc(0px - var(--space-3)); }
+.settings-lead { margin: 0 0 var(--space-7); font-size: var(--size-small); }
+#helper-workflow-descriptions p { margin: 0 0 var(--space-3); font-size: var(--size-small); }
 .settings-group { margin: 0 0 var(--space-8); }
 .settings-group > h3, .settings-advanced > summary { margin: 0 0 var(--space-5); }
 .settings-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
@@ -584,7 +591,7 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
 .model-title { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
 .model-title p { margin: 0; font-size: var(--size-ui); }
 .model-routes, .model-providers { margin-bottom: 18px; }
-.model-route { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-4); align-items: center; padding: var(--space-3) 0; border-top: var(--rule); }
+.model-route { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-4); align-items: start; padding: var(--space-3) 0; border-top: var(--rule); }
 .model-route-name { display: grid; gap: 1px; }
 .model-route-model { display: grid; gap: var(--space-1); min-width: 0; }
 .model-route-model span:empty { display: none; }
@@ -614,6 +621,9 @@ dialog label.setting-check { display: flex; align-items: baseline; gap: var(--sp
   #canvas { grid-template-columns: minmax(0, 1fr); gap: var(--space-7); }
   .column { min-height: 0; max-height: none; overflow: visible; }
   .settings-head { flex-direction: column; align-items: flex-start; }
+  .settings-main { grid-template-columns: minmax(0, 1fr); }
+  .settings-tabs { flex-direction: row; flex-wrap: wrap; height: auto; border-right: 0; padding-right: 0; }
+  .settings-tabs-group { display: none; }
   .settings-pair, .model-route { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {

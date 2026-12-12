@@ -282,7 +282,7 @@ export function installDrag({ kinds }) {
     if (!active || event.pointerId !== active.pointerId) return;
     // Ctrl let go where its keyup was not seen (another window): the next move says so.
     if (active.ctrl && !layoutHeld(event)) { active.drag.cancel('ctrl'); return; }
-    active.point = { x: event.clientX, y: event.clientY };
+    active.point = { x: event.clientX, y: event.clientY, shift: event.shiftKey === true };
     active.drag.move(active.point);
     cancelAnimationFrame(active.frame);
     if (active?.drag.phase === 'dragging') active.frame = requestAnimationFrame(autoScroll);

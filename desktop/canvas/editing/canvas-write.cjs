@@ -8,9 +8,10 @@ const { imageSource, svgSource, LIMITS: IMAGE } = require('../blocks/images.cjs'
 const { checkColour, names: colourNames } = require('../blocks/text-colours.cjs');
 const { RUN_STYLES, checkFont, checkSize } = require('../blocks/text-styles.mjs');
 const { tableAt, readTable, tablePlain, tableMarkdown } = require('../blocks/tables.cjs');
+const { held } = require('../../agents/helpers/tool-feedback.cjs');
 const { windowPages, pageOfBlock, panelOnPage } = require('../layout/window-pages.cjs');
-const { canvasIds, canvasRuns, changedLayout, layoutRefusal, newCanvasId, putInCanvas, settleCanvases } = require('../blocks/canvases.mjs');
-const { askedPlace, anyPlace, canvasOfBlock, canvasOfPanel, layoutOf, placeOf, putAnywhere, putAt, textFrame, turnTo } = require('../layout/canvas-places.cjs');
+const { BOX, canvasIds, canvasRuns, changedLayout, joinText, layoutRefusal, leaveText, newCanvasId, newTextId, putInCanvas, settleCanvases, textOf } = require('../blocks/canvases.mjs');
+const { askedPlace, anyPlace, canvasOfBlock, canvasOfPanel, layoutOf, placeOf, putAnywhere, putAt, boxesOf, boxNow: boxOfNow, pageFor, rectOf, fitOf, textFrame, turnTo } = require('../layout/canvas-places.cjs');
 // A new panel on the text: anchored to the reader's block, or after the last text on the empty page (window-pages.cjs anchorOf).
 const anchoredAt = (doc) => { const id = require('../layout/window-pages.cjs').anchorOf(doc); return id ? { blockId: id } : {}; };
 
@@ -215,7 +216,7 @@ const plain = (block) => (block.kind === 'image' ? '[image]' : block.kind === 't
 
 // measured(): waits (briefly) until the window has reported the pages of the chapter showing, which
 // a page number needs; just after a chapter opens, its pages are not known yet.
-function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = () => null, catalog = () => [], measured = async () => {} }) {
+function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = () => null, catalog = () => [], measured = async () => {}, toChapter = null }) {
   const str = { type: 'string' }, int = { type: 'integer' }, num = { type: 'number' };
   // skip(result): the edit changed nothing, so nothing is saved.
   async function change(edit, skip = () => false) {
@@ -232,9 +233,36 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     }
   }
   // Where a block is in the chapter showing.
+  // The blocks of the section that begins at index: a heading with everything under it up to
+  // the next heading of its level or above (a title takes its subsections with it); text that
+  // stands before any heading, up to the first heading.
+  const levelOf = (block) => (block.kind.startsWith('heading') ? Number(block.kind.slice(7)) || 1 : block.kind === 'title' ? 0 : Infinity);
+  const sectionRange = (blocks, index) => {
+    const level = levelOf(blocks[index]);
+    let end = index + 1;
+    while (end < blocks.length && (level === Infinity ? levelOf(blocks[end]) === Infinity : levelOf(blocks[end]) > level)) end++;
+    return [index, end];
+  };
+  // The page a block is on, for a placement: the blocks and panels that stand there with it, and
+  // the boxes the window measured (canvas-places.cjs clear).
+  // The page a block is on, for its boxes (canvas-places.cjs boxesOf): the blocks that stand
+  // there with it, what the window has measured of them, and the type it sets text in.
+  const onPage = (doc, blockId, ignore) => pageFor(doc, blockId, geometry(), ignore);
+  const boxNow = (doc, canvasId, kind, record, asked) => boxOfNow(doc, canvasId, kind, record, geometry(), asked);
+  // The boxes of a page as it stands, computed once for a revision of the document and of the
+  // window's measure, and kept.
+  const kept = new Map();
+  let keptFor = null;
+  const boxesOn = (doc, canvasId, page) => {
+    // (A new measure from the window: everything is computed again.)
+    if (keptFor !== geometry()) { kept.clear(); keptFor = geometry(); }
+    const key = [doc.chapterId, doc.revision, geometry()?.revision, canvasId, page.number].join(':');
+    if (!kept.has(key)) { if (kept.size > 64) kept.clear(); kept.set(key, boxesOf(doc, canvasId, onPage(doc, page.blocks[0]?.id))); }
+    return kept.get(key);
+  };
   const locate = (doc, blockId) => {
     const index = doc.blocks.findIndex((block) => block.id === blockId);
-    if (index === -1) throw Error('Unknown block ' + blockId + '. Use page.read or canvas.search for block ids.');
+    if (index === -1) throw Error('Unknown block ' + blockId + '. Use read (the page, a section, or a search) for block ids.');
     return index;
   };
   const emptyBlock = () => ({ id: randomUUID(), kind: 'paragraph', align: 'left', runs: [] });
@@ -245,24 +273,42 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
 
   add(
     'canvas.write',
-    { markdown: { type: 'string', maxLength: LIMITS.markdown }, after: str, before: str, replace: str, align: { type: 'string', enum: ['left', 'center', 'right'] }, column: num, span: num, at: num },
+    { markdown: { type: 'string', maxLength: LIMITS.markdown }, after: str, before: str, replace: str, into: str, align: { type: 'string', enum: ['left', 'center', 'right'] }, x: num, y: num, width: num, height: num, textColumns: int, rotate: num, mirror: { type: 'string', enum: ['none', 'h', 'v', 'hv'] } },
     ['markdown'],
     async (a) => {
       const blocks = markdownToBlocks(a.markdown, a.align ?? 'left');
       if (!blocks.length) throw Error('Nothing to write');
       if (blocks.length > LIMITS.blocks) throw Error('Too many blocks in one write');
-      if ([a.after, a.before, a.replace].filter(Boolean).length > 1) throw Error('Give at most one of after, before, replace');
+      if ([a.after, a.before, a.replace, a.into].filter(Boolean).length > 1) throw Error('Give at most one of after, before, replace, into');
       const asked = askedPlace('canvas.write', a);
       const result = await change((doc) => {
         let index;
         // The canvas what is written goes into (canvases.mjs): the named block's, or the page's.
         settleCanvases(doc.blocks);
         let into;
+        // The text block what is written goes into (canvases.mjs): that of the block it is written
+        // by or over, or of the one named (into: after its last block). `by`: a block of it.
+        let by = null, byBefore = null;
+        if (a.into) {
+          const members = textOf(doc.blocks, a.into);
+          if (!members.length) throw Error('Unknown block ' + a.into);
+          if (!(members[0].text || members[0].place)) throw Error('canvas.write: block ' + a.into + ' is in the page\'s own text, which is not written into by name: give after or before, or a place (x, y, width) for a text block of its own');
+          a = { ...a, after: members.at(-1).id };
+        }
         if (a.after || a.before || a.replace) {
           const id = a.after || a.before || a.replace;
           const found = locate(doc, id);
           into = doc.blocks[found].canvas;
+          const near = doc.blocks[found];
+          if (near.text || near.place) {
+            const members = textOf(doc.blocks, id);
+            const at = members.indexOf(near);
+            by = id;
+            byBefore = a.before ? id : members[at + 1]?.id ?? null;
+          }
           if (a.replace) {
+            // (What is written over a block stands where it stood: in its text block, with its box.)
+            for (const key of ['text', ...BOX]) if (near[key] !== undefined) blocks[0][key] = structuredClone(near[key]);
             blocks[0].id = id;
             doc.blocks.splice(found, 1);
           }
@@ -286,33 +332,52 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
         }
         for (const block of blocks) putInCanvas(block, into);
         doc.blocks.splice(index, 0, ...blocks);
-        // With a place asked (column, span, at), what is written stands free there: the first
-        // block there and the others under it, in the order written (at the same height: the
-        // layout puts one under the other). Written after or before a free block, it stands by
-        // it the same way. Otherwise it is in the text, at that place in its order.
-        const beside = a.after || a.before ? placeOf(doc, 'block', doc.blocks.find((block) => block.id === (a.after || a.before)), into) : null;
-        const wanted = anyPlace(asked) ? asked : !a.replace && beside ? { column: beside.column, span: beside.span, ...(beside.at !== undefined ? { at: beside.at } : {}) } : null;
+        // With a place asked, what is written is a text block there. Written after or before a
+        // block of a text block, it is in that text block. Otherwise it is in the page's own
+        // text, at that place in its order.
+        const wanted = anyPlace(asked) ? asked : null;
         let place;
-        if (wanted) for (const block of blocks) place = putAt('canvas.write', doc, 'block', block, into, wanted);
-        return { blockIds: blocks.map((b) => b.id), ...layoutOf(doc, into), ...(place ? { place } : {}) };
+        // What is written to a place is one text block there: a box that holds what was written,
+        // in order, its place kept with the first of it (canvases.mjs). A place that was asked
+        // for must be free: nothing a tool places lies over another node.
+        const mine = new Set(blocks.map((block) => block.id));
+        const turning = a.rotate !== undefined || a.mirror !== undefined;
+        if ((a.textColumns !== undefined || turning) && !wanted) throw Error('canvas.write: textColumns, rotate and mirror are for what is written to a place: give x, y and width too');
+        let head = null;
+        if (wanted) {
+          if (by && !a.replace) throw Error('canvas.write: what is written after or before a block of a text block is in that text block: leave out x, y, width and height, or write it without after and before to make a text block of its own');
+          head = blocks[0];
+          place = putAt('canvas.write', doc, 'block', head, into, wanted, onPage(doc, head.id, mine));
+          if (a.textColumns > 1) head.columns = a.textColumns; else if (a.textColumns === 1) delete head.columns;
+          if (turning) { turnTo('canvas.write', doc, 'block', head, into, a); place = placeOf(doc, 'block', head, into); }
+          if (blocks.length > 1) { const text = head.text ?? newTextId(); for (const block of blocks) block.text = text; }
+        } else if (by) {
+          // Written by a block of a text block (or over one): it is in that text block, there.
+          const rest = a.replace ? blocks.slice(1) : blocks;
+          if (rest.length) joinText(doc.blocks, rest.map((block) => block.id), by, byBefore);
+          head = textOf(doc.blocks, by)[0];
+          place = placeOf(doc, 'block', head, into);
+        }
+        return { blockIds: blocks.map((b) => b.id), ...layoutOf(doc, into), ...(place ? { place, ...boxNow(doc, into, 'block', head, a), ...(head.id !== blocks[0].id || blocks.length > 1 ? { inTextBlock: head.id } : {}) } : {}) };
       });
       effect({ kind: 'block', id: result.blockIds[0] }, 'highlight');
       return result;
     },
-    'Write rich text into the document from Markdown: "# " title, "## " heading, "- " list item (indent an item under the one before to nest it, up to four levels), blank-line separated paragraphs, pipe tables (| a | b | then | --- | ---: | then rows; a table wider than a column spans adjacent columns), with **bold**, *italic*, <u>underline</u>, `code`, [links](https://…) and coloured text as [text]{color=red}, text of another size or font as [text]{size=large font=sans} (sizes: small, large, larger, huge; fonts: serif, sans, mono, rounded, slab, hand; with color=, in any order); these nest, as in [**warning:** see [the log](https://…)]{color=red}. Text colours: ' + colourNames().join(', ') + ' (an unknown name is an error listing them). An image goes on a line of its own, either as ![description](data:image/…) with an SVG, PNG, JPEG, GIF or WebP data URI, or as a raw <svg>…</svg> element; it is shown inline in the column, scaled to fit, and flows with the text. Maths is typeset with KaTeX: $…$ or \\(…\\) inside a line, and $$…$$ or \\[…\\] on its own line (or fenced over several lines) for a displayed formula. A fenced code block (``` with an optional language, closed by ```) is kept verbatim in a monospaced block. By default it goes at the end of what the page showing shows; give after or before (a block id) to insert there, or replace to swap out one block. A page holds nodes: its text block, which what is written goes into at that place in the order of the text, and what stands free. Give column (where it starts across the page, which is twelve columns wide: 1 to 12), span (how many of the twelve it is wide) and at (where its top is, 0 at the top of the page to 1 at its foot) to write a free node instead: the first block stands there and the others under it. Written after or before a free block, it stands by it, as wide as it, under it. Which to use: long text (an essay, a report, notes) belongs on a flowing canvas, written whole in one call with headings (# and ##) and blank-line separated paragraphs and no column, span or at: the window sets it in columns and pages by itself, so never start a page per section or place its paragraphs. Free nodes are for pieces set beside the text or beside each other (a picture, a note, a caption, a pull quote): one write for each piece, with its column and span (text 4 to 6 of the twelve columns wide). They stand over the page: make room for one that should stand beside the text by making the text block narrower (canvas.layout { textBlock }) (guide: writing, "Writing for the layout"). Returns the new block ids, the canvas and its text block, and the place when it was given one.',
+    'Write rich text into the document from Markdown: "# " title, "## " heading, "- " list item (indent an item under the one before to nest it, up to four levels), blank-line separated paragraphs, pipe tables (| a | b | then | --- | ---: | then rows; a table wider than a column spans adjacent columns), with **bold**, *italic*, <u>underline</u>, `code`, [links](https://…) and coloured text as [text]{color=red}, text of another size or font as [text]{size=large font=sans} (sizes: small, large, larger, huge; fonts: serif, sans, mono, rounded, slab, hand; with color=, in any order); these nest, as in [**warning:** see [the log](https://…)]{color=red}. Text colours: ' + colourNames().join(', ') + ' (an unknown name is an error listing them). An image goes on a line of its own, either as ![description](data:image/…) with an SVG, PNG, JPEG, GIF or WebP data URI, or as a raw <svg>…</svg> element; it is shown inline in the column, scaled to fit, and flows with the text. Maths is typeset with KaTeX: $…$ or \\(…\\) inside a line, and $$…$$ or \\[…\\] on its own line (or fenced over several lines) for a displayed formula. A fenced code block (``` with an optional language, closed by ```) is kept verbatim in a monospaced block. By default it goes at the end of what the page showing shows; give after or before (a block id) to insert there, or replace to swap out one block. A page holds nodes: its text block, which what is written goes into at that place in the order of the text, and what stands free. A page is an open canvas, and what is written can be a box on it: give x and y (its top left corner) and width, in hundredths of the page\'s width and height (x 0 the left edge, 50 the middle; y 0 the top, 100 the foot), to write a text block there instead: one box that holds everything written, in order (read gives each of its blocks inTextBlock, the id of its first block, whose place and rect are the box\'s). Left without a height it is as tall as its content, down to the foot of the page; height makes it that tall. A text block of several blocks whose text is longer than its box goes on on the next page, in the same place; a single block given a height scrolls inside it. Nothing overlaps: a box that would lie over another node is refused, with what stands on the page and where there is room; to make something fit, move or resize what is there (canvas.place takes x, y, width and height of any node), all in one batch. With a place, textColumns (1 to 4) sets its text in columns of its own within its width (a passage in columns followed by one across the page is two writes, one under the other), and rotate and mirror turn it. Written after or before a block of a text block, or with into (a block of it: after its last), it is in that text block, at that place among its blocks; a place is not given then. Which to use: long text (an essay, a report, notes) belongs on a flowing canvas, written whole in one call with headings (# and ##) and blank-line separated paragraphs and no x, y or width: the window sets it in columns and pages by itself, so never start a page per section or place its paragraphs. Free nodes are for pieces set beside the text or beside each other (a picture, a note, a caption, a pull quote): one write for each piece, with its x, y and width (text a third to half the page wide). They stand over the page: make room for one that should stand beside the text by making the text block narrower (canvas.layout { textBlock }) (guide: writing, "Writing for the layout"). Returns the new block ids, the canvas and its text block, and the place when it was given one.',
   );
-  add('canvas.erase', { blockIds: { type: 'array' } }, ['blockIds'], async (a) => {
-    if (!a.blockIds.length || a.blockIds.length > LIMITS.blocks || !a.blockIds.every((id) => typeof id === 'string')) throw Error('Invalid block ids');
+  add('canvas.erase', { blockIds: { type: 'array' }, sections: { type: 'array' } }, [], async (a) => {
+    const ids = a.blockIds ?? [], sections = a.sections ?? [];
+    if (!Array.isArray(ids) || !Array.isArray(sections) || !(ids.length + sections.length) || ids.length > LIMITS.blocks || sections.length > LIMITS.blocks || ![...ids, ...sections].every((id) => typeof id === 'string')) throw Error('Invalid block ids');
     return change((doc) => {
-      const removed = [];
-      for (const id of new Set(a.blockIds)) {
-        doc.blocks.splice(locate(doc, id), 1);
-        removed.push(id);
-      }
+      // A section is named by the block it begins with; all are found before anything goes.
+      const wanted = new Set(ids.map((id) => doc.blocks[locate(doc, id)].id));
+      for (const id of sections) { const [from, to] = sectionRange(doc.blocks, locate(doc, id)); for (const block of doc.blocks.slice(from, to)) wanted.add(block.id); }
+      if (wanted.size > LIMITS.blocks) throw Error('That is ' + wanted.size + ' blocks; at most ' + LIMITS.blocks + ' go at once.');
+      doc.blocks = doc.blocks.filter((block) => !wanted.has(block.id));
       if (!doc.blocks.length) doc.blocks.push(emptyBlock());
-      return { removed };
+      return { removed: [...wanted] };
     });
-  }, 'Remove blocks from the document by id. Not the way to change what a block says: canvas.revise changes text where it stands.');
+  }, 'Remove text from the document, any number of blocks and sections in one call. blockIds: single blocks. sections: whole sections, each named by the id of the block it begins with (the blockId of a section in the outline you were given, or of a heading): the heading goes with everything under it, up to the next heading of the same or a higher level, so a title takes its whole piece. Not the way to change what a block says: canvas.revise changes text where it stands.');
   // Text that is already on the page is changed where it stands. canvas.write puts blocks in;
   // this changes what a block says and leaves the block, its id and its place as they are: a
   // wording, a sentence worked into a paragraph, a paragraph said anew, with no erase and no
@@ -347,7 +412,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       }
       return { revised };
     });
-  }, 'Change text that is already on the page, where it stands: a wording, a sentence worked into a paragraph, a paragraph or heading said anew. edits: a list of { blockId, find, with }, all made together. find is the text to change exactly as the block has it (its Markdown as page.read gives it), and must occur once in that block; with is what stands there instead, with the same inline Markdown as canvas.write (**bold**, _italic_, `code`, $maths$, links, colours). To put a sentence in, find the words before the place and give them back with the sentence after them. Leave find out to say the whole block anew. The block keeps its id, its kind and its place. Read the page whole first (page.read): what you were given of it is the start of each block. An edit stays inside its block: a new paragraph, heading or displayed formula is a new block, written with canvas.write and after. Works on paragraphs, headings and list items.');
+  }, 'Change text that is already on the page, where it stands: a wording, a sentence worked into a paragraph, a paragraph or heading said anew. edits: a list of { blockId, find, with }, all made together. find is the text to change exactly as the block has it (its Markdown as read gives it), and must occur once in that block; with is what stands there instead, with the same inline Markdown as canvas.write (**bold**, _italic_, `code`, $maths$, links, colours). To put a sentence in, find the words before the place and give them back with the sentence after them. Leave find out to say the whole block anew. The block keeps its id, its kind and its place. Change the text as you were given it or as read returns it, whole. An edit stays inside its block: a new paragraph, heading or displayed formula is a new block, written with canvas.write and after. Works on paragraphs, headings and list items.');
   add(
     'panel.open',
     { sourceId: str, url: str, title: str, fields: { type: 'array' }, entryKinds: { type: 'array' }, where: { type: 'array' }, order: { type: 'array' },
@@ -379,12 +444,13 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
         const column = Math.min(8, Math.max(1, fit.column));
         const top = Math.min(1, Math.max(0, a.top ?? fit.top));
         // A helper's panel is marked as its run's, so that run can close it again (panel.close).
+        const changes = [...held('column', a.column, a.column === undefined ? undefined : column, 'a view has columns 1 to 8'), ...held('top', a.top, a.top === undefined ? undefined : top, 'top is a share of the column\'s height, 0 to 1')];
         doc.panels.push({ id, kind, config, placement: a.pinned ? { kind: 'workspace', column, top } : { kind: 'page', ...anchoredAt(doc), column, top,
           ...(a.column === undefined ? require('../layout/window-pages.cjs').boxAfterText(doc, geometry()?.pages) : {}) },
           ...(principal?.kind === 'worker' && principal.runId ? { openedBy: { runId: principal.runId } } : {}) });
         // Opened while the window is on the empty page: it turns to where the panel is.
         if (!a.pinned) delete doc.blank;
-        return { panelId: id };
+        return { panelId: id, ...(changes.length ? { changes } : {}) };
       });
       effect({ kind: 'panel', id: result.panelId }, 'show');
       return result;
@@ -431,17 +497,99 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
   // canvas-places.cjs.)
   const readPage = (doc, page) => {
     const canvasId = canvasIds(doc.blocks)[page.start ?? 0] ?? '';
-    const placed = (kind, record) => { const place = placeOf(doc, kind, record, canvasId); return place ? { place } : {}; };
+    const boxes = boxesOn(doc, canvasId, page);
+    // (A block of a text block of several says which: the id of its first block, whose place and rect are the box's.)
+    const placed = (kind, record) => {
+      const head = kind === 'block' && record.text ? textOf(doc.blocks, record.id)[0] : null;
+      const place = placeOf(doc, kind, record, canvasId);
+      if (!place) return head ? { inTextBlock: head.id } : {};
+      const box = boxes.get(record.id);
+      return { place, ...(box ? { rect: rectOf(box), ...fitOf(box) } : {}), ...(head ? { inTextBlock: head.id } : {}) };
+    };
     return { number: page.number, current: page.current, ...(page.blockId ? { blockId: page.blockId } : {}), ...layoutOf(doc, canvasId),
       blocks: page.blocks.map((block) => ({ ...describeBlock(block), ...placed('block', block) })),
       panels: doc.panels.filter((panel) => panelOnPage(doc, panel, page)).map((panel) => ({ ...panelOf(panel), ...placed('panel', panel) })) };
   };
-  add('page.read', { number: int }, [], async (a) => {
+  add('page.read', { number: int, numbers: { type: 'array', maxItems: 20 }, sections: { type: 'array', maxItems: 20 }, blocks: { type: 'array', maxItems: 60 } }, [], async (a) => {
     await measured();
     const doc = readOpen();
     const pages = pagesOf(doc);
-    return readPage(doc, a.number === undefined ? pages.find((item) => item.current) ?? pages[0] : sheetOf(doc, a));
-  }, 'Read one page in full: every block with its id, kind and whole text (plain), plus markdown when the block has formatting: its inline Markdown as canvas.write takes it, with **bold**, _italic_, <u>underline</u>, `code`, [links](…) and coloured text as [text]{color=name}, text of another size or font as [text]{size=large font=sans} (sizes: small, large, larger, huge; fonts: serif, sans, mono, rounded, slab, hand; with color=, in any order). A table\'s markdown is the whole pipe table; a nested list item has its level (1 to 4). Also the page\'s panels, the canvas the page is of (its number), and its textBlock: the node the page\'s text is ({ column, span, at, height, textColumns }: where it stands across the page\'s twelve columns, where its top is and how tall it is as shares of the page\'s height, and how many columns it sets its text in; { column: 1, span: 12, at: 0, height: 1 } fills the page). A block or a panel with a place is a free node, standing on the page where it was put: { column, span, at } (column and span may be fractions, 4.5), with rotate (degrees clockwise) and mirror (h, v, hv) when it is turned or mirrored. One with no place is in the text block, at its place in the order of the text. canvas.write and canvas.place take the same. Give number (in the chapter showing, as the footer numbers it); without it, the page showing. A page of another chapter: canvas.search finds its blocks, chapter.open turns to it.');
+    if (a.numbers === undefined && a.sections === undefined && a.blocks === undefined) return readPage(doc, a.number === undefined ? pages.find((item) => item.current) ?? pages[0] : sheetOf(doc, a));
+    // Several at once: pages of the chapter showing by number, and sections of any chapter by the block each begins with.
+    const store = canvas.open?.();
+    const chapters = store?.chapters?.() ?? [];
+    const sections = (a.sections ?? []).map((id) => {
+      if (typeof id !== 'string') throw Error('page.read: sections are block ids');
+      const chapterId = doc.blocks.some((block) => block.id === id) ? doc.chapterId : store?.blockChapter?.(id);
+      const list = chapterId === doc.chapterId || !chapterId ? doc.blocks : store.blocks(chapterId);
+      const index = list.findIndex((block) => block.id === id);
+      if (index === -1) throw Error('Unknown block ' + id + '. A section is named by the block it begins with: the blockId of a section in the outline, or of a heading.');
+      const [from, to] = sectionRange(list, index);
+      const chapter = chapters.find((one) => one.id === chapterId);
+      return { blockId: id, ...(chapter ? { chapter: chapter.number, chapterTitle: chapter.title } : {}), ...(chapterId === doc.chapterId || !chapterId ? { page: pageOfBlock(pages, id)?.number } : {}), blocks: list.slice(from, to).map(describeBlock) };
+    });
+    // Single blocks of any chapter, whole.
+    const blocks = (a.blocks ?? []).map((id) => {
+      const chapterId = doc.blocks.some((block) => block.id === id) ? doc.chapterId : store?.blockChapter?.(id);
+      const found = (chapterId === doc.chapterId || !chapterId ? doc.blocks : store.blocks(chapterId)).find((block) => block.id === id);
+      if (!found) throw Error('Unknown block ' + id + '.');
+      const chapter = chapters.find((one) => one.id === chapterId);
+      return { ...describeBlock(found), ...(chapter ? { chapter: chapter.number } : {}), ...(chapterId === doc.chapterId || !chapterId ? { page: pageOfBlock(pages, id)?.number } : {}) };
+    });
+    return { ...(a.numbers?.length ? { pages: a.numbers.map((number) => readPage(doc, sheetOf(doc, { number }))) } : {}), ...(a.sections?.length ? { sections } : {}), ...(a.blocks?.length ? { blocks } : {}) };
+  }, 'Read several things in one call. sections: whole sections of any chapter, each named by the id of the block it begins with (the blockId of a section in the outline you were given, or of a heading): every block of it with its id, kind and whole text, up to the next heading of the same or a higher level. numbers: several pages of the chapter showing, each as described below; the answer then has pages and sections. Otherwise, read one page in full: every block with its id, kind and whole text (plain), plus markdown when the block has formatting: its inline Markdown as canvas.write takes it, with **bold**, _italic_, <u>underline</u>, `code`, [links](…) and coloured text as [text]{color=name}, text of another size or font as [text]{size=large font=sans} (sizes: small, large, larger, huge; fonts: serif, sans, mono, rounded, slab, hand; with color=, in any order). A table\'s markdown is the whole pipe table; a nested list item has its level (1 to 4). Also the page\'s panels, the canvas the page is of (its number), and its textBlock: the node the page\'s text is ({ x, y, width, height, textColumns }: its box on the page, in hundredths of the page\'s width and height, and how many columns it sets its text in; { x: 0, y: 0, width: 100, height: 100 } fills the page). A block or a panel with a place is a free node, standing on the page where it was put: place { x, y, width, height } in hundredths of the page\'s width and height (y left out: under the node before it; height left out: as tall as its content), with rotate (degrees clockwise) and mirror (h, v, hv) when it is turned or mirrored. One with no place is in the text block, at its place in the order of the text. canvas.write and canvas.place take the same. Give number (in the chapter showing, as the footer numbers it); without it, the page showing. A page of another chapter: canvas.search finds its blocks, chapter.open turns to it.');
+  // What a session of a call is given with its turn (codex-backend.cjs): the page in view in
+  // full, so that it can act on it without reading first, and the rest of the book as an outline,
+  // the part edited last first, so that "the essay I just wrote" can be found without a search.
+  add('page.context', { room: int, sections: int, all: { type: 'boolean' }, chapter: int }, [], async (a) => {
+    await measured();
+    const doc = readOpen();
+    const store = canvas.open?.();
+    const pages = pagesOf(doc);
+    const page = pages.find((item) => item.current) ?? pages[0];
+    const times = store?.blockTimes?.(doc.chapterId) ?? {};
+    const room = Number.isInteger(a.room) ? Math.max(0, a.room) : 12000;
+    let used = 0, cut = false;
+    const blocks = (page?.blocks ?? []).filter((block) => plain(block) || block.kind === 'image').map((block) => {
+      const whole = describeBlock(block);
+      const text = whole.markdown ?? whole.text;
+      const fits = used + text.length <= room;
+      used += fits ? text.length : 120;
+      if (!fits) cut = true;
+      return { id: block.id, kind: block.kind, ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}),
+        text: fits ? text : text.slice(0, 120) + '…', ...(times[block.id]?.lastEditedAt ? { lastEditedAt: times[block.id].lastEditedAt } : {}) };
+    });
+    // The rest: a section is a heading and what follows it up to the next.
+    const onPage = new Set((page?.blocks ?? []).map((block) => block.id));
+    const sections = [];
+    for (const chapter of store?.chapters?.() ?? []) {
+      const showing = chapter.id === doc.chapterId;
+      const list = showing ? doc.blocks : store.blocks(chapter.id);
+      const stamps = showing ? times : store.blockTimes(chapter.id);
+      let section = null;
+      for (const block of list) {
+        const text = plain(block);
+        if (block.kind.startsWith('heading') || !section) {
+          if (!text && !block.kind.startsWith('heading')) continue;
+          section = { chapter: chapter.number, chapterTitle: chapter.title, ...(showing ? { page: pageOfBlock(pages, block.id)?.number } : {}),
+            heading: text.slice(0, 100), ...(block.kind.startsWith('heading') ? {} : { untitled: true }), blockId: block.id, blocks: 0, characters: 0, here: showing && onPage.has(block.id) };
+          sections.push(section);
+        }
+        section.blocks += 1;
+        section.characters += text.length;
+        const edited = stamps[block.id]?.lastEditedAt;
+        if (edited && !(section.lastEditedAt >= edited)) section.lastEditedAt = edited;
+      }
+    }
+    const most = Number.isInteger(a.sections) ? Math.max(0, a.sections) : 30;
+    // all: the whole outline in the order of the book (of one chapter, with chapter), the open page's sections included.
+    if (a.all) return { revision: doc.revision, chapter: doc.chapters?.find((chapter) => chapter.current)?.number, chapters: doc.chapters?.length, page: page?.number, pages: pages.length,
+      outline: sections.filter((section) => a.chapter === undefined || section.chapter === a.chapter).map(({ here, ...section }) => ({ ...section, ...(here ? { open: true } : {}) })) };
+    const elsewhere = sections.filter((section) => !section.here).map(({ here: _here, ...section }) => section);
+    const latest = elsewhere.map((section, order) => ({ section, order })).sort((one, other) => (other.section.lastEditedAt ?? '').localeCompare(one.section.lastEditedAt ?? '') || one.order - other.order).slice(0, most).map(({ section }) => section);
+    return { revision: doc.revision, chapter: doc.chapters?.find((chapter) => chapter.current)?.number, chapters: doc.chapters?.length, page: page?.number, pages: pages.length,
+      open: blocks, ...(cut ? { openCut: true } : {}), elsewhere: latest, ...(latest.length < elsewhere.length ? { sectionsLeftOut: elsewhere.length - latest.length } : {}) };
+  }, 'The page in view in full (each block with its id, kind and whole text, as Markdown where it has formatting) and the rest of the book as an outline of sections (chapter, page in the chapter showing, heading, the block it begins with, size, lastEditedAt), the section edited last first. room: the most characters of text of the open page (beyond it blocks are cut and openCut is true; read has them whole). sections: the most sections of the outline.');
   add('page.list', {}, [], async () => {
     await measured();
     const doc = readOpen();
@@ -454,9 +602,24 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
   registerCanvasSearch({ add, canvas, readOpen, pagesOf, titleOf, plain });
   add(
     'canvas.move',
-    { blockIds: { type: 'array' }, panelId: str, toPage: int, after: str, before: str, show: { type: 'boolean' } },
+    { blockIds: { type: 'array' }, panelId: str, page: int, toPage: int, chapter: int, chapterId: str, after: str, before: str, show: { type: 'boolean' } },
     [],
     async (a) => {
+      // To another chapter, or a whole page at once (the page as the user's window numbers it):
+      // the blocks that page shows, with the panels anchored to them (books-commands.cjs).
+      if (a.chapter !== undefined || a.chapterId !== undefined) {
+        if (!toChapter) throw Error('canvas.move: there is no other chapter to move to here');
+        if (a.panelId || a.toPage !== undefined || a.after) throw Error('canvas.move: to another chapter, give page or blockIds, the chapter, and before (a block there) if it should not go last');
+        await measured();
+        return toChapter({ ...(a.page !== undefined ? { page: a.page } : {}), ...(a.blockIds?.length ? { blockIds: a.blockIds } : {}), ...(a.chapter !== undefined ? { chapter: a.chapter } : {}), ...(a.chapterId !== undefined ? { chapterId: a.chapterId } : {}), ...(a.before ? { before: a.before } : {}), ...(a.show !== undefined ? { show: a.show } : {}) });
+      }
+      if (a.page !== undefined && !(a.blockIds ?? []).length && !a.panelId) {
+        await measured();
+        const from = pagesOf(readOpen())[a.page - 1];
+        if (!from) throw Error('canvas.move: unknown page ' + a.page + '. read with pageList gives the pages as the window numbers them.');
+        a = { ...a, blockIds: from.blocks.map((block) => block.id) };
+        if (!a.blockIds.length) throw Error('canvas.move: that page is empty.');
+      }
       const ids = a.blockIds ?? [];
       if (!ids.length === !a.panelId) throw Error('canvas.move: give either blockIds or a panelId');
       if (a.toPage !== undefined) await measured();
@@ -508,7 +671,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       if (a.show) effect(a.panelId ? { kind: 'panel', id: a.panelId } : { kind: 'block', id: result.moved[0] }, 'highlight');
       return result;
     },
-    'Move content within the chapter showing. blockIds: the blocks to move, kept in their document order; or panelId: one panel. Give the destination as toPage (a page number, as the footer numbers it), or after / before a block id. Blocks moved to a page go at the end of its text. show true also turns to them. Returns what moved and the page it is on now. To another chapter: page.move.',
+    'Move content. What moves: blockIds (kept in their document order), page (a whole page, by its number as the user\'s window numbers it now: read with pageList), or panelId (one panel). Where to, within the chapter showing: toPage (a page number), or after / before a block id; blocks moved to a page go at the end of its text. Where to, in another chapter: chapter (its number) or chapterId, with before (a block id there) if it should not go last; the panels anchored to the blocks go with them. show true also turns to them. Returns what moved and where it is now. A page is what the user sees: the window lays the blocks out in pages, so a page number is only good for the layout it was read from.',
   );
   add('canvas.goto', { page: int, blockId: str, panelId: str, chapterId: str }, [], async (a) => {
     if (!a.page && !a.blockId && !a.panelId) throw Error('canvas.goto: give a blockId, a panelId or a page number');
@@ -575,7 +738,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       const next = changedLayout(all[id], patch, a.reset === true);
       // (The text block put somewhere on the page, or filling it again.)
       if (a.textBlock !== undefined) {
-        if (!a.textBlock || typeof a.textBlock !== 'object') throw Error('canvas.layout: textBlock is { column, span, at, height, textColumns }');
+        if (!a.textBlock || typeof a.textBlock !== 'object') throw Error('canvas.layout: textBlock is { x, y, width, height, textColumns }');
         const frame = textFrame('canvas.layout', next, a.textBlock);
         if (frame) next.frame = frame; else delete next.frame;
         if (a.textBlock.textColumns !== undefined) next.columns = a.textBlock.textColumns;
@@ -587,14 +750,15 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       // (As page.read gives it, and `own`: what the canvas sets itself.)
       return { ...layoutOf(doc, id), own: next };
     }, () => !Object.keys(patch).length && !a.reset && a.textBlock === undefined);
-  }, 'Read or change the text block of a page: the canvas the page given is of (page, as page.list numbers it), or of the page showing. A page holds nodes, and its text is one of them: a text block, which fills the page unless it is put somewhere, sets its text in columns, and goes on in the same block on the next page when the text does not fit. textColumns: how many columns it sets its text in (1 to 24; 2 where nothing was set). textBlock { column, span, at, height }: where it stands on the page and how large it is: across in the page\'s twelve columns (column 1 to 12, span how many), at where its top is and height how tall it is, as shares of the page\'s height (0 to 1); give only what changes, and { column: 1, span: 12, at: 0, height: 1 } fills the page again. columnGap and pageMargin (0 to 4, multiples of the normal spacing), columnPadding (0 to 80 pixels). What a canvas does not set is the book\'s (workspace.configure). reset true clears what is not given. Called with nothing to change, it only reads. Returns the canvas number, textBlock (its place, size and textColumns) and own (what this canvas sets itself). The text block is the user\'s page: change it when asked, or to make room for something that is to stand beside the text.');
+  }, 'Read or change the text block of a page: the canvas the page given is of (page, as page.list numbers it), or of the page showing. A page holds nodes, and its text is one of them: a text block, which fills the page unless it is put somewhere, sets its text in columns, and goes on in the same block on the next page when the text does not fit. textColumns: how many columns it sets its text in (1 to 24; 2 where nothing was set). textBlock { x, y, width, height }: its box on the page, in hundredths of the page\'s width and height (x 0 the left edge, y 0 the top); give only what changes, and { x: 0, y: 0, width: 100, height: 100 } fills the page again. columnGap and pageMargin (0 to 4, multiples of the normal spacing), columnPadding (0 to 80 pixels). What a canvas does not set is the book\'s (workspace.configure). reset true clears what is not given. Called with nothing to change, it only reads. Returns the canvas number, textBlock (its place, size and textColumns) and own (what this canvas sets itself). The text block is the user\'s page: change it when asked, or to make room for something that is to stand beside the text.');
   // Where a block or a panel stands on its page, as a node of its own (canvas-places.cjs).
-  add('canvas.place', { blockId: str, panelId: str, column: num, span: num, at: num, textColumns: int, rotate: num, mirror: { type: 'string', enum: ['none', 'h', 'v', 'hv'] }, automatic: { type: 'boolean' }, col: num, colSpan: num }, [], async (a) => {
+  add('canvas.place', { blockId: str, panelId: str, into: str, before: str, x: num, y: num, width: num, height: num, textColumns: int, rotate: num, mirror: { type: 'string', enum: ['none', 'h', 'v', 'hv'] }, automatic: { type: 'boolean' } }, [], async (a) => {
     if (!a.blockId === !a.panelId) throw Error('canvas.place: give a blockId or a panelId');
     const asked = askedPlace('canvas.place', a);
     if (a.textColumns !== undefined && (!Number.isInteger(a.textColumns) || a.textColumns < 1 || a.textColumns > 4 || !a.blockId)) throw Error('canvas.place: textColumns is 1 to 4, for a block of text');
     const turning = a.rotate !== undefined || a.mirror !== undefined;
-    if (!a.automatic && !anyPlace(asked) && a.textColumns === undefined && !turning) throw Error('canvas.place: give a column, a span or at, textColumns, rotate or mirror, or automatic true');
+    if (a.into && (!a.blockId || anyPlace(asked) || a.automatic)) throw Error('canvas.place: into is for a block, and is given alone (with before, to say where among its blocks)');
+    if (!a.into && !a.automatic && !anyPlace(asked) && a.textColumns === undefined && !turning) throw Error('canvas.place: give x, y, width or height, into, textColumns, rotate or mirror, or automatic true');
     return change((doc) => {
       const kind = a.panelId ? 'panel' : 'block';
       const record = a.panelId ? doc.panels.find((item) => item.id === a.panelId) : doc.blocks[locate(doc, a.blockId)];
@@ -604,18 +768,31 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       const shown = windowPages(doc, geometry()?.pages).find((item) => item.current);
       const canvasId = a.blockId ? canvasOfBlock(doc, a.blockId) : record.placement?.kind === 'page' && record.placement.blockId ? canvasOfPanel(doc, record) : canvasIds(doc.blocks)[shown?.start ?? 0] ?? '';
       const id = a.panelId ? { panelId: a.panelId } : { blockId: a.blockId };
+      // Into the text block another block is in (a box of several, or a block that stands alone): among its blocks.
+      if (a.into) {
+        locate(doc, a.into);
+        if (!joinText(doc.blocks, [a.blockId], a.into, a.before ?? null)) throw Error('canvas.place: block ' + a.into + ' is in the page\'s own text; a block is put into a text block that stands somewhere (give one a place first: x, y, width)');
+        const head = textOf(doc.blocks, a.blockId)[0];
+        const box = placeOf(doc, 'block', head, canvasOfBlock(doc, head.id));
+        return { ...id, canvas: layoutOf(doc, canvasOfBlock(doc, head.id)).canvas, inTextBlock: head.id, place: box ?? null, ...(box ? boxNow(doc, canvasOfBlock(doc, head.id), 'block', head, a) : {}), inText: false };
+      }
+      // (One of a text block of several, put somewhere or back into the text, leaves it: unless it is its first block, which is the box.)
+      const members = kind === 'block' && record.text ? textOf(doc.blocks, record.id) : [];
+      const first = members[0] === record;
+      if (members.length > 1 && !first && (anyPlace(asked) || a.automatic)) leaveText(doc.blocks, [record.id], { box: false });
+      else if (members.length > 1 && first && a.automatic) leaveText(doc.blocks, members.slice(1).map((block) => block.id), { box: false });
       // (The columns a block of text sets its own text in.)
       if (a.textColumns !== undefined) { if (['image', 'table', 'math', 'code'].includes(record.kind)) throw Error('canvas.place: textColumns is for a block of text'); if (a.textColumns > 1) record.columns = a.textColumns; else delete record.columns; }
       // Back into the text; or where it stands (it is free from then on), then how it is turned.
       if (a.automatic) putAnywhere(kind, record);
       else {
-        if (anyPlace(asked)) putAt('canvas.place', doc, kind, record, canvasId, asked);
+        if (anyPlace(asked)) putAt('canvas.place', doc, kind, record, canvasId, asked, onPage(doc, kind === 'panel' ? record.placement?.blockId ?? shown?.blockId : record.id));
         if (turning) turnTo('canvas.place', doc, kind, record, canvasId, a);
       }
       const place = placeOf(doc, kind, record, canvasId);
-      return { ...id, canvas: layoutOf(doc, canvasId).canvas, place: place ?? null, inText: !place, ...(a.textColumns !== undefined ? { textColumns: a.textColumns } : {}) };
+      return { ...id, canvas: layoutOf(doc, canvasId).canvas, place: place ?? null, ...(place ? boxNow(doc, canvasId, kind, record, a) : {}), inText: !place, ...(members.length > 1 && first && !a.automatic ? { inTextBlock: record.id } : {}), ...(a.textColumns !== undefined ? { textColumns: a.textColumns } : {}) };
     });
-  }, 'Put a block or a panel (a widget) somewhere on its page: it stands free there, as a node of its own, from then on (page.read shows each node\'s place; one with none is in the text block, at its place in the order of the text). Across, the page is twelve columns wide: column is where it starts (1 to 12; a fraction such as 4.5 is allowed) and span how many of the twelve it is wide (half the page where none is given). at is where its top is: 0 at the top of the page, 1 at its foot (left out: under the free node before it). Give only what changes: the rest stays as it was put. Free nodes do not overlap: one whose place another covers is shown pushed down under it. textColumns (1 to 4) sets a free block of text in columns of its own, within its width. rotate turns it about its middle (degrees clockwise: 90 and -90 set text running down or up the page, 180 upside down, 0 upright) and mirror flips it (h left to right, v top to bottom, hv both, none): the box it stands in stays where it is. automatic true puts it back into the text block. A panel pinned to the view is put on the page showing. Returns the canvas, the place (null when it is in the text) and inText.');
+  }, 'Put a block or a panel (a widget) somewhere on its page: it stands free there, as a node of its own, from then on. A page is an open canvas and a node is a box on it: x and y are its top left corner, width how wide and height how tall it is, in hundredths of the page\'s width and height (x 0 is the left edge, 50 the middle; y 0 the top, 100 the foot). Left without a height it is as tall as its content (height 0 makes it so again); given one, it is that tall and what does not fit is scrolled inside it. read gives every free node its rect { x, y, width, height }, computed from where it was put and how tall the window drew it (or, not drawn yet, how tall its content works out to be), and doesNotFit on a block whose content is taller than the height it was given (with what to do: make it taller, split it or move it; a widget scrolls inside its box by design) (one with none is in the text block, at its place in the order of the text). Give only what changes. Nothing overlaps: a box that would lie over another node is refused, with what stands on the page and where there is room. To make things fit, move and resize what is there: several canvas.place calls in one batch, the ones that make room first. Left out, y puts it under the free node before it. textColumns (1 to 4) sets a free block of text in columns of its own, within its width. rotate turns it about its middle (degrees clockwise) and mirror flips it (h, v, hv, none): the box stays where it is. automatic true puts it back into the page\'s own text. Text blocks: what stands somewhere is a text block, of one block or of several that share a box (read gives each inTextBlock, the id of the first, which has the box\'s place and rect). into (a block that stands somewhere, or one of its text block) puts this block into that text block, after its last block or before the one named in before; moving, sizing or turning the first block of a text block does so to the whole box; giving another of its blocks a place, or automatic true, takes that one out of it. A text block of several whose text is longer than its box goes on on the next page. Returns the canvas, its place and rect (null when it is in the text) and inText.');
   add('page.show', { number: int }, ['number'], async (a) => (await measured(), change((doc) => {
     const sheet = sheetOf(doc, a);
     delete doc.blank;

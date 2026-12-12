@@ -14,6 +14,25 @@ const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const AUTH = ['none', 'bearer', 'header', 'basic', 'query', 'session'];
 const SESSION_AS = ['bearer', 'header', 'cookie'];
 const SESSION_TTL = 30 * 60 * 1000;
+// One Set-Cookie line as a cookie to keep: { name, value, path?, domain?, expires? (seconds), secure?, httpOnly? }.
+function setCookie(line) {
+  const [pair, ...attributes] = String(line).split(';').map((part) => part.trim());
+  const at = pair.indexOf('=');
+  if (at < 1) return null;
+  const cookie = { name: pair.slice(0, at), value: pair.slice(at + 1) };
+  for (const attribute of attributes) {
+    const [key, ...rest] = attribute.split('=');
+    const value = rest.join('=');
+    const name = key.toLowerCase();
+    if (name === 'path') cookie.path = value;
+    else if (name === 'domain') cookie.domain = value;
+    else if (name === 'secure') cookie.secure = true;
+    else if (name === 'httponly') cookie.httpOnly = true;
+    else if (name === 'max-age' && Number.isFinite(Number(value))) cookie.expires = Math.floor(Date.now() / 1000) + Number(value);
+    else if (name === 'expires' && cookie.expires === undefined && Number.isFinite(Date.parse(value))) cookie.expires = Math.floor(Date.parse(value) / 1000);
+  }
+  return cookie;
+}
 const LIMITS = { apis: 40, endpoints: 60, programs: 60, fields: 12, entries: 500, response: 2 * 1024 * 1024, preview: 12000, timeoutMs: 20000 };
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const get = (value, pathText) => (pathText ? String(pathText).split('.').reduce((at, key) => (at == null ? undefined : at[key]), value) : value);
@@ -242,7 +261,8 @@ function workflows(groups) {
 const RETRIED = Symbol('retried');
 const scalar = (value) => (value === null || ['string', 'number', 'boolean'].includes(typeof value) ? value : JSON.stringify(value).slice(0, 2000));
 
-function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetchImpl = fetch, notify = () => {} }) {
+// oauth: the wallet's OAuth sign-ins (wallet/oauth.cjs), for an API whose credential is one.
+function createApis({ file, doc, wallet, oauth = null, sources, scope, scheduler = null, fetchImpl = fetch, notify = () => {} }) {
   const store = documentOf({ doc, file });
   let state = { apis: [], programs: [] };
   try {
@@ -256,6 +276,7 @@ function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetch
   const sourceId = (programId) => scope.workspaceId + '.program-' + programId;
   const live = new Map();   // programId -> { unregister, sink: Promise, unschedule }
   const sessions = new Map();   // apiId -> { at, headers } of a session signed in with a saved login
+  const stale = new Set();       // apiIds whose kept cookies the site refused: their account signs in again
   // An enabled program that publishes is a source; one with a schedule runs on it.
   function activate(program) {
     deactivate(program.id);
@@ -301,8 +322,13 @@ function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetch
     const headers = { accept: 'application/json' };
     if (api.auth.type === 'session') Object.assign(headers, await sessionHeaders(api, program, signal));
     else if (api.auth.type !== 'none') {
-      // The credential is read here, for this request, and goes nowhere else.
+      // The credential is read here, for this request, and goes nowhere else. An OAuth sign-in
+      // gives its access token, renewed when it is about to run out.
       const credential = credentialFor(api, program);
+      if (credential.kind === 'oauth') {
+        credential.secret = await oauthAccess(api, program, credential);
+        if (!credential.secret) throw Error(credential.name + ' is not signed in: the user signs in under Settings, Wallet');
+      }
       if (api.auth.type === 'bearer') headers.authorization = 'Bearer ' + credential.secret;
       else if (api.auth.type === 'basic') headers.authorization = 'Basic ' + Buffer.from(credential.username + ':' + credential.secret).toString('base64');
       else if (api.auth.type === 'header') headers[api.auth.name] = credential.secret;
@@ -326,6 +352,7 @@ function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetch
       // A session that expired is signed in again, once.
       if (api.auth.type === 'session' && [401, 403].includes(response.status) && !params[RETRIED]) {
         sessions.delete(api.id);
+        stale.add(api.id);
         return request(api, program, endpoint, { ...params, [RETRIED]: true }, signal);
       }
       throw Error(where + ' answered ' + response.status + ': ' + wallet.redact(raw).slice(0, 300));
@@ -341,10 +368,27 @@ function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetch
       return wallet.use(api.auth.credential, 'program:' + program.id, { origin });
     }
   }
+  async function oauthAccess(api, program, credential) {
+    const origin = new URL(api.baseUrl).origin;
+    if (!oauth) throw Error('OAuth sign-ins are unavailable here');
+    try { return await oauth.access(credential.name, 'api:' + api.id, { origin }); }
+    catch (error) {
+      if (!/not allowed for/.test(error.message)) throw error;
+      return oauth.access(credential.name, 'program:' + program.id, { origin });
+    }
+  }
+  // A session: the site's cookies kept in the wallet while they last; when they have run out or
+  // the site refused them, its account signs in again and the new cookies are kept.
   async function sessionHeaders(api, program, signal) {
     const cached = sessions.get(api.id);
     if (cached && Date.now() - cached.at < SESSION_TTL) return cached.headers;
     const credential = credentialFor(api, program);
+    const origin = new URL(api.baseUrl).origin;
+    const kept = stale.has(api.id) ? null : wallet.cookiesFor?.(origin);
+    if (credential.kind === 'cookies' || (kept && api.auth.as !== 'bearer' && api.auth.as !== 'header')) {
+      if (kept) { const headersOut = { cookie: kept.header }; sessions.set(api.id, { at: Date.now(), headers: headersOut }); return headersOut; }
+      if (credential.kind === 'cookies') throw Error('The session for ' + origin + ' has run out or was refused: sign in there again in a browser panel and save its session (Settings, Wallet), or add the site\'s account so Adam can sign in again');
+    }
     const { login, as } = api.auth;
     const url = new URL(api.baseUrl + login.path);
     if (url.origin !== new URL(api.baseUrl).origin) throw Error('the sign-in would leave ' + api.baseUrl);
@@ -363,6 +407,8 @@ function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetch
       const cookies = (response.headers.getSetCookie?.() ?? [response.headers.get('set-cookie')].filter(Boolean)).map((line) => line.split(';')[0]).filter(Boolean);
       if (!cookies.length) throw Error('signing in to ' + api.baseUrl + ' set no cookie; give auth.login.token if the answer carries a token');
       headersOut = { cookie: cookies.join('; ') };
+      // Kept for the next time, and for a browser panel on that site.
+      try { wallet.keepCookies?.({ origin, cookies: (response.headers.getSetCookie?.() ?? [response.headers.get('set-cookie')].filter(Boolean)).map(setCookie).filter(Boolean) }); stale.delete(api.id); } catch {}
     } else {
       let data;
       try { data = JSON.parse(raw); } catch { throw Error('the sign-in answer of ' + api.baseUrl + ' is not JSON, so no token could be read'); }
@@ -377,9 +423,9 @@ function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetch
   async function run(programId, given = {}, { trigger = 'tool', signal } = {}) {
     const program = programOf(programId);
     const api = apiOf(program.api);
-    if (api.status !== 'approved') throw Error('No permission for program.run: the contract of API ' + api.id + ' has not been approved by the user (Settings, Connections)');
+    if (api.status !== 'approved') throw Error('No permission for program.run: the contract of API ' + api.id + ' has not been approved by the user (Settings, Web apps and connections)');
     if (program.status !== 'enabled') throw Error('No permission for program.run: ' + program.id + (permissionsOf(program, api).changesData
-      ? ' changes data, so the user has to review and approve it first (Settings, Connections)' : ' has not been enabled by the user (Settings, Connections)'));
+      ? ' changes data, so the user has to review and approve it first (Settings, Web apps and connections)' : ' has not been enabled by the user (Settings, Web apps and connections)'));
     const finish = (lastRun) => { program.lastRun = { at: new Date().toISOString(), trigger, ...lastRun }; persist(); };
     try {
       // Inputs: what the caller gave, the defaults, and a check of what is required.
@@ -452,7 +498,7 @@ function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetch
       const next = { ...contract, status: 'draft', draftedBy: by, updatedAt: new Date().toISOString() };
       if (existing) state.apis[state.apis.indexOf(existing)] = next; else state.apis.push(next);
       persist();
-      return { ...next, note: 'Saved as a draft. The user reviews and approves it in Settings, Connections before any program can call it.' };
+      return { ...next, note: 'Saved as a draft. The user reviews and approves it in Settings, Web apps and connections before any program can call it.' };
     },
     approve(id, approved) {
       const api = apiOf(id);
@@ -486,8 +532,8 @@ function createApis({ file, doc, wallet, sources, scope, scheduler = null, fetch
       persist();
       const needs = permissionsOf(next, state.apis.find((item) => item.id === next.api));
       return { ...describeProgram(next), note: next.status === 'enabled' ? 'It only reads, and its contract is approved, so it is ready to run.'
-        : needs.changesData ? 'It changes data, so it waits for the user to review and approve it in Settings, Connections.'
-          : 'It will be ready once the user approves the contract of API ' + next.api + ' in Settings, Connections.' };
+        : needs.changesData ? 'It changes data, so it waits for the user to review and approve it in Settings, Web apps and connections.'
+          : 'It will be ready once the user approves the contract of API ' + next.api + ' in Settings, Web apps and connections.' };
     },
     enable(id, enabled) {
       const program = programOf(id);

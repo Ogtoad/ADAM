@@ -252,7 +252,7 @@ async function verifyBrowserWorkflow({ window, workspace, browser, wait }) {
     await signInOn(page);
     if (process.env.ADAM_CHECK_SHOTS) fs.writeFileSync(process.env.ADAM_CHECK_SHOTS, (await window.webContents.capturePage()).toPNG());
     const saved = await wait(async () => (await call('wallet.list', {})).credentials.find((item) => item.site === base));
-    assert.deepEqual([saved.name, saved.kind, saved.username, saved.captured], ['127.0.0.1 ' + port + ' login', 'login', ACCOUNT.email, true]);
+    assert.deepEqual([saved.name, saved.kind, saved.username, saved.captured], ['127.0.0.1 ' + port + ' login', 'account', ACCOUNT.email, true]);
     await wait(() => js(`[...document.querySelectorAll('.browser-notice')].some((node) => !node.hidden && node.textContent.includes('Saved login “127.0.0.1 ${port} login”'))`));
     // The same account again: updated in place (here unchanged), never duplicated.
     await page.executeJavaScript('location.reload()');

@@ -223,7 +223,7 @@
       "list_widget_libraries": "library.list",
       "request_widget_library": "library.request",
       "list_sessions": "agent.sessions",
-      "subscribe_session": "helper.subscribe",
+      "subscribe_session": "sessions.subscribe",
       "follow_session": "agent.follow",
       "mcp_tools": "mcp.tools",
       "mcp_call": "mcp.call",
@@ -327,7 +327,7 @@
       "my_access 711c7d2d5126e5d1b2e446e4fc007d3c8f78f8fbc23b69dc64f493b3d2e0b550"
     ],
     "helper": [
-      "call_tell 2d3908e2944fe59659cdf74ec1504352cbe70c0762d136cdc3df8f3702089486",
+      "call_report 2d3908e2944fe59659cdf74ec1504352cbe70c0762d136cdc3df8f3702089486",
       "source_put ef2505d8fdcac6412bc6f01bd9b2c734f78e4c0560695c6ab698be5036d518ea",
       "source_info 6f984d5c35a255f2ef178cb846dde9a2ae5a48ae37865767c4d98368a5d6beae",
       "canvas_overview 30a46e75211ba8da8ad5ba263e47fb245cf46060e02c55243c86f491e0e09ce8",

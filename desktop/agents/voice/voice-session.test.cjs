@@ -3,120 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createRealtimeBackend, ASK } = require('./realtime-backend.cjs');
 const { createVoiceBackend } = require('./session.cjs');
 const { preferences, REALTIME } = require('./settings.cjs');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
-function realtime(t, { settings = {}, key = 'sk-test', extra = {} } = {}) {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'adam-realtime-'));
-  t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(userData, 'voice-settings.json'), JSON.stringify(settings));
-  const handlers = {}, events = [], requests = [], called = [], recorded = [];
-  let relay = null;
-  const backend = createRealtimeBackend({
-    userData, bind: (name, fn) => { handlers[name] = fn; }, notify: (event) => events.push(event),
-    access: () => ({ baseUrl: 'https://api.example/v1', apiKey: key }),
-    fetch: async (url, init) => {
-      requests.push({ url, init });
-      if (url.endsWith('/hangup')) return { ok: true, status: 200, text: async () => '' };
-      if (extra.refuse) return { ok: false, status: 401, text: async () => JSON.stringify({ error: { message: 'Incorrect API key' } }), headers: new Headers() };
-      return { ok: true, status: 201, text: async () => 'v=0\r\nanswer', headers: new Headers({ location: '/v1/realtime/calls/rtc_42' }) };
-    },
-    workspaceTools: [{ name: 'write_canvas', description: 'Write', inputSchema: { type: 'object', properties: { markdown: { type: 'string' } } } }, { name: 'workspace_layout', description: 'Look' }],
-    callWorkspaceTool: async (name, args) => { called.push({ name, args }); if (args.fail) throw Error('No such page'); return { ok: true }; },
-    think: async ({ request, record }) => { called.push({ think: request, record }); return 'The plan is on the page.'; },
-    memory: { record: (turn) => recorded.push(turn), briefing: async () => ({ recap: 'Earlier: the user is Ada.', snapshot: 'One page.' }) },
-    contextBriefing: () => 'Linked: notes.md',
-    attachVoice: (value) => { relay = value; },
-  });
-  const sent = () => events.filter((event) => event.kind === 'send').flatMap((event) => event.events);
-  return { backend, handlers, events, requests, called, recorded, sent, relay: () => relay };
-}
-
-test('Adam opens the session itself: the offer goes to the endpoint with the session it wrote, and the key stays in the host', async (t) => {
-  const { handlers, events, requests } = realtime(t, { settings: { realtimeVoice: 'cedar', turnDetection: 'semantic', greetingEnabled: true, prompt: 'Use my saved speaking style.' } });
-  assert.equal(await handlers.account(), true);
-  await handlers.start('v=0\r\noffer', 'call-1');
-  const [{ url, init }] = requests;
-  assert.equal(url, 'https://api.example/v1/realtime/calls');
-  assert.equal(init.headers.authorization, 'Bearer sk-test');
-  assert.equal(init.body.get('sdp'), 'v=0\r\noffer');
-  const session = JSON.parse(init.body.get('session'));
-  assert.equal(session.type, 'realtime');
-  assert.equal(session.model, REALTIME.defaultModel);
-  assert.equal(session.audio.output.voice, 'cedar');
-  assert.deepEqual(session.audio.input.turn_detection, { type: 'semantic_vad', create_response: true, interrupt_response: true });
-  assert.deepEqual(session.tools.map((tool) => [tool.type, tool.name]), [['function', 'write_canvas'], ['function', 'workspace_layout']]);
-  assert.deepEqual(session.tools[1].parameters, { type: 'object', properties: {} }, 'a tool without a schema takes no arguments');
-  assert.match(session.instructions, /^Use my saved speaking style\.\n\nUse dispatch_work/, 'the override precedes the references to the offered tools');
-  assert.match(session.instructions, /Earlier: the user is Ada\.[\s\S]*One page\.[\s\S]*Linked: notes\.md/, 'what it should already know comes after its role');
-  assert.deepEqual(events.find((event) => event.kind === 'answer'), { kind: 'answer', sdp: 'v=0\r\nanswer' });
-  assert.deepEqual(events.find((event) => event.kind === 'session'), { kind: 'session', adapter: 'realtime', manualTurns: false, callKey: 'call-1' });
-  assert.equal(JSON.stringify(events).includes('sk-test'), false, 'the key never reaches the page');
-  await assert.rejects(handlers.start('v=0\r\noffer', 'call-2'), /overlapping/);
-  // The session being up is when a greeting is asked for.
-  handlers['turn:observe']('call-1', { kind: 'ready', at: 10 });
-  assert.equal(events.filter((event) => event.kind === 'send').at(-1).events[0].response.instructions, 'Greet the user briefly.');
-});
-
-test('the speaking model calls the workspace tools itself: each call is answered once, with the result or the reason', async (t) => {
-  const { handlers, called, recorded, sent, relay } = realtime(t);
-  await handlers.start('v=0\r\noffer', 'call-1');
-  handlers['turn:observe']('call-1', { kind: 'said', role: 'user', text: 'Put the plan on the page.', at: 1 });
-  handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c1', name: 'write_canvas', arguments: '{"markdown":"# Plan"}', at: 2 });
-  handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c1', name: 'write_canvas', arguments: '{"markdown":"# Plan"}', at: 3 });
-  await tick();
-  assert.deepEqual(called, [{ name: 'write_canvas', args: { markdown: '# Plan' } }], 'the same call reported twice runs once');
-  assert.deepEqual(sent(), [
-    { type: 'conversation.item.create', item: { type: 'function_call_output', call_id: 'c1', output: '{"ok":true}' } }, { type: 'response.create' }]);
-  assert.deepEqual(recorded.map((turn) => [turn.role, turn.text]), [['user', 'Put the plan on the page.'], ['action', 'write_canvas {"markdown":"# Plan"}']], 'said and done are remembered');
-  handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c2', name: 'write_canvas', arguments: '{"fail":true}', at: 4 });
-  handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c3', name: 'rm_rf', arguments: '{}', at: 5 });
-  handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c4', name: 'workspace_layout', arguments: '{not json', at: 6 });
-  await tick();
-  const outputs = sent().filter((event) => event.item?.type === 'function_call_output').map((event) => event.item.output);
-  assert.deepEqual(outputs.slice(1).sort(), ['Failed: No such page', 'The arguments were not valid JSON; nothing was done.', 'Unknown tool rm_rf; nothing was done.']);
-  // The rest of Adam speaks a result through the call, and tells it things without a reply.
-  await relay().say('The build passed.');
-  await relay().note('ADAM_PAGE a block was added');
-  assert.match(sent().at(-2).response.instructions, /The build passed\./);
-  assert.deepEqual(sent().at(-1).item, { type: 'message', role: 'system', content: [{ type: 'input_text', text: 'ADAM_PAGE a block was added' }] });
-  // After the call nothing more is sent for it.
-  await handlers.stop('user');
-  const before = sent().length;
-  handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c9', name: 'write_canvas', arguments: '{}', at: 9 });
-  await tick();
-  assert.equal(sent().length, before);
-  assert.equal(relay(), null);
-});
-
-test('thinking on the Models route: the speaking model has one tool, and what the route answers is what it is given to say', async (t) => {
-  const { handlers, called, requests, sent } = realtime(t, { settings: { thinking: 'route', turnDetection: 'none' } });
-  await handlers.start('v=0\r\noffer', 'call-1');
-  const session = JSON.parse(requests[0].init.body.get('session'));
-  assert.deepEqual(session.tools.map((tool) => tool.name), [ASK]);
-  assert.equal(session.audio.input.turn_detection, null, 'no detection: the talk key ends a turn');
-  handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c1', name: ASK, arguments: '{"request":"Write the plan."}', at: 1 });
-  await tick();
-  assert.equal(called[0].think, 'Write the plan.');
-  assert.match(called[0].record.join('\n'), /Earlier: the user is Ada\.[\s\S]*One page\.[\s\S]*Linked: notes.md/);
-  assert.equal(sent()[0].item.output, 'The plan is on the page.');
-  handlers['turn:observe']('call-1', { kind: 'tool-call', callId: 'c2', name: 'write_canvas', arguments: '{}', at: 2 });
-  await tick();
-  assert.equal(sent().at(-2).item.output, 'Unknown tool write_canvas; nothing was done.', 'the workspace tools are the route\'s, not the speaker\'s');
-});
-
-test('without a key, or refused by the endpoint, the call says why and leaves nothing behind', async (t) => {
-  const none = realtime(t, { key: '' });
-  assert.equal(await none.handlers.account(), false);
-  await assert.rejects(none.handlers.start('v=0\r\noffer', 'call-1'), /Set an API key under Settings, Models/);
-  await assert.rejects(none.handlers.login(), /Settings, Models/);
-  const refused = realtime(t, { extra: { refuse: true } });
-  await assert.rejects(refused.handlers.start('v=0\r\noffer', 'call-1'), /refused the call \(401\): Incorrect API key/);
-  await refused.handlers.start('v=0\r\noffer', 'call-2').catch((error) => assert.match(error.message, /refused/));
-});
-
 test('the voice backend hands a call to the adapter the settings name, and its events to that one only', async () => {
   const seen = [], bound = {};
   let session = 'codex';
@@ -147,6 +37,27 @@ test('the voice backend hands a call to the adapter the settings name, and its e
   assert.deepEqual(seen, [['realtime', 'start', 'k1'], ['realtime', 'observe', 'said'], ['realtime', 'stop', 'user'], ['realtime', 'start', 'bad'], ['codex', 'save', { voice: '' }]]);
   await backend.close();
   assert.deepEqual(seen.slice(-2).map(([, what]) => what), ['closed', 'closed']);
+});
+
+test('a session with no adapter of its own is carried by the one coordination: it is offered, chosen, and its calls go to the store\'s adapter', async () => {
+  const seen = [], bound = {};
+  let session = 'xai';
+  const adapter = (id) => (bind) => {
+    for (const name of ['settings:read', 'settings:save', 'account', 'login', 'stop', 'turn:observe']) bind(name, async () => (name === 'settings:read' ? {} : name === 'account' ? true : undefined));
+    bind('start', async (sdp, key) => { seen.push([id, 'start', key]); });
+    return { stop: async () => {}, close: async () => {} };
+  };
+  const backend = createVoiceBackend({ bind: (name, fn) => { bound[name] = fn; }, adapters: { codex: adapter('codex'), pipeline: adapter('pipeline') }, readSession: () => session, carried: ['realtime', 'xai'] });
+  const read = await bound['settings:read']();
+  assert.equal(read.session, 'xai', 'the page still learns which service the call is on');
+  assert.deepEqual(read.sessions.map((item) => item.id), ['codex', 'realtime', 'pipeline', 'xai']);
+  await bound.start('v=0', 'k1');
+  session = 'pipeline';
+  await bound.start('v=0', 'k2');
+  session = 'unknown';
+  assert.equal((await bound['settings:read']()).session, 'codex');
+  assert.deepEqual(seen, [['codex', 'start', 'k1'], ['pipeline', 'start', 'k2']]);
+  await backend.close();
 });
 
 test('the session settings are stored only where they differ from the default, and checked', () => {
@@ -241,5 +152,5 @@ test('separate hearing and speaking: a speech server of its own is used without 
   assert.equal(local.requests[0].init.headers.authorization, undefined, 'the key goes only to the endpoint it belongs to');
   const none = pipeline(t, { key: '' });
   assert.equal(await none.handlers.account(), false);
-  await assert.rejects(none.handlers.start('v=0\r\ns=adam-pipeline', 'call-1'), /set an API key under Settings, Models, or name a speech server/);
+  await assert.rejects(none.handlers.start('v=0\r\ns=adam-pipeline', 'call-1'), /add the endpoint’s API key under Settings, Wallet, or name a speech server/);
 });

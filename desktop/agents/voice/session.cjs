@@ -35,25 +35,25 @@
 // on the sideband. Events arrive on both channels: the page reads them raw (media.mjs), the
 // sideband through Codex's parser, which drops the types it does not know.
 //
-// Adapters: codex (codex-backend.cjs; Codex opens the session on the ChatGPT account, and
-// thinking is the Codex thread paired with it or, with another provider on the route, a helper
-// there that follows the call; the call is then an AHP session the voice and the helper both
-// follow: call-session.cjs), realtime (realtime-backend.cjs; Adam opens it
-// with an API key and writes the session itself) and pipeline (pipeline-backend.cjs; no realtime
-// session: hearing, thinking and speaking are separate services and the loop is Adam's) and xai
-// (xai-backend.cjs; Adam opens a WebSocket on xAI's realtime voice API, and the audio travels
-// through the host as PCM instead of over WebRTC).
+// One coordination makes every realtime call (codex-backend.cjs): the voice talks and hands
+// over, and the call's sessions on the Models route act. Which service carries the voice is the
+// session: codex (the ChatGPT sign-in, through Codex or Adam's own module), realtime (an OpenAI
+// Realtime endpoint with the key of Settings, Accounts, over WebRTC) or xai (xAI's realtime voice
+// API over a WebSocket, the audio passing through the host as PCM). The last two have no adapter
+// of their own: they are descriptions (port/providers.cjs) the coordination opens through
+// port/port-server.cjs. pipeline (pipeline-backend.cjs) is the one other adapter: no realtime
+// service at all, with hearing, thinking and speaking as separate services and the loop Adam's.
 const SESSIONS = [
-  ['codex', 'Your ChatGPT sign-in', 'The voice connection is opened on your ChatGPT sign-in. No key and no charge per use for the call. This is only the voice: the model that does the work is chosen under Helper Models, from any provider.'],
-  ['realtime', 'Adam, with an API key', 'Adam opens the call itself against the endpoint of Settings, Models, and writes the session: turn detection, the voice, the tools. Charged per use by the endpoint.'],
+  ['codex', 'Your ChatGPT sign-in', 'The voice connection is opened on your ChatGPT sign-in. No key and no charge per use for the call. This is only the voice: the model that does the work is chosen under Coordination, from any provider.'],
+  ['realtime', 'Adam, with your OpenAI-compatible key', 'Adam opens the call itself against the endpoint of Settings, Accounts, and writes the session: turn detection, the voice. The voice talks and hands over; the helpers act. Charged per use by the endpoint.'],
   ['pipeline', 'Adam, with separate hearing and speaking', 'No realtime service: what you say while the talk key is held is transcribed, any model thinks, and the answer is read aloud. Each part can be its own service, a local speech server included. Slower to answer than a realtime session.'],
-  ['xai', 'Adam, on xAI’s voice API', 'Adam opens the call itself on xAI’s realtime voice API, with the agent named below and an xAI API key, and gives it the workspace’s tools. Charged per use by xAI.'],
+  ['xai', 'Adam, on xAI’s voice API', 'Adam opens the call itself on xAI’s realtime voice API, with the agent named below and an xAI API key. The voice talks and hands over; the helpers act. Charged per use by xAI.'],
 ]
 const IDS = SESSIONS.map(([id]) => id)
 
 // adapters: { id: (bind) => backend }. readSession(): the adapter the settings name.
 // The settings themselves (one file for every adapter) are kept by the adapter named `store`.
-function createVoiceBackend({ bind, adapters, readSession, store = 'codex' }) {
+function createVoiceBackend({ bind, adapters, readSession, store = 'codex', carried = [] }) {
   const handlers = {}
   const backends = {}
   for (const id of IDS) {
@@ -61,18 +61,22 @@ function createVoiceBackend({ bind, adapters, readSession, store = 'codex' }) {
     handlers[id] = {}
     backends[id] = adapters[id]((name, fn) => { handlers[id][name] = fn })
   }
-  const chosen = () => { const id = readSession(); return handlers[id] ? id : store }
+  // carried: sessions with no adapter of their own. The store's adapter makes their calls too,
+  // on the service the session names (port/port-server.cjs): one coordination for every service.
+  const known = id => Boolean(handlers[id]) || carried.includes(id)
+  const chosen = () => { const id = readSession(); return known(id) ? id : store }
   let active = null   // the adapter of the call in progress
+  const answering = () => { const id = chosen(); return handlers[id] ? id : store }
   // What an adapter adds for Settings to show (settings:extra), beside the stored settings.
   const extras = async () => Object.assign({}, ...await Promise.all(IDS.map(id => Promise.resolve(handlers[id]?.['settings:extra']?.()).catch(() => null))))
   bind('settings:read', async () => ({ ...await handlers[store]['settings:read'](), ...await extras(), session: chosen(),
-    sessions: SESSIONS.filter(([id]) => handlers[id]).map(([id, label, hint]) => ({ id, label, hint })) }))
+    sessions: SESSIONS.filter(([id]) => known(id)).map(([id, label, hint]) => ({ id, label, hint })) }))
   bind('settings:save', settings => handlers[store]['settings:save'](settings))
-  bind('account', () => handlers[chosen()].account())
-  bind('login', () => handlers[chosen()].login())
+  bind('account', () => handlers[answering()].account())
+  bind('login', () => handlers[answering()].login())
   bind('start', async (sdp, key) => {
     if (active) await Promise.resolve(backends[active].stop()).catch(() => {})
-    const id = active = chosen()
+    const id = active = answering()
     try { return await handlers[id].start(sdp, key) }
     catch (error) { if (active === id) active = null; throw error }
   })

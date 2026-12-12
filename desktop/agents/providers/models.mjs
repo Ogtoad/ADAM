@@ -1,25 +1,33 @@
-// The Models settings pane: which provider and model each role runs on, and for every provider what it
-// needs before it can answer (sign-in, CLI, key), with a live status, a model list and a test.
+// Model settings, in the sections of Settings they belong to (settings.mjs): which provider and
+// model each role runs on (Coordination), what each scope's workers run on (that scope's
+// section), and for every provider what it needs before it can answer (Accounts), with a live
+// status, a model list and a test. Keys are never typed here: they are the Secrets Wallet's.
 import { button, call, commandList, element, notice } from '../../ui/ui.mjs';
 
 // The routes: which provider and model each job runs on.
 const ROLES = [
   ['assistant', 'Helper model', 'The model that follows the call in either workflow.'],
   ['worker', 'Default dispatch model', 'Used for new worker assignments. A helper can override the model and effort when it dispatches work.'],
-  ['wake', 'Triggers and waking', 'The turns a trigger or a waking signal starts, with nobody talking; a cheaper model is often enough'],
+  ['wake', 'Turns nobody started by talking', 'When a trigger fires or a followed session needs you; a cheaper model is often enough.'],
 ];
+// The scopes a session is started for (helpers/call-roles.cjs), each of which may run on a model of its own.
+export const SCOPE_LABELS = { page: 'Canvas workers', widgets: 'Widget workers', research: 'Research workers', browser: 'Web app and connection workers', system: 'System workers' };
 const PROVIDERS = [
   ['codex', 'Codex', 'Your signed-in ChatGPT account through the Codex app-server.'],
   ['claude', 'Claude', 'Your signed-in Claude Code CLI in print mode.'],
   ['openai', 'OpenAI-compatible endpoint', 'OpenAI, Anthropic’s compatible endpoint, or any server that speaks chat completions. On this one Adam runs the tool loop itself, so every step of a run is Adam’s own and in its log.'],
 ];
 
-// Builds the pane for the settings dialog: { node, save }. `leave` closes the dialog when a
-// sign-in has to continue in a terminal panel.
-export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions = null) {
+// Builds a part of a settings section: { node, save }. What it holds:
+//   roles: the routes shown (assistant, worker, wake); scopes: the scopes whose workers' model is
+//   shown; call: the call's workflow, request filter and who handles API-key calls (with
+//   legacyThreadOptions, the Codex program's own thread where it applies); providers: sign-ins
+//   and the endpoint; caching: what the providers reused. `leave` closes the dialog when a
+//   sign-in has to continue in a terminal panel; `show` opens another section (the Wallet).
+export async function modelsPane({ runInTerminal, leave, show = () => {} }, { roles = [], scopes = [], call: forCall = false, providers: withProviders = false, caching = false, legacyThreadOptions = null } = {}) {
   const current = await call('models.read');
-  const helpers = Boolean(legacyThreadOptions);
-  const voice = helpers ? await window.voice.settings() : null;
+  const helpers = roles.some(role => role !== 'wake') || scopes.length > 0 || forCall;
+  const voice = forCall ? await window.voice.settings() : null;
   if (voice?.saved?.backendModel && current.routes.assistant.provider === 'codex' && !current.routes.assistant.model)
     current.routes.assistant.model = voice.saved.backendModel;
   const error = element('p', 'error quiet h-notice h-bad');
@@ -30,11 +38,15 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
   };
 
   // ----- routes: provider and model per role
-  const routes = element('section', 'model-routes');
-  if (!helpers) routes.append(element('h3', '', 'Routes'));
+  const routes = element('section', 'model-routes settings-group');
   const routeControls = {};
+  const scopeControls = {};
   const refreshers = [];   // read the routes' model lists again
-  for (const [role, label, hint] of ROLES.filter(([role]) => helpers === (role !== 'wake'))) {
+  const rows = [...ROLES.filter(([role]) => roles.includes(role)),
+    ...scopes.map(scope => ['scope:' + scope, SCOPE_LABELS[scope] ?? scope, 'What a session started for this kind of task runs on, unless the helper that starts it names a model.'])];
+  for (const [role, label, hint] of rows) {
+    const scope = role.startsWith('scope:') ? role.slice(6) : null;
+    const given = scope ? (current.scopes?.[scope] ?? { provider: '', model: '' }) : current.routes[role];
     const row = element('div', 'model-route');
     const name = element('div', 'model-route-name');
     name.append(element('strong', '', label), element('span', 'quiet', hint));
@@ -45,7 +57,8 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
       option.value = kind.id;
       provider.append(option);
     }
-    provider.value = current.routes[role].provider;
+    if (scope) provider.prepend(new Option('Same as the dispatch model', ''));
+    provider.value = given.provider;
     // The model is picked from what the provider offers. Only when the provider gives no list
     // (an endpoint without a key yet, or one that lists nothing) is it typed.
     const picked = element('select', 'h-select');
@@ -57,11 +70,11 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
     typed.hidden = true;
     const model = { get value() { return wanted; } };
     const note = element('span', 'quiet');
-    let wanted = current.routes[role].model ?? '';
+    let wanted = given.model ?? '';
     const effort = element('select', 'h-select');
     effort.dataset.setting = 'effort-' + role;
     effort.setAttribute('aria-label', label + ' reasoning effort');
-    let offered = [], level = current.routes[role].effort || '';
+    let offered = [], level = given.effort || '';
     const updateEffort = () => {
       const match = offered.find(item => item.id === wanted || item.aliases?.includes(wanted)) ?? (!wanted && offered.find(item => item.isDefault || item.aliases?.includes('default')));
       const levels = match?.efforts ?? (provider.value === 'openai' ? ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] : []);
@@ -72,6 +85,8 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
     updateEffort();
     const refresh = async () => {
       const kind = provider.value;
+      if (scope) choice.hidden = !kind;
+      if (!kind) return;
       picked.replaceChildren(new Option('Reading the models…', wanted));
       const found = await modelsOf(kind);
       if (provider.value !== kind) return;
@@ -82,7 +97,7 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
       if (!found.length) {
         typed.value = wanted;
         typed.placeholder = kind === 'openai' ? 'Model id (required)' : 'Provider default';
-        note.textContent = kind === 'openai' ? 'Enter a model ID or check the endpoint under Settings → Models.' : 'The models could not be read; type one, or leave it empty for the default.';
+        note.textContent = kind === 'openai' ? 'Enter a model ID or check the endpoint under Settings → Accounts.' : 'The models could not be read; type one, or leave it empty for the default.';
         return;
       }
       note.textContent = '';
@@ -104,42 +119,56 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
     const offerSteps = () => {
       const kind = provider.value;
       const name = current.kinds.find(item => item.id === kind)?.label ?? kind;
-      steps.replaceChildren(...(kind === 'openai' ? [new Option('Adam runs the steps', 'own')]
-        : [new Option(name + ' runs its own steps, with its file and command tools', ''), new Option('Adam runs the steps (workspace tools only)', 'own')]));
+      steps.replaceChildren(...(kind === 'openai' ? [new Option('Workspace tools only', 'own')]
+        : [new Option('Workspace, files and commands (' + name + '’s own tools)', ''), new Option('Workspace tools only', 'own')]));
       steps.value = kind === 'openai' || loop === 'own' ? 'own' : '';
       steps.disabled = kind === 'openai';
     };
-    let loop = current.routes[role].loop ?? '';
+    let loop = given.loop ?? '';
     steps.onchange = () => { loop = steps.value; };
     provider.onchange = () => { wanted = ''; level = ''; offered = []; updateEffort(); refresh(); offerSteps(); };
+    const choice = element('div', 'model-route-model');
     offerSteps();
     refresh();
     refreshers.push(refresh);
-    const choice = element('div', 'model-route-model');
     choice.append(picked, typed);
     if (helpers) {
       const field = element('label', 'h-field', 'Reasoning effort');
       field.append(effort);
       choice.append(field);
     }
+    // A scope's workers are dispatched sessions: who runs their steps is the dispatch model's.
+    if (scope) steps.hidden = true;
     choice.append(steps, note);
     row.append(name, provider, choice);
     routes.append(row);
-    routeControls[role] = { provider, model, steps, effort };
+    (scope ? scopeControls : routeControls)[scope ?? role] = { provider, model, steps, effort };
   }
 
   const selectedRoutes = () => Object.fromEntries(Object.entries(routeControls).map(([role, c]) => [role, {
     provider: c.provider.value, model: c.model.value, loop: c.steps.value,
     ...(helpers && c.effort.value ? { effort: c.effort.value } : {})
   }]));
-  if (helpers) {
+  const selectedScopes = () => Object.fromEntries(Object.entries(scopeControls).map(([scope, c]) => [scope,
+    c.provider.value ? { provider: c.provider.value, model: c.model.value, ...(c.effort.value ? { effort: c.effort.value } : {}) } : null]));
+  const saveRoutes = async () => {
+    if (!rows.length) return;
+    await call('models.save', { routes: selectedRoutes(), ...(scopes.length ? { scopes: selectedScopes() } : {}) });
+  };
+  if (rows.length) routes.prepend(element('h3', '', forCall ? 'Models' : 'Workers'));
+  if (!forCall && !withProviders && !caching) {
+    const node = element('div', 'settings-pane');
+    node.append(routes);
+    return { node, save: saveRoutes };
+  }
+  if (forCall) {
     const { saved = {} } = voice;
-    const legacy = voice.codexEmbeddedAvailable === false ? await legacyThreadOptions(saved, current.routes.assistant) : null;
+    const legacy = legacyThreadOptions && voice.codexEmbeddedAvailable === false ? await legacyThreadOptions(saved, current.routes.assistant) : null;
     const workflow = element('select', 'h-select');
     workflow.dataset.setting = 'helperMode';
-    workflow.append(new Option('Mitosis', 'shadow'), new Option('Orchestrator', 'orchestrator'));
+    workflow.append(new Option('Mitosis: each thing said starts a session', 'shadow'), new Option('Orchestrator: one coordinator hands out the work', 'orchestrator'));
     workflow.value = saved.helperMode ?? 'shadow';
-    const field = element('label', 'h-field', 'ChatGPT voice helper workflow');
+    const field = element('label', 'h-field', 'Workflow');
     field.append(workflow);
     const explanation = element('div', 'quiet');
     explanation.id = 'helper-workflow-descriptions';
@@ -152,27 +181,50 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
       line.append(element('strong', '', name), ' — ' + detail);
       explanation.append(line);
     }
-    const showSteps = () => { routeControls.assistant.steps.hidden = workflow.value === 'orchestrator'; };
+    // The request filter: a trial, off unless ticked.
+    const gate = element('input');
+    gate.type = 'checkbox';
+    gate.dataset.setting = 'requestGate';
+    gate.checked = saved.requestGate === true;
+    const gateField = element('label', 'setting setting-check');
+    gateField.append(gate, element('span', '', 'Request filter (trial)'));
+    const gateHint = element('p', 'quiet settings-note', 'A fast Claude model (Haiku) decides whether what the user said asks for something; only then does a helper start. Needs Claude signed in.');
+    const showSteps = () => { if (routeControls.assistant) routeControls.assistant.steps.hidden = workflow.value === 'orchestrator'; };
     workflow.onchange = showSteps;
     showSteps();
-    const thinking = element('select', 'h-select');
-    thinking.dataset.setting = 'thinking';
-    thinking.append(new Option('Speaking model', 'speaker'), new Option('Helper model', 'route'));
-    thinking.value = saved.thinking ?? 'speaker';
-    const realtime = element('label', 'h-field', 'Who handles requests in API-key realtime calls');
-    realtime.append(thinking);
+    // Calls with separate hearing and speaking have one helper of their own: neither the
+    // workflow nor the filter applies to them, so neither is shown while that is the call.
+    const pipelineOnly = (voice.session ?? saved.session) === 'pipeline';
+    const notHere = element('p', 'quiet settings-note', 'Calls with separate hearing and speaking (Voice) have one helper of their own: the workflow and the request filter apply to the other kinds of call.');
     const node = element('div', 'settings-pane');
-    node.append(field, explanation, routes, realtime);
+    const group = element('section', 'settings-group');
+    group.append(element('h3', '', 'The call'), ...(pipelineOnly ? [notHere] : [field, explanation, gateField, gateHint]));
+    node.append(group, routes);
     if (legacy) node.append(legacy.node);
     return { node, async save() {
-      await call('models.save', { routes: selectedRoutes() });
-      const next = { ...(await window.voice.settings()).saved, thinking: thinking.value };
+      const routesBefore = JSON.stringify(current.routes);
+      await saveRoutes();
+      const stored = (await window.voice.settings()).saved;
+      const next = { ...stored };
+      delete next.thinking;   // read by nothing: who handles a call's requests is the helper model
       delete next.backendModel;
       legacy?.apply(next);
       if (workflow.value === 'shadow') delete next.helperMode;
       else next.helperMode = workflow.value;
+      if (gate.checked) next.requestGate = true; else delete next.requestGate;
       await window.voice.saveSettings(next);
+      // A call in progress read these when it started: it reconnects on what was changed (voice.mjs).
+      const flat = (v) => JSON.stringify(Object.entries(v).sort(([m], [n]) => m < n ? -1 : 1));
+      const routesAfter = JSON.stringify((await call('models.read')).routes);
+      if (flat(stored) !== flat(next) || routesAfter !== routesBefore) window.dispatchEvent(new Event('adam:voice-settings-saved'));
+      current.routes = JSON.parse(routesAfter);
     } };
+  }
+
+  if (!withProviders) {
+    const node = element('div', 'settings-pane');
+    node.append(...(rows.length ? [routes] : []), ...(caching ? [cacheSection()] : []));
+    return { node, ...(rows.length ? { save: saveRoutes } : { live: true }) };
   }
 
   // ----- providers: status, connection settings, sign-in, test
@@ -182,11 +234,7 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
   const baseUrl = element('input', 'h-input');
   baseUrl.type = 'url';
   baseUrl.value = current.providers.openai.baseUrl;
-  const apiKey = element('input', 'h-input');
-  apiKey.type = 'password';
-  apiKey.autocomplete = 'off';
-  apiKey.placeholder = current.providers.openai.hasKey ? 'Key is set — leave blank to keep it, "-" to clear' : 'API key';
-  const connection = () => ({ providers: { openai: { baseUrl: baseUrl.value, apiKey: apiKey.value } } });
+  const connection = () => ({ providers: { openai: { baseUrl: baseUrl.value } } });
   const modelFor = kind => Object.values(routeControls).find(route => route.provider.value === kind && route.model.value)?.model.value || Object.values(current.routes).find(r => r.provider === kind && r.model)?.model || '';
 
   for (const [kind, label, hint] of PROVIDERS) {
@@ -201,11 +249,14 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
       result.textContent = '';
       try {
         const started = await call('models.login', { provider: kind });
+        // The sign-in goes on in a terminal panel or the browser; Adam says when it is done.
+        const told = () => watchSignIn(kind, label);
         if (started.terminal) {
           leave();
           await runInTerminal(started.terminal, label + ' sign-in');
-          notice('Finish signing in to ' + label + ' in the terminal panel, then reopen Settings.');
-        } else result.textContent = 'Finish signing in in your browser, then press Check.';
+          notice('Finish signing in to ' + label + ' in the terminal panel. Adam tells you when it is done.');
+          told();
+        } else { result.textContent = 'Finish signing in in your browser. Adam tells you when it is done.'; told().then(check); }
       } catch (err) { result.textContent = err.message; }
     });
     signIn.hidden = true;
@@ -230,9 +281,14 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
     if (kind === 'openai') {
       const url = element('label', 'h-field', 'Base URL');
       url.append(baseUrl);
-      const key = element('label', 'h-field', 'API key');
-      key.append(apiKey);
-      card.append(url, key);
+      // The key is the Secrets Wallet's: typed there, and only named here.
+      const keyName = current.providers.openai.keyName ?? 'OpenAI-compatible endpoint';
+      const key = element('p', 'quiet settings-note', current.providers.openai.hasKey
+        ? 'API key: “' + keyName + '” in the Secrets Wallet.'
+        : 'API key: none yet. Add it to the Secrets Wallet as “' + keyName + '”.');
+      const toWallet = button(current.providers.openai.hasKey ? 'Replace in the Wallet' : 'Add in the Wallet',
+        () => show('wallet', { name: keyName, kind: 'variable', variable: current.providers.openai.keyVariable ?? 'OPENAI_API_KEY', allow: [current.providers.openai.keyUse ?? 'api:models'] }), 'h-button-quiet');
+      card.append(url, key, commandList('settings-actions', toWallet));
     }
     if (actions.length) card.append(commandList('model-actions', ...actions));
     card.append(result);
@@ -252,23 +308,36 @@ export async function modelsPane({ runInTerminal, leave }, legacyThreadOptions =
     } catch (err) { error.textContent = err.message; }
   }
   const title = element('header', 'model-title');
-  title.append(element('p', 'quiet', 'Which provider and model each job runs on.'), button('Check', check, 'h-button-quiet'));
+  title.append(element('p', 'quiet', 'What each provider needs before it can answer.'), button('Check', check, 'h-button-quiet'));
   const node = element('div', 'settings-pane');
-  node.append(title, routes, providers, cacheSection(), error);
+  node.append(title, ...(rows.length ? [routes] : []), providers, ...(caching ? [cacheSection()] : []), error);
   check();
   return {
     node,
     async save() {
-      await call('models.save', { ...connection(),
-        routes: selectedRoutes() });
-      apiKey.value = '';
+      await call('models.save', { ...connection(), ...(rows.length ? { routes: selectedRoutes(), ...(scopes.length ? { scopes: selectedScopes() } : {}) } : {}) });
     },
   };
 }
 
+// A sign-in finished elsewhere (a terminal panel, the browser) is said when the provider is ready,
+// whether Settings is still open or not. It gives up after ten minutes.
+function watchSignIn(kind, label) {
+  const until = Date.now() + 10 * 60 * 1000;
+  return new Promise(resolve => {
+    const look = async () => {
+      const ready = await call('models.status').then(status => status[kind]?.ready === true).catch(() => false);
+      if (ready) { notice('Signed in to ' + label + '.'); resolve(true); return; }
+      if (Date.now() > until) { resolve(false); return; }
+      setTimeout(look, 3000);
+    };
+    setTimeout(look, 3000);
+  });
+}
+
 // ----- prompt caching: what the providers reused, per route and kind of request (counts only)
 const percent = value => value == null ? '—' : Math.round(value * 100) + '%';
-function cacheSection() {
+export function cacheSection() {
   const section = element('section', 'model-cache');
   const body = element('div');
   const refresh = async () => {

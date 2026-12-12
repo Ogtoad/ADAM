@@ -1,7 +1,7 @@
-// Settings, Libraries: the external libraries scripted widgets may load. A library is code the
+// Settings, Widgets: the external libraries scripted widgets may load. A library is code the
 // user chooses to trust, so this is where it is added, approved when an agent asks for it, and
 // removed.
-import { button, call, commandList, element } from '../ui/ui.mjs';
+import { askFirst, button, call, commandList, element } from '../ui/ui.mjs';
 
 function field(text, placeholder, hint) {
   const label = element('label', 'setting h-field', text);
@@ -52,7 +52,7 @@ export async function librariesPane() {
         rows.append(line);
       }
       files.append(element('summary', 'quiet', library.files.length + (library.files.length === 1 ? ' file' : ' files') + ' · added by ' + library.addedBy + ' · ' + new Date(library.addedAt).toLocaleDateString()), rows);
-      card.append(head, files, commandList('settings-actions', button('Remove', guard(() => call('library.remove', { library: library.library })))));
+      card.append(head, files, commandList('settings-actions', askFirst('Remove', 'Remove ' + library.library + '? Widgets that load it stop working', guard(() => call('library.remove', { library: library.library })))));
       group.append(card);
     }
     if (!libraries.length && !requests.length) group.append(element('p', 'quiet h-empty', 'None yet. Add one here, or ask the assistant for a chart or diagram and approve the library it asks for.'));

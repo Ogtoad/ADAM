@@ -146,7 +146,7 @@ function createLibraries({ dir, files: kept = dir && folderFiles(dir), doc, fetc
         store(index);
       }
       return { state: 'awaiting-approval', library: key(name, version), created: !pending,
-        note: 'A library is code that runs in widgets, so the user approves it once, in Settings, Libraries. Nothing is fetched until then. library.list shows when it is installed; tell the user it is waiting for them.' };
+        note: 'A library is code that runs in widgets, so the user approves it once, in Settings, Widgets. Nothing is fetched until then. library.list shows when it is installed; tell the user it is waiting for them.' };
     },
     async approve(spec, { signal } = {}) {
       const { name, version } = parse(spec);
@@ -198,7 +198,7 @@ function createLibraries({ dir, files: kept = dir && folderFiles(dir), doc, fetc
         const others = index.libraries.filter((item) => item.name === name).map((item) => item.version);
         const waiting = index.requests.some((item) => item.name === name && item.version === version);
         throw Error('Widget library ' + key(name, version) + ' is not installed' +
-          (waiting ? '; it is waiting for the user\'s approval in Settings, Libraries.' :
+          (waiting ? '; it is waiting for the user\'s approval in Settings, Widgets.' :
             others.length ? '. Installed versions of ' + name + ': ' + others.join(', ') + '. Versions are pinned: declare one of those or request this one with library.request.' :
               '. Request it with library.request (the user approves it once).'));
       });

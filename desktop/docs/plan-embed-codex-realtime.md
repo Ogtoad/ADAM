@@ -252,7 +252,7 @@ All three, from one piece of code:
      ADAM_CHECK_ONLY=codex-route-thinking ADAM_THINK=claude:sonnet`, a
      recorded spoken request as the microphone): voice ready 1.6 s after
      start; the request was heard and handed over (7.2 s), Claude Sonnet wrote
-     the page (`canvas.write`) and told the voice (`call.tell`, 16 s), and the
+     the page (`canvas.write`) and told the voice (`call.report`, 16 s), and the
      voice said so. The call's AHP session read as on the spawned path. The
      recording itself was made by a call on the addon (`ADAM_RECORD`).
    - The setting, in the app: `ADAM_CHECK_ONLY=codex-embedded`

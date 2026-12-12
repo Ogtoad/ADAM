@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULTS, DEFAULT_KEYS, createWorkspaceConfig, registerWorkspaceConfig } = require('./workspace-config.cjs');
+const { DEFAULTS, DEFAULT_KEYS, INPUT, createWorkspaceConfig, registerWorkspaceConfig } = require('./workspace-config.cjs');
 const { Commands } = require('../access/commands.cjs');
 
 function stateDir(t) {
@@ -126,4 +126,30 @@ test('the global talk key is given the book\'s choice and its talk keys, at once
   assert.deepEqual(applied.at(-1), { globalTalk: 'toggle', keys: { talk: ['Mod+Shift+T'] } });
   assert.deepEqual(config.globalTalkStatus(), { mode: 'toggle' });
   assert.equal(config.reset().globalTalk, 'toggle', 'resetting the look leaves it');
+});
+
+test('the keys, the wheel, the microphone and the talk key are the person\'s at this computer: kept apart from the book, the same in every book, and taken once from a book that has them when the computer has none', () => {
+  const books = { a: new Map(), b: new Map() };
+  const docOf = (book) => ({ read: () => { if (!books[book].has('c')) throw Error('none'); return books[book].get('c'); }, write: (value) => books[book].set('c', value) });
+  let mine = null;
+  const input = { read: () => mine, write: (values) => { mine = values; } };
+  // A book from before keeps its keys and the microphone in the book: the computer has none yet, so it takes them.
+  books.a.set('c', { columns: 2, keys: { search: ['Mod+K'] }, voiceInput: 'hold', globalTalk: 'hold' });
+  const a = createWorkspaceConfig({ doc: docOf('a'), input });
+  assert.deepEqual(a.read().keys, { search: ['Mod+K'] });
+  assert.deepEqual([mine.voiceInput, mine.globalTalk, mine.keys], ['hold', 'hold', { search: ['Mod+K'] }]);
+  // A change goes to the computer, and the book keeps only its own.
+  a.set({ layoutKey: 'alt', sizeKey: 'ctrl', columns: 3 });
+  assert.equal(mine.layoutKey, 'alt');
+  assert.equal(books.a.get('c').columns, 3);
+  for (const key of INPUT) assert.equal(books.a.get('c')[key], undefined, key + ' is not the book\'s');
+  // Another book, with keys of its own from before: the computer's are the ones that count.
+  books.b.set('c', { columns: 5, keys: { search: ['Mod+J'] }, voiceInput: 'open' });
+  const b = createWorkspaceConfig({ doc: docOf('b'), input });
+  assert.deepEqual([b.read().keys, b.read().voiceInput, b.read().layoutKey, b.read().columns], [{ search: ['Mod+K'] }, 'hold', 'alt', 5]);
+  // A change of the look alone does not write the computer's settings.
+  let writes = 0;
+  const counted = createWorkspaceConfig({ doc: docOf('b'), input: { read: () => mine, write: (values) => { writes++; mine = values; } } });
+  counted.set({ columns: 4 });
+  assert.equal(writes, 0);
 });

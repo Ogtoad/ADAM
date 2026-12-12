@@ -38,6 +38,8 @@ function registerBrowserSessions({ add, browser }) {
     'One recorded request in full: headers and JSON or text bodies of request and response. Credentials, cookies and tokens are redacted.');
   add('browser.har', { sessionId: str }, ['sessionId'], (a) => browser.har(a.sessionId),
     'Write the session\'s traffic to its HTTP Archive (.har) now and return the file path. The archive is kept up to date automatically, with credentials and session cookies redacted.');
+  add('browser.saveSession', { sessionId: str }, ['sessionId'], (a) => browser.saveSession(a.sessionId),
+    'Keep the session cookies of the site open in a browser panel in the Secrets Wallet, so web app interfaces and later panels on that site are signed in. For the user only.');
   add('browser.signIn', { sessionId: str, credential: str, submit: bool }, ['sessionId', 'credential'], (a) => browser.signIn(a.sessionId, a),
     'Sign in on the page a browser session is showing, with a saved login or token from the Secrets Wallet named by credential. Adam fills the form itself; you never see the value. It works only where the user allowed that credential for the page\'s origin. submit true also submits the form. For a sign-in in two steps, call it again on the next page.');
   add('browser.credentials', { sessionId: str }, ['sessionId'], (a) => browser.credentialsFor(a.sessionId), 'The wallet credentials allowed for the page a session is showing. For the user only.');

@@ -79,8 +79,8 @@ async function verifyMcp({ js, workspace, call, stateDir }) {
 
   // Settings shows the server, its state and its tools, and the Sharing pane.
   await js('document.getElementById("settings").click()');
-  await wait(() => js('!!document.querySelector(".settings-tabs [data-tab=mcp]")'));
-  await js('document.querySelector(".settings-tabs [data-tab=mcp]").click()');
+  await wait(() => js('!!document.querySelector(".settings-tabs [data-tab=extensions]")'));
+  await js('document.querySelector(".settings-tabs [data-tab=extensions]").click()');
   await wait(() => js('(document.querySelector(".settings-content")?.innerText ?? "").includes("Check Tools")'));
   const pane = await js('document.querySelector(".settings-content").innerText');
   assert.match(pane, /Connected/);

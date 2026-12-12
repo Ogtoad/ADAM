@@ -641,7 +641,7 @@ async function verifyHelperRuns({ workspace, call }) {
     assert.deepEqual([cache.requests, cache.hits, cache.countersMissing, cache.models], [2, 1, 0, ['stand-in']]);
     assert(!JSON.stringify(await call('cache.metrics', {})).includes('Helper line'), 'no prompt or tool text in the metrics');
     const access = await call('access.report', { agent: 'worker' });
-    assert.match(access.description, /one run in Adam\'s own process, completed by the provider routed for helpers \(openai\)/);
+    assert.match(access.description, /one run in Adam's own process, completed by the provider its model is on \(openai by default\)/);
     assert.equal(access.tools.some((tool) => tool.tool === 'model.complete'), false);
     // Cancelled mid-completion: the run ends at once and its request to the provider is aborted.
     const held = await call('agent.dispatch', { prompt: 'Hold until cancelled.' });
@@ -1095,28 +1095,47 @@ async function verifySettingsReview({ workspace, js, call, stateDir }) {
   await wait(() => js("!!document.querySelector('option[value=review-theme]')"));
   await js(`(() => {const s=document.querySelector('option[value=review-theme]').parentNode; s.value='review-theme'; s.dispatchEvent(new Event('change', {bubbles:true}));})()`);
   await wait(async () => (await call('workspace.config', {})).theme === 'review-theme');
-  await click('Remove selected book theme');
+  // A removal asks first: the first press says what goes, the second does it.
+  await js(`(() => { const node = [...document.querySelectorAll('#dialog button')].find(n => n.textContent === 'Remove selected book theme'); node.click(); return node.textContent; })()`)
+    .then((asked) => assert.match(asked, /can’t be undone/));
+  assert.equal((await call('theme.list', {})).themes.some(t => t.name === 'review-theme'), true, 'nothing removed on the first press');
+  await js(`[...document.querySelectorAll('#dialog button')].find(n => n.dataset.armed).click()`);
   await wait(async () => !(await call('theme.list', {})).themes.some(t => t.name === 'review-theme') && (await call('workspace.config', {})).theme !== 'review-theme');
 
-  await tab('voice');
+  // The Wallet asks for what each kind needs, and keeps a variable under its own name.
+  await tab('wallet');
+  await wait(() => js("!![...document.querySelectorAll('#dialog button')].find(n => n.textContent === 'Add')"));
+  await click('Add');
+  await wait(() => js("!!document.querySelector('[data-setting=walletKind]')"));
+  const shownFor = (kind) => js(`(() => { const pick = document.querySelector('[data-setting=walletKind]'); pick.value = ${JSON.stringify(kind)}; pick.dispatchEvent(new Event('change', { bubbles: true }));
+    return [...document.querySelectorAll('.wallet-editor label.h-field, .wallet-editor .wallet-allow')].filter(n => !n.closest('[hidden]') && !n.hidden).map(n => (n.firstChild?.textContent ?? '').trim()).filter(Boolean); })()`);
+  assert.deepEqual(await shownFor('variable'), ['Kind', 'Name', 'Variable name', 'Value', 'Note', 'May be used by']);
+  assert.deepEqual(await shownFor('account'), ['Kind', 'Site', 'Username', 'Password', 'Name']);
+  assert.deepEqual(await shownFor('cookies'), ['Kind', 'Site', 'Cookies', 'Runs out on', 'Name', 'May be used by']);
+  assert.deepEqual(await shownFor('oauth'), ['Kind', 'Name', 'Sign-in address', 'Token address', 'Client id', 'Scopes', 'Note', 'May be used by']);
+  await shownFor('variable');
+  await js(`(() => { const set = (label, value) => { const field = [...document.querySelectorAll('.wallet-editor label.h-field')].find(n => n.firstChild.textContent.trim() === label).querySelector('input'); field.value = value; };
+    set('Name', 'Review token'); set('Variable name', 'REVIEW_TOKEN'); set('Value', 'review-token-value'); })()`);
+  await click('Add');
+  await wait(async () => (await call('wallet.list', {})).credentials.some((item) => item.name === 'Review token' && item.variable === 'REVIEW_TOKEN' && item.kind === 'variable'));
+  const reviewToken = (await call('wallet.list', {})).credentials.find((item) => item.name === 'Review token');
+  await call('wallet.remove', { id: reviewToken.id });
+  await tab('coordination');
   await wait(() => js("!![...document.querySelectorAll('#dialog summary')].find(n=>n.textContent==='Read stored conversation')"));
   await js("[...document.querySelectorAll('#dialog summary')].find(n=>n.textContent==='Read stored conversation').click()");
   await wait(() => js("document.querySelector('#dialog').innerText.includes('Read this before clearing.')"));
-  for (const route of ['realtime', 'pipeline', 'codex']) {
-    assert.equal(await js(`(() => {
-      const session=document.querySelector('#dialog option[value="realtime"]').parentNode;
-      session.value=${JSON.stringify(route)}; session.dispatchEvent(new Event('change',{bubbles:true}));
-      return [...document.querySelectorAll('#dialog label')].find(n=>n.textContent.includes('Spoken turns replayed')).checkVisibility();
-    })()`), route === 'codex');
-  }
-  await tab('connections');
+  // The replayed turns are a setting of the call on the ChatGPT sign-in, the session chosen here.
+  assert.equal(await js(`[...document.querySelectorAll('#dialog label')].find(n=>n.textContent.includes('Spoken turns replayed')).checkVisibility()`), true);
+  await tab('voice');
+  await wait(() => js("!!document.querySelector('#dialog option[value=\"realtime\"]')"));
+  await tab('coordination');
   const draft = 'input[placeholder="harness"]';
   await wait(() => js('!!document.querySelector(' + JSON.stringify(draft) + ')'));
   await js(`(() => { const field=document.querySelector(${JSON.stringify(draft)}); field.closest('details').open=true; field.value='unfinished'; field.focus(); })()`);
   await call('sessions.host.add', { name: 'review-status', socket: path.join(stateDir, 'absent.sock') });
   await wait(() => js("document.querySelector('.settings-holder:not([hidden])').innerText.includes('review-status')"));
   assert.equal(await js('document.activeElement === document.querySelector(' + JSON.stringify(draft) + ') && document.activeElement.value'), 'unfinished');
-  console.log('PASS Settings theme removal, route-specific replay, stored conversation inspection and Connections draft focus after a live update');
+  console.log('PASS Settings theme removal asks first, the Wallet asks for what each kind needs and keeps a variable by its name, stored conversation inspection and the hosts draft focus after a live update');
 }
 
 async function verifyMigratedBook({ window, js, call, stateDir }) {

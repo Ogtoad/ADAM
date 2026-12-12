@@ -53,6 +53,134 @@ export function settleCanvases(blocks) {
   return changed;
 }
 
+// ---------- text blocks ----------
+// A page's text is in text blocks, and a text block is a node: a box on the page holding a run
+// of blocks. The canvas's own (its `frame`, below) holds every block that is in no other. Any
+// other is its blocks: one block with a `place` is a text block of one, and blocks that share a
+// `text` (an id) are one text block, in the chapter's order. Where it stands is kept with its
+// first block (BOX: the same words a free block has), so a text block of one needs no id and a
+// book from before text blocks is read as it is. A text block is in one canvas.
+export const MAX_TEXT_ID = 64;
+// What says where a text block stands and how it sets its text: kept with its first block.
+export const BOX = Object.freeze(['place', 'at', 'columns', 'turn', 'flip']);
+
+// The text block each block is in: its `text` id, 'block:<id>' for one that stands alone, '' for the canvas's own.
+export const textIds = blocks => blocks.map(block => (typeof block?.text === 'string' && block.text ? block.text : block?.place ? 'block:' + block.id : ''));
+
+// The text blocks of a chapter other than its canvases' own: [{ id, canvas, blocks: [indices], first }].
+export function textBlocks(blocks) {
+  const ids = textIds(blocks), canvases = canvasIds(blocks);
+  const found = new Map();
+  ids.forEach((id, index) => {
+    if (!id) return;
+    if (!found.has(id)) found.set(id, { id, canvas: canvases[index], blocks: [], first: index });
+    found.get(id).blocks.push(index);
+  });
+  return [...found.values()];
+}
+
+// Write each text block as it is: its box with its first block and with no other, all of it in
+// the canvas of its first block, and no id for one of a single block. A text block whose first
+// block went (erased, or taken out of it) keeps its box: it is taken from `before`, the blocks
+// as they were, when none of those left has it. One with no box anywhere is no text block: its
+// blocks are in the canvas's own again. True when something changed.
+export function settleTexts(blocks, before = []) {
+  const canvases = canvasIds(blocks);
+  let changed = false;
+  const drop = (block, key) => { if (key in block) { delete block[key]; changed = true; } };
+  const groups = new Map();
+  blocks.forEach((block, index) => {
+    if (block.text === undefined) return;
+    if (typeof block.text !== 'string' || !block.text) { drop(block, 'text'); return; }
+    if (!groups.has(block.text)) groups.set(block.text, []);
+    groups.get(block.text).push(index);
+  });
+  for (const [id, indices] of groups) {
+    const here = indices.filter(index => canvases[index] === canvases[indices[0]]);
+    for (const index of indices) if (!here.includes(index)) { drop(blocks[index], 'text'); for (const key of BOX) drop(blocks[index], key); }
+    const first = blocks[here[0]];
+    const holder = here.map(index => blocks[index]).find(block => block.place) ?? before.find(block => block?.text === id && block.place);
+    if (!holder) { for (const index of here) { drop(blocks[index], 'text'); for (const key of BOX) drop(blocks[index], key); } continue; }
+    if (holder !== first) {
+      for (const key of BOX) { if (holder[key] !== undefined) first[key] = structuredClone(holder[key]); else delete first[key]; }
+      changed = true;
+    }
+    for (const index of here.slice(1)) for (const key of BOX) drop(blocks[index], key);
+    if (here.length === 1) drop(first, 'text');
+  }
+  return changed;
+}
+// The blocks of the text block a block is in, in order (the block alone when it is in the canvas's own).
+export function textOf(blocks, id) {
+  const ids = textIds(blocks);
+  const at = blocks.findIndex(block => block.id === id);
+  if (at < 0) return [];
+  return ids[at] ? blocks.filter((_, index) => ids[index] === ids[at]) : [blocks[at]];
+}
+// Blocks taken out of the text blocks they are in (in place). A text block whose first block
+// leaves keeps its box: it goes to the first of those that stay. box: false when what leaves is
+// to have no place of its own (it goes into the canvas's own text, or into another text block).
+export function leaveText(blocks, ids, { box = true } = {}) {
+  const leaving = new Set(ids);
+  let changed = false;
+  for (const block of blocks) {
+    if (!leaving.has(block.id)) continue;
+    if (block.text) {
+      const stay = blocks.filter(other => other.text === block.text && !leaving.has(other.id));
+      if (block.place && stay.length && !stay.some(other => other.place)) for (const key of BOX) if (block[key] !== undefined) stay[0][key] = structuredClone(block[key]);
+      delete block.text;
+      changed = true;
+    }
+    if (!box) for (const key of BOX) if (key in block) { delete block[key]; changed = true; }
+  }
+  if (changed) settleTexts(blocks);
+  return changed;
+}
+// Blocks put into the text block another block is in (in place): before one of its blocks, or
+// after its last. A block that stood alone, with a place, becomes a text block of more by it.
+// They come to stand with its blocks in the chapter's order, in its canvas. True when done.
+export function joinText(blocks, ids, targetId, before = null) {
+  const target = blocks.find(block => block.id === targetId);
+  if (!target || !(target.text || target.place)) return false;
+  const moved = ids.filter(id => id !== targetId).map(id => blocks.find(block => block.id === id)).filter(Boolean);
+  if (!moved.length) return false;
+  settleCanvases(blocks);
+  if (!target.text) target.text = newTextId();
+  const id = target.text;
+  leaveText(blocks, moved.filter(block => block.text !== id).map(block => block.id), { box: false });
+  const canvas = canvasIds(blocks)[blocks.indexOf(target)];
+  for (const block of moved) blocks.splice(blocks.indexOf(block), 1);
+  const asked = before ? blocks.findIndex(block => block.id === before && block.text === id) : -1;
+  const at = asked >= 0 ? asked : blocks.findLastIndex(block => block.text === id) + 1;
+  for (const block of moved) { block.text = id; putInCanvas(block, canvas); }
+  blocks.splice(at, 0, ...moved);
+  settleCanvases(blocks);
+  settleTexts(blocks);
+  return true;
+}
+// What typing makes of a text block (in place): a block new to the chapter that follows the block
+// the caret was in, when that one is in a text block, is in it too (`known`: the ids there were;
+// `caret`: the block written in; `before`: the blocks as they were, for a box that would be lost).
+export function keepTexts(blocks, known, caret, before = []) {
+  let changed = false;
+  blocks.forEach((block, index) => {
+    if (!index || known.has(block.id) || block.text || block.place) return;
+    const prior = blocks[index - 1];
+    if (!(prior.text || prior.place) || !(prior.id === caret || !known.has(prior.id))) return;
+    if (!prior.text) prior.text = newTextId();
+    block.text = prior.text;
+    changed = true;
+  });
+  if (blocks.some(block => block.text !== undefined)) changed = settleTexts(blocks, before) || changed;
+  return changed;
+}
+// A new text block's id.
+export function newTextId() {
+  const bytes = new Uint8Array(8);
+  globalThis.crypto.getRandomValues(bytes);
+  return 't-' + [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 // Put a block in a canvas ('' or null: the first).
 export function putInCanvas(block, id) {
   if (id) block.canvas = id;

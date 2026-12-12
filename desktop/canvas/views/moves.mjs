@@ -30,7 +30,7 @@ import { layoutHeld } from '../../ui/keys.mjs';
 import { call, get, notice } from '../../ui/ui.mjs';
 import { newBlock } from '../blocks/document.mjs';
 import { moveSet, relocate, staysPut } from './move-set.mjs';
-import { FREE_UNITS, canvasIds, putInCanvas, settleCanvases } from '../blocks/canvases.mjs';
+import { FREE_UNITS, canvasIds, joinText, leaveText, putInCanvas, settleCanvases, settleTexts } from '../blocks/canvases.mjs';
 import { unscaled } from '../layout/scale.mjs';
 import { applyMoves, translate, unmoved } from '../layout/placements.mjs';
 import { baseRevision, openChapterList } from '../../books/chapters.mjs';
@@ -106,7 +106,8 @@ export function installMoves(app) {
   // The chapter's blocks.
   const pageBlocks = () => app.model().blocks;
   const nodeOf = id => canvas.querySelector('.block[data-block-id="' + CSS.escape(id) + '"]');
-  const anyNode = id => nodeOf(id) ?? canvas.querySelector('.panel[data-panel-id="' + CSS.escape(id) + '"]');
+  // (A block in a text block of several stands where the box does: the box is its node.)
+  const anyNode = id => { const node = nodeOf(id); return node?.closest('.text-block') ?? node ?? canvas.querySelector('.panel[data-panel-id="' + CSS.escape(id) + '"]'); };
   // What would move with the block under a press or the pointer: Alt takes that block alone.
   const setFor = (node, event) => moveSet(pageBlocks(node.dataset.blockId), node.dataset.blockId, { selected: app.selectedBlockIds?.() ?? [], alone: event.altKey === true });
   const grabbable = event => {
@@ -213,15 +214,52 @@ export function installMoves(app) {
       ? { ...item, anchor: app.boxPlace(viewColumn, point.y, item.id)?.placement ?? null } : item);
     return { positioned: true, canvas: canvasId, moves, mark: null, key: 'free:' + moves.map(item => item.id + '@' + item.track + '^' + item.at).join(',') };
   };
+  // A block of the text let go on open space, outside the text block's box (or anywhere, with
+  // Shift held): it is lifted out and stands where it is let go, as wide as it was, and what
+  // moves with it keeps its place beside it. From then on it is a free node.
+  const liftedDrop = (source, point) => {
+    // (One taken out of a text block of several stands wherever it is let go.)
+    if (app.isNarrow() || !(source.member || point.shift || app.besideText?.(point))) return null;
+    // As the page showed them when the drag began (a preview is the page as it would be).
+    const items = source.lifted ??= app.textPlaces(source.ids);
+    if (!items.some(item => item.id === source.lead)) return null;
+    const spot = app.freeSpot(point.x - (source.grabX ?? 0), point.y - (source.grabY ?? 0), source.ids, source.lead);
+    if (!spot) return null;
+    const moves = translate(items, source.lead, spot, FREE_UNITS).map(item => ({ ...item, kind: 'block' }));
+    return { positioned: true, lift: true, moves, mark: null, key: 'lift:' + moves.map(item => item.id + '@' + item.track + '^' + item.at).join(',') };
+  };
+  // A block of the text let go on another text block (a box of several, or a block that stands
+  // alone): it goes into it, among its blocks where it is let go, or after its last.
+  const joinDrop = (source, point) => {
+    const moving = new Set(source.ids);
+    const under = document.elementsFromPoint(point.x, point.y)
+      .map(node => node.closest?.('#canvas > .text-block:not([data-echo]), #canvas > .block[data-free="true"]'))
+      .find(node => node && !moving.has(node.dataset.blockId));
+    if (!under || app.isNarrow()) return null;
+    const target = under.dataset.textHead ?? under.dataset.blockId;
+    if (!target || moving.has(target) && !under.dataset.textHead) return null;
+    const inner = under.dataset.textHead && !under.dataset.paged ? [...under.querySelectorAll(':scope > .text-flow > .block')].filter(node => !moving.has(node.dataset.blockId)) : [];
+    // (Its first block may be the one moved: then it goes in by another of its blocks.)
+    const anchor = moving.has(target) ? inner[0]?.dataset.blockId : target;
+    if (!anchor) return null;
+    const index = inner.length ? insertionIndex(inner.map(box), point, 'y') : -1;
+    const before = index >= 0 && index < inner.length ? inner[index].dataset.blockId : null;
+    return { join: anchor, before, mark: null, key: 'join:' + source.ids.join(',') + '>' + anchor + '<' + before };
+  };
+  const joinBlocks = (ids, target, before) => app.queueOperation(state => joinText(state.blocks, ids, target, before), true);
   const previewPositioned = (source, drop) => app.previewLayout({
     key: drop.key, ids: source.all,
-    blocks: list => { applyMoves({ blocks: list, panels: [] }, drop.moves.filter(move => move.kind === 'block')); return list; },
+    blocks: list => { if (drop.lift) leaveText(list, source.ids); applyMoves({ blocks: list, panels: [] }, drop.moves.filter(move => move.kind === 'block')); if (drop.lift) settleTexts(list); return list; },
     panels: list => { applyMoves({ blocks: [], panels: list }, drop.moves.filter(move => move.kind === 'panel')); return list; },
   });
   // One change of the document, and one step to undo.
-  const dropPositioned = drop => app.queueOperation(state => {
+  const dropPositioned = (drop, source) => app.queueOperation(state => {
     settleCanvases(state.blocks);
-    return applyMoves(state, drop.moves);
+    // (Lifted out of a text block of several, it is no longer one of its blocks.)
+    const left = drop.lift ? leaveText(state.blocks, source.ids) : false;
+    const moved = applyMoves(state, drop.moves);
+    if (left) settleTexts(state.blocks);
+    return left || moved;
   }, true);
   // Over what is being moved, as the page shows it where it would land: the drop stays as it is.
   const overMoved = (nodes, point) => nodes.some(node => node?.isConnected && inside(box(node), point));
@@ -231,10 +269,18 @@ export function installMoves(app) {
       if (!layoutHeld(event)) return null;
       const node = grabbable(event);
       if (!node) return null;
-      const ids = setFor(node, event);
+      // A block in a text block of several: the box is what moves, as any free node does; with
+      // Alt, that block alone, out of it.
+      const boxed = node.closest('.text-block');
+      if (boxed && !event.altKey) {
+        const head = boxed.dataset.textHead;
+        const all = groupFor(head, [head]);
+        return { node: boxed, id: head, ids: [head], lead: head, all, count: all.length, inText: false, grabX: event.clientX - box(boxed).left, grabY: event.clientY - box(boxed).top };
+      }
+      const ids = boxed ? [node.dataset.blockId] : setFor(node, event);
       // (Where in it it was pressed: a free node's top left goes where it is let go.)
       const all = groupFor(node.dataset.blockId, ids);
-      return ids.length ? { node, id: node.dataset.blockId, ids, lead: node.dataset.blockId, all, count: all.length, grabX: event.clientX - box(node).left, grabY: event.clientY - box(node).top } : null;
+      return ids.length ? { node, id: node.dataset.blockId, ids, lead: node.dataset.blockId, all, count: all.length, inText: !node.dataset.free, member: Boolean(boxed), grabX: event.clientX - box(node).left, grabY: event.clientY - box(node).top } : null;
     },
     // Everything that moves dims where it is, not only the block under the pointer.
     start: source => { showWith([]); for (const id of source.all) { const node = anyNode(id); if (node) node.dataset.dragging = 'true'; } },
@@ -245,9 +291,10 @@ export function installMoves(app) {
       {
         accept: (source, point) => {
           // A free block: the one move of every free node (positionedDrop).
-          const positioned = positionedDrop(source, point);
+          // (One of the text, while it is shown where it would stand free, is still of the text.)
+          const positioned = source.inText ? joinDrop(source, point) ?? liftedDrop(source, point) : positionedDrop(source, point);
           if (positioned) { source.last = positioned; return positioned; }
-          if (source.last && overMoved(movedNodes(source), point)) return source.last;
+          if (source.last && !source.last.positioned && overMoved(movedNodes(source), point)) return source.last;
           const place = textPlace(point, new Set(source.ids));
           if (!place) return null;
           // Dropped where it already is: nothing to show or do.
@@ -256,13 +303,15 @@ export function installMoves(app) {
         },
         drop: (source, drop) => {
           if (drop.stay) return;
-          if (drop.positioned) dropPositioned(drop);
+          if (drop.join) joinBlocks(source.ids, drop.join, drop.before);
+          else if (drop.positioned) dropPositioned(drop, source);
           else moveBlocks(source.ids, drop.before, drop.canvas, source.all.filter(id => !source.ids.includes(id)));
         },
       },
     ],
     // The page as it would be: the blocks where they would land.
-    preview: (source, drop) => drop?.positioned && !drop.stay ? previewPositioned(source, drop) : app.previewLayout(!drop || drop.stay || drop.onto ? null : {
+    preview: (source, drop) => drop?.join ? app.previewLayout({ key: drop.key, ids: source.ids, blocks: list => { joinText(list, source.ids, drop.join, drop.before); return list; } })
+      : drop?.positioned && !drop.stay ? previewPositioned(source, drop) : app.previewLayout(!drop || drop.stay || drop.onto ? null : {
       key: 'block:' + source.ids.join(',') + '>' + drop.before + '@' + drop.canvas,
       ids: source.ids,
       blocks: list => { placeBlocks(list, source.ids, drop.before, drop.canvas); return list; },

@@ -12,11 +12,8 @@ const { Runtime, runtimeRoot } = require('../../books/book-session.cjs');
 const bookFile = require('../../books/librorum-file.cjs');
 const { current: platform } = require('../../runtime/platform.cjs');
 const { createCodexBackend } = require('../../agents/voice/codex-backend.cjs');
-const { createRealtimeBackend } = require('../../agents/voice/realtime-backend.cjs');
 const { createPipelineBackend } = require('../../agents/voice/pipeline-backend.cjs');
-const { createXaiBackend } = require('../../agents/voice/xai-backend.cjs');
 const { createVoiceBackend } = require('../../agents/voice/session.cjs');
-const { realtimeUsage } = require('../../agents/voice/codex-backend.cjs');
 app.setName('Adam');
 // macOS, started from Finder or the Dock: the user's shell has the PATH their programs are on.
 if (process.platform === 'darwin' && !process.env.TERM) process.env.PATH = platform.loginPath() ?? process.env.PATH;
@@ -262,6 +259,12 @@ async function launch() {
         terminal: new TerminalSessions({ shell: platform.shell({ checking }) }),
         vault,
         codexClient: () => new Codex(profile),
+        // The keys, the microphone and the talk key are the person's at this computer, the same in
+        // every book (workspace-config.cjs INPUT): kept in the app's own folder.
+        input: {
+          read: () => { try { return JSON.parse(fs.readFileSync(path.join(stateDir, 'input-settings.json'), 'utf8')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } },
+          write: (values) => { const file = path.join(stateDir, 'input-settings.json'); fs.writeFileSync(file + '.tmp', JSON.stringify(values, null, 2), { mode: 0o600 }); fs.renameSync(file + '.tmp', file); },
+        },
         spelling,
         globalTalk,
         // Exports go where the user picks in a save dialog, offered in Documents, never the project.
@@ -352,32 +355,7 @@ async function launch() {
       if (choice.canceled) return { cancelled: true };
       return books.call('book.saveCopy', { file: choice.filePath });
     }
-    if (name !== 'workspace.open') return books.call(name, args, { window: true });
-    const choice = await dialog.showOpenDialog(window, {
-      properties: ['openDirectory'],
-      defaultPath: settings.root,
-    });
-    if (choice.canceled) return { cancelled: true };
-    const selected = platform.realFolder(choice.filePaths[0]);
-    if (platform.samePath(selected, settings.root)) return { path: selected };
-    const configFile = path.join(stateDir, 'workspace-settings.json');
-    const config = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, 'utf8')) : {};
-    fs.writeFileSync(
-      configFile + '.tmp',
-      JSON.stringify({ ...config, workspace: selected }, null, 2),
-      { mode: 0o600 },
-    );
-    fs.renameSync(configFile + '.tmp', configFile);
-    app.relaunch({
-      args: [
-        ...process.argv
-          .slice(1)
-          .filter((a) => !a.startsWith('--workspace=') && !a.startsWith('--verify-')),
-        '--workspace=' + selected,
-      ],
-    });
-    app.quit();
-    return { path: selected };
+    return books.call(name, args, { window: true });
   });
   // The voice's tool names and the operations they call (host/voice-tools.cjs).
   const voiceCommands = { ...require('../../agents/voice/voice-tools.cjs').VOICE_COMMANDS };
@@ -386,7 +364,7 @@ async function launch() {
   const voiceTools = [];
   const open = () => { if (!books.workspace) throw Error('The book is locked; unlock it from the footer first.'); return books.workspace; };
   // Who opens a call's session is the user's choice (voice/session.cjs): Codex on the ChatGPT
-  // account, or Adam itself with the endpoint key of Settings, Models. What a call is given is
+  // account, or Adam itself with the endpoint key of Settings, Accounts. What a call is given is
   // the same for both.
   const voiceNotify = (event) => send('voice:event', event);
   const voiceMemory = {
@@ -394,6 +372,30 @@ async function launch() {
     recordCall: (entry) => books.workspace?.voiceMemory.recordCall?.(entry),
     event: (entry) => books.workspace?.voiceMemory.event?.(entry),
     briefing: (options) => books.workspace ? books.workspace.voiceMemory.briefing(options) : null,
+  };
+  const readVoiceSettings = () => { try { return JSON.parse(require('node:fs').readFileSync(path.join(stateDir, 'voice-settings.json'), 'utf8')); } catch { return {}; } };
+  // A voice service Adam opens itself with a key (the OpenAI endpoint, xAI): the same coordination
+  // as on the ChatGPT sign-in carries the call there (port/port-server.cjs). The voice talks and
+  // hands over; the helpers act.
+  const xaiKeyNow = () => process.env.XAI_API_KEY || books.workspace?.xaiKey() || '';
+  const xaiUrlNow = () => (/^ws:\/\/127\.0\.0\.1:\d+\//.test(process.env.ADAM_XAI_URL ?? '') ? process.env.ADAM_XAI_URL : undefined);
+  // The services the one voice coordination carries a call on besides the ChatGPT sign-in.
+  const CARRIED = ['realtime', 'xai'];
+  const coordinatedVoice = (id) => CARRIED.includes(id);
+  const portServerNow = () => {
+    const saved = readVoiceSettings();
+    if (!coordinatedVoice(saved.session)) return null;
+    const { PortServer } = require('../../agents/voice/port/port-server.cjs');
+    const { PROVIDERS } = require('../../agents/voice/port/providers.cjs');
+    const { REALTIME } = require('../../agents/voice/settings.cjs');
+    const { XAI } = require('../../agents/voice/xai-settings.cjs');
+    if (saved.session === 'xai') return new PortServer({ provider: PROVIDERS.xai, notify: voiceNotify, readSettings: readVoiceSettings, voices: XAI.voices,
+      auth: async () => (xaiKeyNow() ? { headers: { Authorization: 'Bearer ' + xaiKeyNow() } } : null), transport: { get url() { return xaiUrlNow(); } },
+      choose: (settings) => ({ voice: XAI.voices.includes(settings.xaiVoice) ? settings.xaiVoice : '' }) });
+    return new PortServer({ provider: PROVIDERS.openai, notify: voiceNotify, readSettings: readVoiceSettings, voices: REALTIME.voices,
+      auth: async () => { const found = books.workspace?.endpointAccess() ?? null; return found?.apiKey ? { headers: { Authorization: 'Bearer ' + found.apiKey }, baseUrl: found.baseUrl } : null; },
+      choose: (settings) => ({ model: settings.realtimeModel || REALTIME.defaultModel, transcriptionModel: settings.transcriptionModel || REALTIME.defaultTranscription,
+        voice: REALTIME.voices.includes(settings.realtimeVoice) ? settings.realtimeVoice : REALTIME.defaultVoice }) });
   };
   const readVoiceSession = () => {
     try { return JSON.parse(require('node:fs').readFileSync(path.join(stateDir, 'voice-settings.json'), 'utf8')).session ?? 'codex'; }
@@ -424,7 +426,7 @@ async function launch() {
         if (book.callContext.has(id)) book.callContext.set(id + '-fresh', book.callContext.get(id));
         return book.coordinate(opening && !request.startsWith(opening) ? opening + '\n\n' + request : request, id + '-fresh', signal, undefined, undefined, 'assistant', undefined, view);
       });
-      if (coordinator && !run.tools.some(tool => tool.success && ['helper.subscribe', 'helper.start', 'helper.fork', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'].includes(tool.toolName)))
+      if (coordinator && !run.tools.some(tool => tool.success && ['sessions.subscribe', 'sessions.dispatch', 'sessions.fork', 'sessions.steer', 'sessions.stop', 'sessions.delete', 'call.pass', 'call.report'].includes(tool.toolName)))
         throw Error('The coordinator ended without recording a decision. Its inbox is still pending.');
       return { text: run.output, runId: run.runId };
     } finally { if (onRun) book.agents.off('added', watch); book.callContext.delete(id); book.callContext.delete(id + '-fresh'); }
@@ -442,6 +444,8 @@ async function launch() {
     userData: stateDir,
     assistantRoute: () => books.workspace?.thinkingRoute() ?? null,
     think: (turn) => thinkOnRoute(turn),
+    // The request filter (Settings, Coordination): does what the user said ask for something?
+    gate: (ask) => books.workspace?.requestGate(ask) ?? null,
     sessions: callSessions,
     coordinatorInbox: (key, temporary) => open().orchestration.open(key, temporary),
     profile,
@@ -471,25 +475,11 @@ async function launch() {
     attachVoice: (relay) => books.workspace?.attachVoice(relay),
     openExternal: (url) => shell.openExternal(url),
     notify: voiceNotify,
-  });
-  const realtimeVoice = (ownBind) => createRealtimeBackend({
-    onUserTurn: () => books.workspace?.captureVoiceView(),
-    userData: stateDir,
-    bind: startsWithBook(ownBind),
-    notify: voiceNotify,
-    access: () => books.workspace?.endpointAccess() ?? null,
-    workspaceTools: voiceTools,
-    callWorkspaceTool: (name, args) => {
-      if (!Object.hasOwn(voiceCommands, name)) throw Error('Unknown operation ' + name);
-      return open().callAsVoice(voiceCommands[name], args);
-    },
-    // Thinking on the Models route "Thinking in a call": a run there, with the helpers' tools.
-    think: thinkOnRoute,
-    memory: voiceMemory,
-    metrics: { record: (sample) => books.workspace?.cacheMetrics.record(sample) },
-    contextBriefing: () => books.workspace?.contextBriefing() ?? '',
-    attachVoice: (relay) => books.workspace?.attachVoice(relay),
-    usageOf: realtimeUsage,
+    portServer: portServerNow,
+    settingsExtra: () => { const { XAI } = require('../../agents/voice/xai-settings.cjs');
+      return { xai: { voices: XAI.voices, defaultAgent: XAI.defaultAgent, keyName: XAI.keyName, keyUse: XAI.keyUse,
+        keyFrom: process.env.XAI_API_KEY ? 'environment' : books.workspace?.xaiKey() ? 'wallet' : null } }; },
+    carrier: () => { const saved = readVoiceSettings(); return coordinatedVoice(saved.session) ? saved.session : ''; },
   });
   const pipelineVoice = (ownBind) => createPipelineBackend({
     onUserTurn: () => books.workspace?.captureVoiceView(),
@@ -502,26 +492,7 @@ async function launch() {
     contextBriefing: () => books.workspace?.contextBriefing() ?? '',
     attachVoice: (relay) => books.workspace?.attachVoice(relay),
   });
-  // On xAI's voice API: the key is the environment's XAI_API_KEY, else the Secrets Wallet's.
-  const xaiVoice = (ownBind) => createXaiBackend({
-    onUserTurn: () => books.workspace?.captureVoiceView(),
-    userData: stateDir,
-    bind: startsWithBook(ownBind),
-    notify: voiceNotify,
-    key: () => process.env.XAI_API_KEY || books.workspace?.xaiKey() || '',
-    // Another address is taken only on this machine (a check's stand-in for xAI): the key goes nowhere else.
-    url: () => (/^ws:\/\/127\.0\.0\.1:\d+\//.test(process.env.ADAM_XAI_URL ?? '') ? process.env.ADAM_XAI_URL : undefined),
-    keySource: () => process.env.XAI_API_KEY ? 'environment' : books.workspace?.xaiKey() ? 'wallet' : null,
-    workspaceTools: voiceTools,
-    callWorkspaceTool: (name, args) => {
-      if (!Object.hasOwn(voiceCommands, name)) throw Error('Unknown operation ' + name);
-      return open().callAsVoice(voiceCommands[name], args);
-    },
-    memory: voiceMemory,
-    contextBriefing: () => books.workspace?.contextBriefing() ?? '',
-    attachVoice: (relay) => books.workspace?.attachVoice(relay),
-  });
-  voice = createVoiceBackend({ bind, adapters: { codex: codexVoice, realtime: realtimeVoice, pipeline: pipelineVoice, xai: xaiVoice }, readSession: readVoiceSession });
+  voice = createVoiceBackend({ bind, adapters: { codex: codexVoice, pipeline: pipelineVoice }, readSession: readVoiceSession, carried: CARRIED });
   await books.start(bookArgument);
   wc.on('render-process-gone', () => voice.stop());
   wc.on('did-start-navigation', (_event, _url, inPage, main) => {

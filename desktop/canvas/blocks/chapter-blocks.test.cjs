@@ -119,3 +119,20 @@ test('format 4 to 6: each widget is anchored to a block of its own chapter; empt
   noPages(db);
   db.close();
 });
+
+test('a block keeps when it was made and when its content last changed; moving it changes neither, and an older book gains the columns', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE chapter (id TEXT PRIMARY KEY); INSERT INTO chapter VALUES ('c'); CREATE TABLE block (chapter_id TEXT NOT NULL, position INTEGER NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(chapter_id, id), UNIQUE(chapter_id, position));");
+  db.prepare('INSERT INTO block VALUES (?,?,?,?)').run('c', 0, 'old', JSON.stringify(block('old', 'Before')));
+  flow.withTimes(db);
+  flow.withTimes(db);
+  assert.deepEqual(flow.blockTimes(db, 'c'), {});
+  flow.writeBlocks(db, 'c', [block('old', 'Before'), block('a', 'One')], 1000);
+  assert.deepEqual(flow.blockTimes(db, 'c'), { a: { createdAt: '1970-01-01T00:00:01.000Z', lastEditedAt: '1970-01-01T00:00:01.000Z' } });
+  // Moved, not edited.
+  flow.writeBlocks(db, 'c', [block('a', 'One'), block('old', 'Before')], 2000);
+  assert.deepEqual(flow.blockTimes(db, 'c'), { a: { createdAt: '1970-01-01T00:00:01.000Z', lastEditedAt: '1970-01-01T00:00:01.000Z' } });
+  flow.writeBlocks(db, 'c', [block('a', 'One more'), block('old', 'After')], 3000);
+  assert.deepEqual(flow.blockTimes(db, 'c'), { a: { createdAt: '1970-01-01T00:00:01.000Z', lastEditedAt: '1970-01-01T00:00:03.000Z' }, old: { lastEditedAt: '1970-01-01T00:00:03.000Z' } });
+  assert.deepEqual(flow.readBlocks(db, 'c').map((one) => Object.keys(one).sort().join()), ['align,id,kind,runs', 'align,id,kind,runs']);
+});

@@ -20,7 +20,7 @@ function registerCallSignals({ add, relay, wakeListener, fact }) {
         done.then((told) => { tellings.get(payload.id)?.(told); tellings.delete(payload.id); });
       }
     } });
-  add('call.tell', { text: str, speak: { type: 'boolean' } }, ['text'], async (a, principal) => {
+  add('call.report', { text: str, speak: { type: 'boolean' } }, ['text'], async (a, principal) => {
     const voiceRelay = relay();
     if (!voiceRelay) throw Error('There is no voice call now.');
     const speak = a.speak === true;
@@ -32,16 +32,16 @@ function registerCallSignals({ add, relay, wakeListener, fact }) {
       try { fact('call.told', { kind: 'call', id: 'voice' }, { id, text: String(a.text).slice(0, 4000), speak, wake: true, ...(principal?.runId && { runId: principal.runId }) }); }
       catch { tellings.get(id)?.(false); tellings.delete(id); }
     });
-    return { told, spoken: told && speak };
-  }, 'Hand the voice call something. It wakes the voice with it. speak true: something the voice should say to the user now: your answer to what they asked, a correction, a question only the user can answer, or that the work will take a while. speak false (the default): context the voice should know and keeps to itself. On a call, this is the only way anything of yours is said aloud. Fails when there is no call.');
+    return { told, spoken: told && speak, ...(String(a.text).length > 4000 ? { changes: ['The text was ' + String(a.text).length + ' characters and only the first 4000 were handed over: say the rest in a second call, or shorter.'] } : {}) };
+  }, 'Report to the voice call: hand it something. It wakes the voice with it. speak true: something the voice should say to the user now: your answer to what they asked, a correction, a question only the user can answer, or that the work will take a while. speak false (the default): context the voice should know and keeps to itself. On a call, this is the only way anything of yours is said aloud. Fails when there is no call.');
   // A session of a call confirms it read what it was given and that there is nothing for it to
   // do or say: a call of its own, so that "nothing" is not a word in its answer to be recognised.
-  add('helper.pass', { reason: { type: 'string', maxLength: 300 } }, [], (a, principal) => {
+  add('call.pass', { reason: { type: 'string', maxLength: 300 } }, [], (a, principal) => {
     const voiceRelay = relay();
     if (!voiceRelay) throw Error('There is no voice call now.');
     if (!voiceRelay.pass) throw Error('This call has no helper that follows it.');
     return { passed: voiceRelay.pass({ reason: String(a.reason ?? '').slice(0, 300), runId: principal?.runId }) === true };
-  }, 'On a call, confirm that you read what you were given this turn and that nothing in it is for you to do or say (the voice handled it, or it was small talk). reason: a few words on why, for the record. Then end your turn. Call it instead of saying so in your answer: an answer is read as work done. A request the voice handed to you is done or handed on, not passed; a handed-over fragment that is no request is passed.');
+  }, 'On a call, say that this turn is not yours to act on, and end it: you want to wait (work is under way and its result will come to you), you have nothing to add to what was said or done (the voice handled it, it was small talk, the user already heard the answer), or there is nothing to start. reason: a few words on which and why, for the record. It is never said aloud and changes nothing. It is not a report: what you did is told with call.report or your answer. Call it instead of writing that you have nothing, then end your turn.');
   add('voice.status', Object.fromEntries(Object.entries(voiceStates).map(([key, values]) => [key, { type: 'string', enum: values }])),
     ['call', 'input', 'output', 'work'], (state) => { fact('voice.state', { kind: 'panel', id: 'panel.voice' }, state); return { published: true }; });
   return () => {

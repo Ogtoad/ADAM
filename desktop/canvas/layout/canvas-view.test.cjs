@@ -36,16 +36,16 @@ test('overview merges document, measured layout and a suggested placement', () =
 
 test('overview gives each page\'s text block, and the place of each free node on it', () => {
   const plain = overviewOf(doc, geometry, null, 'primary');
-  assert.deepEqual([plain.pages[0].canvas, plain.pages[0].textBlock], [1, { column: 1, span: 12, at: 0, height: 1, textColumns: 2 }]);
+  assert.deepEqual([plain.pages[0].canvas, plain.pages[0].textBlock], [1, { x: 0, y: 0, width: 100, height: 100, textColumns: 2 }]);
   assert.equal(plain.pages[0].blocks[0].place, undefined, 'in the text: its place is its place in the order of the text');
   const placed = { ...doc, canvases: { '': { columns: 3, frame: { x: 0, w: .6667, at: 0, h: 1 } } },
     blocks: [{ ...doc.blocks[0], place: { x: .6667, w: .3333 }, at: .1 }, ...doc.blocks.slice(1)],
     panels: [doc.panels[0], { ...doc.panels[1], placement: { kind: 'page', blockId: 'b2', flow: 'after', place: { x: .6667, w: .3333 }, at: .5 } }] };
   const page = overviewOf(placed, geometry, null, 'primary').pages[0];
-  assert.deepEqual(page.textBlock, { column: 1, span: 8, at: 0, height: 1, textColumns: 3 });
-  assert.deepEqual(page.blocks[0].place, { column: 9, span: 4, at: .1 });
+  assert.deepEqual(page.textBlock, { x: 0, y: 0, width: 66.67, height: 100, textColumns: 3 });
+  assert.deepEqual(page.blocks[0].place, { x: 66.7, y: 10, width: 33.3 });
   assert.equal(page.blocks[1].place, undefined);
-  assert.deepEqual(page.panels.map((panel) => panel.place), [undefined, { column: 9, span: 4, at: .5 }], 'a pinned panel is the view\'s');
+  assert.deepEqual(page.panels.map((panel) => panel.place), [undefined, { x: 66.7, y: 50, width: 33.3 }], 'a pinned panel is the view\'s');
 });
 
 test('stale geometry is reported as unmeasured', () => {

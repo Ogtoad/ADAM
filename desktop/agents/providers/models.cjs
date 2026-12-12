@@ -5,6 +5,7 @@
 // Providers: Codex (the signed-in app-server, as used for voice), Claude (the signed-in Claude
 // Code CLI in print mode) and one OpenAI-compatible chat-completions endpoint with an API key,
 // which covers OpenAI, Anthropic's compatible endpoint, and servers of the user's own.
+const { failed } = require('../helpers/tool-feedback.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const processes = require('../../runtime/processes.cjs');
@@ -17,6 +18,8 @@ const KINDS = ['codex', 'claude', 'openai'];
 // turns a trigger or a waking signal starts. assistant: the model that thinks for a voice call
 // (which providers it can be depends on who opens the call's session, voice/session.cjs).
 const ROLES = ['worker', 'wake', 'assistant'];
+// The kinds of task a session can be started for (helpers/call-roles.cjs SCOPES) that may have a model of their own.
+const SCOPES = ['page', 'widgets', 'research', 'browser', 'system'];
 // The routes whose runs are dispatched: these must be usable for dispatch to be on.
 const DISPATCHED = ['worker', 'wake'];
 const LABELS = { codex: 'Codex', claude: 'Claude', openai: 'OpenAI-compatible endpoint' };
@@ -64,10 +67,11 @@ function defaultClaudeRunner({ args, input = '', cwd, signal }) {
 // says so by sending the message back (--replay-user-messages). Same process law as above.
 // Answers { send(message), end(), closed }: closed resolves with { code, stderr, stray } (stray:
 // what it printed that was not a message).
-function defaultClaudeStream({ args, cwd, signal, onMessage }) {
+// owner: a process kept past the run that started it belongs to that owner (processes.cjs).
+function defaultClaudeStream({ args, cwd, signal, onMessage, owner = null }) {
   const env = { ...process.env };
   delete env.CLAUDECODE;
-  const child = processes.launch('claude', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env, scope: true });
+  const child = processes.launch('claude', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env, scope: true, ...(owner ? { owner } : {}) });
   const stop = () => processes.killTree(child);
   if (signal?.aborted) stop();
   signal?.addEventListener('abort', stop, { once: true });
@@ -100,11 +104,13 @@ function defaultClaudeStream({ args, cwd, signal, onMessage }) {
 // the settings are kept (the book's "models" document); without one, models.json in stateDir.
 function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, codexClient = null,
   claudeRunner = defaultClaudeRunner, claudeStream = defaultClaudeStream, openUrl = null, notify = () => {}, keyStore = null, cacheMetrics = null, forgetClaude = null, callSessions = null, forgetCodex = null }) {
-  // keyStore { read(), write(value) }: where the endpoint's API key lives instead of this file
+  // keyStore { read(), write(value) }: where the endpoint’s API key lives instead of this file
   // (the Secrets Wallet).
   const store = require('../../books/librorum-file.cjs').documentOf({ doc, file: path.join(stateDir, 'models.json') });
   let config = load();
-  if (keyStore) config.providers.openai.apiKey = keyStore.read() || '';
+  // The endpoint's key as it is now: with a keyStore (the Secrets Wallet) it is read there each
+  // time, so a key added, replaced or removed in the wallet counts at once.
+  const keyNow = () => { if (!keyStore) return config.providers.openai.apiKey; try { return keyStore.read() || ''; } catch { return ''; } };
 
   function load() {
     try {
@@ -132,7 +138,15 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         ...(known && typeof given.effort === 'string' && /^[a-z0-9_-]{1,40}$/i.test(given.effort) ? { effort: given.effort } : {}),
         ...(known && given.provider !== 'openai' && given.loop === 'own' ? { loop: 'own' } : {}) };
     }
-    return { providers, routes };
+    // A scope's workers (sessions.dispatch scope) may run on a model of their own; a scope not
+    // named here runs on the dispatch model (routes.worker).
+    const scopes = {};
+    for (const scope of SCOPES) {
+      const given = saved.scopes?.[scope];
+      if (!given || !KINDS.includes(given.provider)) continue;
+      scopes[scope] = { provider: given.provider, model: str(given.model, 200) ? given.model : '', ...(typeof given.effort === 'string' && /^[a-z0-9_-]{1,40}$/i.test(given.effort) ? { effort: given.effort } : {}) };
+    }
+    return { providers, routes, scopes };
   }
   function persist() {
     const stored = keyStore ? { ...config, providers: { openai: { baseUrl: config.providers.openai.baseUrl } } } : config;
@@ -143,13 +157,14 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   function read() {
     return {
       routes: structuredClone(config.routes),
-      providers: { openai: { baseUrl: config.providers.openai.baseUrl, hasKey: Boolean(config.providers.openai.apiKey) } },
+      providers: { openai: { baseUrl: config.providers.openai.baseUrl, hasKey: Boolean(keyNow()), ...(keyStore?.name ? { keyName: keyStore.name, keyUse: keyStore.use, keyVariable: keyStore.variable } : {}) } },
+      scopes: structuredClone(config.scopes),
       kinds: KINDS.map((id) => ({ id, label: LABELS[id] })),
     };
   }
 
   function connectionSettings(openai) {
-    const result = { ...config.providers.openai };
+    const result = { ...config.providers.openai, apiKey: keyNow() };
     if (openai?.baseUrl !== undefined) {
       let url;
       try { url = new URL(String(openai.baseUrl)); } catch { throw Error('Enter a valid base URL'); }
@@ -178,12 +193,22 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       if (route.effort && !/^[a-z0-9_-]{1,40}$/i.test(route.effort)) throw Error('Invalid reasoning effort');
       next.routes[role] = { provider: route.provider, model: (route.model ?? '').trim(), ...(route.effort ? { effort: route.effort } : {}), ...(route.provider !== 'openai' && route.loop === 'own' ? { loop: 'own' } : {}) };
     }
+    for (const [scope, route] of Object.entries(input.scopes ?? {})) {
+      if (!SCOPES.includes(scope)) throw Error('Unknown scope ' + scope + '. Scopes: ' + SCOPES.join(', '));
+      if (route === null || route?.provider === '') { delete next.scopes[scope]; continue; }
+      if (!KINDS.includes(route?.provider)) throw Error('Unknown provider for the ' + scope + ' workers');
+      if (route.model !== undefined && !str(route.model, 200)) throw Error('Invalid model for the ' + scope + ' workers');
+      if (route.effort && !/^[a-z0-9_-]{1,40}$/i.test(route.effort)) throw Error('Invalid reasoning effort');
+      if (route.provider === 'openai' && !next.providers.openai.apiKey) throw Error('Set an API key before running the ' + scope + ' workers on the OpenAI-compatible endpoint');
+      if (route.provider === 'openai' && !(route.model ?? '').trim()) throw Error('Choose a model for the ' + scope + ' workers on the OpenAI-compatible endpoint');
+      next.scopes[scope] = { provider: route.provider, model: (route.model ?? '').trim(), ...(route.effort ? { effort: route.effort } : {}) };
+    }
     for (const role of ROLES) {
       const { provider, model } = next.routes[role];
       if (provider === 'openai' && !next.providers.openai.apiKey) throw Error('Set an API key before routing the ' + role + ' to the OpenAI-compatible endpoint');
       if (provider === 'openai' && !model) throw Error('Choose a model for the ' + role + ' on the OpenAI-compatible endpoint');
     }
-    const keyChanged = next.providers.openai.apiKey !== config.providers.openai.apiKey;
+    const keyChanged = next.providers.openai.apiKey !== keyNow();
     cachedChoices = null;
     config = next;
     if (keyStore && keyChanged) keyStore.write(config.providers.openai.apiKey);
@@ -196,17 +221,20 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   const standIn = {};
   const at = (role) => { const known = ROLES.includes(role) ? role : 'worker'; return standIn[known] ?? config.routes[known]; };
   const routeFor = (role, selection) => selection?.provider ?? at(role).provider;
+  // What a scope's workers run on when nothing else is asked for (sessions.dispatch scope): the
+  // scope's own model, or null for the dispatch model.
+  const scopeSelection = (scope) => (config.scopes?.[scope] ? { ...config.scopes[scope] } : null);
   const route = (role) => ({ ...at(role) });
   // Who runs the steps between a run's tool calls on a route: Adam (the endpoint always; Codex
   // or Claude when the route says so), or the provider's own agent.
   const stepsBy = (role, selection) => { const found = at(role), provider = routeFor(role, selection); return provider === 'openai' || (provider === found.provider && found.loop === 'own') ? 'adam' : 'provider'; };
   // The endpoint and its key, for the host's own use of it (a voice session Adam opens itself,
-  // voice/realtime-backend.cjs). Never given to the page or an agent.
-  const endpoint = () => ({ baseUrl: config.providers.openai.baseUrl, apiKey: config.providers.openai.apiKey });
+  // voice/port/port-server.cjs). Never given to the page or an agent.
+  const endpoint = () => ({ baseUrl: config.providers.openai.baseUrl, apiKey: keyNow() });
   // Dispatch is possible when every role has a usable provider.
   const enabled = () => DISPATCHED.every((role) => {
     const { provider, model } = config.routes[role];
-    if (provider === 'openai') return Boolean(config.providers.openai.apiKey && model);
+    if (provider === 'openai') return Boolean(keyNow() && model);
     return true;
   });
 
@@ -221,7 +249,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     }
     return data;
   }
-  const bearer = () => ({ authorization: 'Bearer ' + config.providers.openai.apiKey });
+  const bearer = () => ({ authorization: 'Bearer ' + keyNow() });
 
   // Tool names a provider accepts: letters, digits, _ and -. Operations have dots.
   const toolName = (operation) => operation.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -276,7 +304,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         else if (++calls > LIMITS.toolCalls) content = 'Too many tool calls in one turn; finish with what you have.';
         else {
           try { content = JSON.stringify(await callTool(tool.name, JSON.parse(call.function.arguments || '{}')) ?? null).slice(0, LIMITS.toolResult); }
-          catch (error) { content = tool.name + ' failed: ' + error.message; }
+          catch (error) { content = failed(tool.name, error); }
         }
         messages.push({ role: 'tool', tool_call_id: call.id, content });
       }
@@ -290,14 +318,24 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // answers with one tool call written as a line of text, or with the final answer. Adam runs
   // the call (through the same broker as on the endpoint, so every step is in the run's log)
   // and asks again. The run has the workspace tools only, as on the endpoint.
-  const OWN_CALL = /^\s*(?:```\w*\s*)?ADAM_TOOL\s+(\{[\s\S]*\})\s*(?:```)?\s*$/;
-  const OWN_LIMITS = { result: 20000, transcript: 180000 };
+  const OWN_LINE = /^\s*ADAM_TOOL\s+(\{.*\})\s*$/;
+  const OWN_LIMITS = { result: 20000, transcript: 180000, calls: 12 };
+  // The calls of one reply: a line each. A reply with none is the final answer.
+  function ownCalls(reply) {
+    const lines = reply.replace(/^\s*```\w*\s*$/gm, '').split('\n');
+    const found = lines.map((line) => OWN_LINE.exec(line)?.[1]).filter(Boolean);
+    if (found.length) return found;
+    // One call written over several lines.
+    const whole = /^\s*(?:```\w*\s*)?ADAM_TOOL\s+(\{[\s\S]*\})\s*(?:```)?\s*$/.exec(reply);
+    return whole ? [whole[1]] : [];
+  }
   function ownRules(tools) {
     const catalog = tools.map((tool) => '- ' + tool.name + ': ' + String(tool.description ?? '').replace(/\s+/g, ' ').slice(0, 600) +
       '\n  arguments (JSON Schema): ' + JSON.stringify(tool.inputSchema ?? { type: 'object', properties: {} })).join('\n');
     return ['You work step by step, and Adam runs each step for you. You have no tools of your own here: do not try to read files, run commands or search by yourself.',
-      'To use a tool, reply with exactly one line and nothing else:\nADAM_TOOL {"name": "<tool name>", "arguments": { ... }}',
-      'One call per reply. You are then shown its result and asked again. When the assignment is done, or cannot be done, reply with your final answer as plain text instead, and no ADAM_TOOL line.',
+      'To use a tool, reply with a line of exactly this form and nothing else:\nADAM_TOOL {"name": "<tool name>", "arguments": { ... }}',
+      'A step may hold several calls, one such line each (up to ' + OWN_LIMITS.calls + '): every call whose arguments you already know belongs in the same step. They run in the order written, each to its end before the next, so a step can change something and then read the outcome. Only a call that needs the result of another waits for the next step. Every step is time the user waits: take as few as the work needs.',
+      'You are then shown each result and asked again. When the assignment is done, or cannot be done, reply with your final answer as plain text instead, and no ADAM_TOOL line.',
       'The tools:\n' + catalog].join('\n\n');
   }
   async function completeOwnLoop({ kind, callId, system, prompt, model, effort, signal, tools, callTool }) {
@@ -307,34 +345,37 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const write = kind === 'claude' ? completeClaude : completeCodex;
     const steps = [];
     let usage;
-    for (let calls = 0; ; ) {
+    for (let calls = 0, rounds = 0; ; rounds++) {
       // The oldest results go first when what was done no longer fits.
       let done = steps.map((step, index) => (index + 1) + '. You called ' + step.name + ' with ' + step.args + '\n   Result: ' + step.result);
       while (done.length > 1 && done.join('\n').length > OWN_LIMITS.transcript) done = ['(earlier steps left out)', ...done.slice(2)];
-      const asked = 'The assignment:\n' + prompt + (done.length ? '\n\nWhat you have done so far:\n' + done.join('\n') + '\n\nReply with the next ADAM_TOOL line, or with your final answer.' : '');
+      const asked = 'The assignment:\n' + prompt + (done.length ? '\n\nWhat you have done so far:\n' + done.join('\n') + '\n\nReply with the next ADAM_TOOL lines, or with your final answer.' : '');
       const started = Date.now();
       const out = await write({ system: instructions, prompt: asked, model, effort, signal, session: {} });
       measureSession(kind, model, 'fresh', started, out?.usage, callId);
       if (out?.usage) usage = out.usage;
       const reply = String(typeof out === 'string' || out == null ? out ?? '' : out.text ?? '').trim();
-      const found = OWN_CALL.exec(reply) ?? OWN_CALL.exec(reply.split('\n').find((line) => /^\s*ADAM_TOOL\s+\{/.test(line)) ?? '');
-      if (!found) return { text: reply, usage };
-      let name = '?', args = {}, result;
-      try {
-        const call = JSON.parse(found[1]);
-        name = String(call.name ?? '?');
-        args = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
-        const tool = byName.get(name);
-        if (!tool) result = 'Unknown tool ' + name + '. Tools: ' + [...byName.keys()].join(', ');
-        else if (++calls > LIMITS.toolCalls) result = 'Too many tool calls in one turn; finish with what you have.';
-        else {
-          try { result = JSON.stringify(await callTool(tool.name, args) ?? null); }
-          catch (error) { result = name + ' failed: ' + error.message; }
-        }
-      } catch { result = 'That ADAM_TOOL line was not valid JSON; write {"name": ..., "arguments": {...}} on one line.'; }
-      steps.push({ name, args: JSON.stringify(args).slice(0, 2000), result: String(result).slice(0, OWN_LIMITS.result) });
+      const found = ownCalls(reply);
+      if (!found.length) return { text: reply, usage };
+      for (const [index, written] of found.entries()) {
+        let name = '?', args = {}, result;
+        try {
+          const call = JSON.parse(written);
+          name = String(call.name ?? '?');
+          args = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+          const tool = byName.get(name);
+          if (!tool) result = 'Unknown tool ' + name + '. Tools: ' + [...byName.keys()].join(', ');
+          else if (index >= OWN_LIMITS.calls) result = 'Not run: a step holds at most ' + OWN_LIMITS.calls + ' calls. Give it again in the next step.';
+          else if (++calls > LIMITS.toolCalls) result = 'Too many tool calls in one turn; finish with what you have.';
+          else {
+            try { result = JSON.stringify(await callTool(tool.name, args) ?? null); }
+            catch (error) { result = failed(name, error); }
+          }
+        } catch { result = 'That ADAM_TOOL line was not valid JSON; write {"name": ..., "arguments": {...}} on one line.'; }
+        steps.push({ name, args: JSON.stringify(args).slice(0, 2000), result: String(result).slice(0, OWN_LIMITS.result) });
+      }
       // A model that keeps writing calls that cannot run is stopped by the same limit.
-      if (steps.length > LIMITS.toolCalls + 8) return { text: 'Stopped after ' + steps.length + ' steps without a final answer.', usage };
+      if (rounds > LIMITS.toolCalls + 8 || steps.length > 2 * LIMITS.toolCalls + 8) return { text: 'Stopped after ' + steps.length + ' steps without a final answer.', usage };
     }
   }
 
@@ -354,6 +395,44 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // A call has one Claude transcript containing shared context only. Independent turns fork it
   // with persistence disabled. Dispatched task continuations carry their own explicit parent.
   const calls = new Map();
+  // A Claude process does its starting up when it is given its first prompt, not when it is
+  // launched (measured 2026-12-11: 1.5 to 1.8 s for a first answer however long it had stood
+  // ready, 0.7 to 1.0 s for every answer after). So what is kept warm is a process that has
+  // answered: the process of a session that will be given more (a kept session by its id; the
+  // coordinator of a call by warmKey) stays open after its turn, and the session's next turn is
+  // written to it as its next message. It is closed when it has not been given a turn for
+  // CLAUDE_WARM_MS, when its session is forgotten, when the call ends (cool), or when a turn in
+  // it is stopped or fails. Each belongs to warmOwner, not to the run that happened to start it.
+  const CLAUDE_WARM_MS = 10 * 60 * 1000;
+  const CLAUDE_WARM_MOST = 4;
+  const warmOwner = new processes.Owner('kept Claude sessions');
+  const warmClaude = new Map();
+  // (Tests that give only a one-shot runner are not handed to a real process.)
+  const keepsClaude = !(claudeRunner !== defaultClaudeRunner && claudeStream === defaultClaudeStream);
+  const coolClaude = (key) => {
+    const entry = warmClaude.get(key);
+    if (!entry) return;
+    warmClaude.delete(key);
+    clearTimeout(entry.timer);
+    entry.stop();
+  };
+  const coolClaudeWhere = (test) => { for (const key of [...warmClaude.keys()]) if (test(key)) coolClaude(key); };
+  function openClaude(key, sig, args, cwd) {
+    const controller = new AbortController();
+    const entry = { key, sig, busy: true, dead: false, handler: null, onClosed: null, timer: null, covered: 0, turns: 0, free: null, release: null };
+    entry.stop = () => controller.abort();
+    entry.stream = claudeStream({ args, cwd, signal: controller.signal, owner: warmOwner, onMessage: (message) => { try { entry.handler?.(message); } catch {} } });
+    const gone = (end) => { entry.dead = true; clearTimeout(entry.timer); if (warmClaude.get(key) === entry) warmClaude.delete(key); entry.release?.(); const told = entry.onClosed; entry.onClosed = null; told?.(end); };
+    entry.stream.closed.then(gone, (error) => gone({ code: 1, stderr: String(error?.message ?? error), stray: '' }));
+    // Busy until its turn has ended; then it rests, ready for the next, for CLAUDE_WARM_MS.
+    entry.take = () => { entry.busy = true; clearTimeout(entry.timer); entry.free = new Promise((resolve) => { entry.release = resolve; }); };
+    entry.rest = () => { entry.busy = false; entry.handler = null; entry.onClosed = null; entry.turns++; entry.release?.(); entry.timer = setTimeout(() => coolClaude(key), CLAUDE_WARM_MS); entry.timer.unref?.(); };
+    // (No more than CLAUDE_WARM_MOST rest at once: the one that has rested longest goes.)
+    const rest = entry.rest;
+    entry.rest = () => { rest(); entry.rested = Date.now(); const idle = [...warmClaude.values()].filter((other) => !other.busy).sort((x, y) => x.rested - y.rested); for (const other of idle.slice(0, Math.max(0, idle.length - CLAUDE_WARM_MOST))) coolClaude(other.key); };
+    entry.take();
+    return entry;
+  }
   // The sessions kept for the calls now, by provider, are named in the book as long as they
   // exist (callSessions: its document { read, write }). They are removed when their call ends;
   // an Adam that was stopped in the middle of a call could not, and the next one that opens the
@@ -394,6 +473,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   }
   const forget = (ids) => {
     if (!ids.length) return;
+    for (const id of ids) coolClaude('session:' + id);
     try { (forgetClaude ?? ((list) => require('./provider-sessions.cjs').createSessionPurge().purge(list.map((id) => ({ provider: 'claude', id })))))(ids); } catch {}
   };
   // The call ended: nothing of its turns stays with Claude Code.
@@ -442,7 +522,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   async function completeClaude({ system, prompt, model, effort, signal, mcp, workspace, session = {}, live = null, base = null, record = null, print = '' }) {
     const asked = prompt;
     fs.mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
-    const allowed = [...(mcp ? ['mcp__adam'] : []), ...(workspace ? ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep'] : [])];
+    const allowed = [...(mcp ? ['mcp__adam'] : []), ...(workspace ? [...(session.noCommands ? [] : ['Bash']), 'Read', 'Edit', 'Write', 'Glob', 'Grep'] : [])];
     // Not --bare: that mode reads only an API key and ignores the signed-in account, which is
     // the login this provider exists to use. Settings and other MCP servers are switched off
     // by the flags below instead.
@@ -450,7 +530,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       ...(mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { adam: { type: 'stdio', ...mcp } } })] : []),
       ...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
       '--setting-sources', '',
-      ...(workspace ? ['--permission-mode', 'acceptEdits', '--disallowedTools', 'Agent'] : ['--restricted', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent']),
+      ...(workspace ? ['--permission-mode', 'acceptEdits', '--disallowedTools', session.noCommands ? 'Agent,Bash' : 'Agent'] : ['--restricted', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent']),
       ...(system ? ['--system-prompt', system] : []), ...(model ? ['--model', model] : [])];
     // The call's setup session, when it is ready: a turn does not wait for it to be made (about
     // 2 s, measured on the first turn of a call). That turn goes as a session of its own, told the
@@ -465,16 +545,99 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       signal?.throwIfAborted();
     }
     if (record?.length) prompt = parent ? withRecord(record.slice(parent.covered), asked) : withRecord(record, asked);
+    // The session's process, when it is kept open (warmClaude): the same instructions, tools and
+    // folder, or it is closed and this turn starts one. A turn still ending in it (one that a
+    // batch ended early) is waited for briefly.
+    const sig = JSON.stringify([common, workspace || claudeDir]);
+    const keyOf = (id) => (!keepsClaude || parent ? null : session.warmKey ?? (session.keep && id ? 'session:' + id : null));
+    const heldFor = async (id) => {
+      const key = keyOf(id);
+      const entry = key ? warmClaude.get(key) : null;
+      if (!entry) return null;
+      if (entry.busy) await Promise.race([entry.free, new Promise((resolve) => setTimeout(resolve, 15000).unref?.())]);
+      if (entry.dead || entry.busy || entry.sig !== sig || warmClaude.get(key) !== entry) { coolClaude(key); return null; }
+      return entry;
+    };
     const attempt = async (resumeId) => {
+      const warm = await heldFor(resumeId);
+      signal?.throwIfAborted();
+      if (warm) {
+        // Its next turn, in the process that has the turns before it. (Of a call's record, only what is new to it.)
+        warm.take();
+        session.onId?.(resumeId);
+        const text = record?.length && session.warmKey ? withRecord(record.slice(warm.covered), asked) : prompt;
+        const out = await turnOn(warm, text, true);
+        if (!out.code && record?.length) warm.covered = record.length;
+        return { ...out, id: resumeId, warm: true };
+      }
       const id = session.keep && (!resumeId || session.fork) ? crypto.randomUUID() : resumeId;
       const persistence = parent ? ['--resume', parent.id, '--fork-session', '--no-session-persistence']
         : resumeId && session.fork ? ['--resume', resumeId, '--fork-session', '--session-id', id]
         : resumeId ? ['--resume', resumeId] : id ? ['--session-id', id] : ['--no-session-persistence'];
       if (id) session.onId?.(id);
+      const key = keyOf(id);
+      if (key) {
+        const entry = openClaude(key, sig, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', ...persistence, ...common], workspace || claudeDir);
+        warmClaude.set(key, entry);
+        const out = await turnOn(entry, prompt, true);
+        if (!out.code && record?.length) entry.covered = record.length;
+        return { ...out, id };
+      }
       if (live) return { ...await streamed(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages', ...persistence, ...common]), id };
       const out = await claudeRunner({ args: ['-p', '--output-format', 'json', ...persistence, ...common], input: prompt, cwd: workspace || claudeDir, signal });
       return { ...out, id };
     };
+    // A turn in a kept process (openClaude): what it is given is its next message, and its
+    // result ends the turn while the process stays. Stopped, the process goes with the turn;
+    // ended early by a batch that carried the answer (the signal's reason says drain), the turn
+    // is left to end by itself and the process is free again when it has.
+    const turnOn = (entry, text, keepOpen) => new Promise((resolve) => {
+      let waiting = 0;
+      let result = null;
+      let held = '';
+      let over = false;
+      const user = (words) => ({ type: 'user', message: { role: 'user', content: words } });
+      const detach = () => { over = true; try { live?.attach?.(null); } catch {} signal?.removeEventListener('abort', onAbort); };
+      const onAbort = () => {
+        if (over) return;
+        if (keepOpen && signal.reason?.drain && !entry.dead) {
+          detach();
+          entry.onClosed = null;
+          entry.handler = (message) => { if (message.type === 'user' && message.isReplay) waiting = Math.max(0, waiting - 1); if (message.type === 'result' && (!waiting || message.is_error)) { if (message.is_error) coolClaude(entry.key); else entry.rest(); } };
+          resolve({ stdout: '', stderr: 'ended early', code: 1 });
+        } else entry.stop();
+      };
+      entry.onClosed = ({ code, stderr, stray }) => { detach(); resolve({ stdout: result ? JSON.stringify(result) : stray, stderr, code: result && !result.is_error ? 0 : code || 1 }); };
+      entry.handler = (message) => {
+        if (message.type === 'user' && message.isReplay) waiting = Math.max(0, waiting - 1);
+        if (message.type === 'assistant') for (const part of message.message?.content ?? []) {
+          if (part.type === 'text' && part.text?.trim()) held = part.text.trim();
+          if (part.type === 'tool_use' && held) { try { live?.status?.(held); } catch {} held = ''; }
+        }
+        if (message.type === 'result') {
+          result = result && !message.is_error && result.result && !message.result ? { ...message, result: result.result } : message;
+          held = '';
+          if (waiting && !message.is_error) return;
+          if (keepOpen && !message.is_error && !entry.dead) {
+            // A process that stays reports its time at the provider and its cost as totals since
+            // it started: the turn's own are what was added since the turn before.
+            for (const field of ['duration_api_ms', 'total_cost_usd']) {
+              const total = result[field], before = entry.totals?.[field] ?? 0;
+              if (typeof total !== 'number') continue;
+              (entry.totals ??= {})[field] = total;
+              if (total >= before) result = { ...result, [field]: total - before };
+            }
+            detach(); entry.rest(); resolve({ stdout: JSON.stringify(result), stderr: '', code: 0 });
+          }
+          else { over = true; try { live?.attach?.(null); } catch {} entry.stream.end(); }
+        }
+      };
+      if (signal?.aborted) { onAbort(); return; }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      waiting++;
+      entry.stream.send(user(text));
+      try { live?.attach?.((words) => { if (over || typeof words !== 'string' || !words.trim()) return false; waiting++; entry.stream.send(user(words.slice(0, LIMITS.prompt))); return true; }); } catch {}
+    });
     // The stream: the prompt is its first message. A message is waited on until the CLI sends it
     // back, which is when it took it in; a result with one still waiting is not the end, because
     // the CLI answers that message next, in a turn of its own.
@@ -508,7 +671,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       }, reject);
     });
     let resumeFailed;
-    let { stdout, stderr = '', code = 0, id } = await attempt(session.id || null);
+    let { stdout, stderr = '', code = 0, id, warm: inPlace = false } = await attempt(session.id || null);
     // A session the CLI no longer has (removed, or never written because its run failed early)
     // is named in its answer, and nothing ran: the follow-up starts a session of its own.
     if (session.id && code && /No conversation found/i.test(stdout + stderr)) {
@@ -528,7 +691,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     if (data?.is_error) throw Error('Claude reported an error' + (typeof data.result === 'string' ? ': ' + data.result.slice(0, 240) : ''));
     if (!data) throw Error(code ? 'claude exited with ' + code + (stderr.trim() ? ': ' + stderr.trim().slice(0, 240) : '') : 'Claude returned an unreadable result');
     return { text: typeof data.result === 'string' ? data.result : '', usage: claudeUsage(data), id: data.session_id ?? id,
-      resumeFailed, forked: Boolean(parent || session.fork && session.id && !resumeFailed) };
+      resumeFailed, forked: Boolean(!inPlace && (parent || session.fork && session.id && !resumeFailed)), ...(inPlace ? { warm: true } : {}) };
   }
 
   function claudeUsage(data) {
@@ -540,6 +703,9 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       inputTokens: (n(u.input_tokens) ?? 0) + (n(u.cache_read_input_tokens) ?? 0) + (n(u.cache_creation_input_tokens) ?? 0),
       cachedInputTokens: n(u.cache_read_input_tokens), cacheWriteTokens: n(u.cache_creation_input_tokens), outputTokens: n(u.output_tokens),
       estimatedCost: n(data.total_cost_usd), countersMissing: n(u.cache_read_input_tokens) === null,
+      // For the run's log: which models answered (the CLI's own names, also when none was asked for), its turns and its time at the provider.
+      ...(data.modelUsage && typeof data.modelUsage === 'object' ? { models: Object.keys(data.modelUsage).slice(0, 6).map((name) => String(name).slice(0, 80)) } : {}),
+      ...(n(data.num_turns) !== null ? { turns: data.num_turns } : {}), ...(n(data.duration_api_ms) !== null ? { apiMs: data.duration_api_ms } : {}),
     } : { countersMissing: true };
   }
 
@@ -592,6 +758,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   }
   async function cool() {
     endCalls();
+    // (The coordinators of calls: their call has ended.)
+    coolClaudeWhere((key) => !key.startsWith('session:'));
     const entry = warm;
     warm = null;
     if (!entry) return undefined;
@@ -776,7 +944,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         // The commands it runs there may use the network (fetching packages, calling an API,
         // git): the owner's rule is that helpers have the access the work needs. Writes stay
         // inside the folder and the system's temporary folders, by Codex's own sandbox.
-        ...(workspace ? { features: { shell_tool: true }, sandbox_workspace_write: { network_access: true } } : {}),
+        ...(workspace ? { features: { shell_tool: !session.noCommands, ...(session.noCommands ? { unified_exec: false } : {}) }, sandbox_workspace_write: { network_access: true } } : {}),
       } } : {}),
     };
     let threadId = null;
@@ -896,8 +1064,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   // session of the completion this one follows up ({ provider, model, id, fingerprint }), used
   // when everything the fingerprint covers is unchanged. onSession(session): told the session
   // as soon as it is known, so a run that fails midway can still be followed up.
-  async function complete({ role = 'worker', provider, model, effort, coordinator = false, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace,
-    cacheKey, measure, connection, keep = false, resume = null, onSession, live = null, warm: wantsWarm = false, base = null, record = null, callId = base, forkParent = false, recoverPrompt = null } = {}) {
+  async function complete({ role = 'worker', provider, model, effort, coordinator = false, system = '', prompt, maxTokens = 1024, signal, tools, callTool, mcpServer, workspace, commands = true,
+    cacheKey, measure, connection, keep = false, resume = null, onSession, live = null, warmKey = null, warm: wantsWarm = false, base = null, record = null, callId = base, forkParent = false, recoverPrompt = null } = {}) {
     // base, record: a record that only grows (the parts of it, oldest first) to which this prompt
     // adds what is new, and a name for whose record it is. Codex holds it in a base thread and
     // runs the prompt in a fork of it (forkOfBase); any other provider is told it with the prompt.
@@ -920,13 +1088,15 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     signal?.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
     const folder = usesTools && !own && kind !== 'openai' && typeof workspace === 'string' && workspace ? workspace : '';
     const kept = Boolean(keep) && !own && (kind === 'codex' || kind === 'claude');
-    const print = fingerprint([kind, chosen, system, folder, usesTools ? tools.map((t) => [t.name, t.description ?? '', t.inputSchema ?? null]) : []]);
+    const print = fingerprint([kind, chosen, system, folder, commands === false ? 'no commands' : '', usesTools ? tools.map((t) => [t.name, t.description ?? '', t.inputSchema ?? null]) : []]);
     const continued = kept && resume && resume.provider === kind && resume.fingerprint === print && typeof resume.id === 'string' && resume.id ? resume.id : null;
     // Why a follow-up starts afresh, for the run's log.
     const fresh = !resume ? undefined : continued ? undefined : !kept ? 'sessions are not kept for this completion'
       : resume.provider !== kind ? 'the provider changed' : 'the model, instructions, folder or tools changed';
     if (!continued && recoverPrompt) prompt = recoverPrompt(prompt);
-    const session = { coordinator, recoverPrompt, keep: kept, id: continued, fork: kind === 'claude' && forkParent && Boolean(continued), onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
+    // commands: false keeps the provider's own shell off, so every command goes through Adam's
+    // shell widgets and their permission (Settings, System).
+    const session = { coordinator, recoverPrompt, noCommands: commands === false, ...(warmKey && kind === 'claude' && !own ? { warmKey: String(warmKey) } : {}), keep: kept, id: continued, fork: kind === 'claude' && forkParent && Boolean(continued), onId: (id) => onSession?.({ provider: kind, model: chosen, id, fingerprint: print }) };
     const started = Date.now();
     try {
       const run = own ? (given) => completeOwnLoop({ kind, callId, ...given, tools, callTool }) : { claude: completeClaude, openai: completeOpenAI, codex: completeCodex }[kind];
@@ -941,10 +1111,12 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       const resumed = Boolean(continued && !out?.resumeFailed);
       const strategy = out?.forked === true ? 'fork' : resumed ? 'continuation' : 'fresh';
       if (!own) measureSession(kind, chosen, strategy, started, out?.usage, callId);
-      return { provider: kind, model: chosen, text: String(text ?? '').slice(0, LIMITS.output), ...(usesTools ? { nativeTools: true } : {}),
+      // For the run's log (agents.cjs): what was asked for, how long it took and what it used. Beside the answer, not part of it.
+      const account = { effort: effort ?? '', tookMs: Date.now() - started, usage: out?.usage ?? null };
+      return Object.defineProperty({ provider: kind, model: chosen, text: String(text ?? '').slice(0, LIMITS.output), ...(usesTools ? { nativeTools: true } : {}),
         ...(kept || resume ? { session: { provider: kind, model: chosen, id: kept ? out?.id ?? null : null, fingerprint: print, resumed,
           ...(fresh ? { fresh } : out?.resumeFailed ? { fresh: 'the provider could not resume it: ' + out.resumeFailed } : {}),
-          ...(out?.usage ? { usage: out.usage } : {}) } } : {}) };
+          ...(out?.usage ? { usage: out.usage } : {}) } } : {}) }, 'account', { value: account });
     } finally {
       clearTimeout(timer);
     }
@@ -993,7 +1165,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
         ...(typeof m.defaultReasoningEffort === 'string' ? { defaultEffort: m.defaultReasoningEffort } : {}) }))];
     }
     if (provider === 'openai') {
-      if (!config.providers.openai.apiKey) throw Error('Set an API key to list models');
+      if (!keyNow()) throw Error('Set an API key to list models');
       // Bounded: the list is read before a session of a call is given its tools (helperCatalog),
       // and an endpoint that takes the request and never answers it held every such session.
       const data = await http('GET', config.providers.openai.baseUrl + '/models', bearer(), undefined, AbortSignal.timeout(8000));
@@ -1131,7 +1303,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     try {
       const connection = provider === 'openai' ? connectionSettings({ baseUrl, apiKey }) : undefined;
       if (connection && !apiKey && connection.apiKey && new URL(connection.baseUrl).origin !== new URL(config.providers.openai.baseUrl).origin)
-        throw Error('Enter an API key to test a different endpoint host');
+        throw Error('Save the new base URL first: the key in the Secrets Wallet is sent only to the saved endpoint');
       const reply = await complete({ provider, model, connection, system: 'You are a connectivity check. Answer with one word.', prompt: 'Reply with the single word OK.', maxTokens: 32, measure: null });
       return { ok: true, ms: Date.now() - started, model: reply.model, detail: reply.text.trim().slice(0, 80) || '(empty reply)' };
     } catch (error) {
@@ -1149,7 +1321,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
   let thought = null;
   async function thinking({ now = Date.now(), fresh = false } = {}) {
     const stored = config.routes.assistant;
-    const key = JSON.stringify([stored, config.providers.openai.apiKey ? 1 : 0]);
+    const key = JSON.stringify([stored, keyNow() ? 1 : 0]);
     if (!fresh && thought && thought.key === key && now - thought.at < THINKING_KEPT_MS) return { ...thought.answer };
     delete standIn.assistant;
     let answer = { provider: stored.provider, model: stored.model, automatic: false };
@@ -1179,8 +1351,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     return { browser: true };
   }
 
-  return { read, save, routeFor, route, thinking, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, helperOptions, login, prewarm, cool, sweep, codexToolNotes,
-    close() { const done = [codex?.close?.(), cool()]; codex = null; return Promise.all(done).then(() => undefined); }, KINDS };
+  return { read, save, routeFor, scopeSelection, route, thinking, stepsBy, endpoint, enabled, complete, status, list, helperCatalog, selectHelper, test, helperOptions, login, prewarm, cool, sweep, codexToolNotes,
+    close() { coolClaudeWhere(() => true); const done = [codex?.close?.(), cool(), warmOwner.end()]; codex = null; return Promise.all(done).then(() => undefined); }, KINDS };
 }
 
 function registerModels({ add, models, agents }) {
@@ -1194,11 +1366,11 @@ function registerModels({ add, models, agents }) {
   add('models.list', { provider: str }, ['provider'], (a) => models.list(a.provider), 'List the models a provider offers.');
   add('models.test', { provider: str, model: str, baseUrl: str, apiKey: str }, ['provider'], (a) => models.test(a), 'Run one tiny completion against a provider and report the result.', { timeoutMs: 240_000 });
   add('models.login', { provider: str }, ['provider'], (a) => models.login(a.provider), 'Start sign-in for a provider.');
-  add('models.save', { routes: obj, providers: obj }, [], (a) => {
+  add('models.save', { routes: obj, providers: obj, scopes: obj }, [], (a) => {
     const view = models.save(a);
     agents.modelEnabled = models.enabled();
     return view;
   }, 'Save model provider settings and routes.');
 }
 
-module.exports = { registerModels, createModels, KINDS, ROLES, DISPATCHED };
+module.exports = { registerModels, createModels, KINDS, ROLES, SCOPES, DISPATCHED };

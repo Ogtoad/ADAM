@@ -15,7 +15,7 @@ const preview = (text, max = 240) => (text.length > max ? text.slice(0, max - 1)
 // kinds (for instance the headings), preview for how much of each block's text. The pages are
 // the window's (window-pages.cjs), numbered as its footer numbers them, each with the block it
 // begins with (`blockId`).
-function overviewOf(doc, geometry, selection, viewId, options = {}) {
+function overviewOf(doc, geometry, selection, viewId, options = {}, times = {}) {
   const sheets = windowPages(doc, geometry?.pages);
   const wanted = Number.isInteger(options.page) ? sheets[options.page - 1] : undefined;
   if (options.page !== undefined && !wanted)
@@ -37,7 +37,7 @@ function overviewOf(doc, geometry, selection, viewId, options = {}) {
       // Formatted text (marks, links, colour) also comes as the inline Markdown canvas.write takes, cut to the same preview.
       const markdown = length && !['image', 'math', 'code', 'table'].includes(block.kind) && formatted(block.runs)
         ? runsMarkdown(cutRuns(block.runs, text.length > length ? length - 1 : length)) + (text.length > length ? '…' : '') : undefined;
-      return { id: block.id, position: position + 1, kind: block.kind, align: block.align, ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}), length: text.length, ...(length ? { text: preview(text, length) } : {}), ...(markdown ? { markdown } : {}), ...placed('block', block, ids[sheet.start ?? 0] ?? '') };
+      return { id: block.id, position: position + 1, kind: block.kind, ...times[block.id], align: block.align, ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}), length: text.length, ...(length ? { text: preview(text, length) } : {}), ...(markdown ? { markdown } : {}), ...placed('block', block, ids[sheet.start ?? 0] ?? '') };
     }),
     panels: doc.panels
       .filter((panel) => panel.placement.kind === 'workspace' || panelOnPage(doc, panel, sheet))
@@ -128,12 +128,13 @@ function registerCanvasView({ add, canvas, geometry, viewId }) {
   add('canvas.selection', {}, [], () => selectionOf(canvas.read(), selection, geometry()?.pages),
     'What the user currently has selected in the document: the page, the blocks with character ranges, and the selected text. Null when nothing is selected. A collapsed selection is just the caret position.');
   add('canvas.overview', { page: { type: 'integer' }, kinds: { type: 'array' }, preview: { type: 'integer' } }, [],
-    (options) => overviewOf(canvas.read(), geometry(), selection, viewId, options),
-    'The canvas as the user sees it: every page with the canvas it is of and its textBlock (the node the page\'s text is: page.read explains), its blocks (kind, position, text preview, and markdown when the block has formatting: **bold**, _italic_, <u>underline</u>, `code`, [links](…), coloured text as [text]{color=name}) and panels, each with its place ({ column, span, at }) when it is a node of its own, standing free on the page; for the current page, each column\'s measured items with their top offset and height, the free space per column, and a suggested placement for something new; plus the current selection. On a large document ask for less: page for one page, kinds (for example ["heading1", "heading2"]) to keep only those blocks, preview for how many characters of each block (0 for none). Use block and panel ids with show_target to highlight, select, or scroll to them.');
+    (options) => overviewOf(canvas.read(), geometry(), selection, viewId, options, canvas.blockTimes?.() ?? {}),
+    'The canvas as the user sees it: every page with the canvas it is of and its textBlock (the node the page\'s text is: page.read explains), its blocks (kind, position, createdAt and lastEditedAt as ISO times where the book has them: when the block was made and when its content last changed, which is how to tell the latest thing written; text preview, and markdown when the block has formatting: **bold**, _italic_, <u>underline</u>, `code`, [links](…), coloured text as [text]{color=name}) and panels, each with its place ({ x, y, width, height }, in hundredths of the page) when it is a node of its own, standing free on the page; for the current page, each column\'s measured items with their top offset and height, the free space per column, and a suggested placement for something new; plus the current selection. On a large document ask for less: page for one page, kinds (for example ["heading1", "heading2"]) to keep only those blocks, preview for how many characters of each block (0 for none). Use block and panel ids with show_target to highlight, select, or scroll to them.');
   return { selection: () => selection };
 }
 
 function registerMeasurements({ add, canvas, viewId, getGeometry, setGeometry }) {
+  const known = new Map();
   const int = { type: 'integer' }, str = { type: 'string' };
   add('canvas.geometry', {}, [], () => {
     const doc = canvas.read();
@@ -155,12 +156,23 @@ function registerMeasurements({ add, canvas, viewId, getGeometry, setGeometry })
       width: { type: 'number' },
       // The window's pages (window-pages.cjs): the block each one begins with.
       pages: { type: 'array' },
+      // The box of each node that stands free on the page showing (canvas-places.cjs rects).
+      nodes: { type: 'array' },
+      type: { type: 'object' },
     },
     ['revision'],
     (args) => {
       const doc = canvas.read();
       const authority = doc.revision === args.revision;
-      if (authority) setGeometry({ ...args, chapterId: doc.chapterId });
+      // Boxes are kept from page to page: the window measures the page showing, and a node of
+      // another page is as large as it was when its page was last shown (live: measured now).
+      if (authority) {
+        const now = new Set((args.nodes ?? []).map((node) => node.id));
+        const standing = new Set([...doc.blocks.map((block) => block.id), ...doc.panels.map((panel) => panel.id)]);
+        for (const [id, node] of known) { if (!standing.has(id)) known.delete(id); else if (!now.has(id)) known.set(id, { ...node, live: false }); }
+        for (const node of args.nodes ?? []) known.set(node.id, { ...node, live: true });
+        setGeometry({ ...args, nodes: [...known.values()], chapterId: doc.chapterId });
+      }
       return { authority, revision: getGeometry()?.revision };
     },
   );

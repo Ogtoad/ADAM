@@ -1,4 +1,5 @@
 const { randomUUID, createHash } = require('node:crypto');
+const callRoleTexts = require('./call-roles.cjs');
 
 function registerCallAssignments({ add, agents, models, orchestration, coordinate, callContext,
   coordinatorOf, contextLinks, voice, voiceResults, diagnose, send, pageHistory, codexClient, showCommands, getPageView }) {
@@ -76,9 +77,10 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     else subscriptions.delete(key);
     return { id, subscribed: enabled && active };
   }
-  add('helper.subscribe', { id: sessionId, enabled: bool }, ['id'], ({ id, enabled = true }, principal) => setSubscription(id, principal, enabled),
+  add('sessions.subscribe', { id: sessionId, enabled: bool }, ['id'], ({ id, enabled = true }, principal) => setSubscription(id, principal, enabled),
     'Receive future activity of a session your role created in this call. Use a dispatch ID, turn ID or run ID. Set enabled false to unsubscribe. Progress is informational; pass when no action is needed.');
-  const dispatchWork = async ({ instruction, assignment, speakResult, continues, model, effort, taskKey, from, subscribe }, principal) => {
+  const dispatchWork = async ({ instruction, assignment, speakResult, continues, model, effort, taskKey, from, subscribe, scope }, principal) => {
+      if (scope !== undefined && !Object.hasOwn(callRoleTexts.SCOPES, scope)) throw Error('Unknown scope ' + scope + '. Scopes: ' + Object.keys(callRoleTexts.SCOPES).join(', ') + '; leave it out for every tool.');
       const text = (instruction ?? assignment ?? '').trim();
       if (!text) throw Error('Assignment is empty');
       // A follow-up continues the latest run of the task named by the session id.
@@ -86,7 +88,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
       if (continues !== undefined) {
         if (voiceRelay?.orchestrator && dispatches.get(continues)?.callId !== voiceRelay.callId) throw Error('Choose a worker of this call to continue');
         const turn = TURN.test(continues) ? turnsOfCall().find((one) => one.id === continues) : null;
-        if (turn?.state === 'running') throw Error('Session ' + continues + ' is still working; use helper.steer to update it');
+        if (turn?.state === 'running') throw Error('Session ' + continues + ' is still working; use sessions.steer to update it');
         const run = latestSessionRun(continues, turn);
         if (!run && TURN.test(continues)) throw Error('No helper run for ' + continues + ' to continue. Sessions: ' + knownSessions());
         if (!run) throw Error('No helper run of dispatch ' + continues + ' to continue. Dispatch ids: ' + [...dispatches.keys()].slice(-5).join(', '));
@@ -98,7 +100,9 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
       const canSubscribe = relay?.callId && createdByRole && (createdByRole === 'voice' || relay.sessionUpdate);
       if ((relay?.callId || subscribe) && !canSubscribe) throw Error('This role has no subscription queue in this call');
       const managed = relay?.orchestrator === true;
-      speakResult ??= !managed;
+      // A worker's answer is said to the user when it ends, in either loop: the orchestrator reads
+      // it too, and does not have to take a turn to pass it on.
+      speakResult ??= true;
       const owner = principal?.runId && agents.get(principal.runId);
       const manager = coordinatorOf(owner);
       if (manager && callContext.get(owner.origin).base !== relay?.callId) throw Error('The orchestrated call has ended');
@@ -108,16 +112,18 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
       if (from && (!managed || !branchParent || branchParent.callId !== relay.callId)) throw Error('Choose a worker of this call to fork');
       const previous = continuesRun ? agents.get(continuesRun) : from ? latestSessionRun(from) : null;
       if (from && !previous) throw Error('The parent worker has not started yet');
+      // A fork works in its parent's scope (its tools and what it is given) unless it is given another.
+      if (from) scope ??= branchParent.scope;
       const selection = model !== undefined || effort !== undefined
         ? await models.selectHelper({ model, effort }, previous?.selection, previous?.route ?? 'worker')
-        : previous?.selection;
+        : previous?.selection ?? (scope ? models.scopeSelection?.(scope) ?? undefined : undefined);
       if (voiceRelay !== relay) throw Error('The voice call changed during model selection');
       const id = 'voice-tool-' + (inbox && taskKey ? createHash('sha256').update(JSON.stringify([relay.callId, taskKey.trim()])).digest('hex') : randomUUID());
       const existing = dispatches.get(id) ?? inbox?.worker(id);
       if (existing) {
         if (existing.createdByRole && existing.createdByRole !== createdByRole) throw Error('This taskKey belongs to another role in this call');
         if (existing.assignment !== text || existing.forkSource !== from || existing.continues !== continues || JSON.stringify(existing.selection) !== JSON.stringify(selection))
-          throw Error('This taskKey already identifies a different assignment. Inspect helper.sessions.');
+          throw Error('This taskKey already identifies a different assignment. Inspect sessions.list.');
         if (existing.state === 'deleted') throw Error('This taskKey belongs to a deleted worker');
         if (subscribe) setSubscription(id, principal, true);
         return { dispatchId: id, state: existing.state };
@@ -131,7 +137,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
           context: [previous.prompt.slice(0, 2000), ...log.map(line => line.text), previous.output.slice(-2000)].join('\n').slice(-12000) };
       }
       const controller = new AbortController();
-      const entry = { id, createdByRole, ...(managed ? { managed: true, requestedBy: principal?.runId ?? null } : {}), ...(from ? { forkSource: from } : {}), ...(taskKey ? { taskKey } : {}), ...(continues ? { continues } : {}), ...(branch ? { branch } : {}), ...(selection ? { selection } : {}), callId: voiceRelay?.callId, assignment: text, state: 'running', startedAt: new Date().toISOString() };
+      const entry = { id, createdByRole, ...(managed ? { managed: true, requestedBy: principal?.runId ?? null } : {}), ...(from ? { forkSource: from } : {}), ...(taskKey ? { taskKey } : {}), ...(scope ? { scope } : {}), ...(continues ? { continues } : {}), ...(branch ? { branch } : {}), ...(selection ? { selection } : {}), callId: voiceRelay?.callId, assignment: text, state: 'running', startedAt: new Date().toISOString() };
       inbox?.saveWorker(entry);
       dispatches.set(id, entry);
       if (relay?.callId && subscribe !== false) subscriptions.set(id, createdByRole);
@@ -148,8 +154,10 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
           entry.output = result.output + (managed || entry.toolCalls ? '' : '\n[Adam: the helper called no workspace tools, so it read and changed nothing in the workspace. Treat this as an answer from its own knowledge, not as work done.]');
           inbox?.saveWorker(entry);
           const report = { dispatchId: id, callId: entry.callId, assignment: text, output: entry.output, speak: speakResult };
+          // An answer that is spoken to the user by itself leaves the coordinator nothing to say:
+          // it reads the end with its next turn (done) and takes none for it.
+          inbox?.append(speakResult ? 'done' : 'worker', JSON.stringify({ id, assignment: text, output: entry.output, workspaceToolCalls: entry.toolCalls, ...(speakResult ? { spoken: true } : {}) }), 'result-' + id);
           if (inbox && !speakResult) {
-            inbox.append('worker', JSON.stringify({ id, assignment: text, output: entry.output, workspaceToolCalls: entry.toolCalls }), 'result-' + id);
             voice.finished(report);
             return { delivered: true };
           }
@@ -157,7 +165,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
         }, (error) => {
           entry.state = controller.signal.aborted ? 'cancelled' : 'failed';
           entry.error = controller.signal.aborted ? 'Cancelled by the user.' : error.message;
-          // Steered by being continued (helper.steer): the task goes on in the dispatch that
+          // Steered by being continued (sessions.steer): the task goes on in the dispatch that
           // continues it, and that one reports.
           if (entry.steeredInto) { entry.state = 'continued'; entry.error = 'Goes on as ' + entry.steeredInto + '.'; inbox?.saveWorker(entry); return { delivered: true }; }
           // A failed dispatch says where it stopped and how to look further, not only that it failed.
@@ -182,21 +190,32 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
         .finally(() => { dispatchAborts.delete(id); subscriptions.delete(id); });
       return { dispatchId: id, state: 'running' };
     };
-  const dispatchArgs = { subscribe: { type: 'boolean', description: 'Your role automatically receives live activity. Set false for final-result-only delivery.' }, taskKey: { type: 'string', maxLength: 160 }, model: { type: 'string', maxLength: 200, description: 'Optional. Omit to inherit the parent selection or use the configured worker model.' }, effort: { type: 'string', maxLength: 40 }, assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, continues: { type: 'string', maxLength: 200 } };
+  const dispatchArgs = { subscribe: { type: 'boolean', description: 'Your role automatically receives live activity. Set false for final-result-only delivery.' }, taskKey: { type: 'string', maxLength: 160 }, model: { type: 'string', maxLength: 200, description: 'Optional. Omit to inherit the parent selection or use the configured worker model.' }, effort: { type: 'string', maxLength: 40 }, assignment: { type: 'string', maxLength: 16000 }, speakResult: { type: 'boolean' }, scope: { type: 'string', enum: Object.keys(callRoleTexts.SCOPES), description: callRoleTexts.SCOPE_NOTE }, continues: { type: 'string', maxLength: 200 } };
   add('voice.dispatch', dispatchArgs, ['assignment'], dispatchWork,
     'Hand an assignment to a dispatched helper. continues: the dispatchId of an earlier assignment this one follows up on the same task (its next step, a correction, a retry after it failed); the helper then continues that conversation. Leave it out for a new or different task, which starts afresh. Returns immediately with a dispatchId; Adam reads the finished result aloud to the user (speakResult true) or sends you a developer note starting with ADAM_RESULT (speakResult false). A failure or cancellation always arrives as an ADAM_RESULT note with an error. A result that finished while no call was active arrives at the start of the next call marked late: tell the user about it then. Use it when the user asks for work to be done, not for questions you can answer yourself.',
   );
   const helperArgs = { ...dispatchArgs, instruction: dispatchArgs.assignment };
-  add('helper.start', helperArgs, [], async (args, principal) => { const started = await dispatchWork(args, principal); return { id: started.dispatchId, state: started.state }; },
-    'Start a session of the call on an assignment, to work beside you. Model and effort are optional. instruction: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Results return to the coordinator by default. In Mitosis mode results are spoken by default. speakResult overrides the mode default. Give each assignment once.');
+  add('sessions.dispatch', { ...helperArgs, tasks: { type: 'array', maxItems: 8, description: 'Several sessions started in this one call: a list of { instruction, scope, model, effort, speakResult, continues }, one per independent task. The answer is then started: one { id, state } or { error } per task, in order.' } }, [], async (args, principal) => {
+    if (args.tasks === undefined) { const started = await dispatchWork(args, principal); return { id: started.dispatchId, state: started.state }; }
+    if (!Array.isArray(args.tasks) || !args.tasks.length || !args.tasks.every((task) => task && typeof task === 'object' && !Array.isArray(task))) throw Error('tasks is a list of { instruction, scope, ... }');
+    const { tasks, ...shared } = args;
+    // Each is its own session; one that cannot start does not stop the others.
+    const started = [];
+    for (const task of tasks) {
+      try { const one = await dispatchWork({ ...shared, ...task }, principal); started.push({ id: one.dispatchId, state: one.state }); }
+      catch (error) { started.push({ error: error.message }); }
+    }
+    return { started };
+  },
+    'Start a session of the call on an assignment, to work beside you. With tasks, start several at once, one per independent task. Model and effort are optional. instruction: what is wanted and where, for a session that has not heard the call. continues: the id of an ended session this follows up on the same task (its next step, a correction, a retry after it failed); the new session then continues that conversation. Leave it out for a new or different task. Returns at once with the session\'s id. Results return to the coordinator by default. In Mitosis mode results are spoken by default. speakResult overrides the mode default. Give each assignment once.');
   const forkArgs = { ...helperArgs };
   delete forkArgs.continues;
-  add('helper.fork', { ...forkArgs, from: str }, ['from'], async (args, principal) => {
+  add('sessions.fork', { ...forkArgs, from: str }, ['from'], async (args, principal) => {
     const child = await dispatchWork(args, principal);
     const branch = dispatches.get(child.dispatchId).branch;
     return { id: child.dispatchId, state: child.state, from: branch.from, parentRun: branch.runId, through: branch.through, context: 'bounded Adam run-log snapshot' };
   }, 'Branch a worker in this call using a snapshot of its recorded assignment, output and recent tool log. The parent keeps working. The child has its own tools and run.');
-  add('helper.inbox', { after: int, limit: int }, [], ({ after = 0, limit = 8 }, principal) => {
+  add('sessions.inbox', { after: int, limit: int }, [], ({ after = 0, limit = 8 }, principal) => {
     if (!voiceRelay?.helperInbox && !voiceRelay?.orchestrator) throw Error('No call helper inbox is active');
     if (!subscriberRole(principal)) throw Error('This helper is outside the active call');
     return orchestration.open(voiceRelay.callId).read(after, Math.max(1, Math.min(20, limit)));
@@ -209,9 +228,9 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     if (!entry) return null;
     return { dispatchId: entry.id, assignment: entry.assignment, runId, state: dispatchAborts.get(entry.id)?.signal.aborted ? 'cancelled' : entry.state };
   }
-  // The sessions of a call, for its sessions to manage (the helper.* tools). One starts in two
+  // The sessions of a call, for its sessions to manage (the sessions.* tools). One starts in two
   // ways: a turn of the call (turn-N, started by Adam with what happened on the call) or
-  // helper.start (work a session handed on). Each has one id, and every helper.* tool takes it.
+  // sessions.dispatch (work a session handed on). Each has one id, and every sessions.* tool takes it.
   const TURN = /^turn-\d+$/;
   const brief = (text, most) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, most);
   const turnsOfCall = () => { try { return voiceRelay?.turns?.() ?? []; } catch { return []; } };
@@ -238,7 +257,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
   // knowing the change, what it was given and what it had done: for a session a turn started,
   // a new session of the call in its place; for one that was handed work, its conversation
   // continued with the change and its assignment told again.
-  add('helper.steer', { id: sessionId, text: { type: 'string', maxLength: 8000 } }, ['id', 'text'], async ({ id, text }, principal) => {
+  add('sessions.steer', { id: sessionId, text: { type: 'string', maxLength: 8000 } }, ['id', 'text'], async ({ id, text }, principal) => {
     const change = String(text).trim();
     if (!change) throw Error('Say what changes.');
     if (TURN.test(id)) {
@@ -250,7 +269,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     }
     const entry = dispatches.get(id);
     if (!entry || voiceRelay?.orchestrator && entry.callId !== voiceRelay.callId) throw Error('No session ' + id + '. Sessions: ' + knownSessions());
-    if (entry.state !== 'running') throw Error('That session has ended (' + entry.state + '). Start the change as its follow-up: helper.start with continues ' + id + '.');
+    if (entry.state !== 'running') throw Error('That session has ended (' + entry.state + '). Start the change as its follow-up: sessions.dispatch with continues ' + id + '.');
     const run = latestSessionRun(id);
     if (run && agents.steer(run.runId, 'From the call, while you work: ' + change)) return { steered: true, id, how: 'told while it works; it goes on' };
     const steeringCall = voiceRelay;
@@ -288,7 +307,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
       entry.steeredInto = undefined;
       if (entry.state !== 'running') { entry.state = 'cancelled'; entry.error = 'Stopped to be told a change, and could not be started again: ' + error.message; }
       if (entry.managed) try { orchestration.open(entry.callId).saveWorker(entry); } catch {}
-      throw Error('Session ' + id + ' was stopped to be told the change and could not be started again (' + error.message + '). Start its work again with the change: helper.start.');
+      throw Error('Session ' + id + ' was stopped to be told the change and could not be started again (' + error.message + '). Start its work again with the change: sessions.dispatch.');
     }
     entry.steeredInto = next.dispatchId;
     if (entry.state === 'continued') entry.error = 'Goes on as ' + next.dispatchId + '.';
@@ -296,7 +315,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     return { steered: true, id: next.dispatchId, replaces: id, how: anew
       ? 'it could not be told while it works: it was stopped, and goes on as this session, which starts anew knowing the change and the assignment'
       : 'it could not be told while it works: it was stopped, and goes on in the same conversation as this session, which knows the change' };
-  }, 'Tell a running session of the call what changes its work: a correction, a detail, where to put it. id: the session, as helper.sessions names it. text: what changes, for a session that has not heard the call. It keeps what it has done and goes on knowing the change. Where it can be told while it works it is; where it cannot, it is stopped and started again knowing the change, and the answer names the id it goes on under (replaces says which it was). For a session that has ended, start a follow-up instead (helper.start with continues).');
+  }, 'Tell a running session of the call what changes its work: a correction, a detail, where to put it. id: the session, as sessions.list names it. text: what changes, for a session that has not heard the call. It keeps what it has done and goes on knowing the change. Where it can be told while it works it is; where it cannot, it is stopped and started again knowing the change, and the answer names the id it goes on under (replaces says which it was). For a session that has ended, start a follow-up instead (sessions.dispatch with continues).');
   // Work is taken back when the user takes it back ("never mind"): a session decides that from
   // what was said, with this as its means. voice.cancel is the same for a voice model with tools.
   const stopWork = (id, principal, forVoice = false) => {
@@ -316,8 +335,8 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
   };
   add('voice.cancel', { dispatchId: sessionId }, [], ({ dispatchId }) => stopWork(dispatchId, null, true),
     'Cancel work handed to a dispatched helper that is still running: the one with dispatchId, or all of it when none is given. Its helper stops; what it already changed stays.');
-  add('helper.stop', { id: sessionId }, [], ({ id }, principal) => { const out = stopWork(id, principal); return { stopped: out.cancelled, ...(out.note ? { note: out.note } : {}) }; },
-    'Stop a session of the call that is at work: the one with id, or every session that was handed work when none is given. What it already changed stays, and it stays in the list (helper.sessions) as stopped. For when the user took the request back.');
+  add('sessions.stop', { id: sessionId }, [], ({ id }, principal) => { const out = stopWork(id, principal); return { stopped: out.cancelled, ...(out.note ? { note: out.note } : {}) }; },
+    'Stop a session of the call that is at work: the one with id, or every session that was handed work when none is given. What it already changed stays, and it stays in the list (sessions.list) as stopped. For when the user took the request back.');
   const dispatchList = (principal, all = false) => (voiceRelay?.orchestrator
     ? [...dispatches.values()].filter(e => e.callId === voiceRelay.callId && (all || e.state === 'running'))
     : [...dispatches.values()].slice(-20)).map((entry) => {
@@ -338,7 +357,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
   add('voice.dispatches', {}, [], (_args, principal) => dispatchList(principal),
   'List assignments dispatched from this voice session and their state, with the sessions each created (the helper run) and what each is doing now. A dispatch whose helper waits for the user to approve one of its commands says so (waiting, and awaitingApproval on the session): the user approves or declines it in its shell widget. Follow one with agent.follow.');
   // Every session of the call in one list, however it started.
-  add('helper.sessions', { includeFinished: bool }, [], ({ includeFinished }, principal) => {
+  add('sessions.list', { includeFinished: bool }, [], ({ includeFinished }, principal) => {
     const started = (voiceRelay?.orchestrator ? [] : turnsOfCall()).map((turn) => {
       const run = turn.runId ? agents.get(turn.runId) : null;
       return { id: turn.id, started: 'by the call', atWork: turn.state === 'running', state: turn.state, ...(turn.runId && turn.runId === principal?.runId ? { you: true } : {}), given: brief(turn.given, 600),
@@ -346,12 +365,12 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     });
     const handed = dispatchList(principal, includeFinished).map((entry) => {
       const doing = entry.state === 'running' ? entry.sessions.at(-1)?.activity : '';
-      return { id: entry.id, ...(entry.taskKey ? { taskKey: entry.taskKey } : {}), ...(entry.branch ? { from: entry.branch.from, through: entry.branch.through } : {}), ...(entry.selection ? { selection: { model: entry.selection.model, effort: entry.selection.effort } } : {}), started: 'by a session (helper.start)', atWork: entry.state === 'running', state: entry.state, given: brief(entry.assignment, 600), ...(doing ? { doing: brief(doing, 200) } : {}),
+      return { id: entry.id, ...(entry.taskKey ? { taskKey: entry.taskKey } : {}), ...(entry.branch ? { from: entry.branch.from, through: entry.branch.through } : {}), ...(entry.selection ? { selection: { model: entry.selection.model, effort: entry.selection.effort } } : {}), started: 'by a session (sessions.dispatch)', atWork: entry.state === 'running', state: entry.state, given: brief(entry.assignment, 600), ...(doing ? { doing: brief(doing, 200) } : {}),
         ...(entry.output ? { result: brief(entry.output, 600) } : {}), ...(entry.error ? { error: brief(entry.error, 300) } : {}), ...(entry.waiting ? { waiting: entry.waiting } : {}) };
     });
     return { sessions: [...started, ...handed] };
-  }, 'In Orchestrator mode the active list contains running workers. Set includeFinished true to also see their receipts and results. The sessions this call has now, at work or not, however each started: those a turn of the call started (ids turn-1, turn-2 and so on) and those a session started with helper.start. atWork says whether one is working at this moment; one that is not has ended and is still there, to be read, followed up or deleted. Each has its id, its state (running, or how it ended), what it was given, what it is doing now while it works, and what it did or its result once it ended. you marks yourself. The id is what helper.read, helper.steer, helper.stop and helper.delete take. Sessions of earlier calls, ones no longer listed, and what the page said before a change are not here: helper.history searches those.');
-  add('helper.read', { id: sessionId, limit: int, after: int }, ['id'], ({ id, limit = 40, after }, principal) => {
+  }, 'In Orchestrator mode the active list contains running workers. Set includeFinished true to also see their receipts and results. The sessions this call has now, at work or not, however each started: those a turn of the call started (ids turn-1, turn-2 and so on) and those a session started with sessions.dispatch. atWork says whether one is working at this moment; one that is not has ended and is still there, to be read, followed up or deleted. Each has its id, its state (running, or how it ended), what it was given, what it is doing now while it works, and what it did or its result once it ended. you marks yourself. The id is what sessions.read, sessions.steer, sessions.stop and sessions.delete take. Sessions of earlier calls, ones no longer listed, and what the page said before a change are not here: sessions.history searches those.');
+  add('sessions.read', { id: sessionId, limit: int, after: int }, ['id'], ({ id, limit = 40, after }, principal) => {
     const reader = principal?.runId && agents.get(principal.runId);
     const branch = reader && dispatches.get(reader.origin)?.branch;
     if (branch) {
@@ -362,23 +381,23 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     }
     const runId = TURN.test(id) ? turnsOfCall().find((turn) => turn.id === id)?.runId : latestSessionRun(id)?.runId ?? (agents.get(id) ? id : null);
     const run = runId && agents.get(runId);
-    if (!run) throw Error('No session ' + id + ' to read. Sessions: ' + knownSessions() + '. An earlier one is found with helper.history.');
+    if (!run) throw Error('No session ' + id + ' to read. Sessions: ' + knownSessions() + '. An earlier one is found with sessions.history.');
     const count = Math.max(1, Math.min(Number(limit) || 40, 200));
     const entries = after === undefined ? agents.logTail(runId, 'all', count) : agents.logs(runId, { after, limit: count }).entries;
     return { id, state: run.state, ...(callRoles.get(runId) === 'mitosis' && run.state === 'complete' && run.output && after === undefined ? { outcome: run.output } : {}), entries: entries.map((entry) => ({ seq: entry.seq, at: entry.at, text: String(entry.text).slice(0, 800) })),
       ...(entries.length ? {} : { note: 'Nothing is logged for it yet.' }) };
-  }, 'Read what a session of the call has done so far, while it works or after it ended: the end of its log, newest last (each tool call and its result, what it wrote, how it ended). id: the session, as helper.sessions names it, or an earlier one as helper.history names it. limit: how many entries, 40 unless given. Reading changes nothing for that session.');
+  }, 'Read what a session of the call has done so far, while it works or after it ended: the end of its log, newest last (each tool call and its result, what it wrote, how it ended). id: the session, as sessions.list names it, or an earlier one as sessions.history names it. limit: how many entries, 40 unless given. Reading changes nothing for that session.');
   // What is no longer in front of anyone: sessions of this and earlier calls, by what they were
   // given, wrote and did (the runs and their logs, kept in the book), and what the page said
   // before a change (page-history.cjs). One tool, because the question is one: what was there.
-  add('helper.history', { text: { type: 'string', maxLength: 300 }, of: { type: 'string', enum: ['all', 'changes', 'sessions'] }, id: sessionId, limit: int }, [], ({ text = '', of = 'all', id, limit = 8 }) => {
+  add('sessions.history', { text: { type: 'string', maxLength: 300 }, of: { type: 'string', enum: ['all', 'changes', 'sessions'] }, id: sessionId, limit: int }, [], ({ text = '', of = 'all', id, limit = 8 }) => {
     if (typeof id === 'string' && id) {
       if (/^change-\d+$/.test(id)) {
         const change = pageHistory.get(id);
-        if (!change) throw Error('No change ' + id + '. Search for it: helper.history with text.');
+        if (!change) throw Error('No change ' + id + '. Search for it: sessions.history with text.');
         return { ...change, note: 'was is what the change took away and became what it put there, as Markdown. To put text back, write it with canvas.write.' };
       }
-      throw Error('helper.history reads a change in full by its id (change-12). A session is read with helper.read.');
+      throw Error('sessions.history reads a change in full by its id (change-12). A session is read with sessions.read.');
     }
     const most = Math.max(1, Math.min(Number(limit) || 8, 30));
     const need = String(text).toLowerCase().split(/\s+/).filter(Boolean);
@@ -389,11 +408,11 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
       ...(lines.length ? { found: lines.map((line) => { const flat = String(line.text).replace(/\s+/g, ' '); const at = need.length ? Math.max(0, flat.toLowerCase().indexOf(need[0]) - 80) : 0; return (at ? '…' : '') + flat.slice(at, at + 300); }) } : {}) }));
     if (!out.changes?.length && !out.sessions?.length) out.note = need.length ? 'Nothing has all of those words. Try fewer, or other words the text would have had.' : 'Nothing is kept yet.';
     return out;
-  }, 'Search what is no longer in front of you: what the page said before a change, and what sessions of this and earlier calls were given, wrote and did. text: words that must all occur (any case); leave it out for the latest. of: changes, sessions, or all (the default). Changes come newest first with an id (change-12), when, whose change it was, the chapter, what it did (removed 30 blocks), and the start of what it took away (was) and put there (became). id: a change\'s id gives it in full, both texts whole as Markdown, which canvas.write writes back. Sessions come with an id that helper.read takes, what each was given and did, and the lines of its log that have the words. Look here before you say that something is lost or cannot be recovered, and when the user asks what was there before.');
+  }, 'Search what is no longer in front of you: what the page said before a change, and what sessions of this and earlier calls were given, wrote and did. text: words that must all occur (any case); leave it out for the latest. of: changes, sessions, or all (the default). Changes come newest first with an id (change-12), when, whose change it was, the chapter, what it did (removed 30 blocks), and the start of what it took away (was) and put there (became). id: a change\'s id gives it in full, both texts whole as Markdown, which canvas.write writes back. Sessions come with an id that sessions.read takes, what each was given and did, and the lines of its log that have the words. Look here before you say that something is lost or cannot be recovered, and when the user asks what was there before.');
   // Taken off the call: stopped if it is at work, no longer listed, and what it kept with its
   // provider removed (the conversation of a session that was handed work; a session a turn
   // started is a fork that keeps nothing of its own). Its run stays in the book's activity.
-  add('helper.delete', { id: sessionId }, ['id'], async ({ id }, principal) => {
+  add('sessions.delete', { id: sessionId }, ['id'], async ({ id }, principal) => {
     if (TURN.test(id)) {
       const out = voiceRelay?.deleteTurn?.({ id, runId: principal?.runId });
       if (!out) throw Error('No session ' + id + ' to delete, or it is you. Sessions: ' + knownSessions());
@@ -424,7 +443,7 @@ function registerCallAssignments({ add, agents, models, orchestration, coordinat
     dispatches.delete(id);
     return { deleted: id, ...(controller ? { stopped: true } : {}),
       provider: kept.size ? { removed: report.removed.length + report.gone.length, ...(report.failed.length ? { failed: report.failed.map((one) => brief(one.error, 200)) } : {}) } : 'It kept nothing with the provider.' };
-  }, 'Take a session off the call: one that is stale, wrong, or no longer wanted. It is stopped if it is at work, it is no longer listed (helper.sessions), and the conversation it kept with its provider is removed, so nothing can continue it. What it changed in the workspace stays. id: the session, as helper.sessions names it. To only stop one, use helper.stop.');
+  }, 'Take a session off the call: one that is stale, wrong, or no longer wanted. It is stopped if it is at work, it is no longer listed (sessions.list), and the conversation it kept with its provider is removed, so nothing can continue it. What it changed in the workspace stays. id: the session, as sessions.list names it. To only stop one, use sessions.stop.');
   return {
     dispatch: id => dispatches.get(id),
     dispatchOfRun,

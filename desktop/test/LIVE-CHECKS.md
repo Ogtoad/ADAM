@@ -95,7 +95,7 @@ tool returned an error. The default instructions describe the operation in
 
 ## 5. Without a call or a helper: the rehearsal (1 minute)
 
-Start Adam with `ADAM_REHEARSE=1`, open Settings, Connections, and press **Rehearse a session**
+Start Adam with `ADAM_REHEARSE=1`, open Settings, Web apps and connections, and press **Rehearse a session**
 (under Agent hosts). A made-up session goes through the real journal, a step every 2.5 s:
 started, a tool call, waiting for approval, approved, finished, ended.
 
@@ -110,12 +110,12 @@ assistant turn about three seconds after the waiting (this one costs a model tur
 
 - A short note about the waiting session appears on the page; the end reaches the same turn, or
   starts a second one if the first had finished.
-- Reopen Settings, Connections: "Last waking: started…" then "finished…" under Agent hosts.
+- Reopen Settings, Web apps and connections: "Last waking: started…" then "finished…" under Agent hosts.
 - The plain rehearsal starts no turn. In a call neither does: the voice is told instead.
 
 ## 6. Another host's sessions (Harness2, 5 minutes)
 
-1. Settings, Connections, Agent hosts, **Follow a host**: name `harness`, and the repository's folder.
+1. Settings, Web apps and connections, Agent hosts, **Follow a host**: name `harness`, and the repository's folder.
 2. It should say **Following** (or "Not reachable, trying again" until Harness2's host runs for
    that repository; it is retried, at most a minute apart. Reopen Settings to see it change).
 3. Start a turn in a Harness2 session. In Adam: a row `harness: <title>` under Activity, running;
@@ -131,7 +131,7 @@ Not proven before this check: real `chat/*` actions from Harness2 reaching Adam'
 
 ## 7. Hold to talk and the wheel (2 minutes)
 
-Settings, Voice, **Microphone** (steps 1 to 3; they apply at once, no Save) and Settings, Keys,
+Settings, Voice, **Microphone** (steps 1 to 3; they apply at once, no Save) and Settings, Input,
 **Behaviour** (step 4).
 
 1. Choose **Only while the talk key is held** and start a call. The card says
@@ -144,7 +144,7 @@ Settings, Voice, **Microphone** (steps 1 to 3; they apply at once, no Save) and 
    numbers still do.
 
 If F9 does nothing: the key is taken while a browser panel or another program has the keyboard;
-click the page first. The key can be changed under Settings, Keys, in the Shortcuts list (Talk to
+click the page first. The key can be changed under Settings, Input, in the Shortcuts list (Talk to
 the voice assistant).
 
 ## 8. The talk key outside Adam (2 minutes)
@@ -167,26 +167,26 @@ Settings, Voice, Microphone, **Where the talk key works**. In a call, with the m
 1. Settings, Voice, **Assistant**: Model is a list of the Codex account's models (Codex default
    first), and Reasoning effort offers only what the chosen model takes. Pick one, Save, start a
    call and ask something that needs the helper: it answers.
-2. Settings, Workspace, **Layout**: Page width, Page margin, Column gap and Column padding move
+2. Settings, Canvas, **Layout**: Page width, Page margin, Column gap and Column padding move
    the page as you drag. Hold Ctrl and turn the wheel over the page area: the Page width slider
    follows.
 3. With Settings open on Workspace, ask the assistant (typed, or in a call) to switch to the dark
    theme: the Theme list shows dark without reopening Settings.
-4. Settings, Helper Models: the Default dispatch model is a list for the chosen provider. Switch the
+4. Settings, Coordination: the Default dispatch model is a list for the chosen provider. Switch the
    provider to Claude and back to Codex: the list follows. With the OpenAI-compatible endpoint
    and no key, the model is typed and a line says why; after a key and a passing Test it becomes
    a list.
 
 ## 10. A call Adam opens itself (5 minutes, needs an OpenAI API key)
 
-Settings, Models: OpenAI-compatible endpoint, base URL `https://api.openai.com/v1`, the key, Test.
+Settings, Accounts: OpenAI-compatible endpoint, base URL `https://api.openai.com/v1`, the key, Test.
 Settings, Voice, Session: **Adam, with an API key**; Save. This is charged per use.
 
 1. Start a call from the card. The log says `Session opened by Adam · gpt-realtime-2.1 · with N
    tools`, then `Voice ready`. Say hello: it answers.
 2. Ask it to write a line on the page: the log shows `Tool · write_canvas` and the line appears.
    No "Helper is working" line: nothing sits between the speaking model and the tool.
-3. Under Helper Models, choose **Helper model** for API-key realtime calls, select Claude for
+3. Under Coordination, choose **Helper model** for API-key realtime calls, select Claude for
    that model, save, start a new call and ask for the same. The log shows `Assistant is working`,
    a run appears under Activity, and the voice speaks its answer.
 4. Hearing, **A turn ends**: **Only when the microphone closes**, with **Only while the talk key
@@ -199,7 +199,7 @@ a made-up one, and the event names are taken from the documentation.
 ## 11. Separate hearing and speaking (3 minutes, same key or a local speech server)
 
 Settings, Voice, Session: **Adam, with separate hearing and speaking**; Save. Set the route
-*Helper model* under Helper Models to any provider.
+*Helper model* under Coordination to any provider.
 
 1. Start a call and ask what is on the page, then stop talking. After a moment the answer is
    read aloud, and the run that thought is under Activity.
@@ -223,7 +223,7 @@ while the answer is read (step 2), and background noise.
 
 ## 11b. Adam runs the steps on Codex or Claude (2 minutes)
 
-Settings, Helper Models, *Default dispatch model*: under the model, choose **Adam runs the steps**; Save.
+Settings, Coordination, *Default dispatch model*: under the model, choose **Adam runs the steps**; Save.
 Dispatch something small ("put today's date on the page"). Under Activity the run's log shows
 each tool call as Adam's own; the page changes. Tried for real on 2026-12-03 on both signed-in
 tools with made-up tools (about 13 s for two calls each); not yet with the workspace's own tools.
@@ -241,7 +241,7 @@ is worth knowing.
 
 ## 13. Any model thinks for a Codex call (3 minutes)
 
-Settings, Helper Models, *Helper model*: choose a Claude model (or the endpoint); Save. Settings,
+Settings, Coordination, *Helper model*: choose a Claude model (or the endpoint); Save. Settings,
 Voice: the session stays **Codex (your ChatGPT account)**. Start a call and ask for something that needs the workspace ("write a page about
 kestrels"). The voice says it is on it, the call log shows `Handed to the helper · claude …`
 and `Helper reads the call`, then `Helper tells you · …`, and the voice says that in its own words. Under Activity the run
@@ -260,7 +260,7 @@ by you and by the voice, is given to it: idle, that is a turn of it (`Helper rea
 working, it is handed to the run and taken in at its next step (`Helper told while it works ·
 n`), so you can go on speaking without stopping it. On Claude the run is a stream
 (`claude -p --input-format stream-json --output-format stream-json --replay-user-messages`);
-on another route what was said waits and is its next turn. It speaks only through `call.tell`,
+on another route what was said waits and is its next turn. It speaks only through `call.report`,
 which publishes a `call.told` signal flagged to wake, and the call's listener hands that to the
 voice (`Helper tells you · …`). Its final message is a record (`Helper ended its turn · …`,
 or `Helper had nothing to add`); it is said only when the voice had handed the request over
@@ -306,7 +306,7 @@ read the page, added nothing because the page already had a nesting sentence). A
 context given to the voice as "for your knowledge only, do not say anything now" was kept
 silent and used 20 seconds later ("what is the door code?" answered "4417" with no handoff).
 Seen: when the voice speaks the helper's answer it may repeat what the helper had it say
-mid-run. Not tried: `call.tell` on a session Adam opens itself or with separate hearing and
+mid-run. Not tried: `call.report` on a session Adam opens itself or with separate hearing and
 speaking (there it falls back to the call's own say and note).
 
 The call is an AHP session ([agent sessions](../agents/helpers/agents.cjs), [call session](../agents/voice/call-session.cjs)): under

@@ -1,4 +1,4 @@
-// External MCP servers Adam uses: the user connects them in Settings, MCP. Each connected
+// External MCP servers Adam uses: the user connects them in Settings, Extensions. Each connected
 // server's tools are registered in the host command registry as mcp.<server>.<tool>, with the
 // server's own descriptions and input schemas, so the voice helper, dispatched helpers, widgets
 // and the owner's clients call them through the same paths, permissions and timeouts as the
@@ -6,7 +6,7 @@
 //
 //   the user (Settings, the owner's own MCP attachment, widgets the owner's clients made): always;
 //   the voice helper and dispatched helpers: a switch per server, on when the server is added
-//     (the user connected it to be used) and shown, tool by tool, in Settings, Access;
+//     (the user connected it to be used) and shown, tool by tool, in Settings, System;
 //   outside MCP clients: only the tools the Sharing scope lists for that client (sharing.cjs).
 //
 // The client speaks MCP 2025-06-18 over stdio (newline-delimited JSON-RPC to a child process)
@@ -182,7 +182,7 @@ function httpTransport({ url, headers = {} }) {
       }
       if (!response.ok) {
         const text = (await response.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
-        throw Error('The server answered HTTP ' + response.status + (response.status === 401 || response.status === 403 ? ' (check the token in Settings, MCP)' : '') + (text ? ': ' + text : ''));
+        throw Error('The server answered HTTP ' + response.status + (response.status === 401 || response.status === 403 ? ' (check the token in Settings, Extensions)' : '') + (text ? ': ' + text : ''));
       }
       if (message.id === undefined || response.status === 202) { response.body?.cancel().catch(() => {}); return; }
       const type = response.headers.get('content-type') ?? '';
@@ -296,10 +296,36 @@ function createMcpServers({ file, doc, wallet, commands, notify = () => {}, onCh
   };
   const credentialName = (server) => 'MCP ' + server.name;
   const use = (server) => (server.transport === 'http' ? 'api:' : 'program:') + 'mcp-' + server.id;
+  // fromWallet: the secrets a server is given by the names of the wallet's entries (Settings,
+  // Wallet, is where they are typed): its bearer token, and environment values and headers
+  // by name. Each is read when the server connects. A server added before kept its own entry.
   function secrets(server) {
-    if (!server.secretNames) return {};
-    try { return JSON.parse(wallet.use(credentialName(server), use(server)).secret); }
-    catch (error) { throw Error('The secrets for ' + server.name + ' could not be read from the Secrets Wallet: ' + error.message); }
+    let own = {};
+    if (server.secretNames) {
+      try { own = JSON.parse(wallet.use(credentialName(server), use(server)).secret); }
+      catch (error) { throw Error('The secrets for ' + server.name + ' could not be read from the Secrets Wallet: ' + error.message); }
+    }
+    const refs = server.fromWallet;
+    if (!refs) return own;
+    const read = (name) => {
+      try { return wallet.use(name, use(server)).secret; }
+      catch (error) { throw Error(server.name + ' needs “' + name + '” from the Secrets Wallet: ' + error.message); }
+    };
+    return {
+      env: { ...(own.env ?? {}), ...Object.fromEntries(Object.entries(refs.env ?? {}).map(([key, name]) => [key, read(name)])) },
+      headers: { ...(own.headers ?? {}), ...Object.fromEntries(Object.entries(refs.headers ?? {}).map(([key, name]) => [key, read(name)])) },
+      ...(refs.token ? { token: read(refs.token) } : own.token ? { token: own.token } : {}),
+    };
+  }
+  // The wallet entries a server names may be used by it (and no longer once it is removed).
+  function grantFromWallet(server, granted) {
+    const names = new Set([...(server.fromWallet?.token ? [server.fromWallet.token] : []), ...Object.values(server.fromWallet?.env ?? {}), ...Object.values(server.fromWallet?.headers ?? {})]);
+    for (const name of names) {
+      const item = wallet.list().find((entry) => entry.name === name);
+      if (!item) { if (granted) throw Error('No entry named ' + name + ' in the Secrets Wallet. Add it under Settings, Wallet.'); continue; }
+      const allow = granted ? [...new Set([...item.allow, use(server)])] : item.allow.filter((entry) => entry !== use(server));
+      if (allow.length !== item.allow.length || allow.some((entry, index) => entry !== item.allow[index])) wallet.save({ id: item.id, name: item.name, kind: item.kind, username: item.username ?? '', allow });
+    }
   }
   function storeSecrets(server, { env = {}, headers = {}, token }) {
     const value = { env, headers, ...(token ? { token } : {}) };
@@ -310,7 +336,7 @@ function createMcpServers({ file, doc, wallet, commands, notify = () => {}, onCh
       delete server.secretNames;
       return;
     }
-    wallet.save({ id: existing?.id, name: credentialName(server), kind: 'token', secret: JSON.stringify(value), allow: [use(server)] });
+    wallet.save({ id: existing?.id, name: credentialName(server), kind: 'secret', note: 'Values the extension is started with', secret: JSON.stringify(value), allow: [use(server)] });
     server.secretNames = { env: Object.keys(env), headers: Object.keys(headers), token: Boolean(token) };
   }
 
@@ -320,6 +346,7 @@ function createMcpServers({ file, doc, wallet, commands, notify = () => {}, onCh
       id: server.id, name: server.name, transport: server.transport, enabled: server.enabled !== false,
       ...(server.transport === 'stdio' ? { command: server.command, args: server.args ?? [], ...(server.cwd ? { cwd: server.cwd } : {}) } : { url: server.url }),
       secrets: server.secretNames ?? { env: [], headers: [], token: false },
+      ...(server.fromWallet ? { fromWallet: structuredClone(server.fromWallet) } : {}),
       allow: { voice: server.allow?.voice !== false, worker: server.allow?.worker !== false },
       status: state.status, ...(state.error ? { error: state.error } : {}),
       ...(state.info ? { serverInfo: state.info.serverInfo ?? null } : {}),
@@ -357,9 +384,9 @@ function createMcpServers({ file, doc, wallet, commands, notify = () => {}, onCh
   async function call(id, name, operation, args, principal, context) {
     const server = find(id);
     const kind = principal?.kind;
-    if (!permitted(server, kind)) throw Error('No permission for ' + operation + ': the MCP server ' + server.name + ' is not allowed for ' + (kind === 'voice' ? 'the voice assistant' : 'dispatched helpers') + '. The user can allow it in Settings, MCP.');
+    if (!permitted(server, kind)) throw Error('No permission for ' + operation + ': the MCP server ' + server.name + ' is not allowed for ' + (kind === 'voice' ? 'the voice assistant' : 'dispatched helpers') + '. The user can allow it in Settings, Extensions.');
     const state = stateOf(id);
-    if (state.status !== 'connected' || !state.connection) throw Error('The MCP server ' + server.name + ' is ' + state.status + (state.error ? ': ' + state.error : '') + '. Reconnect it in Settings, MCP.');
+    if (state.status !== 'connected' || !state.connection) throw Error('The MCP server ' + server.name + ' is ' + state.status + (state.error ? ': ' + state.error : '') + '. Reconnect it in Settings, Extensions.');
     const result = await state.connection.call(name, args, { signal: context?.signal, timeoutMs: timeoutMs + 5000 });
     const { text, value } = resultOf(result);
     if (result?.isError) throw Error(operation + ' failed on ' + server.name + ': ' + (wallet.redact?.(text) ?? text).slice(0, 2000));
@@ -466,7 +493,7 @@ function createMcpServers({ file, doc, wallet, commands, notify = () => {}, onCh
       throw Error('allow takes voice and worker, each true or false');
   }
 
-  async function add({ name, transport, command, args = [], env = {}, cwd, url, headers = {}, token, allow = {} }) {
+  async function add({ name, transport, command, args = [], env = {}, cwd, url, headers = {}, token, allow = {}, fromWallet = null }) {
     if (typeof name !== 'string' || !NAME.test(name.trim())) throw Error('Give the server a name of letters, digits, spaces, dots, dashes or underscores (at most 60)');
     if (!['stdio', 'http'].includes(transport)) throw Error('transport must be stdio or http');
     if (servers.length >= LIMITS.servers) throw Error('At most ' + LIMITS.servers + ' MCP servers can be added');
@@ -478,6 +505,12 @@ function createMcpServers({ file, doc, wallet, commands, notify = () => {}, onCh
     checkAllow(allow);
     if (cwd !== undefined && (typeof cwd !== 'string' || cwd.length > 2000)) throw Error('Invalid cwd');
     if (token !== undefined && (typeof token !== 'string' || token.length > 4096)) throw Error('Invalid token');
+    const walletName = (value) => typeof value === 'string' && value.trim().length > 0 && value.length <= 200;
+    if (fromWallet !== null && (typeof fromWallet !== 'object' || Array.isArray(fromWallet) || Object.keys(fromWallet).some((key) => !['token', 'env', 'headers'].includes(key))
+      || (fromWallet.token !== undefined && !walletName(fromWallet.token))
+      || [fromWallet.env ?? {}, fromWallet.headers ?? {}].some((map) => typeof map !== 'object' || Array.isArray(map) || !Object.values(map).every(walletName))))
+      throw Error('fromWallet names entries of the Secrets Wallet: { token, env: { NAME: entry }, headers: { Name: entry } }');
+    if (fromWallet) { checkMap(fromWallet.env ?? {}, 'env', LIMITS.env, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/); checkMap(fromWallet.headers ?? {}, 'headers', LIMITS.headers, /^[A-Za-z0-9-]{1,100}$/); }
     if (transport === 'http') {
       let parsed;
       try { parsed = new URL(url); } catch { throw Error('Enter the server\'s URL'); }
@@ -490,6 +523,11 @@ function createMcpServers({ file, doc, wallet, commands, notify = () => {}, onCh
     const server = { id, name: name.trim(), transport, enabled: true, allow: { voice: allow.voice !== false, worker: allow.worker !== false },
       ...(transport === 'stdio' ? { command: command.trim(), args, ...(cwd ? { cwd } : {}) } : { url: new URL(url).href }), createdAt: new Date().toISOString() };
     storeSecrets(server, { env: transport === 'stdio' ? env : {}, headers: transport === 'http' ? headers : {}, token: transport === 'http' ? token : undefined });
+    if (fromWallet) {
+      const refs = transport === 'stdio' ? { env: { ...(fromWallet.env ?? {}) } } : { headers: { ...(fromWallet.headers ?? {}) }, ...(fromWallet.token ? { token: fromWallet.token.trim() } : {}) };
+      if (Object.keys(refs.env ?? {}).length || Object.keys(refs.headers ?? {}).length || refs.token) server.fromWallet = refs;
+      grantFromWallet(server, true);
+    }
     servers.push(server);
     persist();
     return connect(id);
@@ -510,6 +548,7 @@ function createMcpServers({ file, doc, wallet, commands, notify = () => {}, onCh
     servers = servers.filter((item) => item !== server);
     live.delete(id);
     storeSecrets(server, {});
+    try { grantFromWallet(server, false); } catch {}
     persist();
     onChange();
     notify({ type: 'mcp.changed', payload: { id, removed: true } });
@@ -554,7 +593,7 @@ function registerMcpServers({ add, mcp, call }) {
   const id = { id: str };
   add('mcp.servers', {}, [], () => mcp.list(), 'List the external MCP servers Adam is connected to: state, error and tools. For the user only.');
   add('mcp.add', { name: str, transport: { type: 'string', enum: ['stdio', 'http'] }, command: str, args: { type: 'array' }, env: { type: 'object' }, cwd: str,
-    url: str, headers: { type: 'object' }, token: str, allow: { type: 'object' } }, ['name', 'transport'], (a) => mcp.add(a),
+    url: str, headers: { type: 'object' }, token: str, allow: { type: 'object' }, fromWallet: { type: 'object' } }, ['name', 'transport'], (a) => mcp.add(a),
   'Add an external MCP server and connect it. For the user only.', { timeoutMs: 60_000 });
   add('mcp.update', { id: str, allow: { type: 'object' } }, ['id'], (a) => mcp.update(a), 'Change which agents may use an MCP server. For the user only.');
   add('mcp.connect', id, ['id'], (a) => mcp.connect(a.id), 'Connect or reconnect an MCP server. For the user only.', { timeoutMs: 60_000 });
@@ -569,7 +608,7 @@ function registerMcpServers({ add, mcp, call }) {
     const tools = mcp.operations().filter((operation) => names.has(operation) && granted(operation)).map(mcp.describe)
       .filter((tool) => !a.server || tool.server === a.server)
       .map((tool) => ({ tool: tool.operation, server: tool.serverName, description: tool.description, inputSchema: tool.inputSchema }));
-    return { tools, ...(tools.length ? {} : { note: 'No external MCP tools are available to you. The user connects MCP servers in Settings, MCP.' }) };
+    return { tools, ...(tools.length ? {} : { note: 'No external MCP tools are available to you. The user connects MCP servers in Settings, Extensions.' }) };
   }, 'List the tools of the external MCP servers the user connected (GitHub, a database, a search service, …) that you may use, with their descriptions and input schemas. Call one with mcp.call.');
   add('mcp.call', { tool: str, arguments: { type: 'object' } }, ['tool'], (a, principal) => {
     if (!mcp.isExternal(a.tool)) throw Error('Unknown MCP tool ' + a.tool + '. mcp.tools lists the tools you may call.');

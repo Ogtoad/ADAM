@@ -92,11 +92,12 @@ test('with ask the command waits for the user in its widget; declining and appro
   assert.match((await owner('shell.decide', { processId: broken.processId, approved: true })).reason, /could not be started: PTY helper failed/);
 });
 
-test('permission off refuses by name, helpers run commands without approval unless set to ask, and a worker only reaches its own processes', async (t) => {
+test('permission off refuses by name, a new book asks before a session runs a command, one set to allow runs them without approval, and a worker only reaches its own processes', async (t) => {
   const { voice, worker, permissions, panels } = setup(t, { voice: 'off' });
   await assert.rejects(voice('shell.run', { command: 'ls' }), /No permission for shell\.run: local commands are turned off for the voice assistant/);
   assert.equal(panels.length, 0);
-  assert.equal(permissions.read().commands.worker, 'allow', 'dispatched helpers are allowed by default');
+  assert.equal(permissions.read().commands.worker, 'ask', 'a session asks by default: it works unattended');
+  permissions.set({ worker: 'allow' });
   assert.throws(() => permissions.set({ worker: 'sometimes' }), /worker must be one of: allow, ask, off/);
   const mine = await worker('run-1')('shell.run', { command: 'make' });
   assert.notEqual(mine.state, 'awaiting-approval', 'no approval is asked');
@@ -109,7 +110,7 @@ test('permission off refuses by name, helpers run commands without approval unle
   const { owner } = setup(t);
   assert.deepEqual(await owner('shell.view', { processId: 'shell.old' }), { processId: 'shell.old', state: 'gone', reason: 'This process ended with an earlier session' });
   assert.deepEqual(await owner('shell.resize', { processId: 'shell.old', cols: 80, rows: 24 }), {});
-  assert.deepEqual(createPermissions({ file: path.join(os.tmpdir(), 'missing-permissions.json') }).read().commands, { voice: 'ask', worker: 'allow' });
+  assert.deepEqual(createPermissions({ file: path.join(os.tmpdir(), 'missing-permissions.json') }).read().commands, { voice: 'ask', worker: 'ask' });
 });
 
 test('the voice helper\'s own commands are mirrored into one read-only widget', async (t) => {

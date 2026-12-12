@@ -1,6 +1,6 @@
-// Settings, MCP: the external MCP servers Adam uses, and Settings, Sharing: what Adam
+// Settings, Extensions: the external MCP servers Adam uses, and Settings, Sharing: what Adam
 // itself shares with outside MCP clients and which clients may connect. Both apply at once.
-import { button, call, commandList, copyText, element, notice } from '../ui/ui.mjs';
+import { askFirst, button, call, commandList, copyText, element, notice } from '../ui/ui.mjs';
 
 function labelled(text, control, hint) {
   const label = element('label', 'setting h-field', text);
@@ -58,7 +58,7 @@ export async function mcpPane() {
     if (signature === shown) return;
     shown = signature;
     list.replaceChildren(element('h3', '', 'MCP servers'),
-      element('p', 'quiet settings-note', 'Tools from other programs, over the Model Context Protocol. A connected server’s tools are added to Adam as mcp.<server>.<tool>: you, your clients and widgets can use them; the voice assistant and dispatched helpers can when their switch is on. Live servers reconnect when Adam starts.'));
+      element('p', 'quiet settings-note', 'Programs that give Adam more tools, over the Model Context Protocol. You, your clients and widgets can use a connected server’s tools; the sessions of a call can when its switch is on. Connected servers reconnect when Adam starts.'));
     for (const server of servers) {
       const card = element('article', 'entry');
       const head = element('header');
@@ -70,10 +70,13 @@ export async function mcpPane() {
       const info = server.serverInfo ? server.serverInfo.name + (server.serverInfo.version ? ' ' + server.serverInfo.version : '') : '';
       card.append(head, element('p', 'quiet', [server.transport === 'stdio' ? 'stdio' : 'HTTP', where, info].filter(Boolean).join(' · ')));
       if (secrets.length) card.append(element('p', 'quiet', 'In the Secrets Wallet as “MCP ' + server.name + '”: ' + secrets.join(', ')));
+      const refs = server.fromWallet ? [...Object.entries(server.fromWallet.env ?? {}).map(([key, entry]) => 'env ' + key + ' ← ' + entry),
+        ...Object.entries(server.fromWallet.headers ?? {}).map(([key, entry]) => 'header ' + key + ' ← ' + entry), ...(server.fromWallet.token ? ['bearer token ← ' + server.fromWallet.token] : [])] : [];
+      if (refs.length) card.append(element('p', 'quiet', 'From the Secrets Wallet: ' + refs.join(', ')));
       if (server.error) { const error = element('p', 'result', server.error); error.dataset.ok = 'false'; card.append(error); }
+      // The voice only talks and hands over: whether the work may use a server is one choice, for the sessions that do it.
       const who = element('div', 'settings-pair');
-      for (const [kind, text] of [['voice', 'Voice assistant may use it'], ['worker', 'Dispatched helpers may use it']])
-        who.append(check(text, server.allow[kind], (on) => guard(() => call('mcp.update', { id: server.id, allow: { [kind]: on } }))()).label);
+      who.append(check('Sessions may use its tools', server.allow.worker, (on) => guard(() => call('mcp.update', { id: server.id, allow: { voice: on, worker: on } }))()).label);
       const tools = element('details', 'disclosure h-disclosure');
       const rows = element('ul', 'rows');
       for (const tool of server.tools) {
@@ -87,7 +90,7 @@ export async function mcpPane() {
         server.status === 'connected' || server.status === 'connecting'
           ? button('Disconnect', guard(() => call('mcp.disconnect', { id: server.id })))
           : button(server.status === 'error' ? 'Try again' : 'Reconnect', guard(() => call('mcp.connect', { id: server.id }))),
-        button('Remove', guard(() => call('mcp.remove', { id: server.id })))));
+        askFirst('Remove', 'Remove ' + server.name + '? Its tools go', guard(() => call('mcp.remove', { id: server.id })))));
       list.append(card);
     }
     if (!servers.length) list.append(element('p', 'quiet h-empty', 'None yet.'));
@@ -104,29 +107,43 @@ export async function mcpPane() {
   }
   const command = input('', 'npx');
   const args = area('-y\n@modelcontextprotocol/server-everything');
-  const env = area('GITHUB_TOKEN=…');
+  // Secrets are the Secrets Wallet's: typed there (Settings, Wallet), and named here.
+  const env = area('LOG_LEVEL=info');
+  const envFromWallet = area('GITHUB_TOKEN=GitHub token');
   const url = input('', 'https://example.com/mcp');
-  const token = input('', 'optional', 'password');
-  const headers = area('X-Api-Key: …');
-  const voice = check('Voice assistant may use it', true);
-  const worker = check('Dispatched helpers may use it', true);
+  const token = element('select', 'h-select');
+  const headers = area('X-Client: adam');
+  const headersFromWallet = area('X-Api-Key: Example API key');
+  const offerWallet = async () => {
+    const names = (await call('wallet.list').catch(() => ({ credentials: [] }))).credentials.map((item) => item.name);
+    token.replaceChildren(new Option('None', ''), ...names.map((name) => new Option(name, name)));
+    return names;
+  };
+  const worker = check('Sessions may use its tools', true);
   const pair = element('div', 'settings-pair');
   pair.append(labelled('Name', name), labelled('Kind', transport));
   const stdio = element('div');
-  stdio.append(labelled('Command', command), labelled('Arguments', args, 'One per line.'), labelled('Environment', env, 'One KEY=value per line. Values are kept in the Secrets Wallet.'));
+  const fromWalletHint = 'Values that are secrets: one per line, with the name of its entry in the Secrets Wallet. Add the entry under Wallet first; the server is then allowed to use it.';
+  stdio.append(labelled('Command', command), labelled('Arguments', args, 'One per line.'), labelled('Environment', env, 'One KEY=value per line, for values that are not secret.'),
+    labelled('Environment from the Wallet', envFromWallet, fromWalletHint + ' KEY=entry name.'));
   const web = element('div');
-  web.append(labelled('URL', url, 'https:// for a server elsewhere; http:// only on this computer.'), labelled('Bearer token', token, 'Kept in the Secrets Wallet.'), labelled('Headers', headers, 'One Name: value per line. Kept in the Secrets Wallet.'));
+  web.append(labelled('URL', url, 'https:// for a server elsewhere; http:// only on this computer.'), labelled('Bearer token', token, 'An entry of the Secrets Wallet, or none.'),
+    labelled('Headers', headers, 'One Name: value per line, for values that are not secret.'), labelled('Headers from the Wallet', headersFromWallet, fromWalletHint + ' Name: entry name.'));
+  adder.addEventListener('toggle', () => { if (adder.open) offerWallet(); });
   const sync = () => { stdio.hidden = transport.value !== 'stdio'; web.hidden = transport.value !== 'http'; };
   transport.onchange = sync;
   sync();
   const who = element('div', 'settings-pair');
-  who.append(voice.label, worker.label);
+  who.append(worker.label);
   adder.append(element('summary', 'quiet', 'Add a server'), pair, stdio, web, who, commandList('settings-actions', button('Connect', guard(async () => {
-    const request = { name: name.value, transport: transport.value, allow: { voice: voice.input.checked, worker: worker.input.checked } };
-    if (transport.value === 'stdio') Object.assign(request, { command: command.value, args: lines(args.value), env: pairs(env.value, '=', 'variable') });
-    else Object.assign(request, { url: url.value.trim(), headers: pairs(headers.value, ':', 'header'), ...(token.value ? { token: token.value } : {}) });
+    const request = { name: name.value, transport: transport.value, allow: { voice: worker.input.checked, worker: worker.input.checked } };
+    if (transport.value === 'stdio') Object.assign(request, { command: command.value, args: lines(args.value), env: pairs(env.value, '=', 'variable'),
+      fromWallet: { env: pairs(envFromWallet.value, '=', 'variable') } });
+    else Object.assign(request, { url: url.value.trim(), headers: pairs(headers.value, ':', 'header'),
+      fromWallet: { headers: pairs(headersFromWallet.value, ':', 'header'), ...(token.value ? { token: token.value } : {}) } });
     const added = await call('mcp.add', request);
-    for (const field of [name, command, args, env, url, token, headers]) field.value = '';
+    for (const field of [name, command, args, env, envFromWallet, url, headers, headersFromWallet]) field.value = '';
+    token.value = '';
     adder.open = false;
     notice(added.status === 'connected' ? added.name + ' connected with ' + added.tools.length + ' tools' : added.name + ': ' + (added.error ?? added.status));
   }))));
@@ -141,7 +158,7 @@ export async function mcpPane() {
 
 const DATA_LABELS = {
   canvas: ['Canvas pages', 'Read the pages and their blocks.'],
-  signals: ['Signals', 'Follow what changes in the shared sources: resource subscriptions, and signals.poll for clients that only call tools.'],
+  signals: ['Changes', 'Be told what changes in the shared sources, as it happens.'],
   sessions: ['Agent sessions', 'See running and finished sessions live: state, tool calls, output, results. Read-only.'],
 };
 
@@ -222,10 +239,12 @@ export async function sharingPane() {
     const editor = scopeEditor(state.scope, state.shareable);
     workspace.append(element('h3', '', 'What the workspace shares'),
       element('p', 'quiet settings-note', 'The most any outside client may get. Each client below gets its own part of this. Your own local attachment always has full access; nothing is shared with anyone else until you choose it here.'),
-      editor.node, commandList('settings-actions', button('Save', guard(() => call('sharing.setScope', { scope: editor.value() })))));
+      editor.node);
+    // Every choice here applies as it is made.
+    editor.node.addEventListener('change', guard(() => call('sharing.setScope', { scope: editor.value() })));
     const clients = element('section', 'settings-group');
     clients.append(element('h3', '', 'Clients'),
-      element('p', 'quiet settings-note', 'Other Adam instances, Claude, Codex or an inspector. Each has its own token and scope; revoking cuts it off at once.'));
+      element('p', 'quiet settings-note', 'Other Adam instances, Claude, Codex or an inspector. Each has its own token and its own part of what the workspace shares; revoking cuts it off at once.'));
     for (const client of state.clients) {
       const card = element('article', 'entry');
       const head = element('header');
@@ -234,10 +253,11 @@ export async function sharingPane() {
       head.append(element('h4', '', client.name), used);
       const edit = element('details', 'disclosure h-disclosure');
       const own = scopeEditor(client.scope, state.shareable, state.scope);
-      edit.append(element('summary', 'quiet', 'Scope'), own.node, commandList('settings-actions', button('Save scope', guard(() => call('sharing.updateClient', { id: client.id, scope: own.value() })))));
+      edit.append(element('summary', 'quiet', 'Scope'), own.node);
+      own.node.addEventListener('change', guard(() => call('sharing.updateClient', { id: client.id, scope: own.value() })));
       card.append(head, element('p', 'quiet', 'Gets: ' + summary(client.effective)), edit, commandList('settings-actions',
         button('New token', guard(async () => { const made = await call('sharing.rotate', { id: client.id }); revealed = reveal(made.token, made.connection, made.client.name); })),
-        button('Revoke', guard(() => call('sharing.revoke', { id: client.id })))));
+        askFirst('Revoke', 'Revoke? ' + client.name + ' is cut off and needs a new token', guard(() => call('sharing.revoke', { id: client.id })))));
       clients.append(card);
     }
     if (!state.clients.length) clients.append(element('p', 'quiet h-empty', 'None.'));
@@ -255,8 +275,10 @@ export async function sharingPane() {
     endpoint.append(element('h3', '', 'Transports'),
       element('p', 'quiet settings-note', 'Clients reach Adam through its private socket with the stdio bridge, or over the loopback endpoint.'),
       on.label, labelled('Port', port), ...(state.connection.http ? [element('p', 'quiet', 'Listening at ' + state.connection.http.url)] : []),
-      ...(state.connection.httpError ? [failure(state.connection.httpError)] : []),
-      commandList('settings-actions', button('Apply', guard(() => call('sharing.setHttp', { enabled: on.input.checked, port: Number(port.value) || 0 })))));
+      ...(state.connection.httpError ? [failure(state.connection.httpError)] : []));
+    const apply = guard(() => call('sharing.setHttp', { enabled: on.input.checked, port: Number(port.value) || 0 }));
+    on.input.addEventListener('change', apply);
+    port.addEventListener('change', apply);
     node.replaceChildren(...(revealed ? [revealed] : []), workspace, clients, endpoint, status);
   }
   await load();

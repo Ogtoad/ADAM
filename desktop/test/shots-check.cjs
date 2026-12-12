@@ -67,6 +67,16 @@ async function shots({ window, call, dir, themes = ['dark', '1930s'], extra = as
     await pause(200);
     await js('document.getElementById("settings").click()');
     await save(theme + '-settings');
+    // ADAM_SHOTS_SETTINGS=1: every tab of Settings too, each as a picture and as its text.
+    if (process.env.ADAM_SHOTS_SETTINGS === '1' && theme === themes[0]) {
+      const tabs = await js('[...document.querySelectorAll(".settings-tabs [data-tab]")].map((tab) => tab.dataset.tab)');
+      for (const tab of tabs) {
+        await js(`document.querySelector('.settings-tabs [data-tab="${tab}"]').click()`);
+        await pause(900);
+        await save(theme + '-settings-' + tab);
+        fs.writeFileSync(path.join(dir, theme + '-settings-' + tab + '.txt'), await js('[...document.querySelectorAll(".settings-holder")].find((holder) => !holder.hidden && holder.offsetParent)?.innerText ?? ""'));
+      }
+    }
     await js('document.querySelector("dialog[open]")?.close()');
     // ADAM_SHOTS_VOICE=1: the voice card as in a call, live, with a log and the waveform drawn.
     if (process.env.ADAM_SHOTS_VOICE === '1') {

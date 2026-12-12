@@ -43,6 +43,11 @@ body.layout-outlines #canvas .block[data-move-with="true"] { outline-style: soli
    the text and the columns: across (left, width) and down (top), set by the layout. */
 #canvas > [data-free="true"] { position: absolute; margin: 0; min-width: 0; box-sizing: border-box; z-index: var(--layer-panel); }
 #canvas > .block[data-free="true"] { background: var(--paper, transparent); }
+/* A text block of several blocks: a box that holds them, in order. Its text is set as it comes,
+   or (data-paged) in pages of the box's height, side by side, of which the box shows one. */
+#canvas > .text-block { background: var(--paper, transparent); }
+#canvas > .text-block[data-paged="true"] { overflow: clip; }
+#canvas > .text-block > .text-flow > .block:first-child { padding-top: 0; }
 /* The lines a node that is moved or sized comes to rest on (canvas/layout/guides.mjs): the page's
    and the soft grid's across the whole page, a neighbour's along the two of them. */
 /* The text block as a node (canvas/views/frame.mjs), with the layout key held: its outline, a tab

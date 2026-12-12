@@ -7,9 +7,28 @@ const schema = `
   CREATE TABLE IF NOT EXISTS block (
     chapter_id TEXT NOT NULL REFERENCES chapter(id), position INTEGER NOT NULL,
     id TEXT NOT NULL, body TEXT NOT NULL, kind TEXT GENERATED ALWAYS AS (json_extract(body,'$.kind')) VIRTUAL,
+    created_at INTEGER, edited_at INTEGER,
     PRIMARY KEY(chapter_id, id), UNIQUE(chapter_id, position)
   );
 `;
+// When a block was made and when its content last changed, in milliseconds: columns beside the
+// body, so that a block's content is the same whenever it was written. A block from before the
+// times were kept has none. Moving a block is not an edit of it.
+function withTimes(db) {
+  const columns = new Set(db.prepare('PRAGMA table_info(block)').all().map((column) => column.name));
+  if (!columns.size) return;
+  for (const name of ['created_at', 'edited_at']) if (!columns.has(name)) db.exec('ALTER TABLE block ADD COLUMN ' + name + ' INTEGER');
+}
+const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : undefined);
+// By block id: { createdAt, lastEditedAt } as ISO times, for the blocks that have them.
+function blockTimes(db, chapterId) {
+  const times = {};
+  for (const row of db.prepare('SELECT id, created_at AS made, edited_at AS edited FROM block WHERE chapter_id=?').all(chapterId)) {
+    if (row.made == null && row.edited == null) continue;
+    times[row.id] = { ...(row.made == null ? {} : { createdAt: iso(row.made) }), ...(row.edited == null ? {} : { lastEditedAt: iso(row.edited) }) };
+  }
+  return times;
+}
 
 // Nor where a block stands: the layout puts it at the first place it fits in the window it is
 // drawn in. Older books said which column a block started (`column`) and at what height (`top`);
@@ -20,7 +39,7 @@ const readBlocks = (db, chapterId) => db.prepare('SELECT body FROM block WHERE c
 
 // The chapter's blocks become these, in this order. Only rows that changed are written: a row
 // whose place changes is first moved out of the way (a negative position), as positions are unique.
-function writeBlocks(db, chapterId, blocks) {
+function writeBlocks(db, chapterId, blocks, now = Date.now()) {
   const next = new Map(blocks.map((block, position) => [block.id, { position, body: JSON.stringify(placeless(block)) }]));
   if (next.size !== blocks.length) throw Error('Duplicate block id in chapter');
   const before = new Map(db.prepare('SELECT id,position,body FROM block WHERE chapter_id=?').all(chapterId).map((row) => [row.id, row]));
@@ -31,11 +50,12 @@ function writeBlocks(db, chapterId, blocks) {
     if (!target) remove.run(chapterId, id);
     else if (target.position !== row.position) release.run(chapterId, id);
   }
-  const put = db.prepare(`INSERT INTO block(chapter_id,position,id,body) VALUES(?,?,?,?)
-    ON CONFLICT(chapter_id,id) DO UPDATE SET position=excluded.position,body=excluded.body`);
+  const put = db.prepare(`INSERT INTO block(chapter_id,position,id,body,created_at,edited_at) VALUES(?,?,?,?,?,?)
+    ON CONFLICT(chapter_id,id) DO UPDATE SET position=excluded.position,
+      edited_at=CASE WHEN block.body IS excluded.body THEN block.edited_at ELSE excluded.edited_at END, body=excluded.body`);
   for (const [id, row] of next) {
     const old = before.get(id);
-    if (!old || old.body !== row.body || old.position !== row.position) put.run(chapterId, row.position, id, row.body);
+    if (!old || old.body !== row.body || old.position !== row.position) put.run(chapterId, row.position, id, row.body, now, now);
   }
 }
 
@@ -244,4 +264,4 @@ function migrate(db) {
   db.exec('DROP TABLE main.page');
 }
 
-module.exports = { schema, legacySchema, readBlocks, writeBlocks, toBlocks, migrate };
+module.exports = { schema, legacySchema, readBlocks, writeBlocks, blockTimes, withTimes, toBlocks, migrate };

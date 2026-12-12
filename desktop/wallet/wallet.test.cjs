@@ -16,7 +16,8 @@ function setup(t) {
 test('a secret is stored encrypted, never listed, and handed out only for an allowed use', (t) => {
   const { file, vault, wallet } = setup(t);
   const saved = wallet.save({ name: 'GitHub token', kind: 'token', secret: 'ghp_supersecretvalue', allow: ['api:github', 'browser:https://github.com'] });
-  assert.deepEqual(Object.keys(saved).sort(), ['allow', 'hasSecret', 'id', 'kind', 'name', 'updatedAt']);
+  assert.deepEqual(Object.keys(saved).sort(), ['allow', 'hasSecret', 'id', 'kind', 'name', 'updatedAt', 'variable']);
+  assert.deepEqual([saved.kind, saved.variable], ['variable', 'GITHUB_TOKEN'], 'a token of before is an environment variable of its name');
   assert(!fs.readFileSync(file, 'utf8').includes('ghp_supersecretvalue'), 'not in the file as plain text');
   // POSIX modes mean nothing on Windows, where the user profile's ACL keeps these files private (platform.cjs).
   if (require('../runtime/platform.cjs').current.posixModes) assert.equal((fs.statSync(file).mode & 0o777), 0o600);
@@ -47,4 +48,45 @@ test('credentials are replaced and removed in one place, and bad input is refuse
   assert.deepEqual(wallet.remove(login.id), { removed: 'Intranet' });
   assert.deepEqual(wallet.list(), []);
   assert.throws(() => wallet.remove(login.id), /Unknown credential/);
+});
+
+test('the wallet keeps environment variables, OAuth sign-ins, site sessions, accounts and any other secret', (t) => {
+  const { file, wallet } = setup(t);
+  // A variable is given to an allowed command under its own name (and the name of before).
+  wallet.save({ name: 'GitHub', kind: 'variable', variable: 'GH_TOKEN', secret: 'ghp_value_of_the_variable', allow: ['shell'] });
+  assert.deepEqual(wallet.variables(['GitHub']), { GH_TOKEN: 'ghp_value_of_the_variable', ADAM_SECRET_GITHUB: 'ghp_value_of_the_variable' });
+  assert.throws(() => wallet.variables(['GitHub'], 'program:other'), /not allowed for program:other/);
+  assert.throws(() => wallet.save({ name: 'Again', kind: 'variable', variable: 'GH_TOKEN', secret: 'x', allow: [] }), /already given as GH_TOKEN/);
+  assert.throws(() => wallet.save({ name: 'Bad', kind: 'variable', variable: '9LIVES', secret: 'x' }), /A variable name is letters/);
+  // Any other secret, with or without a variable.
+  const other = wallet.save({ name: 'Signing key', kind: 'secret', secret: 'a-signing-key-value', note: 'For releases', allow: ['shell'] });
+  assert.equal(other.variable, undefined);
+  assert.deepEqual(wallet.variables(['Signing key']), { ADAM_SECRET_SIGNING_KEY: 'a-signing-key-value' });
+  // An OAuth sign-in starts signed out, and is not given to commands.
+  const oauth = wallet.save({ name: 'Calendar', kind: 'oauth', service: { authorizeUrl: 'https://auth.example/authorize', tokenUrl: 'https://auth.example/token', clientId: 'adam', scopes: 'read write' }, allow: ['api:calendar'] });
+  assert.deepEqual([oauth.hasSecret, oauth.service.scopes], [false, ['read', 'write']]);
+  assert.throws(() => wallet.save({ name: 'Loose', kind: 'oauth', service: { authorizeUrl: 'http://auth.example/a', tokenUrl: 'https://auth.example/t', clientId: 'x' } }), /must start with https/);
+  wallet.setTokens('Calendar', JSON.stringify({ access: 'access-token-value', refresh: 'r', expires: 0 }));
+  assert.equal(JSON.parse(wallet.tokensOf('Calendar')).access, 'access-token-value');
+  assert.throws(() => wallet.variables(['Calendar']), /an OAuth sign-in, which is not given to commands/);
+  // A site's session: pasted or kept, read for that site, and run out after its date.
+  wallet.save({ kind: 'cookies', name: 'shop session', site: 'https://shop.example', secret: 'sid=abc123456; theme=dark' });
+  assert.equal(wallet.cookiesFor('https://shop.example').header, 'sid=abc123456; theme=dark');
+  assert.deepEqual(wallet.list().find((item) => item.kind === 'cookies').allow, ['browser:https://shop.example']);
+  wallet.keepCookies({ origin: 'https://shop.example', cookies: [{ name: 'sid', value: 'renewed-session-id', expires: Math.floor(Date.now() / 1000) - 10 }] });
+  assert.equal(wallet.cookiesFor('https://shop.example'), null, 'run out');
+  assert.equal(wallet.list().filter((item) => item.kind === 'cookies').length, 1, 'one entry per site, replaced');
+  assert.equal(wallet.list().find((item) => item.kind === 'cookies').expired, true);
+  wallet.keepCookies({ origin: 'https://mail.example', cookies: 'session=fresh-session-value' });
+  assert.equal(wallet.cookiesFor('https://mail.example').name, 'mail.example session');
+  assert.throws(() => wallet.save({ kind: 'cookies', name: 'Nowhere', secret: 'a=b' }), /belong to a site/);
+  // An account is its site's; agents see names only.
+  wallet.save({ kind: 'account', name: 'shop account', site: 'https://shop.example', username: 'ada', secret: 'account-password' });
+  assert.throws(() => wallet.use('shop account', 'browser:https://evil.example'), /Wrong site/);
+  assert.equal(wallet.use('shop account', 'browser:https://shop.example').secret, 'account-password');
+  assert.equal(JSON.stringify(wallet.names()).includes('account-password'), false);
+  for (const value of ['ghp_value_of_the_variable', 'access-token-value', 'fresh-session-value', 'account-password']) {
+    assert.equal(fs.readFileSync(file, 'utf8').includes(value), false, value + ' is not kept in the clear');
+    assert.equal(wallet.redact('x ' + value + ' y').includes(value), false, value + ' is redacted');
+  }
 });

@@ -354,6 +354,46 @@ async function helperWorkspace(t, script) {
   return { workspace, events, turns, terminal, finished, approve, waitingFor: () => events.filter((e) => e.type === 'shell.changed' && e.payload.state === 'awaiting-approval').map((e) => e.payload.processId) };
 }
 
+test('helper: a batch is several tool calls as one, each run and recorded by itself, and one that carries the final answer ends the run with no further step', async (t) => {
+  const seen = [];
+  const env = await helperWorkspace(t, async ({ call }) => {
+    seen.push(await call('batch', { calls: [{ tool: 'canvas.write', arguments: { markdown: '# Batch\n\nOne.' } }, { tool: 'read', arguments: { outline: true, layout: true } },
+      { tool: 'nope.tool', arguments: {} }, { tool: 'batch', arguments: { calls: [] } }], done: 'Too early.' }));
+    seen.push(await call('batch', { stopOnError: true, calls: [{ tool: 'canvas.erase', arguments: { blockIds: ['gone'] } }, { tool: 'canvas.write', arguments: { markdown: 'Never.' } }] }));
+    // The names a provider's client shows the tools under are taken as well.
+    seen.push(await call('batch', { calls: [{ tool: 'mcp__adam__canvas_write', arguments: { markdown: 'By its client name.' } }, { tool: 'canvas_write', arguments: { markdown: 'By its alias.' } }] }));
+    seen.push(await call('batch', { calls: [{ tool: 'canvas.write', arguments: { markdown: 'Two.' } }], done: 'Wrote both.' }));
+    // The provider would go on: the run does not wait for it.
+    await new Promise(() => {});
+  });
+  const run = await env.workspace.agents.dispatch({ prompt: 'Write two things.' });
+  const done = await env.finished(run.runId);
+  assert.equal(done.state, 'complete', done.error);
+  assert.equal(done.output, 'Wrote both.');
+  const [first, second] = seen;
+  assert.deepEqual(seen[2].results.map((one) => [one.tool, one.result.outcome]), [['canvas.write', 'done'], ['canvas.write', 'done']]);
+  // What was refused is in the run's log under the name as it was asked for.
+  assert.ok(env.workspace.agents.logs(run.runId).entries.some((line) => /Tool call refused nope\.tool/.test(line.text)), 'the refusal is logged');
+  assert.match(first.results[2].because, /No tool of yours has this name[\s\S]*canvas\.write/);
+  assert.deepEqual(first.results.map((one) => [one.tool, one.outcome ?? one.result.outcome]), [['canvas.write', 'done'], ['read', 'done'], ['nope.tool', 'failed'], ['batch', 'failed']]);
+  assert.equal(first.outcome, 'done_with_changes', 'a batch done in part says so');
+  assert.equal(first.results[0].result.blockIds.length, 2);
+  assert.ok(Array.isArray(first.results[1].result.outline) && Array.isArray(first.results[1].result.layout.pages));
+  // A call failed, so the answer written before it ran does not end the run.
+  assert.match(first.notEnded, /A call failed/);
+  assert.deepEqual(second.results.map((one) => [one.outcome, one.because.slice(0, 22)]), [['failed', 'Unknown block gone. Us'], ['failed', 'Not run: an earlier ca']]);
+  assert.equal(second.outcome, 'failed');
+  // Each call of a batch is a tool call of the run by itself.
+  assert.deepEqual(done.tools.map((tool) => tool.toolName).filter((name) => name !== 'workspace.recent'), ['canvas.write', 'read', 'canvas.erase', 'canvas.write', 'canvas.write', 'canvas.write']);
+  const text = (await env.workspace.call('page.read', {})).blocks.map((block) => block.text).join('|');
+  assert.match(text, /Batch\|One\.\|By its client name\.\|By its alias\.\|Two\./);
+  assert.doesNotMatch(text, /Never/);
+  // One read reaches the rest of what the book keeps as well: a search of it, its sources, and what was there before.
+  const wide = await env.workspace.call('read', { find: { text: 'Batch' }, sources: true, outline: true, selection: true });
+  assert.ok(wide.found && Array.isArray(wide.sources) && Array.isArray(wide.outline) && 'selection' in wide, Object.keys(wide).join());
+  assert.match(JSON.stringify(wide.found), /Batch/);
+});
+
 test('helper: approved while the helper is active, the command exits at once, and the helper reads the outcome and completes', async (t) => {
   let approvedAndExited;
   const gate = new Promise((resolve) => { approvedAndExited = resolve; });

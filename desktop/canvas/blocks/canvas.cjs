@@ -7,13 +7,14 @@ const { widgetIdOf } = require('../../widgets/widget-identity.cjs');
 const { checkColour } = require('./text-colours.cjs');
 const { checkFont, checkSize } = require('./text-styles.mjs');
 const { validTable } = require('./tables.cjs');
-const { MAX_CANVAS_ID, MAX_REGION, cellRefusal, layoutRefusal, settleCanvases } = require('./canvases.mjs');
+const { MAX_CANVAS_ID, MAX_REGION, MAX_TEXT_ID, cellRefusal, layoutRefusal, settleCanvases, settleTexts } = require('./canvases.mjs');
 
 // A free node turned and mirrored (placements.mjs).
 const validTurn = (holder) => (holder.turn === undefined || (Number.isInteger(holder.turn) && holder.turn >= -179 && holder.turn <= 180)) && (holder.flip === undefined || ['h', 'v', 'hv'].includes(holder.flip));
-// Where a free node stands across the page (placements.mjs): { x, w }, shares of its width.
-const validPlace = (place) => place && typeof place === 'object' && Object.keys(place).every((key) => key === 'x' || key === 'w') &&
-  [place.x, place.w].every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1) && place.w > 0;
+// Where a free node stands across the page (placements.mjs): { x, w }, shares of its width,
+// and h, its height as a share of the page's, when it was given one.
+const validPlace = (place) => place && typeof place === 'object' && Object.keys(place).every((key) => key === 'x' || key === 'w' || key === 'h') &&
+  [place.x, place.w, ...(place.h === undefined ? [] : [place.h])].every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1) && place.w > 0 && (place.h === undefined || place.h > 0);
 // Rich text: runs of text with marks, a colour that is a palette name (tokens.css; an unknown
 // one is named, with the palette), and a size and a font by name (text-styles.mjs).
 const validRuns = (runs) => {
@@ -81,6 +82,9 @@ function validate(canvas) {
       // The canvas it is in (canvases.mjs): an id, or none for the chapter's first.
       if (block.canvas !== undefined && (typeof block.canvas !== 'string' || !block.canvas || block.canvas.length > MAX_CANVAS_ID))
         throw Error('Invalid block canvas');
+      // The text block it is in (canvases.mjs): an id shared with the blocks it is with; none: one of its own or the canvas's.
+      if (block.text !== undefined && (typeof block.text !== 'string' || !block.text || block.text.length > MAX_TEXT_ID))
+        throw Error('Invalid block text: the id of the text block it is in');
       if (block.kind === 'table' && !validTable(block, validRuns)) throw Error('Invalid table block');
       if (!validRuns(block.runs)) throw Error('Invalid rich text');
     }
@@ -145,12 +149,16 @@ class Canvas {
     };
   }
   read() { return this.viewOf(this.store); }
+  // When each block of the chapter showing was made and last edited, by block id.
+  blockTimes() { return this.store.blockTimes(this.store.book().chapterId); }
   save({ baseRevision, canvas }) {
     checkpoint();   // a cancelled command writes nothing more
     const store = this.open();
     validate(canvas);
     // Each block's canvas as it is, written out (canvases.mjs).
     settleCanvases(canvas.blocks);
+    // Each text block as it is: its box with its first block, kept when that block went.
+    if (canvas.blocks.some((block) => block.text !== undefined)) settleTexts(canvas.blocks, this.read().blocks);
     if (!Number.isSafeInteger(baseRevision) || canvas.id !== 'workspace')
       throw Error('Invalid document revision');
     if (Buffer.byteLength(JSON.stringify({ blocks: canvas.blocks, panels: canvas.panels })) > LIMIT) throw Error('Canvas exceeds document limit');

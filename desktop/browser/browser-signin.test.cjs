@@ -74,7 +74,7 @@ test('a saved login is handed out for its own site only, and agents see names an
   const site = 'https://app.example';
   w.captureLogin({ origin: site, username: 'ada@example.com', password: 'hunter2-long', fields: { tenant: 'acme' } });
   const names = JSON.stringify(w.names());
-  assert.deepEqual(w.names(), [{ name: 'app.example login', kind: 'login', site, allow: ['browser:' + site] }]);
+  assert.deepEqual(w.names(), [{ name: 'app.example login', kind: 'account', site, allow: ['browser:' + site] }]);
   for (const value of ['ada@example.com', 'hunter2-long', 'acme']) assert(!names.includes(value), value + ' shown to agents');
   // The form on the site itself: yes. Any other site, or a look-alike: refused by name.
   assert.equal(w.use('app.example login', browserUse('https://app.example/login?next=/')).secret, 'hunter2-long');

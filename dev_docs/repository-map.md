@@ -665,7 +665,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 **[call-assignments.cjs](../desktop/agents/helpers/call-assignments.cjs)** — Routes voice-started helper assignments and cancellations through the workspace.
 
 - Uses or references [agents/providers/provider-sessions.cjs](#file-desktop-agents-providers-provider-sessions-cjs) (imports) · [sources/session-events.js](#file-desktop-sources-session-events-js) (imports)
-- Referenced by [agents/helpers/helper-sessions.test.cjs](#file-desktop-agents-helpers-helper-sessions-test-cjs) (calls helper.start, calls voice.dispatch) · [agents/providers/provider-sessions.test.cjs](#file-desktop-agents-providers-provider-sessions-test-cjs) (calls helper.sessions, calls helper.start, calls helper.subscribe, calls voice.dispatch) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [shell/command-status.test.cjs](#file-desktop-shell-command-status-test-cjs) (calls voice.cancel, calls voice.dispatch, calls voice.dispatches) · [test/command-status-check.cjs](#file-desktop-test-command-status-check-cjs) (calls voice.dispatch, calls voice.dispatches)
+- Referenced by [agents/helpers/helper-sessions.test.cjs](#file-desktop-agents-helpers-helper-sessions-test-cjs) (calls sessions.dispatch, calls voice.dispatch) · [agents/providers/provider-sessions.test.cjs](#file-desktop-agents-providers-provider-sessions-test-cjs) (calls sessions.list, calls sessions.dispatch, calls sessions.subscribe, calls voice.dispatch) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [shell/command-status.test.cjs](#file-desktop-shell-command-status-test-cjs) (calls voice.cancel, calls voice.dispatch, calls voice.dispatches) · [test/command-status-check.cjs](#file-desktop-test-command-status-check-cjs) (calls voice.dispatch, calls voice.dispatches)
 
 <a id="file-desktop-agents-helpers-coordinate-cjs"></a>
 
@@ -690,7 +690,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 **[helper-sessions.test.cjs](../desktop/agents/helpers/helper-sessions.test.cjs)** — Exercises 1 named cases. Examples include “voice follow-ups continue their task's Codex thread; new work and protected books do not keep one”.
 
-- Uses or references [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls helper.start, calls voice.dispatch) · [agents/providers/provider-sessions.cjs](#file-desktop-agents-providers-provider-sessions-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports)
+- Uses or references [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls sessions.dispatch, calls voice.dispatch) · [agents/providers/provider-sessions.cjs](#file-desktop-agents-providers-provider-sessions-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-agents-helpers-orchestrator-cjs"></a>
@@ -845,7 +845,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 **[provider-sessions.test.cjs](../desktop/agents/providers/provider-sessions.test.cjs)** — Exercises 5 named cases. Examples include “collect and clear: the sessions a book names are its runs' and its voice helper's, and clearing forgets them all” and “purge: only the sessions the book named are deleted, a failure is named, an id the provider no longer has counts as gone”.
 
-- Uses or references [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls helper.sessions, calls helper.start, calls helper.subscribe, calls voice.dispatch) · [agents/providers/provider-sessions.cjs](#file-desktop-agents-providers-provider-sessions-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports)
+- Uses or references [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls sessions.list, calls sessions.dispatch, calls sessions.subscribe, calls voice.dispatch) · [agents/providers/provider-sessions.cjs](#file-desktop-agents-providers-provider-sessions-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-agents-providers-providers-cjs"></a>

@@ -1,4 +1,4 @@
-// A live try of xAI's realtime voice API, as voice/xai-backend.cjs speaks it: the text round trip
+// A live try of xAI's realtime voice API, as voice/port/dialect-openai.cjs speaks it: the text round trip
 // of xAI's own sample ("Hello!" in, a transcript and audio out), then the two session.update
 // messages the backend sends, to see what a saved agent accepts of them.
 //

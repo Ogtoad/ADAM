@@ -150,7 +150,7 @@ test('an agent asks, the user approves once, and the voice is told', async (t) =
   assert.deepEqual(events.map((event) => [event.type, event.payload.library, event.payload.requestedBy]), [['library.requested', 'd3@7.9.0', 'voice']]);
   assert.equal((await cmds.call('library.request', { name: 'd3', version: '7.9.0', sources: [D3] }, voice)).created, false, 'asking twice is one request');
   assert.equal(events.length, 1);
-  assert.throws(() => libraries.check(['d3@7.9.0']), /waiting for the user's approval in Settings, Libraries/);
+  assert.throws(() => libraries.check(['d3@7.9.0']), /waiting for the user's approval in Settings, Widgets/);
   const approved = await cmds.call('library.approve', { library: 'd3@7.9.0' }, user);
   assert.equal(approved.library.addedBy, 'voice, approved by the user');
   assert.match(notes[0], /^ADAM_LIBRARY — the user approved widget library d3@7\.9\.0/);

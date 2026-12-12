@@ -179,6 +179,7 @@ test('a dispatch runs to completion in the host: evidence, provider, tool calls 
     assert(events.some((text) => text.startsWith('Tool call widget.create')));
     assert(events.includes('Run ended: complete'));
     await until(() => agents.logs(run.runId).entries.some((entry) => entry.text === 'Provider call ended'));
+    assert(events.some((text) => /^Provider answered in \d+\.\d s · model /.test(text)), 'what the call cost is in the log');
     // A provider that does not stream has its answer recorded when it returns.
     fake.calls.length = 0;
     agents.workerTools.complete = provider(async () => ({ text: 'Whole answer' })).complete;
@@ -459,4 +460,18 @@ test('a voice call is an AHP session that two clients follow at once: listed, or
     await agents.close();
     await rm(stateDir, { recursive: true, force: true });
   }
+});
+
+test('a provider call is accounted for in the run log: the model that answered, its time, its tokens and the longest wait', () => {
+  const { accountOf } = require('./agents.cjs');
+  const entries = [
+    { at: '2026-12-11T15:18:18.710Z', text: 'Provider call started' },
+    { at: '2026-12-11T15:18:20.523Z', text: 'Provider session claude ac47' },
+    { at: '2026-12-11T15:19:18.949Z', text: 'Tool call canvas.write {"markdown":"# Rome"}' },
+    { at: '2026-12-11T15:19:31.591Z', text: 'Tool call canvas.write {"markdown":"## More"}' },
+  ];
+  const usage = { inputTokens: 41250, cachedInputTokens: 38000, outputTokens: 3600, models: ['claude-sonnet-5-5'], turns: 3, apiMs: 72000 };
+  assert.equal(accountOf({ provider: 'claude', model: '', account: { effort: 'high', tookMs: 75314, usage } }, 75400, entries),
+    'Provider answered in 75.3 s · model claude-sonnet-5-5 · effort high · 3 turns · 72.0 s at the provider · input 41,250 tokens (38,000 cached) · output 3,600 tokens, 50 a second · longest wait 58.4 s before "Tool call canvas.write"');
+  assert.equal(accountOf({ provider: 'codex', model: '' }, 1200, []), 'Provider answered in 1.2 s · model the provider\'s default (not reported) · token counts not reported');
 });

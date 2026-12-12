@@ -32,6 +32,26 @@ export function button(label, action, className) {
   node.onclick = action;
   return node;
 }
+// A button that deletes: the first press asks (its label says what goes and that it cannot be
+// undone), the second within a few seconds does it; otherwise it goes back to asking.
+export function askFirst(label, question, action, className) {
+  const node = button(label, null, className);
+  node.dataset.asks = 'true';
+  let timer = null;
+  const reset = () => { clearTimeout(timer); timer = null; node.textContent = label; delete node.dataset.armed; };
+  node.onclick = (event) => {
+    if (!node.dataset.armed) {
+      node.dataset.armed = 'true';
+      node.textContent = question;
+      timer = setTimeout(reset, 5000);
+      return;
+    }
+    reset();
+    return action(event);
+  };
+  node.addEventListener('blur', reset);
+  return node;
+}
 // Copying from a menu goes the same way the keyboard shortcut does: the browser's own copy
 // command for a selection, and the host's clipboard for a given piece of text. Neither depends
 // on the page being granted clipboard access.

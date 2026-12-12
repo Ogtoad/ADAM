@@ -6,7 +6,7 @@ const { KINDS: CONNECTION_KINDS } = require('../sources/connectors/connections.c
 const AGENTS = ['voice', 'worker', 'client'];
 
 // externalTools(): the tools of the connected MCP servers, [{ operation, server }]; each is
-// listed with whether this kind of agent may use it (its server's switch in Settings, MCP).
+// listed with whether this kind of agent may use it (its server's switch in Settings, Extensions).
 // book(): what the open book holds and what of it is sealed (books-host.cjs, scope()).
 function createAccess({ commands, listSources, sourceWarnings = () => ({}), profiles, externalTools = () => [], book = () => null }) {
   function report(who) {
@@ -53,7 +53,7 @@ function createAccess({ commands, listSources, sourceWarnings = () => ({}), prof
       // The book an agent works in is the one that is open; which book that is, is the user's.
       books: { list: can('book.list'), renameThisBook: can('book.rename'), switch: { permitted: false,
         why: 'Only the user opens, creates, locks, unlocks, protects, copies or imports books, from the book menu in the footer. Changing the open book closes this one, with its voice call, helper runs and processes.' } },
-      dispatch: can('voice.dispatch') || can('helper.start') || can('agent.dispatch'),
+      dispatch: can('voice.dispatch') || can('sessions.dispatch') || can('agent.dispatch'),
       mcpTools: externalTools().map(({ operation, server }) => ({ tool: operation, server, permitted: operations.has(operation),
         ...(operations.has(operation) ? { via: who === 'voice' ? 'mcp.call' : operation } : {}) })),
       tools,

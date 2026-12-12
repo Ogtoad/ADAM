@@ -35,7 +35,7 @@ The wheel turns no page where something under the pointer scrolls or uses the wh
 
 ## Moving and sizing things
 
-Two keys are held for the layout, each for its own gesture. **Ctrl** (Cmd on macOS) moves things and resizes them by their sides. **Alt** (Option on macOS) changes sizes with the wheel. Either can be changed under Settings, *Keys*.
+Two keys are held for the layout, each for its own gesture. **Ctrl** (Cmd on macOS) moves things and resizes them by their sides. **Alt** (Option on macOS) changes sizes with the wheel. Either can be changed under Settings, *Input*.
 
 | To do this | The user does |
 |---|---|
@@ -80,7 +80,7 @@ Two keys are held for the layout, each for its own gesture. **Ctrl** (Cmd on mac
 
 ## Changing the keys
 
-The user opens Settings, *Keys*. A change there applies at once and is kept with the book. Menus show the current shortcut beside a bound action.
+The user opens Settings, *Input*. A change there applies at once and is kept on this computer, so the keys are the same in every book; so are the microphone and the talk key under Settings, Voice. Menus show the current shortcut beside a bound action.
 
 | To do this | The user does |
 |---|---|

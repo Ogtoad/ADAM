@@ -1,4 +1,4 @@
-// What a call on xAI's realtime voice API can be given (xai-backend.cjs), and how its settings
+// What a call on xAI's realtime voice API can be given (port/providers.cjs, 'xai'), and how its settings
 // are checked before they are stored. The key is not a setting: it is read from XAI_API_KEY or
 // from the Secrets Wallet, and never stored with these.
 const XAI = Object.freeze({

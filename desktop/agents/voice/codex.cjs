@@ -95,6 +95,8 @@ function safeFailure(message = '') {
   if (/403|forbidden|entitl/i.test(message)) return 'Realtime access was denied for this account.'
   if (/429|quota|limit reached/i.test(message)) return 'Codex reported a usage limit.'
   if (/unknown method|method not found|unsupported|experimental|disabled/i.test(message)) return 'The installed Codex or configured backend does not support this request.'
+  // The service answering that what was asked for is not there (seen 2026-12-11 on the ChatGPT sign-in call).
+  if (/\b404\b/.test(message)) return 'The service has no realtime voice call for this sign-in (404 Not Found): it may have been withdrawn or moved.'
   if (/network|connect|timeout/i.test(message)) return 'Codex could not reach the service.'
   return 'Codex could not complete the request.'
 }

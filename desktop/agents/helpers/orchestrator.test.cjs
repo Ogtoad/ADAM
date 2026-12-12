@@ -59,3 +59,22 @@ test('parallel turns claim ordered batches once and finish independently', () =>
   assert.equal(db.prepare('SELECT count(*) AS n FROM orchestration_claims').get().n, 0);
   db.close();
 });
+
+test('the coordinator is given a turn for a request or a worker\'s end that needs it, and reads the rest with that turn', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  const inbox = require('./orchestrator.cjs').createOrchestrationStore(db).open('call-1');
+  inbox.append('voice', 'Mm-hmm.', 'v1');
+  inbox.append('session', '{"type":"tool.started"}', 's1');
+  inbox.append('heard', 'So, yeah', 'u1');
+  inbox.append('done', '{"id":"w1","spoken":true}', 'r1');
+  assert.equal(inbox.next(), null, 'nothing asked: no turn');
+  // What was heard turns out to be a request: it becomes one where it stands.
+  assert.equal(inbox.promote('u1', 'user'), true);
+  const batch = inbox.next();
+  assert.deepEqual(batch.entries.map((entry) => entry.kind), ['voice', 'session', 'user', 'done']);
+  assert.equal(inbox.acknowledge(batch.end, 'started'), true);
+  assert.equal(inbox.promote('u1', 'user'), false, 'already given to a turn');
+  for (const kind of ['handoff', 'worker', 'promised']) { inbox.append(kind, 'x', 'k-' + kind); const next = inbox.next(); assert.ok(next, kind + ' starts a turn'); inbox.acknowledge(next.end, 'ok'); }
+  db.close();
+});

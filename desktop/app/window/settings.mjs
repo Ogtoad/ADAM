@@ -1,9 +1,9 @@
-// The settings dialog behind the cog. Most panes apply a change at once; the Voice and Models
-// panes are saved with Save (the microphone's own controls in Voice apply at once). An open pane
+// The settings dialog behind the cog, in sections down its side (SECTIONS). Most apply a change at
+// once; Voice, Coordination and a scope's workers are saved with Save (the microphone's own controls in Voice apply at once). An open pane
 // follows what changes behind it (settingsEvent): the agent's change of a setting, a followed
 // host's state.
 import { DEFAULT_THEME } from '../../ui/theme.mjs';
-import { button, call, commandList, element, get, notice } from '../../ui/ui.mjs';
+import { askFirst, button, call, commandList, element, get, notice } from '../../ui/ui.mjs';
 import { attachScrollbar } from '../../ui/scrollbar.mjs';
 import { languageName } from '../../ui/spelling.mjs';
 import { modelsPane } from '../../agents/providers/models.mjs';
@@ -143,7 +143,7 @@ async function workspacePane({ current, preview }) {
   lookPair.append(labelled('Theme', themeInput), paletteField, labelled('Density', densityInput));
   look.append(element('h3', '', 'Theme'), lookPair);
   const installed = new Set(themes.filter(theme => theme.source === 'book').map(theme => theme.name));
-  const removeTheme = button('Remove selected book theme', async () => {
+  const removeTheme = askFirst('Remove selected book theme', 'Remove this theme from the book? It can’t be undone', async () => {
     const name = themeInput.value;
     await flush();
     await call('theme.remove', { name });
@@ -204,7 +204,7 @@ async function workspacePane({ current, preview }) {
     toggle('Line nodes up as they are moved and sized', 'alignGuides'),
     element('p', 'quiet settings-note', 'A node that comes near a line is drawn to it, and the line is shown: the page\'s edges and its middle, a soft grid of twelve columns, and the edges and middles of the other nodes, the text block among them. Off, it goes exactly where it is let go. One page\'s text block can have columns of its own (right-click the page), and so can a block of text that stands by itself.'),
     labelled('The wheel, with ' + sizeKeyName(config.sizeKey ?? 'auto', isMac(), config.layoutKey ?? 'auto') + ' held, over what it marks', adjustInput,
-      'The same amounts as the sliders above, set where they show. The key held is chosen under Keys.'));
+      'The same amounts as the sliders above, set where they show. The key held is chosen under Input.'));
   const type = element('section', 'settings-group');
   const fonts = element('div', 'settings-pair');
   fonts.append(picker('Text', 'font'), picker('Headings', 'headingFont'));
@@ -246,8 +246,7 @@ async function workspacePane({ current, preview }) {
     element('div', 'setting h-field', 'Languages'), chosen, adder,
     element('p', 'quiet settings-note', 'Misspelled words are underlined while you write; right-click one for suggestions. A language’s dictionary is fetched from Google’s dictionary server the first time it is used.'));
   const folder = element('section', 'settings-group');
-  folder.append(element('h3', '', 'Folder'), commandList('settings-actions',
-    button('Open another workspace…', () => call('workspace.open').catch(notice)),
+  folder.append(commandList('settings-actions',
     button('Reset appearance', async () => {
       try {
         await flush();
@@ -363,7 +362,7 @@ async function keysPane({ current, preview }) {
   shortcuts.append(element('h3', '', 'Shortcuts'), list, commandList('settings-actions',
     button('Reset keys', () => { capture?.stop(); return save({ keys: Object.fromEntries(ACTIONS.map(([action]) => [action, [...DEFAULT_KEYS[action]]])), layoutKey: 'auto', sizeKey: 'auto' }); })));
   node.append(moving, behaving, shortcuts, status,
-    element('p', 'quiet settings-note', 'Changes here apply at once and are kept with the book. An action can have up to ' + MAX_BINDINGS + ' keys. ' +
+    element('p', 'quiet settings-note', 'Changes here apply at once and are kept on this computer: they are the same in every book. An action can have up to ' + MAX_BINDINGS + ' keys. ' +
       (isMac() ? 'Copy, paste, cut and select all keep their own keys.' : 'Copy, paste, cut and select all keep their own keys, and in a terminal the search key needs Shift added.')));
   const changed = (type, payload) => {
     if (type !== 'workspace.config.changed' || capture) return;
@@ -375,9 +374,9 @@ async function keysPane({ current, preview }) {
 }
 
 // ----- voice: what the realtime voice and the assistant behind it run with. The assistant is the
-// model that thinks for the call; the helpers it dispatches work to are set under Models.
+// model that thinks for the call; the helpers it dispatches work to are set under Coordination.
 // The microphone in a call: open, or only while the talk key is held, and whether that key works
-// outside Adam's window. Kept with the book (workspace.configure) and applied at once, unlike the
+// outside Adam's window. Kept on this computer, the same in every book (workspace.configure, workspace-config.cjs INPUT), and applied at once, unlike the
 // rest of the Voice pane.
 async function microphoneGroup({ current, preview }) {
   let config = { ...current() };
@@ -395,11 +394,11 @@ async function microphoneGroup({ current, preview }) {
     const given = config.globalTalkStatus;
     globalHint.textContent = (config.globalTalk ?? 'off') === 'off' ? 'Everywhere means while another program has the keyboard too. The key is then taken from every other program.'
       : given?.detail ? given.detail
-      : given?.refused?.length ? 'The system would not give ' + given.refused.join(', ') + ' (another program has it, or this desktop does not allow global keys). Choose another talk key under Keys.'
+      : given?.refused?.length ? 'The system would not give ' + given.refused.join(', ') + ' (another program has it, or this desktop does not allow global keys). Choose another talk key under Input.'
       : config.globalTalk === 'hold' ? 'Held outside Adam, the microphone closes about a third of a second after you let go. If it closes while you still hold the key, this desktop does not repeat a held global key: choose the other way.'
       : 'Each press outside Adam turns the microphone on or off. In Adam’s own window the key is taken the same way.';
     const talk = resolveKeys(config.keys).talk.map(binding => shown(binding)).join(' or ');
-    voiceHint.textContent = !talk ? 'The talk action has no key: give it one under Keys, or the microphone cannot be opened by a key.'
+    voiceHint.textContent = !talk ? 'The talk action has no key: give it one under Input, or the microphone cannot be opened by a key.'
       : config.voiceInput === 'hold' ? 'A call starts muted. Hold ' + talk + ' while you speak; let go and it is muted again.'
       : 'When you have muted the microphone, holding ' + talk + ' opens it for as long as you hold.';
   }
@@ -420,7 +419,7 @@ async function microphoneGroup({ current, preview }) {
   const node = applyAtOnce(element('section', 'settings-group'));
   node.append(element('h3', '', 'Microphone'), labelled('Microphone in a voice call', voiceInput), voiceHint,
     labelled('Where the talk key works', globalInput), globalHint, status,
-    element('p', 'quiet settings-note', 'These two apply at once and are kept with the book. The talk key itself is chosen under Keys.'));
+    element('p', 'quiet settings-note', 'These two apply at once and are kept on this computer, the same in every book. The talk key itself is chosen under Input.'));
   const changed = async (type, payload) => {
     if (type !== 'workspace.config.changed') return;
     const { keys = {}, voiceInput: input = 'open', globalTalk = 'off' } = payload.config;
@@ -482,9 +481,11 @@ async function legacyThreadOptions(saved, assistant) {
   } };
 }
 
-async function voicePane(context) {
+// part: 'call' (who opens it, hearing, speaking, the call) for Voice, or 'memory' (memory across
+// calls and what is stored) for Coordination. Each saves only its own settings.
+async function voicePane(context, part = 'call') {
   const node = element('div', 'settings-pane');
-  const microphone = await microphoneGroup(context);
+  const microphone = part === 'call' ? await microphoneGroup(context) : { node: element('div'), changed: () => {} };
   if (!window.voice?.settings) {
     node.append(microphone.node, element('p', 'quiet', 'The voice service is unavailable in this window.'));
     return { node, live: true, changed: microphone.changed };
@@ -507,12 +508,12 @@ async function voicePane(context) {
   session.dataset.setting = 'session';
   const sessionHint = element('p', 'quiet settings-note');
   const sessionGroup = element('section', 'settings-group');
-  const speechServer = textInput(saved.speechBaseUrl, 'The endpoint under Models');
+  const speechServer = textInput(saved.speechBaseUrl, 'The endpoint under Accounts');
   speechServer.dataset.setting = 'speechBaseUrl';
-  const speechField = labelled('Speech server', speechServer, 'Where hearing and speaking are done. Empty: the endpoint under Models, with its key. A local speech server that speaks the same API can be named instead, such as http://localhost:8000/v1; no key is sent to it.');
+  const speechField = labelled('Speech server', speechServer, 'Where hearing and speaking are done. Empty: the endpoint under Accounts, with its key. A local speech server that speaks the same API can be named instead, such as http://localhost:8000/v1; no key is sent to it.');
   // Who carries the voice connection is not a choice: Adam's own module where the build has
-  // it, the Codex program where it has not, which is said. Who thinks is chosen under Models.
-  const programOnly = element('p', 'quiet settings-note', 'This build has no call module of Adam’s own, so the Codex program carries the voice connection and has to be installed for a call. It does not choose who thinks: that is under Helper Models.');
+  // it, the Codex program where it has not, which is said. Who thinks is chosen under Coordination.
+  const programOnly = element('p', 'quiet settings-note', 'This build has no call module of Adam’s own, so the Codex program carries the voice connection and has to be installed for a call. It does not choose who thinks: that is under Coordination.');
   programOnly.hidden = true;
   sessionGroup.append(element('h3', '', 'Session'), labelled('Who opens the call', session), sessionHint, programOnly, speechField);
   const own = () => session.value === 'realtime';
@@ -523,14 +524,15 @@ async function voicePane(context) {
   xaiAgent.dataset.setting = 'xaiAgentId';
   const xaiVoice = selectInput([['', 'The agent’s own'], ...xai.voices.map(name => [name, name])], saved.xaiVoice ?? '');
   xaiVoice.dataset.setting = 'xaiVoice';
-  const xaiKey = textInput('', xai.keyFrom === 'environment' ? 'Set by XAI_API_KEY' : xai.keyFrom === 'wallet' ? 'Stored in the Secrets Wallet' : 'None set');
-  xaiKey.type = 'password';
-  xaiKey.dataset.setting = 'xaiKey';
-  xaiKey.disabled = xai.keyFrom === 'environment';
+  // The key is the Secrets Wallet's: typed there, and only named here.
+  const xaiKey = element('div', 'h-field');
+  xaiKey.append(element('span', '', 'xAI API key'),
+    element('p', 'quiet settings-note', xai.keyFrom === 'environment' ? 'Adam was started with XAI_API_KEY, which is used.'
+      : xai.keyFrom === 'wallet' ? '“' + xai.keyName + '” in the Secrets Wallet, sent only to xAI.' : 'None yet. Add it to the Secrets Wallet as “' + xai.keyName + '”.'),
+    ...(xai.keyFrom === 'environment' ? [] : [commandList('settings-actions', button(xai.keyFrom === 'wallet' ? 'Replace in the Wallet' : 'Add in the Wallet',
+      () => context.show?.('wallet', { name: xai.keyName, kind: 'variable', variable: 'XAI_API_KEY', allow: [xai.keyUse] }), 'h-button-quiet'))]));
   const xaiGroup = element('div', 'settings-pair');
-  xaiGroup.append(labelled('Agent id', xaiAgent, 'The id of a voice agent saved at xAI. Empty: ' + xai.defaultAgent + '.'), labelled('Voice', xaiVoice),
-    labelled('xAI API key', xaiKey, xai.keyFrom === 'environment' ? 'Adam was started with XAI_API_KEY, which is used.'
-      : 'Kept in the Secrets Wallet as “' + xai.keyName + '” and sent only to xAI. Leave empty to keep the stored one; it can be removed under Secrets. XAI_API_KEY in the environment is used instead when it is set.'));
+  xaiGroup.append(labelled('Agent id', xaiAgent, 'The id of a voice agent saved at xAI. Empty: ' + xai.defaultAgent + '.'), labelled('Voice', xaiVoice), xaiKey);
   sessionGroup.append(xaiGroup);
   const parts = () => session.value === 'pipeline';
 
@@ -631,7 +633,7 @@ async function voicePane(context) {
     const mine = own();
     const split = parts();
     const chosen = sessions.find(item => item.id === session.value);
-    sessionHint.textContent = (chosen?.hint ?? '') + (mine ? ' The key and the endpoint are under Models.' : '');
+    sessionHint.textContent = (chosen?.hint ?? '') + (mine ? ' The endpoint is under Accounts, its key in the Wallet.' : '');
     speechField.hidden = !split;
     hearingParts.hidden = !split;
     partsVoiceField.hidden = !split;
@@ -666,7 +668,7 @@ async function voicePane(context) {
       const line = element('li', 'row row-pair');
       line.dataset.allowed = 'true';
       line.append(element('span', 'row-name', note.text), commandList('settings-actions',
-        button('Remove', () => call('memory.forget', { id: note.id }).then(loadMemory).catch(notice))));
+        askFirst('Remove', 'Forget this note? It can’t be undone', () => call('memory.forget', { id: note.id }).then(loadMemory).catch(notice))));
       list.append(line);
     }
     const transcript = element('details', 'disclosure h-disclosure');
@@ -693,18 +695,31 @@ async function voicePane(context) {
       ...(turns ? [transcript] : []),
       notes.length ? list : element('p', 'quiet', 'The assistant has saved no notes yet.'),
       commandList('settings-actions',
-        button('Clear conversation', () => call('memory.clear', { what: 'history' }).then(loadMemory).catch(notice)),
-        button('Clear everything', () => call('memory.clear', { what: 'all' }).then(loadMemory).catch(notice))));
+        askFirst('Clear conversation', 'Clear every earlier call? It can’t be undone', () => call('memory.clear', { what: 'history' }).then(loadMemory).catch(notice)),
+        askFirst('Clear everything', 'Clear the calls and all notes? It can’t be undone', () => call('memory.clear', { what: 'all' }).then(loadMemory).catch(notice))));
   }
-  await loadMemory().catch(() => remembered.replaceChildren());
-  node.append(sessionGroup, hearing, speaking, call_, memoryGroup, remembered,
-    element('p', 'quiet settings-note', 'Apart from the microphone’s two settings, these are saved with Save and take effect on the next call.'));
+  if (part === 'memory') {
+    await loadMemory().catch(() => remembered.replaceChildren());
+    node.append(memoryGroup, remembered);
+  } else node.append(sessionGroup, hearing, speaking, call_,
+    element('p', 'quiet settings-note', 'Changes apply at once. A call in progress reconnects to take them up.'));
   return {
     node,
     changed: microphone.changed,
     async save() {
       // Start from what is stored so settings this pane does not show are kept.
       const next = { ...(await window.voice.settings()).saved };
+      const before = { ...next };
+      if (part === 'memory') {
+        if (continuity.input.checked) delete next.memory;
+        else next.memory = false;
+        // The amounts stay with memory off, so switching it on again brings them back.
+        Object.assign(next, { historyItems: Number(historyItems.value), historyChars: Number(historyChars.value),
+          briefingTurns: Number(briefingTurns.value), briefingChars: Number(briefingChars.value) });
+        await window.voice.saveSettings(next);
+        if (!sameSettings(before, next)) window.dispatchEvent(new Event('adam:voice-settings-saved'));
+        return;
+      }
       const text = { voice: voice.value, model: model.value, prompt: prompt.value,
         session: session.value, turnDetection: parts() ? partsTurn.value : turnDetection.value,
         realtimeVoice: ownVoice.value, realtimeModel: ownModel.value, transcriptionModel: transcription.value,
@@ -722,94 +737,196 @@ async function voicePane(context) {
       else next.autoStart = false;
       Object.assign(next, { greetingEnabled: greeting.input.checked, showTranscripts: transcripts.input.checked });
       delete next.continuityEnabled;   // read by nothing; dropped from files that still carry it
-      if (continuity.input.checked) delete next.memory;
-      else next.memory = false;
-      // The amounts stay with memory off, so switching it on again brings them back.
-      Object.assign(next, { historyItems: Number(historyItems.value), historyChars: Number(historyChars.value),
-        briefingTurns: Number(briefingTurns.value), briefingChars: Number(briefingChars.value) });
+      const changed = !sameSettings(before, next);
       await window.voice.saveSettings(next);
+      if (changed) window.dispatchEvent(new Event('adam:voice-settings-saved'));
       Object.keys(saved).forEach(key => delete saved[key]);
       Object.assign(saved, next);
-      // A typed xAI key replaces the wallet's; the field is emptied, and the value is not kept here.
-      if (xaiKey.value.trim()) {
-        const secret = xaiKey.value.trim();
-        xaiKey.value = '';
-        const existing = (await call('wallet.list')).credentials.find(item => item.name === xai.keyName);
-        await call('wallet.save', { ...(existing ? { id: existing.id } : {}), name: xai.keyName, kind: 'api-key', secret, allow: existing?.allow?.length ? existing.allow : [xai.keyUse] });
-        xaiKey.placeholder = 'Stored in the Secrets Wallet';
-      }
     },
   };
 }
 
 // ----- secrets: the wallet. Values go in here and never come back out.
-const SECRET_KINDS = [['api-key', 'API key'], ['token', 'Access token'], ['login', 'Username and password']];
-async function secretsPane() {
+// The kinds the wallet offers (wallet.cjs), and any other secret.
+const SECRET_KINDS = [['variable', 'Environment variable'], ['oauth', 'OAuth sign-in'], ['cookies', 'Session cookies'], ['account', 'Account'], ['secret', 'Other secret']];
+const KIND_HINTS = {
+  variable: 'A name and a value, such as GITHUB_TOKEN. Commands, programs and extensions you allow get it under that name.',
+  oauth: 'A sign-in to a service. You sign in once in your browser; Adam keeps the tokens and renews them.',
+  cookies: 'One site’s session. Kept from a browser panel where you signed in, or pasted. Interfaces and panels on that site use it.',
+  account: 'One site’s username and password. Adam alone uses them, to sign in there again when its session runs out.',
+  secret: 'Anything else. Give it a variable name if commands should get it as one.',
+};
+const OLD_KINDS = { 'api-key': 'variable', token: 'variable', login: 'account' };
+// What a wallet entry may be used by, as choices: what exists to use one (the endpoint, xAI's
+// voice, web app interfaces and their programs, extensions, commands) and the sites it is a
+// login for. A use already given that is none of these stays, under its own name.
+async function walletUses(given = []) {
+  const [{ apis = [], programs = [] } = {}, servers = []] = await Promise.all([call('api.list').catch(() => ({})), call('mcp.servers').catch(() => [])]);
+  const known = [['api:models', 'The OpenAI-compatible endpoint (Accounts)'], ['api:xai', 'Calls on xAI’s voice (Voice)'], ['shell', 'Commands in shell widgets'],
+    ...apis.map(api => ['api:' + api.id, 'Web app interface: ' + api.name]), ...programs.map(program => ['program:' + program.id, 'Program: ' + program.name]),
+    ...servers.map(server => [(server.transport === 'http' ? 'api:' : 'program:') + 'mcp-' + server.id, 'Extension: ' + server.name])];
+  const box = element('div', 'wallet-uses');
+  const chosen = new Set(given);
+  const option = (use, label) => {
+    const row = checkbox(label, chosen.has(use));
+    row.input.dataset.use = use;
+    return row.label;
+  };
+  for (const [use, label] of known) box.append(option(use, label));
+  for (const use of given.filter(use => !known.some(([id]) => id === use))) box.append(option(use, use.startsWith('browser:') ? 'Sign-in on ' + use.slice(8) : use));
+  return { node: [box], value() {
+    return [...box.querySelectorAll('input[data-use]')].filter(input => input.checked).map(input => input.dataset.use);
+  } };
+}
+
+async function secretsPane(context = {}) {
   const node = element('div', 'settings-pane');
   const status = element('p', 'error quiet h-notice h-bad');
   const guard = fn => async () => { status.textContent = ''; try { await fn(); } catch (err) { status.textContent = err.message; } };
-  function editor(credential, done) {
+  const changed = () => context.stale?.(['accounts', 'voice', 'extensions']);
+  const originOf = (address) => {
+    const text = String(address ?? '').trim();
+    if (!text) return '';
+    try { return new URL(/^https?:\/\//.test(text) ? text : 'https://' + text).origin; } catch { throw Error('Enter the site as an address, such as https://example.com'); }
+  };
+  // One form for every kind: what it asks for follows the kind chosen.
+  async function editor(credential, done, given = null) {
     const box = element('section', 'settings-group wallet-editor');
-    const name = textInput(credential?.name, 'GitHub token');
-    const kind = selectInput(SECRET_KINDS, credential?.kind ?? 'api-key');
-    const username = textInput(credential?.username);
-    const secret = textInput('', credential ? 'Leave blank to keep the stored value' : '');
+    const kindOf = OLD_KINDS[credential?.kind ?? given?.kind] ?? credential?.kind ?? given?.kind ?? 'variable';
+    const kind = selectInput(SECRET_KINDS, kindOf);
+    kind.dataset.setting = 'walletKind';
+    kind.disabled = Boolean(credential);
+    const hint = element('p', 'quiet settings-note');
+    const name = textInput(credential?.name ?? given?.name, 'GitHub token');
+    const variable = textInput(credential?.variable ?? given?.variable ?? '', 'GITHUB_TOKEN');
+    const site = textInput(credential?.site ?? given?.site ?? '', 'https://example.com');
+    const username = textInput(credential?.username ?? '');
+    const secret = textInput('', credential ? 'Leave blank to keep what is kept' : '');
     secret.type = 'password';
     secret.autocomplete = 'new-password';
-    const allow = textArea((credential?.allow ?? []).join('\n'), 'browser:https://github.com\napi:github\nprogram:open-issues\nshell');
-    const userRow = labelled('Username', username);
-    const sync = () => { userRow.hidden = kind.value !== 'login'; };
+    const cookies = textArea('', credential ? 'Leave blank to keep what is kept' : 'name=value; other=value');
+    const until = textInput(credential?.expiresAt ? credential.expiresAt.slice(0, 10) : '', '');
+    until.type = 'date';
+    const service = credential?.service ?? given?.service ?? {};
+    const authorizeUrl = textInput(service.authorizeUrl ?? '', 'https://example.com/oauth/authorize');
+    const tokenUrl = textInput(service.tokenUrl ?? '', 'https://example.com/oauth/token');
+    const clientId = textInput(service.clientId ?? '');
+    const scopes = textInput((service.scopes ?? []).join(' '), 'read write');
+    const note = textInput(credential?.note ?? '', 'What it is for');
+    const allow = await walletUses(credential?.allow ?? given?.allow ?? []);
+    const fields = {
+      name: labelled('Name', name), variable: labelled('Variable name', variable), site: labelled('Site', site, 'Its address.'),
+      username: labelled('Username', username), secret: labelled('Value', secret), cookies: labelled('Cookies', cookies, 'As the site sends them: name=value, separated by ;'),
+      until: labelled('Runs out on', until, 'Optional. The wallet says when the session has run out.'),
+      authorizeUrl: labelled('Sign-in address', authorizeUrl), tokenUrl: labelled('Token address', tokenUrl), clientId: labelled('Client id', clientId), scopes: labelled('Scopes', scopes, 'Separated by spaces.'),
+      note: labelled('Note', note), allow: Object.assign(element('div', 'wallet-allow'), {}),
+    };
+    fields.allow.append(element('div', 'h-field', 'May be used by'), ...allow.node);
+    const SHOWN = { variable: ['name', 'variable', 'secret', 'note', 'allow'], oauth: ['name', 'authorizeUrl', 'tokenUrl', 'clientId', 'scopes', 'note', 'allow'],
+      cookies: ['site', 'cookies', 'until', 'name', 'allow'], account: ['site', 'username', 'secret', 'name'], secret: ['name', 'secret', 'variable', 'note', 'allow'] };
+    const sync = () => {
+      hint.textContent = KIND_HINTS[kind.value];
+      // Shown in the order that kind is filled in: a site first where the entry is a site's.
+      holder.replaceChildren(...SHOWN[kind.value].map(key => fields[key]));
+      fields.secret.firstChild.textContent = kind.value === 'account' ? 'Password' : 'Value';
+      fields.variable.querySelector('.setting-hint')?.remove();
+      if (kind.value === 'secret') fields.variable.append(element('span', 'quiet setting-hint', 'Optional.'));
+      name.placeholder = { variable: 'GitHub token', oauth: 'GitHub sign-in', cookies: 'Taken from the site when empty', account: 'Taken from the site when empty', secret: 'Signing key' }[kind.value];
+    };
+    const holder = element('div', 'wallet-fields');
     kind.onchange = sync;
     sync();
+    const save = async () => {
+      const chosen = kind.value;
+      const origin = originOf(site.value);
+      const label = name.value.trim() || (origin ? new URL(origin).hostname + (chosen === 'cookies' ? ' session' : ' account') : '');
+      const entry = { ...(credential ? { id: credential.id } : {}), name: label, kind: chosen };
+      if (['variable', 'secret'].includes(chosen)) Object.assign(entry, { variable: variable.value.trim(), ...(secret.value ? { secret: secret.value } : {}), note: note.value.trim(), allow: allow.value() });
+      if (chosen === 'oauth') Object.assign(entry, { service: { authorizeUrl: authorizeUrl.value.trim(), tokenUrl: tokenUrl.value.trim(), clientId: clientId.value.trim(), scopes: scopes.value }, note: note.value.trim(), allow: allow.value() });
+      if (chosen === 'cookies') Object.assign(entry, { site: origin, ...(cookies.value.trim() ? { secret: cookies.value.trim() } : {}), expiresAt: until.value ? new Date(until.value + 'T23:59:59').toISOString() : '', allow: allow.value() });
+      if (chosen === 'account') Object.assign(entry, { site: origin, username: username.value.trim(), ...(secret.value ? { secret: secret.value } : {}) });
+      await call('wallet.save', entry);
+      secret.value = '';
+      cookies.value = '';
+      changed();
+      await load();
+    };
     const pair = element('div', 'settings-pair');
-    pair.append(labelled('Name', name), labelled('Kind', kind));
-    box.append(element('h3', '', credential ? 'Replace ' + credential.name : 'New credential'), pair, userRow,
-      labelled(kind.value === 'login' ? 'Password' : 'Secret', secret),
-      labelled('May be used by', allow, 'One per line: browser:https://host for signing in on that site, api:<connection>, program:<program>, or shell for commands.'),
-      commandList('settings-actions', button('Cancel', done), button(credential ? 'Replace' : 'Add', guard(async () => {
-        await call('wallet.save', { ...(credential ? { id: credential.id } : {}), name: name.value, kind: kind.value, username: kind.value === 'login' ? username.value : '',
-          ...(secret.value ? { secret: secret.value } : {}), allow: allow.value.split(/[\n,]+/).map(use => use.trim()).filter(Boolean) });
-        secret.value = '';
-        await load();
-      }))));
+    pair.append(labelled('Kind', kind));
+    box.append(element('h3', '', credential ? 'Replace ' + credential.name : 'New entry'), pair, hint, holder,
+      commandList('settings-actions', button('Cancel', done), button(credential ? 'Replace' : 'Add', guard(save))));
     return box;
   }
-  // Sign-ins typed into the embedded browser, saved as logins of their site. Off by default.
+  // Sign-ins typed into the embedded browser, saved as the site's account and session. Off by default.
   function saveLogins(options) {
-    const box = checkbox('Save sign-ins from the embedded browser', options.saveLogins === true,
-      'When you sign in on a site in a browser panel, the account name and password are saved here as a login of that site, and updated when they change. They are used for that site only.');
+    const box = checkbox('Keep sign-ins from browser panels', options.saveLogins === true,
+      'When you sign in on a site in a browser panel, its account and its session are kept here, and updated when they change. They are used for that site only.');
     box.input.onchange = guard(async () => { await call('wallet.setOptions', { saveLogins: box.input.checked }); });
     return box.label;
   }
+  // The session of a site open in a browser panel, kept at once.
+  async function fromPanel() {
+    const open = await call('browser.sessions').catch(() => []);
+    const sites = [...new Map(open.filter(item => /^https?:/.test(item.url)).map(item => [new URL(item.url).origin, item.sessionId])).entries()];
+    if (!sites.length) return element('p', 'quiet settings-note', 'To keep a site’s session, open it in a browser panel and sign in; it then shows here.');
+    const pick = selectInput(sites.map(([origin, id]) => [id, origin]), sites[0][1]);
+    const row = element('div', 'settings-pair');
+    row.append(labelled('Keep the session of a browser panel', pick), commandList('settings-actions', button('Keep session', guard(async () => {
+      const kept = await call('browser.saveSession', { sessionId: pick.value });
+      notice(kept.saved ? 'Kept the session of ' + kept.site : 'Nothing kept: ' + kept.reason);
+      changed();
+      await load();
+    }))));
+    return row;
+  }
+  const detail = (credential) => {
+    const when = credential.expiresAt ? (credential.expired ? 'ran out ' : 'runs out ') + new Date(credential.expiresAt).toLocaleDateString() : '';
+    const where = credential.kind === 'variable' || (credential.kind === 'secret' && credential.variable) ? 'as ' + credential.variable
+      : credential.site ? credential.site : '';
+    const state = credential.kind === 'oauth' ? (credential.hasSecret ? 'signed in' : 'not signed in') : '';
+    return [where, credential.username, state, when, credential.note].filter(Boolean).join(' · ');
+  };
   async function load() {
     const [{ protection, credentials }, options] = await Promise.all([call('wallet.list'), call('wallet.options')]);
     const list = element('ul', 'rows');
     for (const credential of credentials) {
       const line = element('li', 'row wallet-row');
-      line.dataset.allowed = 'true';
-      const what = element('span', 'row-name', credential.name);
-      const tools = commandList('settings-actions',
-        button('Replace', () => node.replaceChildren(editor(credential, () => load().catch(notice)), status)),
-        button('Remove', guard(async () => { await call('wallet.remove', { id: credential.id }); await load(); })));
-      line.append(what, element('span', 'access-state', SECRET_KINDS.find(([id]) => id === credential.kind)?.[1] ?? credential.kind),
-        element('span', 'quiet row-detail', [credential.username, credential.site ? 'site ' + credential.site : credential.allow.join(', ') || 'not allowed anywhere yet'].filter(Boolean).join(' · ')), tools);
+      line.dataset.allowed = String(!credential.expired);
+      const oauth = credential.kind === 'oauth' ? [credential.hasSecret
+        ? button('Sign out', guard(async () => { await call('wallet.signOut', { name: credential.name }); await load(); }))
+        : button('Sign in', guard(async () => { await call('wallet.signIn', { name: credential.name }); notice('Sign in to ' + credential.name + ' in your browser; the wallet shows it when it is done.'); }))] : [];
+      const tools = commandList('settings-actions', ...oauth,
+        button('Replace', async () => node.replaceChildren(await editor(credential, () => load().catch(notice)), status)),
+        askFirst('Remove', 'Remove ' + credential.name + '? What uses it stops working; it can’t be undone', guard(async () => { await call('wallet.remove', { id: credential.id }); changed(); await load(); })));
+      line.append(element('span', 'row-name', credential.name), element('span', 'access-state', SECRET_KINDS.find(([id]) => id === credential.kind)?.[1] ?? credential.kind),
+        element('span', 'quiet row-detail', detail(credential)), tools);
       list.append(line);
     }
     const group = element('section', 'settings-group');
     group.append(element('h3', '', 'Secrets Wallet'),
-      element('p', 'quiet settings-note', 'API keys, tokens and logins that Adam supplies at runtime. Agents see names only; values are kept out of chat, logs and widgets. '
+      element('p', 'quiet settings-note', 'Environment variables, sign-ins, site sessions and accounts, and any other secret. Agents see names only; values are kept out of chat, logs and widgets. '
         + (protection === 'os-keyring' ? 'Values are encrypted with your system keyring.' : 'No system keyring was found, so values are protected only by the file’s permissions.')),
-      credentials.length ? list : element('p', 'quiet', 'No credentials yet.'),
-      saveLogins(options),
-      commandList('settings-actions', button('Add credential', () => node.replaceChildren(editor(null, () => load().catch(notice)), status))));
+      credentials.length ? list : element('p', 'quiet', 'Nothing kept yet.'),
+      commandList('settings-actions', button('Add', async () => node.replaceChildren(await editor(null, () => load().catch(notice)), status))),
+      await fromPanel(), saveLogins(options));
     node.replaceChildren(group, status);
   }
   await load();
-  return { node, live: true };
+  // Another section's “Add in the Wallet”: the entry it names, ready to be typed.
+  const focus = async (wanted) => {
+    if (!wanted?.name) return;
+    const { credentials } = await call('wallet.list');
+    const existing = credentials.find(item => item.name === wanted.name);
+    node.replaceChildren(await editor(existing ?? null, () => load().catch(notice), existing ? null : wanted), status);
+  };
+  // An OAuth sign-in finished in the browser, or an entry kept from elsewhere, shows at once.
+  const changedOutside = (type) => { if (type === 'wallet.changed' && !node.querySelector('.wallet-editor')) load().catch(() => {}); };
+  return { node, live: true, focus, changed: changedOutside };
 }
 
 // ----- connections: API contracts drafted by agents, and the programs that call them
-async function connectionsPane() {
+// only: the groups shown: feeds (sources), contracts, progs (utilities), wake (triggers), hosts (agent hosts).
+async function connectionsPane(_context, only = ['feeds', 'contracts', 'progs', 'wake', 'hosts']) {
   const node = element('div', 'settings-pane');
   const status = element('p', 'error quiet h-notice h-bad');
   const guard = fn => async () => { status.textContent = ''; try { await fn(); await load(); } catch (err) { status.textContent = err.message; } };
@@ -846,15 +963,15 @@ async function connectionsPane() {
           connection.status === 'connected'
             ? button('Disconnect', guard(() => call('connections.disconnect', { id: connection.id })))
             : connection.status === 'unapproved' ? '' : button(connection.status === 'disconnected' ? 'Reconnect' : 'Try again', guard(() => call('connections.reconnect', { id: connection.id }))),
-          button('Remove', guard(() => call('connections.remove', { id: connection.id })))));
+          askFirst('Remove', 'Remove this source? It can’t be undone', guard(() => call('connections.remove', { id: connection.id })))));
       const failure = card.querySelector('.result');
       if (failure) failure.dataset.ok = 'false';
       feeds.append(card);
     }
     if (!linked.length) feeds.append(element('p', 'quiet h-empty', 'None yet. Ask the assistant to follow a feed, your mail or CI.'));
     const contracts = element('section', 'settings-group');
-    contracts.append(element('h3', '', 'API contracts'),
-      element('p', 'quiet settings-note', 'Drafted by an agent from a browser session’s recorded traffic. Review a contract before approving it: programs can only call what it lists.'));
+    contracts.append(element('h3', '', 'Web app interfaces'),
+      element('p', 'quiet settings-note', 'What a web app can be asked, drafted by a session from what a browser panel recorded. Review one before approving it: programs can only ask what it lists.'));
     for (const api of apis) {
       const card = element('article', 'entry');
       const head = element('header');
@@ -874,13 +991,13 @@ async function connectionsPane() {
       review.append(element('summary', 'quiet', api.endpoints.length + ' endpoints'), rows);
       card.append(head, element('p', 'quiet', api.baseUrl + ' · ' + auth), review, commandList('settings-actions',
         button(api.status === 'approved' ? 'Unapprove' : 'Approve', guard(() => call('api.approve', { id: api.id, approved: api.status !== 'approved' }))),
-        button('Remove', guard(() => call('api.remove', { id: api.id })))));
+        askFirst('Remove', 'Remove this interface and its programs? It can’t be undone', guard(() => call('api.remove', { id: api.id })))));
       contracts.append(card);
     }
     if (!apis.length) contracts.append(element('p', 'quiet h-empty', 'None yet. Ask the assistant to draft one after using a web app in a browser panel.'));
     const progs = element('section', 'settings-group');
-    progs.append(element('h3', '', 'Utilities'),
-      element('p', 'quiet settings-note', 'Reusable workflows over an approved contract: inputs, one or more calls, a result. Read-only ones are ready when the contract is approved; one that changes data waits for your approval. Adam makes the requests and takes the credential from the wallet.'));
+    progs.append(element('h3', '', 'Programs'),
+      element('p', 'quiet settings-note', 'Small programs that use an approved interface: they take inputs, make one or more requests and give a result. One that only reads is ready when its interface is approved; one that changes data waits for your approval. Adam makes the requests, with the sign-in from the Wallet.'));
     for (const program of programs) {
       const card = element('article', 'entry');
       const head = element('header');
@@ -899,7 +1016,7 @@ async function connectionsPane() {
           program.sourceId ? 'publishes to ' + program.sourceId : ''].filter(Boolean).join(' · ')), result, commandList('settings-actions',
         button(program.status === 'enabled' ? (changes ? 'Withdraw approval' : 'Disable') : changes ? 'Approve' : 'Enable', guard(() => call('program.enable', { id: program.id, enabled: program.status !== 'enabled' }))),
         ...(program.status === 'enabled' && !(program.inputs ?? []).some(input => input.required) ? [button('Run now', guard(() => call('program.run', { id: program.id })))] : []),
-        button('Remove', guard(() => call('program.remove', { id: program.id })))));
+        askFirst('Remove', 'Remove this program? It can’t be undone', guard(() => call('program.remove', { id: program.id })))));
       progs.append(card);
     }
     if (!programs.length) progs.append(element('p', 'quiet h-empty', 'None yet.'));
@@ -921,7 +1038,7 @@ async function connectionsPane() {
         ...(last ? [element('p', 'result', 'Last: ' + last.outcome + (last.detail ? ' · ' + last.detail : '') + ' · ' + new Date(last.at).toLocaleString())] : []),
         commandList('settings-actions',
           button(trigger.enabled ? 'Turn off' : 'Turn on', guard(() => call('trigger.enable', { id: trigger.id, enabled: !trigger.enabled }))),
-          button('Remove', guard(() => call('trigger.remove', { id: trigger.id })))));
+          askFirst('Remove', 'Remove this trigger? It can’t be undone', guard(() => call('trigger.remove', { id: trigger.id })))));
       wake.append(card);
     }
     if (!triggers.length) wake.append(element('p', 'quiet', approved.length ? 'None yet.' : 'None yet. A trigger needs a connected feed, mailbox, CI or an enabled program to watch.'));
@@ -945,7 +1062,7 @@ async function connectionsPane() {
     const followed = await call('sessions.hosts').catch(() => ({ hosts: [] }));
     const hosts = element('section', 'settings-group');
     hosts.append(element('h3', '', 'Agent hosts'),
-      element('p', 'quiet settings-note', 'Other agent hosts whose sessions this book follows, such as Harness2 for a repository. Their sessions appear under Activity and in the journal as session signals; the voice tells you when one waits for your approval. Adam only listens there.'));
+      element('p', 'quiet settings-note', 'Other agent programs whose sessions this book follows, such as another Adam on a repository. Their sessions show under Activity, and the voice tells you when one waits for you. Adam only listens.'));
     for (const host of followed.hosts) {
       const card = element('article', 'entry');
       const head = element('header');
@@ -956,7 +1073,7 @@ async function connectionsPane() {
         element('p', 'quiet', host.wake ? 'Wakes the assistant when a session there waits for you or ends.' : 'Does not wake the assistant.'),
         commandList('settings-actions',
           button(host.wake ? 'Stop waking' : 'Wake the assistant', guard(() => call('sessions.host.wake', { name: host.name, wake: !host.wake }))),
-          button('Remove', guard(() => call('sessions.host.remove', { name: host.name })))));
+          askFirst('Remove', 'Stop following ' + host.name + '?', guard(() => call('sessions.host.remove', { name: host.name })))));
       hosts.append(card);
     }
     if (!followed.hosts.length) hosts.append(element('p', 'quiet', 'None yet.'));
@@ -967,7 +1084,7 @@ async function connectionsPane() {
       const name = textInput('', 'harness');
       const where = textInput('', '/path/to/the/repository, or the path of an AHP socket');
       const pair = element('div', 'settings-pair');
-      pair.append(labelled('Name', name), labelled('Repository or socket', where, 'A repository folder is taken as one Harness2 hosts; a path ending in .sock as the socket itself.'));
+      pair.append(labelled('Name', name), labelled('Repository or socket', where, 'A repository folder, or the path of the program’s socket (ending in .sock).'));
       const adder = element('details', 'disclosure h-disclosure');
       adder.append(element('summary', 'quiet', 'Follow a host'), pair, commandList('settings-actions', button('Follow', guard(() => {
         const path = where.value.trim();
@@ -979,8 +1096,9 @@ async function connectionsPane() {
     if (followed.rehearsal) hosts.append(commandList('settings-actions', button('Rehearse a session', guard(() => call('dev.rehearse', {}))),
       button('Rehearse, waking the assistant', guard(() => call('dev.rehearse', { wake: true })))));
     if (version !== generation) return;
-    if (!node.children.length) { node.append(feeds, contracts, progs, wake, hosts, status); return; }
-    for (const [index, section] of [feeds, contracts, progs, wake, hosts].entries()) {
+    const shown = only.map(name => ({ feeds, contracts, progs, wake, hosts })[name]);
+    if (!node.children.length) { node.append(...shown, status); return; }
+    for (const [index, section] of shown.entries()) {
       const current = node.children[index];
       const draft = current.querySelector(':scope > details');
       const fresh = section.querySelector(':scope > details');
@@ -1015,104 +1133,162 @@ async function connectionsPane() {
 // ----- access: what the voice assistant and dispatched helpers can do, read from the host
 async function accessPane() {
   const node = element('div', 'settings-pane');
-  // Whether agents may run local commands through Adam. Applies at once.
+  // Whether the sessions of a call and the helpers they start may run commands. Applies at once.
+  // The voice itself only talks and hands over, so it has no control here.
   const MODE_LABELS = { ask: 'Ask me for each command', allow: 'Allow', off: 'Off' };
   async function permissionsGroup() {
     const { commands, options } = await call('permissions.read');
     const group = element('section', 'settings-group access-permissions');
-    const pair = element('div', 'settings-pair');
-    for (const [who, label] of [['voice', 'Voice assistant'], ['worker', 'Dispatched helpers']]) {
-      const input = selectInput(options[who].map(mode => [mode, MODE_LABELS[mode]]), commands[who]);
-      input.onchange = async () => {
-        try { await call('permissions.set', { commands: { [who]: input.value } }); await load(); }
-        catch (err) { notice(err); }
-      };
-      pair.append(labelled(label, input));
-    }
-    group.append(element('h3', '', 'Local commands'),
-      element('p', 'quiet settings-note', 'Commands an agent runs through Adam appear in a shell widget on the canvas, where you can follow them, type into them and stop them.'), pair);
+    const input = selectInput(options.worker.map(mode => [mode, MODE_LABELS[mode]]), commands.worker);
+    input.dataset.setting = 'commands';
+    input.onchange = async () => {
+      try { await call('permissions.set', { commands: { worker: input.value } }); await load(); }
+      catch (err) { notice(err); }
+    };
+    group.append(element('h3', '', 'Commands'), labelled('Commands a session runs', input),
+      element('p', 'quiet settings-note', 'Every command: in a shell widget on the canvas, and with Codex’s or Claude’s own shell. With Ask or Off their own shell is off, and each command goes through a shell widget, where you can follow it, type into it and stop it.'));
     return group;
   }
   const load = async () => {
-    const [permissions, ...reports] = await Promise.all([permissionsGroup(), ...['voice', 'worker'].map(agent => call('access.report', { agent }))]);
-    node.replaceChildren(permissions, ...reports.map(card), commandList('settings-actions', button('Refresh', () => load().catch(notice))));
+    const [permissions, report] = await Promise.all([permissionsGroup(), call('access.report', { agent: 'worker' })]);
+    node.replaceChildren(permissions, card(report));
   };
   const row = (label, state, detail) => {
     const line = element('li', 'row');
     line.dataset.allowed = String(Boolean(state));
-    line.append(element('span', 'row-name', label), element('span', 'access-state', state ? 'Allowed' : 'Not allowed'));
+    line.append(element('span', 'row-name', label), element('span', 'access-state', state === true ? 'Allowed' : state || 'Not allowed'));
     if (detail) line.append(element('span', 'quiet row-detail', detail));
     return line;
   };
-  const permission = value => [value?.permitted === true, value?.permitted ? [value.scope, value.via].filter(Boolean).join(' · ') : value?.why];
+  // Where it may do it, in a few words; the technical how is in Details.
+  const where = value => value?.permitted ? (value.scope ? 'in ' + value.scope : '') : (value?.why ?? '');
   function card(report) {
     const section = element('section', 'settings-group access-card');
     const list = element('ul', 'rows');
     const canvas = Object.entries({ read: 'read', write: 'write', widgets: 'widgets', panels: 'panels', appearance: 'appearance' })
       .filter(([key]) => report.canvas[key]).map(([, word]) => word);
+    const commands = report.commands?.permitted ? 'Allowed' : report.shell?.permitted ? (report.shell.approval === 'none' ? 'Allowed' : 'Asks you') : 'Off';
+    const mcp = report.mcpTools ?? [];
     list.append(
       row('Canvas', canvas.length > 0, canvas.join(', ')),
-      row('Read files', ...permission(report.files?.read)),
-      row('Create files', ...permission(report.files?.create)),
-      row('Edit files', ...permission(report.files?.edit)),
-      row('Own shell', ...permission(report.commands)),
-      row('Commands in a shell widget', report.shell?.permitted === true, report.shell?.permitted
-        ? (report.shell.approval === 'none' ? 'runs without asking' : report.shell.approval) : report.shell?.why),
-      row('Network', ...permission(report.network)),
+      row('Read files', report.files?.read?.permitted === true, where(report.files?.read)),
+      row('Create and edit files', report.files?.edit?.permitted === true, where(report.files?.edit)),
+      row('Commands', commands === 'Off' ? false : commands, commands === 'Asks you' ? 'each one, in its shell widget' : ''),
+      row('Network', report.network?.permitted === true, report.network?.permitted ? 'for the commands it runs' : ''),
       row('Connect outside feeds', report.connections.manage, report.connections.manage ? report.connections.kinds.join(', ') : ''),
-      row('Dispatch work', report.dispatch),
-      row('Switch, lock or import books', report.books?.switch?.permitted === true, report.books?.switch?.why ?? ''),
-      row('MCP server tools', (report.mcpTools ?? []).some(tool => tool.permitted), (report.mcpTools ?? []).length
-        ? (report.mcpTools ?? []).filter(tool => tool.permitted).length + ' of ' + report.mcpTools.length + ' · ' + report.mcpTools.map(tool => tool.tool + (tool.permitted ? '' : ' (off)')).join(', ')
-        : 'No MCP servers connected (Settings, MCP)'));
+      row('Tools from extensions', mcp.some(tool => tool.permitted), mcp.length ? mcp.filter(tool => tool.permitted).length + ' of ' + mcp.length : 'none connected'));
+    // The rest is for when something does not work: the sources, the tools, and how each is reached.
+    const details = element('details', 'disclosure h-disclosure');
     const sources = element('ul', 'rows');
     for (const source of report.sources) {
       const line = element('li', 'row');
       line.dataset.allowed = String(source.available);
-      const can = [source.read && 'read', source.subscribe && 'subscribe'].filter(Boolean).join(', ') || 'no access';
-      line.append(element('span', 'row-name', source.sourceId), element('span', 'access-state', source.status),
-        element('span', 'quiet row-detail', [can, source.error, source.warning].filter(Boolean).join(' · ')));
+      const can = [source.read && 'read', source.subscribe && 'follow'].filter(Boolean).join(', ') || 'no access';
+      const state = element('span', 'access-state', source.status);
+      if (source.error) state.title = source.error;
+      line.append(element('span', 'row-name', source.sourceId), state, element('span', 'quiet row-detail', [can, source.warning].filter(Boolean).join(' · ')));
       sources.append(line);
     }
-    const tools = element('details', 'disclosure h-disclosure');
     const missing = report.tools.filter(tool => !tool.available);
-    tools.append(element('summary', 'quiet', report.tools.length + ' tools' + (missing.length ? ' · ' + missing.length + ' unavailable' : '')),
-      element('p', 'quiet', report.tools.map(tool => tool.tool + (tool.available ? '' : ' (unavailable)')).join(', ')));
-    section.append(element('h3', '', report.agent === 'voice' ? 'Voice assistant' : 'Dispatched helpers'),
-      element('p', 'quiet settings-note', report.description), list, element('h4', 'access-heading', 'Sources'), sources, tools);
+    details.append(element('summary', 'quiet', 'Details'), element('p', 'quiet settings-note', report.description),
+      element('h4', 'access-heading', 'Sources'), sources,
+      element('h4', 'access-heading', 'Tools' + (missing.length ? ' · ' + missing.length + ' unavailable' : '')),
+      element('p', 'quiet', report.tools.map(tool => tool.tool + (tool.available ? '' : ' (unavailable)')).join(', ')),
+      commandList('settings-actions', button('Refresh', () => load().catch(notice))));
+    section.append(element('h3', '', 'What sessions may do'), list, details);
     return section;
   }
   await load();
   return { node, live: true };
 }
 
-const TABS = [['workspace', 'Workspace', workspacePane], ['keys', 'Keys', keysPane], ['voice', 'Voice', voicePane], ['helperModels', 'Helper Models', context => modelsPane(context, legacyThreadOptions)], ['models', 'Models', modelsPane], ['secrets', 'Secrets', secretsPane], ['connections', 'Connections', connectionsPane], ['mcp', 'MCP', mcpPane], ['sharing', 'Sharing', sharingPane], ['libraries', 'Libraries', librariesPane], ['access', 'Access', accessPane]];
+// Whether two stored settings say the same, whatever the order of their keys.
+const sameSettings = (a, b) => { const flat = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([m], [n]) => m < n ? -1 : 1)) : x); return flat(a) === flat(b); };
+// A section made of parts (the panes above, or pieces of them), shown one after the other: it is
+// saved with Save if any part is, and a part that applies at once keeps doing so inside it.
+const compose = (...builders) => async context => {
+  const settled = await Promise.allSettled(builders.map(build => build(context)));
+  const parts = settled.filter(result => result.status === 'fulfilled').map(result => result.value);
+  const live = parts.every(part => part.live || !part.save);
+  const node = element('div', 'settings-pane');
+  for (const result of settled) {
+    if (result.status === 'rejected') { node.append(element('p', 'error h-notice h-bad', result.reason?.message ?? String(result.reason))); continue; }
+    const part = result.value;
+    node.append(!live && (part.live || !part.save) ? applyAtOnce(part.node) : part.node);
+  }
+  return { node, live,
+    ...(live ? {} : { async save() { for (const part of parts) if (part.save && !part.live) await part.save(); } }),
+    changed: (type, payload) => { for (const part of parts) part.changed?.(type, payload); },
+    close: () => { for (const part of parts) part.close?.(); },
+    focus: wanted => parts.find(part => part.focus)?.focus(wanted) };
+};
+// A short line on what a section is for, at its head.
+const lead = text => async () => ({ node: element('p', 'quiet settings-lead', text), live: true });
+// Settings follows how Adam works: the call (the voice, and how its work is coordinated), the
+// scopes a session works in, what reaches Adam from outside, and what is the user's own.
+const SECTIONS = [
+  ['The call', [
+    ['voice', 'Voice', context => voicePane(context, 'call')],
+    ['coordination', 'Coordination', compose(lead('How a call’s work is coordinated: who follows the call, what the sessions it starts run on, and what it remembers.'),
+      context => modelsPane(context, { call: true, roles: ['assistant', 'worker', 'wake'], scopes: ['research'], legacyThreadOptions }),
+      context => voicePane(context, 'memory'), context => connectionsPane(context, ['hosts']))],
+  ]],
+  ['Where work is done', [
+    ['canvas', 'Canvas', compose(workspacePane, context => modelsPane(context, { scopes: ['page'] }))],
+    ['widgets', 'Widgets', compose(librariesPane, context => modelsPane(context, { scopes: ['widgets'] }))],
+    ['connections', 'Web apps and connections', compose(context => connectionsPane(context, ['feeds', 'contracts', 'progs', 'wake']), context => modelsPane(context, { scopes: ['browser'] }))],
+    ['system', 'System', compose(accessPane, context => modelsPane(context, { scopes: ['system'] }))],
+  ]],
+  ['Outside', [
+    ['extensions', 'Extensions', compose(lead('Extensions add to what Adam can do. For now they are MCP servers: other programs whose tools Adam, its helpers and your clients can use. Other kinds of extension will be listed here.'), mcpPane)],
+    ['sharing', 'Sharing', sharingPane],
+  ]],
+  ['Yours', [
+    ['wallet', 'Wallet', secretsPane],
+    ['accounts', 'Accounts', context => modelsPane(context, { providers: true })],
+    ['input', 'Input', keysPane],
+    ['diagnostics', 'Diagnostics', context => modelsPane(context, { caching: true })],
+  ]],
+];
+const TABS = SECTIONS.flatMap(([, tabs]) => tabs);
 
 // A host event, for the panes of an open dialog that follow it (pane.changed).
 let follow = null;
 export function settingsEvent(type, payload) { follow?.(type, payload); }
 
-export function openSettings({ onVisibility = () => {}, runInTerminal, current, preview, tab = 'workspace' }) {
+export function openSettings({ onVisibility = () => {}, runInTerminal, current, preview, tab = 'canvas' }) {
   const dialog = get('dialog');
   if (dialog.open) return;
   const body = get('dialog-form');
   dialog.dataset.settings = 'true';
   const panes = new Map();   // id -> { holder, pane?, dirty }
   const error = element('p', 'error quiet h-notice h-bad');
-  const save = button('Save');
-  save.type = 'submit';
-  const tabs = element('nav', 'settings-tabs h-tabs');
+  const tabs = element('nav', 'settings-tabs');
   tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-orientation', 'vertical');
   const content = element('div', 'settings-content');
+  // Every section applies a change as it is made: a pane with a save of its own is saved a moment
+  // after a control of it changes (a text field when it is left), and once more when the dialog closes.
   const dirty = () => [...panes.values()].filter(entry => entry.dirty && entry.pane?.save);
-  const refresh = () => {
-    const waiting = dirty();
-    save.disabled = !waiting.length;
+  let saving = Promise.resolve();
+  const saveNow = entry => {
+    clearTimeout(entry.timer);
+    if (!entry.dirty || !entry.pane?.save) return saving;
+    entry.dirty = false;
+    saving = saving.then(async () => {
+      try { await entry.pane.save(); error.textContent = ''; }
+      catch (err) { error.textContent = err.message; }
+    });
+    return saving;
   };
-  const context = { runInTerminal, leave: () => dialog.close(), current, preview, show: id => show(id) };
+  const context = { runInTerminal, leave: () => dialog.close(), current, preview, show: (id, wanted) => show(id, wanted),
+    // Sections that show what another one changed are built again when next shown.
+    stale: ids => { for (const id of ids) { const entry = panes.get(id); if (!entry || entry.holder.hidden === false) continue; saveNow(entry); entry.pane?.close?.(); entry.holder.remove(); panes.delete(id); } } };
   let closed = false;
-  function show(id) {
-    for (const control of tabs.children) {
+  // wanted: what another section asked this one to open (the Wallet's entry to add), given to its focus.
+  function show(id, wanted) {
+    if (!TABS.some(([name]) => name === id)) id = TABS[0][0];
+    for (const control of tabs.querySelectorAll('[data-tab]')) {
       control.setAttribute('aria-selected', String(control.dataset.tab === id));
       control.classList.toggle('is-active', control.dataset.tab === id);
     }
@@ -1123,52 +1299,50 @@ export function openSettings({ onVisibility = () => {}, runInTerminal, current, 
       panes.set(id, entry);
       holder.append(element('p', 'quiet', 'Loading…'));
       content.append(holder);
-      TABS.find(([name]) => name === id)[2](context).then(pane => {
+      entry.ready = TABS.find(([name]) => name === id)[2](context);
+      entry.ready.then(pane => {
         // A pane that was still loading when the dialog closed is let go at once (its timers with it).
         if (closed) { pane.close?.(); return; }
         entry.pane = pane;
         holder.replaceChildren(pane.node);
-        if (!pane.live) {
-          const mark = () => { entry.dirty = true; refresh(); };
-          holder.addEventListener('input', mark);
-          holder.addEventListener('change', mark);
-        }
+        if (!pane.live) holder.addEventListener('change', () => {
+          entry.dirty = true;
+          clearTimeout(entry.timer);
+          entry.timer = setTimeout(() => saveNow(entry), 300);
+        });
       }).catch(err => holder.replaceChildren(element('p', 'error h-notice h-bad', err.message)));
     }
     for (const [name, entry] of panes) entry.holder.hidden = name !== id;
+    if (wanted) panes.get(id).ready?.then(pane => pane.focus?.(wanted)).catch(() => {});
+    // The section chosen has the focus, so the list shows one place, not the first tab focused on opening.
+    tabs.querySelector('[data-tab="' + id + '"]')?.focus({ preventScroll: true });
+    content.scrollTop = 0;
   }
-  for (const [id, label] of TABS) {
-    const control = button(label, () => show(id), 'h-tab');
-    control.dataset.tab = id;
-    control.setAttribute('role', 'tab');
-    tabs.append(control);
+  for (const [group, entries] of SECTIONS) {
+    tabs.append(Object.assign(element('p', 'settings-tabs-group', group), { role: 'presentation' }));
+    for (const [id, label] of entries) {
+      const control = button(label, () => show(id), 'h-tab');
+      control.dataset.tab = id;
+      control.setAttribute('role', 'tab');
+      tabs.append(control);
+    }
   }
   const head = element('header', 'settings-head');
-  head.append(element('h2', 'h-title', 'Settings'), tabs);
-  body.replaceChildren(head, content, error, commandList('actions', button('Close', () => dialog.close()), save));
+  head.append(element('h2', 'h-title', 'Settings'));
+  const main = element('div', 'settings-main');
+  main.append(tabs, content);
+  body.replaceChildren(head, main, error, commandList('actions', button('Close', () => dialog.close())));
   attachScrollbar(content, { label: 'Settings' });
-  body.onsubmit = async event => {
-    event.preventDefault();
-    save.disabled = true;
-    error.textContent = '';
-    try {
-      for (const entry of dirty()) {
-        await entry.pane.save();
-        entry.dirty = false;
-      }
-      notice('Settings saved');
-    } catch (err) { error.textContent = err.message; }
-    refresh();
-  };
+  body.onsubmit = event => { event.preventDefault(); for (const entry of dirty()) saveNow(entry); };
   follow = (type, payload) => { for (const entry of panes.values()) { try { Promise.resolve(entry.pane?.changed?.(type, payload)).catch(() => {}); } catch {} } };
   dialog.addEventListener('close', () => {
     delete dialog.dataset.settings;
     closed = true;
     follow = null;
+    for (const entry of dirty()) saveNow(entry);
     for (const entry of panes.values()) entry.pane?.close?.();
     onVisibility(false);
   }, { once: true });
-  refresh();
   show(tab);
   dialog.showModal();
   onVisibility(true);

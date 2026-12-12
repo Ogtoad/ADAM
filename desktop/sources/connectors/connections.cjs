@@ -234,7 +234,7 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
         known.set(checked.id, connection);
         launch(connection);
         persist();
-        return { ...view(connection), ...(same ? {} : { note: 'It does not run yet: the user approves a connector in Settings, Connections. Tell them it is waiting there.' }) };
+        return { ...view(connection), ...(same ? {} : { note: 'It does not run yet: the user approves a connector in Settings, Web apps and connections. Tell them it is waiting there.' }) };
       }
       if (previous?.kind === 'command') throw Error('connections.connect: ' + checked.id + ' is already a command connection; use another id');
       if (previous) detach(previous);
@@ -264,7 +264,7 @@ function createConnections({ file, doc, adapters, notify = () => {}, root = null
       if (!connection) throw Error('No connection named ' + id);
       if (connection.kind === 'command') {
         connection.live = true;
-        if (connection.approved !== true) { persist(); throw Error('connections.reconnect: ' + id + ' waits for the user to approve it in Settings, Connections'); }
+        if (connection.approved !== true) { persist(); throw Error('connections.reconnect: ' + id + ' waits for the user to approve it in Settings, Web apps and connections'); }
         // Now, not when the pause ends.
         const run = runs.get(id);
         if (run) run.failures = 0;
@@ -323,7 +323,7 @@ function registerConnections({ add, connections }) {
       command: { type: 'string', maxLength: 4000 }, credentials: { type: 'array' }, every: { type: 'integer' }, source: str },
     ['kind'],
     (args) => connections.connect(args),
-    'Connect an outside feed as a live source, effective at once and again every time Adam starts. kind feed: an RSS or Atom url, with an optional short lowercase id (default news; another id adds another feed). kind maildir: the path of a local Maildir (absolute, or from the project folder); its mail is taken into the book and the inbox is read from the book, so it stays when the folder is gone. consume: true also removes each message from the folder once the book has it (for a folder that a connector writes for Adam alone, never for a mailbox another program uses). kind ci: GitHub Actions runs of this repository, added to the git source. kind command: a connector, for anything that has to be polled or kept open (mail over IMAP, an API): a command with an id, which the book itself runs in the workspace folder, so it does not end with your run or the voice call. It starts when the user has approved it in Settings, Connections (say so to them), starts again whenever Adam does, and is started again if it ends; with every (seconds, 60 or more) it is instead run to its end that often. credentials: wallet credential names, supplied as for shell.run. The command keeps what it fetches in the book with source.put (guide: sources), never in files; source names that source, so the connection reports its sourceId. Its status says whether it is running, when it last ran and why it failed. Connecting an id again replaces it. Returns the sourceId to use in open_panel or a widget bind.',
+    'Connect an outside feed as a live source, effective at once and again every time Adam starts. kind feed: an RSS or Atom url, with an optional short lowercase id (default news; another id adds another feed). kind maildir: the path of a local Maildir (absolute, or from the project folder); its mail is taken into the book and the inbox is read from the book, so it stays when the folder is gone. consume: true also removes each message from the folder once the book has it (for a folder that a connector writes for Adam alone, never for a mailbox another program uses). kind ci: GitHub Actions runs of this repository, added to the git source. kind command: a connector, for anything that has to be polled or kept open (mail over IMAP, an API): a command with an id, which the book itself runs in the workspace folder, so it does not end with your run or the voice call. It starts when the user has approved it in Settings, Web apps and connections (say so to them), starts again whenever Adam does, and is started again if it ends; with every (seconds, 60 or more) it is instead run to its end that often. credentials: wallet credential names, supplied as for shell.run. The command keeps what it fetches in the book with source.put (guide: sources), never in files; source names that source, so the connection reports its sourceId. Its status says whether it is running, when it last ran and why it failed. Connecting an id again replaces it. Returns the sourceId to use in open_panel or a widget bind.',
   );
   add('connections.disconnect', { id: str }, ['id'], (args) => connections.disconnect(args.id),
     'Switch a connection off by its id. It is kept, stays off across restarts, and can be switched on again with connections.reconnect. Panels bound to it stop updating.');

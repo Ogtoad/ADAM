@@ -2,7 +2,7 @@
 const DEFAULT_VOICE = 'arbor'
 // Who opens the call's session (session.cjs): Codex unless the user chose to open it themselves.
 const SESSION_IDS = ['codex', 'realtime', 'pipeline', 'xai']
-// What a session Adam opens itself can be given (realtime-backend.cjs). The endpoint has no
+// What a session Adam opens itself can be given (port/providers.cjs, 'openai'). The endpoint has no
 // list of these to ask for, so they are the documented ones; a model can also be typed.
 const REALTIME = Object.freeze({
   voices: ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'],
@@ -97,6 +97,8 @@ function preferences(input, voices) {
   if (input.autoStart === false) result.autoStart = false
   if (input.helperMode === 'orchestrator') result.helperMode = 'orchestrator'
   else if (input.helperMode && input.helperMode !== 'shadow') throw Error('Unknown helper mode')
+  // The request filter (a trial): off unless switched on.
+  if (input.requestGate === true) result.requestGate = true
   // Memory across calls is on unless switched off.
   if (input.memory === false) result.memory = false
   for (const key of ['showTranscripts', 'greetingEnabled']) {

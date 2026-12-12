@@ -171,16 +171,16 @@ test('page references hold the request chapter and the window\'s pages across a 
   ws.agents.modelEnabled = true;
   ws.agents.workerTools.complete = async run => {
     const read = (operation, args) => ws.agents.broker({ attemptId: run.runId, operation, args });
-    const page = await read('read.page', { number: 2 });
+    const page = (await read('read', { seen: true, pages: [2] })).seen[0];
     assert.equal(page.layout, 'measured');
     assert.equal(page.revision, revision);
     assert.equal(page.blockId, 'para');
     assert.ok(!('pageId' in page));
     assert.deepEqual(page.items[0], { blockId: 'para', kind: 'paragraph',
       start: 0, end: 17, text: 'Visible sentence.', column: 1 });
-    const full = await read('read.block', { blockId: page.items[0].blockId });
+    const full = (await read('read', { seen: true, blocks: [page.items[0].blockId] })).blocks[0];
     assert.equal(full.text, 'Visible sentence. More.');
-    const first = await read('read.page', { number: 1 });
+    const first = (await read('read', { seen: true, pages: [1] })).seen[0];
     assert.equal(first.layout, 'chapter-page');
     assert.deepEqual(first.items.map(item => item.text), ['Earlier.']);
     return { text: 'Read captured chapter' };

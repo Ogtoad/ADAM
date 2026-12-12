@@ -1,6 +1,6 @@
 // The window's key bindings: which keys run which action, and which key is held to move and
 // resize things on the page (the layout key). Both are kept with the workspace's settings
-// (workspace-config.cjs: keys, layoutKey) and changed in Settings, Keys.
+// (workspace-config.cjs: keys, layoutKey) and changed in Settings, Input.
 //
 // A binding is written as its modifiers and one key: Mod+Shift+P. Mod is the platform's own
 // command key (Cmd on macOS, Ctrl elsewhere), so one default serves every platform; Ctrl and Meta

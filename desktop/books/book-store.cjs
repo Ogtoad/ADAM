@@ -135,12 +135,15 @@ class BookStore {
     if (table('block')) flow.toBlocks(db);
     db.exec(SCHEMA);
     BookStore.toCanvases(db);
+    flow.withTimes(db);
     resources.migrateResources(db);
   }
   // Format 7: a chapter keeps the layouts of its canvases (canvases.mjs), as JSON by canvas id.
   static toCanvases(db) {
     if (!db.prepare("SELECT 1 FROM pragma_table_info('chapter') WHERE name='canvases'").get()) db.exec('ALTER TABLE chapter ADD COLUMN canvases TEXT');
   }
+  // Format 8: a block keeps when it was made and last edited (chapter-blocks.cjs withTimes).
+  static toBlockTimes(db) { flow.withTimes(db); }
   static toText(db) { toText(db); }
   static toFlow(db) { toFlow(db); }
   static toOrderedBlocks(db) {
@@ -214,6 +217,8 @@ class BookStore {
     return found;
   }
   blocks(chapterId) { return flow.readBlocks(this.db, chapterId); }
+  // When each block of the chapter was made and last edited (chapter-blocks.cjs blockTimes).
+  blockTimes(chapterId) { return flow.blockTimes(this.db, chapterId); }
   // The chapter a block is in.
   blockChapter(blockId) { return this.db.prepare('SELECT chapter_id AS chapterId FROM block WHERE id = ?').get(blockId)?.chapterId; }
   // The panels shown with a chapter: those in it, those pinned to the workspace, and any on the

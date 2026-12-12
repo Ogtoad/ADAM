@@ -1,4 +1,4 @@
-// Real-app check of a call on xAI's realtime voice API (voice/xai-backend.cjs, xai-call.mjs),
+// Real-app check of a call on xAI's realtime voice API (voice/port/port-server.cjs under voice/codex-backend.cjs, xai-call.mjs),
 // against a WebSocket server made up here that speaks as xAI's reference says: the session is
 // chosen in the voice settings, the socket is opened with the key as a bearer header on the
 // agent's address, the session is written, what the (made-up) microphone hears arrives as PCM,
@@ -99,12 +99,11 @@ async function verifyXaiVoice({ window, js }) {
     assert.deepEqual(audio.audio, { input: { format: { type: 'audio/pcm', rate: 24000 } }, output: { format: { type: 'audio/pcm', rate: 24000 } } });
     assert.deepEqual(audio.turn_detection, { type: 'server_vad' });
     assert.equal(audio.voice, 'eve');
-    assert.ok(agent.tools.length > 10 && agent.tools.every((tool) => tool.type === 'function' && tool.name && tool.parameters), 'the workspace’s tools are offered as functions (' + agent.tools.length + ')');
-    assert.ok(agent.tools.some((tool) => tool.name === 'list_chapters'));
+    assert.deepEqual(agent.tools.map((tool) => [tool.type, tool.name]), [['function', 'handover']], 'the voice has one tool: it hands over, the helpers act');
     assert.ok(agent.instructions.length > 200);
     peer.send({ type: 'session.updated' });
     await wait(() => js(`${probe}.call().connected`));
-    console.log('PASS xAI voice: the socket opens on the agent with the key in its header, and the session is written with ' + agent.tools.length + ' tools');
+    console.log('PASS xAI voice: the socket opens on the agent with the key in its header, and the session is written with the one tool, ' + agent.tools[0].name);
 
     // The microphone: open unless the user talks only with the key held, in which case it is held here.
     await js('document.activeElement?.blur(), document.getElementById("canvas").focus()');
@@ -129,15 +128,14 @@ async function verifyXaiVoice({ window, js }) {
     peer.send({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'Which chapters are there?' });
     console.log('PASS xAI voice: three seconds of speech were queued and playing, and the user speaking stopped them');
 
-    // A function call runs the workspace's own tool, and its result goes back with a request to answer.
-    peer.send({ type: 'response.function_call_arguments.done', call_id: 'call_made_up', name: 'list_chapters', arguments: '{}' });
+    // A handover is taken at once: the voice is told the work is under way, and asked to say so.
+    peer.send({ type: 'response.function_call_arguments.done', call_id: 'call_made_up', name: 'handover', arguments: '{"request":"Which chapters are there?"}' });
     const output = await wait(() => peer.received.find((event) => event.type === 'conversation.item.create' && event.item?.type === 'function_call_output'));
     assert.equal(output.item.call_id, 'call_made_up');
-    assert.doesNotMatch(output.item.output, /^Failed|^Unknown tool/, output.item.output.slice(0, 200));
-    JSON.parse(output.item.output);
+    assert.match(output.item.output, /working on it/, output.item.output.slice(0, 200));
     await wait(() => peer.received.slice(peer.received.indexOf(output)).some((event) => event.type === 'response.create'));
     const log = await js(`document.querySelector('.voice-control').innerText`).catch(() => '');
-    console.log('PASS xAI voice: list_chapters ran in the workspace and its result went back (' + output.item.output.length + ' characters)' + (/Hello from the made-up agent/.test(log) ? '; the transcript is in the voice log' : ''));
+    console.log('PASS xAI voice: the handover was taken and the voice told so (' + output.item.output.length + ' characters)' + (/Hello from the made-up agent/.test(log) ? '; the transcript is in the voice log' : ''));
 
     await js(`${probe}.stop()`);
     await wait(() => peer.closed);

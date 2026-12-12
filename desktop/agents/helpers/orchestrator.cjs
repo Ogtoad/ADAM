@@ -1,5 +1,11 @@
 // The call's helper inbox and worker receipts belong to the book. A coordinator batch has a
 // fixed end until its decision succeeds, including when more speech arrives during a retry.
+// The most events one turn is given: the queue whole, within what a turn can hold.
+const QUEUE = 200;
+// What starts a turn of the coordinator: something asked of it (the user, a handoff) or a
+// worker's end, or the voice having promised something nobody has (promised). What the voice said, a worker's progress and what the user said that asks for
+// nothing (heard: the request filter's NO) wait in the queue and are read with the next.
+const WAKES = new Set(['user', 'handoff', 'worker', 'promised']);
 function createOrchestrationStore(db, redact = text => text) {
   db.exec(`CREATE TABLE IF NOT EXISTS orchestration_calls (
       id TEXT PRIMARY KEY, temporary INTEGER NOT NULL DEFAULT 0, acknowledged INTEGER NOT NULL DEFAULT 0, pending INTEGER, decision TEXT);
@@ -36,11 +42,21 @@ function createOrchestrationStore(db, redact = text => text) {
           db.exec('RELEASE coordinator_append');
         } catch (error) { db.exec('ROLLBACK TO coordinator_append'); db.exec('RELEASE coordinator_append'); throw error; }
       },
+      // An event that waited under one kind becomes another where it stands (what was heard
+      // turns out to be a request): true when no turn has been given it yet.
+      promote(source, kind) {
+        if (source == null || !state(id)) return false;
+        const { acknowledged, pending } = state(id);
+        return db.prepare("UPDATE orchestration_events SET kind=? WHERE call=? AND seq>? AND substr(source,1,?)=?")
+          .run(kind, id, pending ?? acknowledged, String(source).length + 1, source + '/').changes > 0;
+      },
       read: (after = 0, limit = 8) => events(id, after, limit),
       next() {
         const { acknowledged, pending, decision } = state(id);
-        const rows = events(id, acknowledged, 8);
+        // The whole queue: everything that arrived since the last turn is that turn's.
+        const rows = events(id, acknowledged, QUEUE);
         if (!rows.length) return null;
+        if (!pending && !rows.some(row => WAKES.has(row.kind))) return null;
         const end = pending ?? rows.at(-1).seq;
         if (!pending) db.prepare('UPDATE orchestration_calls SET pending=? WHERE id=?').run(end, id);
         return { end, previous: decision, entries: rows.filter(row => row.seq <= end) };

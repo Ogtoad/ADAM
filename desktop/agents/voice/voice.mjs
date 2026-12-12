@@ -80,7 +80,7 @@ export function voiceView(callbacks, config = {}) {
   const visible = line => RANK[line.level] <= RANK[show];
   // A reply is shown as what was said, set like a quotation; everything else is a quiet note.
   const row = line => {
-    // (A helper on the Models route speaks through call.tell: "Helper tells you".)
+    // (A helper on the Models route speaks through call.report: "Helper tells you".)
     const reply = /^Helper (?:answered|tells you) · (.+)$/.exec(line.text);
     const item = element('li', reply ? 'reply' : '', reply ? reply[1] : line.text);
     if (line.tone) item.dataset.tone = line.tone;
@@ -382,6 +382,14 @@ export function voiceView(callbacks, config = {}) {
     if (reason) { say(reason, 'warn'); notice(reason); }
     else if (wasActive) say('Call ended');
   }
+  // Settings that a call reads when it starts were saved with other values (Settings: Voice,
+  // Coordination): a call in progress is ended and started again, so it runs on them.
+  window.addEventListener('adam:voice-settings-saved', () => {
+    if (state === 'Idle' && !starting) return;
+    stop();
+    say('Settings changed: reconnecting');
+    start();
+  });
   const detach = window.voice?.onEvent(async event => {
     if (event.kind === 'login') {
       say(event.success ? 'Signed in' : 'Sign-in did not complete', event.success ? '' : 'warn');

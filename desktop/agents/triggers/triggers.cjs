@@ -231,7 +231,7 @@ function createTriggers({ file, doc, sources, user, scope, approved, voice, star
       if (existing) triggers[triggers.indexOf(existing)] = saved; else triggers.push(saved);
       persist();
       sync();
-      return { ...saved, note: 'Saved switched off. The user enables it in Settings, Connections.' };
+      return { ...saved, note: 'Saved switched off. The user enables it in Settings, Web apps and connections.' };
     },
     enable(id, enabled) {
       const trigger = triggers.find((item) => item.id === id);

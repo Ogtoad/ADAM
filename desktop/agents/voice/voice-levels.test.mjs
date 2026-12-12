@@ -7,7 +7,7 @@ const { lineLevel, SHOW_LEVELS } = await import('./voice.mjs');
 
 test('replies, errors and prompts are essential; progress is status; the rest is debug', () => {
   assert.deepEqual(SHOW_LEVELS.map(([id]) => id), ['none', 'essential', 'status', 'debug']);
-  // A helper on the Models route speaks through call.tell: what it tells the user is a reply too.
+  // A helper on the Models route speaks through call.report: what it tells the user is a reply too.
   for (const text of ['Helper answered · The timeline is on the canvas now.', 'Helper tells you · The page is written.', 'Helper failed · timed out', 'Nothing thinks for this call · Codex cannot think here', 'Handed over, and nothing thinks for this call', 'Helper finished without an answer', 'A helper needs your answer'])
     assert.equal(lineLevel(text), 'essential', text);
   assert.equal(lineLevel('Tool failed · write_canvas · Unknown block', 'warn'), 'essential');

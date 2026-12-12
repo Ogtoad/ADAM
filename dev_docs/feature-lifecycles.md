@@ -658,7 +658,7 @@ Use one card to establish a call, talk, mute and end it with the chosen voice ba
 
 Use an existing ChatGPT sign-in for a conversation with a workspace-aware thinking route.
 
-**Lifecycle.** Start opens or reuses the Codex account/app-server path, negotiates the call and associates it with the book’s call session. Transcripts and tool handoffs reach the thinking route; its steps can be observed and call.tell can send a message back to the voice. Ending or interruption detaches the relay and cleans up its app-server.
+**Lifecycle.** Start opens or reuses the Codex account/app-server path, negotiates the call and associates it with the book’s call session. Transcripts and tool handoffs reach the thinking route; its steps can be observed and call.report can send a message back to the voice. Ending or interruption detaches the relay and cleans up its app-server.
 
 **Consumers and constraints.** Voice card, call journal, provider-backed thinking and the user hearing a reply. Needs signed-in Codex and functioning audio transport. Tests with stand-ins exercise routing separately from actual account and playback verification.
 

@@ -85,6 +85,36 @@ function confirmation(run, tool) {
   return { id: tool.toolCallId, chat: run.chatUri, kind: 'toolConfirmation', turnId: run.turnId, toolCall: tool };
 }
 
+// What a provider call cost, as one line of the run's log: who answered, how long it took, what
+// it used, and where the longest wait was. Counts and times only, never text.
+function accountOf(reply, tookMs, entries = []) {
+  const seconds = (ms) => (ms / 1000).toFixed(1) + ' s';
+  const count = (n) => Number(n).toLocaleString('en-US');
+  const account = reply?.account ?? {};
+  const usage = account.usage ?? reply?.session?.usage ?? null;
+  const parts = ['Provider answered in ' + seconds(account.tookMs ?? tookMs)];
+  const models = usage?.models?.length ? usage.models.join(', ') : reply?.model;
+  parts.push('model ' + (models || 'the provider\'s default (not reported)'));
+  if (account.effort) parts.push('effort ' + account.effort);
+  if (usage?.turns != null) parts.push(usage.turns + (usage.turns === 1 ? ' turn' : ' turns'));
+  if (usage?.apiMs != null) parts.push(seconds(usage.apiMs) + ' at the provider');
+  if (usage?.inputTokens != null) parts.push('input ' + count(usage.inputTokens) + ' tokens' + (usage.cachedInputTokens != null ? ' (' + count(usage.cachedInputTokens) + ' cached)' : ''));
+  if (usage?.outputTokens != null) {
+    const spent = usage.apiMs ?? account.tookMs ?? tookMs;
+    parts.push('output ' + count(usage.outputTokens) + ' tokens' + (spent > 0 ? ', ' + Math.round(usage.outputTokens / (spent / 1000)) + ' a second' : ''));
+  }
+  if (!usage || usage.inputTokens == null) parts.push('token counts not reported');
+  // The longest stretch in which the run's log shows nothing: the model thinking or writing one long step.
+  const from = entries.findLastIndex((entry) => entry.text === 'Provider call started');
+  let longest = null;
+  for (let i = Math.max(1, from + 1); i < entries.length; i++) {
+    const gap = Date.parse(entries[i].at) - Date.parse(entries[i - 1].at);
+    if (Number.isFinite(gap) && (!longest || gap > longest.gap)) longest = { gap, before: String(entries[i].text).split(' {')[0].slice(0, 60) };
+  }
+  if (longest && longest.gap >= 5000) parts.push('longest wait ' + seconds(longest.gap) + ' before "' + longest.before + '"');
+  return parts.join(' · ');
+}
+
 class ManagedAgents extends EventEmitter {
   // db: the book's database, where the run tables live beside everything else of the book; it
   // stays open when the runs close. Without one, runs.sqlite in stateDir (tests).
@@ -227,12 +257,21 @@ class ManagedAgents extends EventEmitter {
       this.db.exec('ROLLBACK');
       throw error;
     }
+    // The change is recorded: whoever follows it is told, and one of them failing does not undo
+    // it or stop the others (a run was left made and never started that way). What failed is
+    // in the run's log.
+    const tell = (event, ...args) => {
+      for (const listener of this.listeners(event)) {
+        try { listener.call(this, ...args); }
+        catch (error) { try { this.log(run.runId, 'event', 'A follower of the run failed on ' + event + ': ' + String(error?.stack ?? error).replace(/\s+/g, ' ').slice(0, 700)); } catch {} }
+      }
+    };
     for (const envelope of envelopes) {
-      this.emit('action', envelope);
-      this.emit('changed', run, envelope);
+      tell('action', envelope);
+      tell('changed', run, envelope);
     }
-    if (envelopes.length === 0) this.emit('changed', run);
-    if (!previous) this.emit('added', run);
+    if (envelopes.length === 0) tell('changed', run);
+    if (!previous) tell('added', run);
     return run;
   }
 
@@ -332,6 +371,8 @@ class ManagedAgents extends EventEmitter {
     const route = this.workerTools.route?.(run) ?? 'its provider';
     const granted = this.workerTools.grants?.(run) ?? [];
     this.log(id, 'event', 'Started ' + run.role + ' in Adam\'s own process on ' + route + ' with ' + (granted.length + 1) + ' granted tools');
+    const asked = this.workerTools.asked?.(run);
+    if (asked) this.log(id, 'event', 'Asked for model ' + (asked.model || 'the provider\'s default') + ' · effort ' + (asked.effort || 'default'));
     try {
       // The run's own calls (the evidence, the provider's tool calls, processes the provider
       // starts) happen under its signal: aborting it stops them (cancel.cjs).
@@ -353,8 +394,8 @@ class ManagedAgents extends EventEmitter {
         // A run that thinks for a call (the route 'assistant') can be told more while it works,
         // where its provider takes that (steer), and what it writes before a step is told as it
         // comes: a status line of its session.
-        // A session of a call that was handed work (helper.start) can be told more too: another
-        // session of the call steers it (helper.steer).
+        // A session of a call that was handed work (sessions.dispatch) can be told more too: another
+        // session of the call steers it (sessions.steer).
         const more = run.route === 'assistant' || String(run.origin ?? '').startsWith('voice-tool-') ? {
           attach: (tell) => { if (tell) this.tells.set(id, tell); else this.tells.delete(id); },
           ...(run.route === 'assistant' ? { status: (text) => this.status(id, text) } : {}),
@@ -374,8 +415,10 @@ class ManagedAgents extends EventEmitter {
           if (signal.aborted) reject(signal.reason);
           signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         });
+        const callStarted = Date.now();
         let reply = await Promise.race([providerCall, stopped]);
         stage = 'answered';
+        this.log(id, 'event', accountOf(reply, Date.now() - callStarted, this.logs(id, { limit: 2000 }).entries));
         if (reply?.session) this.recordSession(id, reply.session);
         if (!streamed) this.write(id, String(reply?.text ?? ''));
         // The provider finished while a command it started was waiting for approval, and it has not
@@ -469,7 +512,7 @@ class ManagedAgents extends EventEmitter {
 
   // The provider thread or session a run's conversation is in ({ provider, model, id,
   // fingerprint, resumed?, fresh? }), with the run, so a follow-up can continue it. Counts only.
-  // The run's conversation was removed at its provider (helper.delete): nothing may try to continue it.
+  // The run's conversation was removed at its provider (sessions.delete): nothing may try to continue it.
   forgetSession(id) {
     const run = this.get(id);
     if (!run?.providerSession) return false;
@@ -599,6 +642,8 @@ class ManagedAgents extends EventEmitter {
       const reason = !active_ ? 'the assignment is no longer active'
         : operation !== toolName ? 'the run has no grant for it'
           : 'it was already used or given arguments';
+      // In the run's log under the name as it was asked for, so a refusal can be traced.
+      if (run) this.log(attemptId, 'event', 'Tool call refused ' + String(operation).slice(0, 200) + ': ' + reason);
       throw Error('Worker operation ' + operation + ' is outside its active assignment grant: ' + reason);
     }
     const tool = { toolCallId: randomUUID(), toolName, displayName: 'Read recent changes', status: 'streaming' };
@@ -867,4 +912,4 @@ class ManagedAgents extends EventEmitter {
   }
 }
 
-module.exports = { ManagedAgents, ROOT };
+module.exports = { ManagedAgents, ROOT, accountOf };

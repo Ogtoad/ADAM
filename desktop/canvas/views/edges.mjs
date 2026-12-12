@@ -48,6 +48,9 @@ export function installEdges(app) {
     // Any block: text, a heading, an image, maths, a table.
     const block = target.closest('#canvas .block');
     if (!block) return null;
+    // (In a text block of several blocks: the box, by the block it is kept with.)
+    const boxed = block.closest('#canvas > .text-block');
+    if (boxed) return boxed.dataset.echo ? null : { node: boxed, id: boxed.dataset.textHead, kind: 'block' };
     const id = block.dataset.blockId ?? block.dataset.echoOf;
     return id ? { node: block, id, kind: 'block' } : null;
   };

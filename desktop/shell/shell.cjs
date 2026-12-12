@@ -25,7 +25,8 @@ const { documentOf } = require('../books/librorum-file.cjs');
 const { randomUUID } = require('node:crypto');
 
 const MODES = { voice: ['ask', 'allow', 'off'], worker: ['allow', 'ask', 'off'] };
-const DEFAULTS = { voice: 'ask', worker: 'allow' };
+// A session works unattended, so a new book asks the user for each command it runs.
+const DEFAULTS = { voice: 'ask', worker: 'ask' };
 const LIMITS = { command: 4000, title: 120, text: 24000, input: 16 * 1024, live: 12, waitMs: 50000, mirror: 64 * 1024, mirrorCommands: 40 };
 const WHO = { voice: 'the voice assistant', worker: 'dispatched helpers' };
 const MIRROR_ID = 'shell.voice';
@@ -150,7 +151,7 @@ function registerShell({ add, terminal, permissions, root, placePanel, removePan
       if (!text) throw Error('shell.run: the command is empty');
       const mode = agent === 'owner' ? 'allow' : permissions.mode(agent);
       if (mode === 'off')
-        throw Error('No permission for shell.run: local commands are turned off for ' + WHO[agent] + ' in this workspace (Settings, Access)');
+        throw Error('No permission for shell.run: local commands are turned off for ' + WHO[agent] + ' in this workspace (Settings, System)');
       if ([...processes.values()].filter((process) => process.kind === 'pty' && !ended(process)).length >= LIMITS.live)
         throw Error('shell.run: ' + LIMITS.live + ' processes are already running or waiting; stop one first');
       // Its owner: the run or call that asked, while it lasts; otherwise the book session.

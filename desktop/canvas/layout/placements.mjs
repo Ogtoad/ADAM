@@ -23,7 +23,9 @@ const round = value => Math.round(value * 1000) / 1000;
 export function authored(kind, record, layout = {}) {
   const from = kind === 'panel' ? record.placement ?? {} : record;
   const at = Number.isFinite(from.at) ? from.at : null;
-  const tracks = (x, w) => { const span = Math.max(1, Math.min(FREE_UNITS, Math.round(w * FREE_UNITS))); return { track: Math.max(1, Math.min(FREE_UNITS - span + 1, Math.round(x * FREE_UNITS) + 1)), span, at }; };
+  // (tall: the height it was given, a share of the page's height; null: as tall as its content.)
+  const tall = Number.isFinite(from.place?.h) && from.place.h > 0 ? from.place.h : null;
+  const tracks = (x, w) => { const span = Math.max(1, Math.min(FREE_UNITS, Math.round(w * FREE_UNITS))); return { track: Math.max(1, Math.min(FREE_UNITS - span + 1, Math.round(x * FREE_UNITS) + 1)), span, at, ...(tall ? { tall } : {}) }; };
   if (from.place) return tracks(from.place.x, from.place.w);
   if (from.cell) { const count = gridColumns(layout); return tracks((from.cell.col - 1) / count, (from.cell.colSpan ?? 1) / count); }
   if (Number.isInteger(from.region) && layout.separate === true) {
@@ -36,7 +38,8 @@ export function authored(kind, record, layout = {}) {
 }
 // A node at other tracks (a copy; its height stays): what a width dragged, or a preview, makes of it.
 export function withTracks(kind, record, track, span) {
-  const spot = { x: Math.round((track - 1) / FREE_UNITS * 10000) / 10000, w: Math.round(span / FREE_UNITS * 10000) / 10000 };
+  const kept = (kind === 'panel' ? record.placement?.place : record.place)?.h;
+  const spot = { x: Math.round((track - 1) / FREE_UNITS * 10000) / 10000, w: Math.round(span / FREE_UNITS * 10000) / 10000, ...(Number.isFinite(kept) && kept > 0 ? { h: kept } : {}) };
   if (kind === 'panel') { const { cell: _cell, region: _region, ...rest } = record.placement ?? {}; return { ...record, placement: { ...rest, place: spot } }; }
   const { cell: _cell, region: _region, span: _span, ...rest } = record;
   return { ...rest, place: spot };
@@ -108,8 +111,11 @@ export const unmoved = (items, moved) => moved.every((item, index) => item.track
 
 // Store a position with a block or a panel (in place). anchor: for a panel that is not on this
 // canvas's text yet, the block it is anchored to ({ blockId, flow, rank }).
-export function place(kind, record, { track, span, at }, anchor = null) {
+export function place(kind, record, { track, span, at, tall }, anchor = null) {
   const moved = withTracks(kind, record, track, span);
+  // tall: a height given (a share of the page's height), null to be as tall as its content again; left out, as it was.
+  const spot = kind === 'panel' ? moved.placement.place : moved.place;
+  if (tall === null) delete spot.h; else if (Number.isFinite(tall) && tall > 0) spot.h = Math.round(tall * 10000) / 10000;
   if (kind === 'block') {
     for (const key of ['cell', 'region', 'span']) delete record[key];
     record.place = moved.place;

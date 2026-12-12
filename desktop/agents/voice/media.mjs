@@ -129,6 +129,11 @@ export class AudioCall {
         observe?.({ kind: 'said', role: 'user', text: event.transcript.slice(0, 8000), at })
       if (event?.type === 'response.output_audio_transcript.done' && typeof event.transcript === 'string')
         observe?.({ kind: 'said', role: 'assistant', text: event.transcript.slice(0, 8000), at })
+      // The words as they come, for whoever follows the call as text (the host's voice port).
+      if (event?.type === 'response.output_audio_transcript.delta' && typeof event.delta === 'string')
+        observe?.({ kind: 'said-delta', role: 'assistant', delta: event.delta.slice(0, 2000), itemId: String(event.item_id ?? '').slice(0, 80), at })
+      if (event?.type === 'conversation.item.input_audio_transcription.delta' && typeof event.delta === 'string')
+        observe?.({ kind: 'said-delta', role: 'user', delta: event.delta.slice(0, 2000), itemId: String(event.item_id ?? '').slice(0, 80), at })
       const calls = event?.type === 'response.function_call_arguments.done' ? [event]
         : event?.type === 'response.done' ? (event.response?.output ?? []).filter(item => item?.type === 'function_call') : []
       for (const made of calls) {

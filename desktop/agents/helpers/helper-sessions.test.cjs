@@ -113,7 +113,7 @@ test('voice follow-ups continue their task\'s Codex thread; new work and protect
   assert.equal(threadCalls().at(-1).method, 'thread/start');
   assert.equal(threadCalls().at(-1).params.ephemeral, true);
   assert.equal(locked.run.providerSession, undefined, 'the follow-up starts afresh and keeps nothing');
-  const start = args => ws().callAsVoice('helper.start', { instruction: 'Test selection', speakResult: false, ...args });
+  const start = args => ws().callAsVoice('sessions.dispatch', { instruction: 'Test selection', speakResult: false, ...args });
   const selected = await start({ model: 'alternate', effort: 'high' });
   const done = await until(() => ws().agents.list().find(r => r.origin === selected.id && r.state === 'complete'));
   assert.deepEqual(done.selection, { provider: 'codex', model: 'alternate', effort: 'high' });
@@ -122,6 +122,17 @@ test('voice follow-ups continue their task\'s Codex thread; new work and protect
   const more = await start({ continues: selected.id });
   await until(() => ws().agents.list().find(r => r.origin === more.id && r.state === 'complete'));
   assert.equal(codex.requests.filter(r => r.method === 'turn/start').at(-1).params.effort, 'high');
+  // A session started in a scope has the tools of that kind of task only, and is told how to write on the page.
+  await assert.rejects(start({ scope: 'everything' }), /Invalid sessions.dispatch.scope/);
+  const scoped = await start({ scope: 'system' });
+  const scopedRun = await until(() => ws().agents.list().find(r => r.origin === scoped.id && r.state === 'complete'));
+  const granted = ws().agents.workerTools.grants(scopedRun);
+  assert.ok(granted.includes('shell.run') && !granted.includes('canvas.write') && !granted.includes('widget.create'), granted.join());
+  // Several sessions start in one call; one that cannot start does not stop the others.
+  const several = await ws().callAsVoice('sessions.dispatch', { speakResult: false, tasks: [{ instruction: 'First of two', scope: 'page' }, { instruction: '' }, { instruction: 'Second of two', scope: 'system' }] });
+  assert.deepEqual(several.started.map((one) => (one.error ? 'error' : one.state)), ['running', 'error', 'running']);
+  assert.match(several.started[1].error, /Assignment is empty/);
+  await until(() => several.started.filter((one) => one.id).every((one) => ws().agents.list().find(r => r.origin === one.id && r.state === 'complete')));
   const before = ws().agents.list().length;
   await assert.rejects(start({ model: 'alternate', effort: 'max' }), /Unsupported effort/);
   assert.equal(ws().agents.list().length, before);

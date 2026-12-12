@@ -21,6 +21,7 @@ const voicePoints = {
 const { LocalAPI } = require('../integrations/local-api.cjs');
 const cancel = require('../runtime/cancel.cjs');
 const { coordinate: coordinateAssignment } = require('../agents/helpers/coordinate.cjs');
+const callRoles = require('../agents/helpers/call-roles.cjs');
 const { createPermissions, registerShell } = require('../shell/shell.cjs');
 const { createWallet, registerWallet } = require('../wallet/wallet.cjs');
 const { createApis, registerApis } = require('../api-programs/api.cjs');
@@ -140,11 +141,12 @@ const publicTools = [
 // Tools a dispatched helper may call through its run-bound broker. Ownership and caps are
 // enforced per command.
 const workerTools = [
-  'call.tell',
+  // The book is read with one tool (read): pages, sections, blocks, the outline, a search, the
+  // selection and the layout are its options, any number of them in one call.
+  'read',
+  'call.report',
   'source.put',
   'source.info',
-  'canvas.overview',
-  'canvas.selection',
   'widget.create',
   'widget.mount',
   'widget.set',
@@ -162,8 +164,6 @@ const workerTools = [
   'panel.arrange',
   'workspace.config',
   'workspace.configure',
-  'sources.list',
-  'sources.snapshot',
   'access.report',
   'guide.list',
   'guide.read',
@@ -173,26 +173,13 @@ const workerTools = [
   'shell.write',
   'shell.stop',
   'shell.list',
-  'canvas.search',
-  'book.search',
-  'book.readHit',
-  'read.page',
-  'read.block',
-  // The whole text of a page, which changing what is on it needs: the overview and a search give
-  // the start of each block only.
-  'page.read',
   'canvas.move',
   // Where a free node stands on its page (canvas-places.cjs).
   'canvas.place',
-  'chapter.list',
   'chapter.move',
-  'page.move',
   'operation.status',
   'result.read',
   'result.search',
-  'context.list',
-  'context.add',
-  'context.remove',
   'library.list',
   'library.request',
   'mcp.tools',
@@ -209,18 +196,37 @@ const workerTools = [
   'browser.har',
   'browser.recordings',
   'browser.recording',
+  // The browser worker's (call-roles.cjs SCOPES.browser): signing in and recording a workflow, what a
+  // site's API is from what was recorded, the contract and program written from it, the
+  // connections, and the names (never the values) of the wallet's credentials.
+  'browser.signIn',
+  'browser.record',
+  'browser.stopRecording',
+  'api.observed',
+  'api.workflows',
+  'api.saveContract',
+  'api.list',
+  'program.save',
+  'program.run',
+  'connections.list',
+  'connections.connect',
+  'connections.disconnect',
+  'connections.reconnect',
+  'wallet.names',
 ];
 // What a helper thinking for a voice call mostly calls (models.cjs, codexToolNotes).
 // The sessions of a call are of one kind. The one a turn of the call starts and the one another
-// session hands work to have the same tools: the workspace's, and these. helper.* is what a
+// session hands work to have the same tools: the workspace's, and these. sessions.* is what a
 // session does with the call's sessions: see the ones there are now, read one, search what
 // earlier ones did and what the page said before a change, start, steer, stop and delete one,
-// and pass. call.tell speaks on the call. (voice.* is what a voice model that has tools of its
+// and pass. call.report speaks on the call. (voice.* is what a voice model that has tools of its
 // own calls; a session of a call does not.) Which of them a session uses is its own judgement
 // of the work in front of it.
-const CALL_SESSION_TOOLS = ['helper.sessions', 'helper.subscribe', 'helper.inbox', 'helper.read', 'helper.history', 'helper.start', 'helper.steer', 'helper.stop', 'helper.delete', 'helper.pass', 'call.tell'];
+// (No sessions.inbox or sessions.subscribe: a turn is given the whole queue, and whoever starts a
+// session is told of what it does.)
+const CALL_SESSION_TOOLS = ['sessions.list', 'sessions.read', 'sessions.dispatch', 'sessions.steer', 'sessions.stop', 'sessions.delete', 'call.pass', 'call.report'];
 // What a session of a call is told outright on Codex, so that it need not look its tools up.
-const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'canvas.overview', 'canvas.selection', 'page.read', 'canvas.write', 'canvas.place', 'canvas.revise', 'canvas.erase', 'canvas.search', 'ui.effect'];
+const CALL_TOOLS = [...CALL_SESSION_TOOLS, 'read', 'canvas.write', 'canvas.place', 'canvas.revise', 'canvas.erase', 'ui.effect'];
 // A session a call's turn started (the route "Thinking in a call"), or one that was handed work on a call.
 const ofCall = (run) => run?.route === 'assistant' || String(run?.origin ?? '').startsWith('voice-tool-');
 // The workspace of one book. book: the open book file ({ db, entry() } from the app: the database
@@ -228,7 +234,7 @@ const ofCall = (run) => run?.route === 'assistant' || String(run?.origin ?? '').
 // runtimeDir: the book's runtime folder (sockets, materialised files; book-session.cjs).
 // books: the app's books (books-host.cjs); agents reach only its agentCall (book.list, book.rename).
 // exporter: { choose, printToPDF } from the app: the save dialog for exports and Electron's PDF printer.
-async function createWorkspace({ book, runtimeDir, settings, browser, send, terminal, codexClient = null, openUrl = null, vault, pickPaths = null, exporter = {}, books = null, spelling = null, globalTalk = null }) {
+async function createWorkspace({ book, runtimeDir, settings, browser, send, terminal, codexClient = null, openUrl = null, vault, pickPaths = null, exporter = {}, books = null, spelling = null, globalTalk = null, input = null }) {
   const { db } = book;
   const docs = documents(db);
   const docOf = (name) => docs.of(name);
@@ -236,16 +242,21 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const cacheMetrics = require('../agents/providers/cache-metrics.cjs').createCacheMetrics({ docs });
   // A protected book held in memory writes no kept files out (book-session.cjs filesDir).
   const kept = keptFiles(db, { runtimeDir: book.filesDir === undefined ? runtimeDir : book.filesDir });
-  // The Secrets Wallet comes first: the model endpoint's API key is kept in it too.
+  // The Secrets Wallet comes first: the model endpoint’s API key is kept in it too.
   const wallet = createWallet({ doc: docOf('wallet'), vault, notify: send });
+  // The wallet's OAuth sign-ins: signed in in the user's browser, renewed by Adam (wallet/oauth.cjs).
+  const oauth = require('../wallet/oauth.cjs').createOAuth({ wallet, openExternal: (url) => openUrl?.(url) });
   const orchestration = require('../agents/helpers/orchestrator.cjs').createOrchestrationStore(db, text => wallet.redact(text));
   const MODEL_KEY = 'OpenAI-compatible endpoint';
   const modelKey = {
+    name: MODEL_KEY,
+    use: 'api:models',
+    variable: 'OPENAI_API_KEY',
     read: () => { try { return wallet.use(MODEL_KEY, 'api:models').secret; } catch { return ''; } },
     write: (value) => {
       const existing = wallet.list().find((item) => item.name === MODEL_KEY);
       if (!value) { if (existing) wallet.remove(existing.id); return; }
-      wallet.save({ id: existing?.id, name: MODEL_KEY, kind: 'api-key', secret: value, allow: existing?.allow.length ? existing.allow : ['api:models'] });
+      wallet.save({ id: existing?.id, name: MODEL_KEY, kind: 'variable', variable: 'OPENAI_API_KEY', secret: value, allow: existing?.allow.length ? existing.allow : ['api:models'] });
     },
   };
   const models = require('../agents/providers/models.cjs').createModels({ stateDir: runtimeDir, doc: docOf('models'), codexClient, openUrl, notify: (event) => send(event), keyStore: modelKey, cacheMetrics,
@@ -457,7 +468,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       return id;
     };
   }
-  const apis = createApis({ doc: docOf('apis'), wallet, sources, scope, scheduler, notify: send });
+  const apis = createApis({ doc: docOf('apis'), wallet, oauth, sources, scope, scheduler, notify: send });
   registerSchedules({ add, docs, scope, scheduler });
   // A result too long to hand a model whole is kept in a file it can search and read in ranges.
   const results = require('../agents/helpers/results.cjs').createResults({ files: within(kept, 'results/'), ownership: docOf('result-owners') });
@@ -469,13 +480,13 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const held = (name, value, threshold, owner) => lookups.includes(name) ? value : results.hold(value, { threshold, tool: name, owner });
   const diagnose = require('../agents/helpers/diagnosis.cjs').registerRunDiagnosis({ add, agents, models, sources, user, scope, send });
   registerOperationStatus({ add, cmds });
-  registerWallet({ add, wallet });
+  registerWallet({ add, wallet, oauth });
   registerApis({ add, apis, recorderOf: (sessionId) => browser.recorder(sessionId), recordingOf: (name) => browser.recordingEntries(name) });
   if (browser) registerRecordings({ add, browser });
   const { createWorkspaceConfig, registerWorkspaceConfig } = require('./workspace-config.cjs');
   // Themes: built-in ones and the book's own (kept files under themes/); the config names one.
   const themesStore = require('../ui/themes.cjs').createThemes({ files: within(kept, 'themes/') });
-  const workspaceConfig = createWorkspaceConfig({ doc: docOf('workspace-config'), notify: send, themes: themesStore, spelling, globalTalk });
+  const workspaceConfig = createWorkspaceConfig({ doc: docOf('workspace-config'), input, notify: send, themes: themesStore, spelling, globalTalk });
   registerWorkspaceConfig({ add, config: workspaceConfig, themes: themesStore });
   require('../ui/themes.cjs').registerThemes({ add, themes: themesStore, current: () => workspaceConfig.read().theme, setCurrent: theme => workspaceConfig.set({ theme }), notify: send });
   // The theme in effect, for widget frames: its name, stylesheet, palette and the density.
@@ -510,14 +521,20 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // (main.cjs thinkOnRoute puts it here under the turn's id, for the run that turn becomes).
   const callContext = new Map();
   const coordinatorOf = run => callContext.get(run?.origin)?.coordinator;
-  const coordinatorTools = [...CALL_SESSION_TOOLS, 'helper.fork', 'result.read', 'result.search'];
+  const coordinatorTools = [...CALL_SESSION_TOOLS, 'sessions.fork', 'result.read', 'result.search'];
   const managedWorker = run => helpers.dispatch(run?.origin)?.managed === true;
   const toolsOf = run => {
     if (coordinatorOf(run)) return coordinatorTools;
-    const tools = helperTools();
+    // A session started in a scope (sessions.dispatch scope) has the tools of that kind of task only.
+    // A session that follows the call does not have the tools of the kinds of work that have a
+    // worker of their own (widgets, browser): it hands that work to one. A worker started with
+    // no scope, and every other helper run, has them all.
+    const scope = helpers.dispatch(run?.origin)?.scope;
+    const tools = scope ? callRoles.scopedTools(helperTools(), scope, ['call.report', 'operation.status'])
+      : run?.route === 'assistant' ? helperTools().filter(name => !callRoles.WORKERS_ONLY.has(name)) : helperTools();
     if (managedWorker(run)) {
-      const grants = tools.filter(name => name !== 'call.tell');
-      if (helpers.dispatch(run.origin).branch) grants.push('helper.read');
+      const grants = tools.filter(name => name !== 'call.report');
+      if (helpers.dispatch(run.origin).branch) grants.push('sessions.read');
       return grants;
     }
     if (ofCall(run)) return [...new Set([...tools, ...CALL_SESSION_TOOLS.filter(name => cmds.handlers.has(name))])];
@@ -541,7 +558,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const sourceListeners = new Set();
   sharingLib.registerSignals({ add, sources, user, scope, onChange: (fn) => { sourceListeners.add(fn); return () => sourceListeners.delete(fn); } });
   // What each save took away and put in its place is kept in the book (page-history.cjs), so that
-  // text a change removed can be found and written back (helper.history).
+  // text a change removed can be found and written back (sessions.history).
   const pageHistory = require('../canvas/editing/page-history.cjs').createPageHistory({ db: sources.db, markdown: require('../canvas/export/export.cjs').markdownBlock });
   // A save says what it changed and whose change it is (canvas-diff.cjs). A save the window sends
   // itself is the user's own editing; one a tool makes is by whoever called that tool first, so
@@ -653,7 +670,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     } },
     approved: () => [...new Set([...connections.list().map((item) => item.sourceId).filter(Boolean),
       ...apis.list().programs.map((program) => program.sourceId).filter(Boolean)])],
-    // A turn a trigger or a waking signal starts runs on the wake route (Settings, Models).
+    // A turn a trigger or a waking signal starts runs on the wake route (Settings, Accounts).
     findTurn: id => agents.byCommand('work-' + id),
     startTurn: (prompt, id) => coordinate(prompt, id, undefined, undefined, undefined, 'wake'),
   });
@@ -696,7 +713,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   const shellAccess = (who) => (granted) => {
     const mode = permissions.mode(who);
     if (!granted) return nothing('This agent has no shell tool.');
-    if (mode === 'off') return nothing('Local commands are turned off for this agent in Settings, Access.');
+    if (mode === 'off') return nothing('Local commands are turned off for this agent in Settings, System.');
     return { permitted: true, approval: mode === 'ask' ? 'the user approves each command in its shell widget' : 'none',
       scope: settings.root, via: 'shell.run, shown in a shell widget the user can type into and stop' };
   };
@@ -720,14 +737,15 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         const agent = models.stepsBy('worker') === 'provider';
         const inFolder = agent ? { permitted: true, scope: settings.root, via: 'its provider\'s own file tools (' + provider + ')' }
           : nothing(provider === 'openai' ? 'The model on the OpenAI-compatible endpoint has no file tools; route helpers to Codex or Claude for file work.'
-            : 'Adam runs this route\'s steps itself, so the model has the workspace tools only; let ' + provider + ' run its own steps (Settings, Models) for file work.');
+            : 'Adam runs this route\'s steps itself, so the model has the workspace tools only; let ' + provider + ' run its own steps (Settings, Coordination) for file work.');
         return {
           // Adam adds no sandbox of its own: the run lives in Adam's own process and its
           // provider's own rules decide what that provider's tools may do.
-          description: 'A dispatched helper: one run in Adam\'s own process, completed by the provider routed for helpers (' + provider + ') with the workspace tools' + (agent ? ', working in the workspace folder.' : '.'),
+          description: 'A session of a call, or a helper it starts: one run in Adam\'s own process, completed by the provider its model is on (' + provider + ' by default) with the workspace tools' + (agent ? ', working in the workspace folder.' : '.'),
           tools: Object.fromEntries(['workspace.recent', ...helperTools(), ...mcp.permittedFor('worker')].map((name) => [name, name])),
           files: { read: inFolder, create: inFolder, edit: inFolder },
-          commands: agent ? { permitted: true, scope: settings.root, via: 'its provider\'s own shell (' + provider + '), inside that provider\'s sandbox and permission rules' }
+          commands: agent && permissions.mode('worker') === 'allow' ? { permitted: true, scope: settings.root, via: 'its provider\'s own shell (' + provider + '), inside that provider\'s sandbox and permission rules' }
+            : agent ? nothing('Commands are not allowed outright (Settings, System), so its provider\'s own shell is off: each command goes through a shell widget.')
             : nothing('The model on the OpenAI-compatible endpoint has no shell of its own. See shell for commands run through Adam.'),
           shell: shellAccess('worker'),
           network: provider === 'codex' ? { permitted: true, via: 'commands it runs (Adam turns network access on in Codex\'s sandbox)' } : provider === 'claude' ? { permitted: true, via: 'commands it runs' } : nothing('No network tool.'),
@@ -749,6 +767,97 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
   // An external MCP tool a helper's model calls by its own name goes through the run's broker as
   // mcp.call, its one grant for all of them.
   const throughBroker = (name, args) => mcp.isExternal(name) ? { operation: 'mcp.call', args: { tool: name, arguments: args } } : { operation: name, args };
+  // batch: any number of a run's tool calls as one structured call, so that a whole piece of
+  // work (read these, remove those, start these workers, tell the user) is one step of the
+  // model whatever its provider does with several calls. Each call inside goes through the
+  // run's broker by itself: its own grant, limit and line in the run's log, and its own entry
+  // in what the window shows. They run in the order given; one that fails does not stop the
+  // rest unless stopOnError is set. done: the run's final answer, given with the calls, which
+  // ends the run when they have run: no further step of the model to say it is finished.
+  const BATCH = 'batch', BATCH_CALLS = 24;
+  add(BATCH, { calls: { type: 'array', maxItems: BATCH_CALLS }, stopOnError: { type: 'boolean' }, done: { type: 'string', maxLength: 4000 } }, ['calls'],
+    () => { throw Error('batch belongs to a session at work: it runs that session\'s own tools'); },
+    'Several tool calls as one: calls is a list of { tool, arguments }, each any tool you have, run in the order given; the answer is results, one { tool, result } or { tool, error } per call. Put in one batch everything whose arguments you already know: reads, changes, sessions to start and what to tell the user. A call cannot use the result of an earlier one in the same batch. stopOnError true stops at the first call that fails and leaves the rest undone (for calls that only make sense after the one before). done: your final answer, when nothing in the results could change it: your turn then ends with the batch, with no further step.');
+  // read: the one tool a session reads the book with. What it reads is said by its options, any
+  // number of them in one call, so a session has one definition to know instead of seven, and
+  // reads everything a piece of work needs at once.
+  add('read', { pages: { type: 'array', maxItems: 20 }, sections: { type: 'array', maxItems: 20 }, blocks: { type: 'array', maxItems: 60 }, outline: { type: 'boolean' },
+    pageList: { type: 'boolean' }, chapter: { type: 'integer' }, search: { type: 'string', maxLength: 200 }, kinds: { type: 'array' }, selection: { type: 'boolean' }, layout: { type: 'boolean' }, seen: { type: 'boolean' },
+    find: { type: 'object' }, hits: { type: 'array', maxItems: 20 }, history: { type: 'object' }, sources: { type: 'boolean' }, source: { type: 'array', maxItems: 10 } }, [],
+  async (a, principal) => {
+    const wants = (list) => Array.isArray(list) && list.length;
+    const searching = a.search !== undefined || wants(a.kinds);
+    // seen: the page as it was in the user's window when they asked (page-reference.cjs), which is
+    // kept for the caller's own request: what was in view of each block, not the page as it is now.
+    if (a.seen) {
+      const asCaller = { ...principal, grants: new Set([...(principal?.grants ?? []), 'read.page', 'read.block']) };
+      const seen = [];
+      for (const number of wants(a.pages) ? a.pages : [undefined]) seen.push(await cmds.call('read.page', number === undefined ? {} : { number }, asCaller));
+      const whole = [];
+      for (const blockId of a.blocks ?? []) whole.push(await cmds.call('read.block', { blockId }, asCaller));
+      return { seen, ...(whole.length ? { blocks: whole } : {}) };
+    }
+    const beyond = a.find || wants(a.hits) || a.history || a.sources || wants(a.source);
+    if (!wants(a.pages) && !wants(a.sections) && !wants(a.blocks) && !a.outline && !a.pageList && !searching && !a.selection && !a.layout && !beyond) return { page: await call('page.read', {}) };
+    const out = {};
+    // What the book keeps besides its pages: found and read as the caller, with what a reader may read.
+    const reader = { ...principal, grants: new Set([...(principal?.grants ?? []), ...READS_AS]) };
+    if (a.find) out.found = await cmds.call('book.search', a.find, reader);
+    if (wants(a.hits)) { out.read = []; for (const ref of a.hits) out.read.push(await cmds.call('book.readHit', { ref }, reader)); }
+    if (a.history) out.history = await cmds.call('sessions.history', a.history, reader);
+    if (a.sources) out.sources = await cmds.call('sources.list', {}, reader);
+    if (wants(a.source)) { out.source = []; for (const sourceId of a.source) out.source.push(await cmds.call('sources.snapshot', { sourceId }, reader)); }
+    if (wants(a.pages) || wants(a.sections) || wants(a.blocks))
+      Object.assign(out, await call('page.read', { numbers: a.pages ?? [], sections: a.sections ?? [], blocks: a.blocks ?? [] }));
+    if (a.outline) Object.assign(out, await call('page.context', { all: true, ...(a.chapter === undefined ? {} : { chapter: a.chapter }) }));
+    if (searching) out.hits = await call('canvas.search', { text: a.search ?? '', ...(wants(a.kinds) ? { kinds: a.kinds } : {}), ...(a.chapter === undefined ? {} : { chapter: a.chapter }) });
+    // The pages as the user's window shows them now: its numbers, which one is showing, what each begins with.
+    if (a.pageList) out.pageList = await call('page.list', {});
+    if (a.selection) out.selection = await call('canvas.selection', {});
+    if (a.layout) out.layout = await call('canvas.overview', { preview: 0 });
+    return out;
+  }, 'Read the book: everything you need in one call, by any of these together. With nothing: the page the user is looking at, in full. pageList true: the pages of the chapter showing as the user\'s window numbers them now (number, which is showing, the block each begins with, its first line); a page is what the user sees, laid out by the window, so take page numbers from here. pages: pages of the chapter showing by number, each in full (every block with its id, kind and whole text, as Markdown where it has formatting; its panels; where its text block and free nodes stand). sections: whole sections of any chapter, each named by the id of the block it begins with (a section\'s blockId in the outline, or a heading): the heading and everything under it up to the next heading of its level. blocks: single blocks of any chapter by id, whole. outline true: every section of the book in order (chapter, page in the chapter showing, heading, the block it begins with, size, lastEditedAt; open marks those on the page in view); with chapter, of that chapter only. search: words to find in every chapter (all of them, any order), with kinds to keep only blocks of those kinds (kinds alone lists them) and chapter to look in one; answers hits with block ids. selection true: what the user has selected. layout true: where every node of every page stands and how each page is set, without the text. seen true: the page as it was in the user\'s window when they asked (with pages, those pages), each item with the part of its block that was in view, for when "this here" means what was on screen; blocks with seen gives those blocks whole as they were then. find { text, scopes, limit }: search what the book keeps, by words: scopes are pages (the default), resources, sessions, conversation, changes and results; each hit in found has a ref. hits: refs from found, each read in full. history { text, of, id, limit }: what is no longer there: what the page said before a change, and what sessions of this and earlier calls were given, wrote and did (of: all, changes or sessions; id: one change or session in full, a change as Markdown you can write back). sources true: the data sources the book keeps (mail, orders, readings and the like). source: source ids, each read now with its entries and status. A page number is where something is in the window now and changes with its size; a block id is the lasting address.');
+  const finishers = new Map();
+  // The tool attachments of sessions that go on over several runs (below), and how long one is
+  // kept after its session's last turn: a little longer than the provider keeps the process.
+  const sessionAttachments = new Map();
+  const gateTurns = new Map();
+  const GATE_MODEL = 'claude-haiku-5-5';
+  const GATE_TURNS = 40;
+  const SESSION_ATTACHMENT_MS = 12 * 60 * 1000;
+  // What read reads with, whatever else its caller may do.
+  const READS_AS = ['book.search', 'book.readHit', 'canvas.search', 'page.read', 'read.page', 'read.block', 'result.read', 'result.search', 'changes.search', 'content.read', 'sessions.history', 'sessions.read', 'sources.list', 'sources.snapshot'];
+  const feedback = require('../agents/helpers/tool-feedback.cjs');
+  const runTool = async (runId, name, args) => {
+    // (Every call answers how it went first: tool-feedback.cjs.)
+    if (name !== BATCH) return feedback.answered(held(name, feedback.answered(await agents.broker({ attemptId: runId, ...throughBroker(name, args) })), 60000, runId));
+    const calls = args?.calls;
+    if (!Array.isArray(calls) || !calls.length || calls.length > BATCH_CALLS || !calls.every((call) => call && typeof call === 'object' && typeof call.tool === 'string'))
+      throw Error('batch: calls is a list of 1 to ' + BATCH_CALLS + ' { tool, arguments }');
+    // The provider's own names for the tools (letters, digits, _ and -) are taken as well.
+    const granted = [...toolsOf(agents.get(runId)), ...serverToolsOf(agents.get(runId))];
+    // So is the name a provider's client shows them under (mcp__adam__canvas_write, tools.…):
+    // a model writes in a batch the name it would call. One that is no tool of the run is
+    // refused with the names that are, so its next step can use them.
+    const plain = (tool) => String(tool).trim().replace(/^tools\./, '').replace(/^mcp__[A-Za-z0-9-]+__/, '');
+    const named = (asked) => { const tool = plain(asked); return granted.find((name) => name === tool || name.replace(/[^A-Za-z0-9_-]/g, '_') === tool) ?? (tool === BATCH ? BATCH : null); };
+    const results = [];
+    let failed = false;
+    for (const call of calls) {
+      const tool = named(call.tool) ?? call.tool;
+      if (!named(call.tool)) { agents.log(runId, 'event', 'Tool call refused ' + String(call.tool).slice(0, 200) + ': a batch named it, and the run has no tool of that name'); failed = true; results.push(feedback.failure(call.tool, 'No tool of yours has this name. In a batch, name a tool as in: ' + granted.slice(0, 60).join(', '))); continue; }
+      if (failed && args.stopOnError) { results.push(feedback.failure(tool, 'Not run: an earlier call of the batch failed.')); continue; }
+      try {
+        if (tool === BATCH) throw Error('a batch does not hold a batch');
+        results.push({ tool, result: await runTool(runId, tool, call.arguments ?? {}) });
+      } catch (error) { failed = true; results.push(feedback.failure(tool, error)); }
+    }
+    const done = typeof args.done === 'string' ? args.done.trim() : '';
+    // A batch that failed in part does not end the run on an answer written before it ran.
+    const outcome = failed ? (results.some((item) => item.outcome !== 'failed') ? 'done_with_changes' : 'failed') : results.some((item) => item.result?.outcome === 'done_with_changes') ? 'done_with_changes' : 'done';
+    if (done && !failed && finishers.has(runId)) { finishers.get(runId)(done); return { outcome, results, ended: true }; }
+    return { outcome, ...(failed ? { changes: ['Not every call was done: see each result\'s outcome.'] } : {}), results, ...(done && failed ? { notEnded: 'A call failed, so your turn goes on: deal with it, then answer.' } : {}) };
+  };
   agents.workerTools = {
     coordinator: coordinatorOf,
     grants: (run) => toolsOf(run),
@@ -756,6 +865,9 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     commands: (run) => shell.ofRun(run.runId),
     settled: (processId, signal) => shell.settled(processId, signal),
     route: (run) => models.routeFor(run.route ?? run.role, run.selection),
+    // The model and reasoning effort asked for, for the run's log; '' is the provider's own default.
+    asked: (run) => { const route = models.route(run.route ?? run.role); const own = !run.selection?.provider || run.selection.provider === route.provider;
+      return { model: run.selection?.model ?? (own ? route.model : '') ?? '', effort: run.selection?.effort ?? (own && !run.selection?.model ? route.effort : '') ?? '' }; },
     invoke: (run, name, args) => cmds.call(name, args, {
       id: run.runId, kind: 'worker', runId: run.runId, parentRunId: run.parentRunId,
       // What an earlier run of the same task made is this run's too (a follow-up, a next turn);
@@ -774,9 +886,10 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     complete: async (run, { system, prompt, signal, resume, onSession, live }) => {
       // Named external tools still go through mcp.call inside the broker.
       const hidden = managedWorker(run) ? ['operation.status', 'mcp.tools', 'mcp.call'] : ['operation.status'];
-      const names = [...toolsOf(run).filter(name => !hidden.includes(name)), ...serverToolsOf(run)];
+      const names = [...toolsOf(run).filter(name => !hidden.includes(name)), ...serverToolsOf(run), BATCH];
       const manager = coordinatorOf(run);
-      const text = manager ? 'You are the sole orchestrator for this voice call. Handle the events in order. Delegate every workspace task with helper.start or helper.fork. Reuse an existing worker for a correction. The output field of a worker event is the worker’s answer. Give the user the requested result through call.tell with speak true. Workers return results to your inbox. Call helper.pass for greetings, voice echoes or events requiring no new work. A handoff can repeat a transcript you already dispatched. Check the existing task before starting another. Workers report to you. End your turn with a short decision for your next turn. Use helper.inbox to read earlier events and helper.sessions for current workers.' : system +
+      // A session of a voice call is told its role and its loop first (helpers/call-roles.cjs).
+      const text = manager ? callRoles.ORCHESTRATOR : (run.route === 'assistant' ? callRoles.MITOSIS + '\n\n' : '') + system +
         '\nAct through the tools you have been given: they reach the user\'s Adam workspace (its canvas, widgets, sources and shell). Use them to do the work, then reply with a short account of what you did. If a tool fails, say which and why. When you are unsure how something works here, guide.read has it (guide.list names the topics). Data you fetch or a script of yours fetches (mail, orders, readings) is kept in the book with source.put, with the script\'s own state; never leave it in files or folders for Adam to read (guide: sources). Something that must keep polling after you are done is a connector: connections.connect with kind command, which the book runs once the user approves it; a command of yours ends when you do. What you report for the user to read goes on the page as text (canvas.write); a widget is for something live or interactive, not for a report.' +
         (models.stepsBy(run.route ?? run.role, run.selection) === 'adam' ? '' : '\nYour working directory is the user\'s workspace folder: read, create and change files and run commands there yourself when the assignment calls for it.');
       // A run that thinks for a voice call: the user waits for it in silence. On Codex it is told
@@ -784,7 +897,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
       // the call's helper is given all it needs by the call (codex-backend.cjs turnContext), so
       // the provider keeps no thread or session of it: none is left behind, in any number of turns.
       const forCall = run.route === 'assistant';
-      const dispatchTools = ['helper.start', 'helper.fork', 'voice.dispatch'];
+      const dispatchTools = ['sessions.dispatch', 'sessions.fork', 'voice.dispatch'];
       const catalog = names.some(name => dispatchTools.includes(name)) ? (await models.helperCatalog()).models : [];
       const descriptors = names.map(name => {
         const tool = cmds.handlers.get(name).descriptor;
@@ -801,7 +914,16 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         return { ...tool, inputSchema: { ...tool.inputSchema, properties, required } };
       });
       const onCall = ofCall(run);
-      const notes = (managedWorker(run) ? '\nComplete your assignment and return the evidence and result to the orchestrator. It coordinates the call and reports to the user.' : onCall && !forCall ? '\nYou are a session of a voice call: another session of it handed you this assignment. Sessions of a call are of one kind: like the one that started you, you can hand a part on (helper.start) when it can run beside you, and see, read, steer, stop and delete the call\'s sessions (helper.sessions, helper.read, helper.steer, helper.stop, helper.delete). Your final answer is read to the user when you end: one or two plain sentences on what you did. While you work you may be told more from the call; take it in and go on.' : '')
+      // A session started in a scope is told what that scope needs: how to write on the page, and
+      // the page in view with the outline of the book, so that it acts without a step to read.
+      const scope = callRoles.SCOPES[helpers.dispatch(run.origin)?.scope];
+      const handed = managedWorker(run) || (onCall && !forCall);
+      if (handed && scope?.book && !run.continues) {
+        try { prompt = 'The book as it is now (open: the page the user is looking at, each block with its id and whole text; elsewhere: the rest in outline, the section edited last first; selection: what the user has selected, when anything):\n' + JSON.stringify({ ...(await call('page.context', { room: 12000, sections: 30 })), selection: (await call('canvas.selection', {}).catch(() => null)) ?? undefined }) + '\n\nYour assignment:\n' + prompt; } catch {}
+      }
+      const notes = (managedWorker(run) ? '\n' + callRoles.WORKER : onCall && !forCall ? '\n' + callRoles.SPLIT : '')
+        + (handed && (scope ? scope.style : true) ? '\n\n' + callRoles.PAGE_STYLE : '')
+        + (handed && scope?.brief ? '\n\n' + scope.brief : '')
         + (onCall && models.routeFor(run.route ?? run.role, run.selection) === 'codex' ? models.codexToolNotes(descriptors, CALL_TOOLS) : '');
       const previous = onCall && run.continues ? agents.get(run.continues) : null;
       const recoverPrompt = previous ? (message) => {
@@ -811,23 +933,64 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
         return room > 0 ? 'Recorded context of the task you are continuing:\n' + context.slice(-room) + '\n\n' + message : message;
       } : null;
       const branch = helpers.dispatch(run.origin)?.branch;
-      if (branch) prompt = 'Snapshot of ' + branch.from + ' at run log entry ' + branch.through + '. Page through helper.read from after 0 for older evidence. Earlier branch points: ' + JSON.stringify(branch.ancestors ?? []) + '\n' + branch.context + '\n\nAssignment: ' + prompt;
+      if (branch) prompt = 'Snapshot of ' + branch.from + ' at run log entry ' + branch.through + '. Page through sessions.read from after 0 for older evidence. Earlier branch points: ' + JSON.stringify(branch.ancestors ?? []) + '\n' + branch.context + '\n\nAssignment: ' + prompt;
       let attachment;
-      return models.complete({ role: run.route ?? run.role, ...run.selection, system: manager ? text : text + notes, coordinator: Boolean(manager), prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume: previous ? previous.providerSession : resume, onSession,
+      // The session this run is a turn of, when it is one that goes on: the coordinator of its
+      // call, or the task a follow-up continues (the same over all its follow-ups).
+      let kept = null;
+      run.attachKey = manager ? (callContext.get(run.origin)?.base ? 'coordinator:' + callContext.get(run.origin).base : null) : previous?.attachKey ?? (forCall ? null : 'task:' + run.runId);
+      const attachKey = run.attachKey;
+      // A batch that carries the final answer (done) ends the run when it has run: the provider's
+      // call is stopped, and the run ends with that answer.
+      const early = new AbortController();
+      const ended = new Promise((resolve) => finishers.set(run.runId, resolve));
+      const outer = signal;
+      signal = outer ? AbortSignal.any([outer, early.signal]) : early.signal;
+      const provider = models.complete({ role: run.route ?? run.role, ...run.selection, system: manager ? text : text + notes, coordinator: Boolean(manager), prompt, signal, warm: forCall, keep: !forCall && !book.entry().protected, resume: previous ? previous.providerSession : resume, onSession,
         forkParent: Boolean(previous), recoverPrompt, callId: callContext.get(run.origin)?.base ?? helpers.dispatch(run.origin)?.callId,
         // The call's record is held by the provider where it can be (models.cjs forkOfBase); a
         // protected book leaves nothing with a provider, so its turns are told it each time.
         ...(callContext.get(run.origin)?.record ? { record: callContext.get(run.origin).record, ...(book.entry().protected || manager ? {} : { base: callContext.get(run.origin).base }) } : {}), ...(live ? { live } : {}),
         tools: descriptors,
-        callTool: async (name, args) => held(name, await agents.broker({ attemptId: run.runId, ...throughBroker(name, args) }), 60000, run.runId),
+        callTool: (name, args) => runTool(run.runId, name, args),
         workspace: manager ? undefined : settings.root,
+        // Commands are the user's to allow (Settings, System): unless they are allowed outright, the
+        // provider's own shell is off and every command goes through a shell widget, asked or refused.
+        commands: permissions.mode('worker') === 'allow',
+        // The coordinator of a call is one session over the call's turns: its process is kept (models.cjs).
+        ...(manager && callContext.get(run.origin)?.base ? { warmKey: 'coordinator:' + callContext.get(run.origin).base } : {}),
         mcpServer: () => {
-          attachment = api.grantRun({ runId: run.runId, tools: names, descriptors });
+          // A session that goes on over several runs has one attachment for all of them, so the
+          // provider process kept open between its turns still reaches its tools: it is this
+          // run's now, nobody's when the run has ended, and removed when the session has had no
+          // turn for a while. (Another turn of it under way, or other tools: an attachment of its own.)
+          const held = attachKey ? sessionAttachments.get(attachKey) : null;
+          if (held && !held.active && held.names === names.join(',')) {
+            clearTimeout(held.timer);
+            held.active = true;
+            held.attachment.bind({ runId: run.runId, tools: names, descriptors });
+            attachment = held.attachment;
+            kept = held;
+          } else {
+            if (held && !held.active) { clearTimeout(held.timer); sessionAttachments.delete(attachKey); held.attachment.revoke(); }
+            attachment = api.grantRun({ runId: run.runId, tools: names, descriptors });
+            if (attachKey && !sessionAttachments.get(attachKey)?.active) { kept = { attachment, names: names.join(','), active: true, timer: null }; sessionAttachments.set(attachKey, kept); }
+          }
           // The bridge is a node script; inside Electron the app's own binary runs it as node.
           return { command: process.execPath, args: [path.join(__dirname, '../integrations/mcp-client.cjs'), attachment.descriptor],
             env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {} };
         },
-      }).finally(() => attachment?.revoke());
+      });
+      provider.catch(() => {});
+      return Promise.race([provider, ended.then((answer) => { early.abort(Object.assign(Error('The run ended with the answer its batch carried'), { drain: true })); return { text: answer, endedBy: BATCH }; })])
+        .finally(() => {
+          finishers.delete(run.runId);
+          if (!kept) { attachment?.revoke(); return; }
+          kept.active = false;
+          kept.attachment.rest();
+          kept.timer = setTimeout(() => { if (sessionAttachments.get(attachKey) === kept && !kept.active) { sessionAttachments.delete(attachKey); kept.attachment.revoke(); } }, SESSION_ATTACHMENT_MS);
+          kept.timer.unref?.();
+        });
     },
   };
   require('../canvas/layout/canvas-view.cjs').registerCanvasView({ add, canvas, geometry: () => geometry, viewId });
@@ -837,6 +1000,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     canvas,
     save: (args) => call('canvas.save', args),
     geometry: () => geometry,
+    toChapter: (args) => call('page.move', args),
     // The window measures a chapter a moment after it opens; until then its pages are unknown.
     measured: async () => {
       const chapterId = canvas.read().chapterId;
@@ -919,11 +1083,8 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     },
     secrets: {
       redact: (text) => wallet.redact(text),
-      env: (names = []) => Object.fromEntries(names.flatMap((name) => {
-        const credential = wallet.use(name, 'shell');
-        const variable = 'ADAM_SECRET_' + credential.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
-        return [[variable, credential.secret], ...(credential.username ? [[variable + '_USERNAME', credential.username]] : [])];
-      })),
+      // Each named entry under its own variable's name (wallet.cjs variables).
+      env: (names = []) => wallet.variables(names, 'shell'),
     },
   });
   const commandNotes = require('../shell/command-notes.cjs').createCommandNotes({ voice, status: (processId) => shell.status(processId),
@@ -958,7 +1119,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     // An attachment bound to a worker run acts as that run, through its broker; an outside
     // client acts under its own principal, whose grants are its scope.
     invoke: (id, name, args, grant) => grant?.runId
-      ? agents.broker({ attemptId: grant.runId, ...throughBroker(name, args) }).then((value) => held(name, value, 60000, grant.runId))
+      ? runTool(grant.runId, name, args)
       : grant?.kind === 'client' ? cmds.call(name, args, grant)
         : cmds.call(name, args, { id, grants: new Set(ownerTools()) }),
   });
@@ -1071,9 +1232,24 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
     assistantRoute: () => models.route('assistant'),
     // Who thinks for a call on this machine: the route, or what stands in for it (models.cjs, thinking).
     thinkingRoute: (options) => models.thinking(options),
-    // The endpoint of Settings, Models with its key, for a voice session Adam opens itself.
+    // The request filter of a call (codex-backend.cjs filtered): true when what the user said
+    // asks for something, false when not, null when there is no answer. One fast Claude model,
+    // in a process kept for the call (models.cjs), so an answer takes under a second; it is
+    // started again every GATE_TURNS so what it has been told does not grow with the call.
+    requestGate: async ({ text = '', before = [], key, by = 'user', warm = false }) => {
+      const count = gateTurns.set(key, (gateTurns.get(key) ?? 0) + 1).get(key);
+      if (gateTurns.size > 8) gateTurns.delete(gateTurns.keys().next().value);
+      try {
+        const out = await models.complete({ role: 'worker', provider: 'claude', model: GATE_MODEL, system: callRoles.GATE, coordinator: true, maxTokens: 16,
+          prompt: warm ? 'The call begins. Answer NO.' : (before.length ? 'Said just before:\n' + before.join('\n') + '\n\n' : '') + (by === 'voice' ? 'The voice says: ' : 'The user says: ') + String(text).slice(0, 2000),
+          warmKey: 'gate:' + key + ':' + Math.floor(count / GATE_TURNS) });
+        const word = String(out?.text ?? '').trim().toUpperCase();
+        return word.startsWith('YES') ? true : word.startsWith('NO') ? false : null;
+      } catch { return null; }
+    },
+    // The endpoint of Settings, Accounts with its key, for a voice session Adam opens itself.
     endpointAccess: () => models.endpoint(),
-    // The xAI API key of the Secrets Wallet, for a voice session on xAI (voice/xai-backend.cjs).
+    // The xAI API key of the Secrets Wallet, for a voice session on xAI (voice/port/port-server.cjs).
     xaiKey: () => { const { XAI } = require('../agents/voice/xai-settings.cjs'); try { return wallet.use(XAI.keyName, XAI.keyUse).secret; } catch { return ''; } },
     // What the user linked to the conversation's context, for the helper's instructions.
     contextBriefing: () => contextLinks.briefing(),

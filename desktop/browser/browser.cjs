@@ -22,7 +22,7 @@ function fillCredential(username, secret, kind, submit) {
   const password = [...document.querySelectorAll('input[type=password]')].find(visible);
   const filled = [];
   let anchor = password;
-  if (kind === 'login') {
+  if (kind === 'account' || kind === 'login') {
     const scope = password?.form ?? document;
     const user = [...scope.querySelectorAll('input[type=email],input[type=text],input[autocomplete=username],input:not([type])')]
       .filter(visible).find((el) => !password || (el.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING));
@@ -279,6 +279,8 @@ class Browsers {
     try { result = this.wallet.captureLogin({ origin, username: found.username || pending, password: found.password, fields }); }
     catch (error) { result = { saved: false, reason: error.message }; }
     if (result.saved) this.notify({ type: 'browser.login.saved', payload: { sessionId, name: result.name, site: origin, updated: Boolean(result.updated) } });
+    // With the account saved, the session the sign-in opens is kept too, once the site has set it.
+    if (result.saved || result.unchanged) setTimeout(() => { if (this.views.has(sessionId)) this.saveSession(sessionId).catch(() => {}); }, 5000).unref?.();
     else if (!result.unchanged && this.wallet.options?.().saveLogins) this.notify({ type: 'browser.login.skipped', payload: { sessionId, site: origin, reason: result.reason } });
   }
   // Reading a session's page and developer tools is open to any agent of this workspace.
@@ -313,10 +315,34 @@ class Browsers {
     if (!this.wallet) throw Error('browser.signIn: the Secrets Wallet is unavailable');
     const use = browserUse(view.webContents.getURL());
     const { name, kind, username, secret } = this.wallet.use(credential, use);
+    if (['cookies', 'oauth'].includes(kind)) throw Error('browser.signIn: ' + name + ' is ' + (kind === 'cookies' ? 'a site\'s session, which a new panel on that site starts with' : 'an OAuth sign-in, which is not typed into a page'));
     const result = await view.webContents.executeJavaScript(
       '(' + fillCredential.toString() + ')(' + [username, secret, kind, Boolean(submit)].map((value) => JSON.stringify(value)).join(',') + ')', true);
     if (!result.filled.length) throw Error('browser.signIn: no sign-in field was found on ' + use.slice(8) + ' for credential ' + name);
     return { credential: name, origin: use.slice(8), ...result };
+  }
+  // The site's session cookies, kept in the wallet: web app interfaces use them, and a panel
+  // opened later on that site starts signed in.
+  async saveSession(id) {
+    const { view } = this.session(id);
+    if (!this.wallet) throw Error('browser.saveSession: the Secrets Wallet is unavailable');
+    const origin = new URL(view.webContents.getURL()).origin;
+    if (!/^https?:/.test(origin)) throw Error('browser.saveSession: the panel shows no web site');
+    const cookies = await view.webContents.session.cookies.get({ url: origin });
+    return this.wallet.keepCookies({ origin, cookies: cookies.map((cookie) => ({ name: cookie.name, value: cookie.value, domain: cookie.domain, path: cookie.path,
+      ...(Number.isFinite(cookie.expirationDate) ? { expires: Math.floor(cookie.expirationDate) } : {}), secure: cookie.secure, httpOnly: cookie.httpOnly })) });
+  }
+  // A new panel starts with the sessions kept in the wallet.
+  async restoreSessions(view) {
+    for (const { origin, cookies } of this.wallet?.allCookies?.() ?? []) {
+      for (const cookie of cookies) {
+        try {
+          await view.webContents.session.cookies.set({ url: origin, name: cookie.name, value: cookie.value, ...(cookie.path ? { path: cookie.path } : {}),
+            ...(cookie.domain ? { domain: cookie.domain } : {}), ...(cookie.secure ? { secure: true } : {}), ...(cookie.httpOnly ? { httpOnly: true } : {}),
+            ...(Number.isFinite(cookie.expires) ? { expirationDate: cookie.expires } : {}) });
+        } catch { /* a cookie the site's rules refuse is left out */ }
+      }
+    }
   }
   credentialsFor(id) {
     const { view } = this.session(id);
@@ -493,6 +519,8 @@ class Browsers {
     // page, or Chromium's own page for the failure, and can be sent somewhere else. A load that was
     // given up for another (a site that sends www-less addresses on, as many do) is no failure.
     let failed;
+    // Sites whose session the wallet keeps are signed in before the first page loads.
+    if (created) await this.restoreSessions(view).catch(() => {});
     try { await view.webContents.loadURL(u.href); }
     catch (error) { if (error.code !== 'ERR_ABORTED' && error.errno !== -3) failed = error.message; }
     finally { signal?.removeEventListener('abort', stop); }

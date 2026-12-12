@@ -172,7 +172,7 @@ test('with nobody to think, a call made by the module has its voice alone, which
   calls[0].push({ type: 'delegation.created', handoffId: 'h1', itemId: 'i1', inputTranscript: 'Write a page.', activeTranscript: [] });
   while (!seen.text.length) await delay(2);
   assert.equal(seen.text[0].role, 'developer');
-  assert.match(seen.text[0].text, /Helper Models/);
+  assert.match(seen.text[0].text, /Coordination/);
   assert.deepEqual([thought.length, events.some((e) => e.kind === 'work')], [0, false], 'nothing is asked to think, and nothing is shown as working');
   await made.stop('user');
 });
