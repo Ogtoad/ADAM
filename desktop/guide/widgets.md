@@ -69,7 +69,7 @@ Field names are checked against the source's catalog (`sources.list`).
 
 ## Update, read, close
 
-- `widget.set { panelId, values?, progress?, rows?, text?, status?, data? }`: each of `values`, `progress`, `rows` and `text` is an object keyed by element key. `status` is one line under the widget. `data` is an object in any shape, kept as it is (a script's own memory, at most 16 KB as JSON); it is given whole and replaces what was kept.
+- `widget.set { panelId, values?, progress?, rows?, text?, status? }`: each of `values`, `progress`, `rows` and `text` is an object keyed by element key. `status` is one line under the widget.
   ```
   widget.set { "panelId": "panel.widget.release", "progress": { "done": 0.66 },
                "text": { "note": "One step left." }, "status": "Updated just now" }
@@ -104,20 +104,3 @@ A step is one of:
 A string that is exactly `$path` becomes that value; `{{path}}` inside a string is filled in. Paths start at `item`, `event`, `state`, `result` (the previous step's) or `widget`. A widget's steps run with the tools of whoever made the widget, never with the user's own controls.
 
 `widget.actions {}` describes the events, the step syntax, the tools available to a widget and the widget types that exist. `widget.define { type, methods }` saves a named set of methods that any widget takes by giving `type` in its spec.
-
-## Templates: one kind of widget, made many times
-
-A type with elements is a template. Save the elements (their scripts too), methods, libraries and permissions once, and make each widget of it with its input only:
-
-```
-widget.define { "type": "quiz",
-  "elements": [{ "kind": "html", "html": "<div id=\"q\"></div>",
-                 "script": "root.querySelector('#q').textContent = adam.input.question; adam.resize();" }] }
-widget.create { "title": "Quiz: chapter 2", "spec": { "type": "quiz", "input": { "question": "Why does it float?" } } }
-```
-
-- `input` is an object of at most 64 KB as JSON. A script reads it as `adam.input`, a step as `$input.x` or `{{input.x}}`.
-- A spec that lists `elements` of its own keeps them; it takes only the type's methods.
-- The widget keeps its own copy of the template: defining the type again changes widgets made afterwards. `widget.replace { panelId, spec: { type, input } }` gives one a new input, and the newest template.
-- `widget.actions {}` lists the templates that exist (`template: true`).
-

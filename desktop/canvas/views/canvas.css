@@ -271,10 +271,6 @@ button:disabled { cursor: default; opacity: .55; }
 /* ---------- panels: chrome ---------- */
 /* A widget fills its block of the page; one pinned to the view floats over the page where it was put. */
 .panel { position: relative; display: flow-root; min-width: 0; margin: 0; font-variant-numeric: tabular-nums; }
-/* A widget over the whole window (main.mjs showFull): in the top layer, so nothing of the page is over it. */
-.panel[data-full="true"] { position: fixed; inset: 0; box-sizing: border-box; width: auto !important; height: auto !important; max-height: none !important; margin: 0; padding: var(--space-7); border: 0; border-radius: 0; box-shadow: none; overflow: auto; background: var(--paper); color: var(--ink); }
-.panel[data-full="true"] > .panel-tools, .panel[data-full="true"] > .panel-head .panel-tools { display: none; }
-.panel-leave { position: sticky; top: 0; float: right; z-index: 1; }
 #canvas > .panel[data-pinned="true"] { position: absolute; z-index: var(--layer-voice); box-sizing: border-box; background: var(--paper); box-shadow: var(--shadow-popover); border-radius: var(--radius-s); }
 .panel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-tools { flex-shrink: 0; opacity: 0; transition: opacity var(--motion-fast); }

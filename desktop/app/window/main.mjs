@@ -1952,49 +1952,11 @@ function panelHooks(panel) {
     menu: (x, y) => showMenu(x, y, [mounted.get(panel.id)?.view.actions?.() ?? [], nodeById(panel.id) ? nodeEntries(panel.id) : []].filter(section => section.length)),
     respond: (action, values) => call('widget.respond', { panelId: panel.id, action, values }),
     script: (name, args) => call('widget.call', { panelId: panel.id, name, args }),
-    display: mode => showFull(panel.id, mode === 'full'),
-    copy: text => copyText(text),
     invoke: (element, event, itemId, value) => call('widget.invoke', { panelId: panel.id, element, event, ...(itemId !== undefined ? { itemId } : {}), ...(value !== undefined ? { value } : {}) }),
     // The voice widget changes its own settings (collapsing its log) through its panel.
     configure: patch => changePanel(panel.id, item => ({ ...item, config: { ...item.config, ...patch } }), { show: false, record: false }),
   };
 }
-
-// A widget over the whole window, for as long as the user wants it there: its script asked
-// (adam.display("full"), after a click or a key in it) and the user leaves with Escape or the
-// button it gets. Its element goes to the top layer where it is, so its frame keeps running and
-// its block of the page keeps its place and size. One at a time.
-let fullPanel = null;
-function showFull(id, on) {
-  const mount = mounted.get(id);
-  if (!on) {
-    if (fullPanel !== id) return true;
-    fullPanel = null;
-    if (mount) {
-      try { mount.node.hidePopover(); } catch {}
-      mount.node.removeAttribute('popover');
-      delete mount.node.dataset.full;
-      mount.node.querySelector(':scope > .panel-leave')?.remove();
-      mount.view.display?.('page');
-    }
-    scheduleMeasure();
-    return true;
-  }
-  if (!mount?.node.isConnected || mount.kind !== 'widget') return false;
-  if (fullPanel === id) return true;
-  if (fullPanel) showFull(fullPanel, false);
-  const leave = button('Leave full page', () => showFull(id, false), 'panel-leave h-button');
-  leave.title = 'Escape';
-  mount.node.dataset.full = 'true';
-  mount.node.setAttribute('popover', 'manual');
-  mount.node.prepend(leave);
-  mount.node.showPopover();
-  fullPanel = id;
-  mount.view.display?.('full');
-  return true;
-}
-// (A page turn or a redraw can take the element off the page: it is then no longer over the window.)
-const fullStillShown = () => { if (fullPanel && !mounted.get(fullPanel)?.node.matches(':popover-open')) showFull(fullPanel, false); };
 
 // A panel's element, made once and kept (a widget's frame and a terminal keep running). width:
 // how wide it is drawn, in pixels.
@@ -2008,7 +1970,6 @@ function getPanel(panel, width = 0) {
     mount.view.configure?.(panel.config);
   }
   if (mount && (mount.kind !== panel.kind || (panel.kind !== 'browser' && !equal(mount.config, panel.config)))) {
-    showFull(panel.id, false);
     mount.view.dispose?.();
     mount.sizes?.disconnect();
     mounted.delete(panel.id);
@@ -2726,7 +2687,7 @@ function renderNow(bookmark = rememberSelection()) {
   // The undo stack is the open book's and chapter's; another one, or a lock, starts it again.
   history.scope(model.locked ? null : model.bookId + '/' + model.chapterId);
   for (const [id, mount] of mounted) {
-    if (!panelById(id)) { showFull(id, false); mount.view.dispose?.(); mount.sizes?.disconnect(); mounted.delete(id); }
+    if (!panelById(id)) { mount.view.dispose?.(); mount.sizes?.disconnect(); mounted.delete(id); }
   }
   // A locked book shows no pages until it is unlocked; every book has the voice card.
   if (model.locked) { blocks.clear(); nodeEls.clear(); renderLocked(canvas, model, setModal); renderPages(); return; }
@@ -2798,7 +2759,6 @@ let lastReport = '';
 const grownRender = writes => writes.some(write => write[2]);
 function measurePage() {
   if (!model || model.locked) return;
-  fullStillShown();
   const wide = canvas.clientWidth, high = canvas.clientHeight;
   if (!wide || !high) return;
   const busy = Boolean(layoutPreview) || Boolean(pendingSpot?.sizing) || document.body.classList.contains('dragging') || document.body.classList.contains('resizing');
@@ -2809,8 +2769,6 @@ function measurePage() {
   for (const node of here) {
     const el = nodeEls.get(node.id);
     if (!el?.isConnected) continue;
-    // (A widget over the whole window is out of its block for now: the block keeps its height.)
-    if (node.id === fullPanel) continue;
     // A widget is held to the room it has: past it, its body scrolls.
     const room = roomBelow(pinnedBoxes(state), node);
     if (node.type === 'widget') { const panel = el.querySelector(':scope > .panel'); if (panel) capPanel(panel, room * high); }
@@ -2835,7 +2793,7 @@ function measurePage() {
   for (const panel of state.panels) {
     if (panel.placement.kind !== 'workspace' || panel.id === voiceId) continue;
     const el = mounted.get(panel.id)?.node;
-    if (!el?.isConnected || panel.id === fullPanel) continue;
+    if (!el?.isConnected) continue;
     const height = round(Math.max(LEAST_HEIGHT, Math.min(1, el.offsetHeight / high)));
     if (!pinnedPlaced(panel.placement) || !Number.isFinite(panel.placement.height) || Math.abs(height - panel.placement.height) > 0.0015) pinnedWrites.push([panel.id, height]);
   }
@@ -3289,7 +3247,6 @@ async function boot() {
       event.preventDefault();
       configure();
     } else if (event.key === 'Escape' && !get('context').hidden) closeMenu();
-    else if (event.key === 'Escape' && fullPanel) showFull(fullPanel, false);
     else if (event.key === 'Escape' && editing && !get('dialog').open) stopEditing();
   });
   window.addEventListener('blur', closeMenu);

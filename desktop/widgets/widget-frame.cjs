@@ -9,7 +9,7 @@ const LIBRARY_BASE = 'adam-widget://frame/_lib/';
 const CSP = "default-src 'none'; script-src 'unsafe-inline' " + LIBRARY_BASE + "; style-src 'unsafe-inline' " + LIBRARY_BASE + "; img-src data: blob:; font-src data:";
 const libraryUrl = (spec, number) => LIBRARY_BASE + encodeURIComponent(spec) + '/' + number;
 // Runs first in the frame and defines `adam`.
-function bridge(panelId, input) {
+function bridge(panelId) {
   const pending = new Map();
   const listeners = new Map();
   let sequence = 0;
@@ -30,33 +30,22 @@ function bridge(panelId, input) {
     asked = null;
     return Math.min(whole, Math.max(1, end));
   };
-  // A request to the page that is answered: a tool call, a change of display, a copy.
-  const request = (type, fields) => new Promise((resolve, reject) => {
-    const id = ++sequence;
-    pending.set(id, { resolve, reject });
-    post({ type, id, ...fields });
-  });
   const adam = {
     panelId,
-    // What this widget was given when it was made of a template (spec.input); {} without.
-    input,
     state: {},
-    // How the widget is shown: "page" (its place on the page, or pinned) or "full" (the whole window).
-    shown: 'page',
     // Call a workspace tool. Resolves with its result, rejects with its error.
-    call(name, args = {}) { return request('call', { name, args }); },
-    // This widget's own live state (values, status, text, rows, progress, data).
+    call(name, args = {}) {
+      return new Promise((resolve, reject) => {
+        const id = ++sequence;
+        pending.set(id, { resolve, reject });
+        post({ type: 'call', id, name, args });
+      });
+    },
+    // This widget's own live state (values, status, text, rows, progress).
     setState(patch) { return adam.call('widget.set', patch); },
-    // Take the whole window ("full") or go back to the page ("page"). Full is given only when
-    // the user has just clicked or typed; the user leaves it with Escape or the button shown.
-    display(mode) { return request('display', { mode: mode === 'full' ? 'full' : 'page' }); },
-    // Put text on the clipboard. For a widget whose spec declares permissions: ["clipboard"],
-    // and only when the user has just clicked or typed.
-    copy(text) { return request('copy', { text: String(text ?? '') }); },
-    // Follow something: "state", "source:<sourceId>", "event:<type>", "display" or "close".
-    // Returns a function that stops it.
+    // Follow something: "state", "source:<sourceId>" or "event:<type>". Returns a function that stops it.
     on(topic, listener) {
-      if (!listeners.has(topic)) { listeners.set(topic, new Set()); if (topic !== 'close') post({ type: 'listen', topic }); }
+      if (!listeners.has(topic)) { listeners.set(topic, new Set()); post({ type: 'listen', topic }); }
       listeners.get(topic).add(listener);
       return () => listeners.get(topic)?.delete(listener);
     },
@@ -80,15 +69,9 @@ function bridge(panelId, input) {
       document.documentElement.className = String(message.classes ?? '');
     } else if (message.type === 'event') {
       if (message.topic === 'state') Object.assign(adam.state, message.payload);
-      if (message.topic === 'display') adam.shown = message.payload.mode;
       for (const listener of listeners.get(message.topic) ?? []) { try { listener(message.payload); } catch (error) { adam.fail(error); } }
     }
   });
-  // The frame is about to go (its page was turned, its widget closed or changed): "close"
-  // listeners run now, and what they send (adam.setState) still reaches the page.
-  addEventListener('pagehide', () => { for (const listener of listeners.get('close') ?? []) { try { listener({}); } catch {} } });
-  // Escape leaves the whole window, whatever the script does with keys: this listener is first.
-  addEventListener('keydown', (event) => { if (event.key === 'Escape' && adam.shown === 'full') post({ type: 'display', mode: 'page' }); }, true);
   // A drawing that follows its size with a ResizeObserver can make the browser defer a
   // notification to the next frame; it says so as an error event, but nothing failed.
   addEventListener('error', (event) => { if (!/^ResizeObserver loop/.test(String(event.message))) adam.fail(event.error ?? event.message); });
@@ -116,7 +99,7 @@ const inScript = (text) => String(text).replace(/<(\/?)(script)/gi, '<\\$1$2').r
 // theme: { name, css, palette, density } in effect (themes.cjs); its sheet comes after the frame's
 // own, and <html> carries its classes, exactly as on the page (ui/theme.mjs themeClasses).
 const themeClasses = (theme) => (theme ? 'theme-' + theme.name + (theme.palette ? ' palette-' + theme.palette : '') + ' density-' + (theme.density ?? 'regular') : '');
-function frameDocument({ panelId, html, script, libraries = [], failure = null, theme = null, input = {} }) {
+function frameDocument({ panelId, html, script, libraries = [], failure = null, theme = null }) {
   const quote = (value) => inScript(JSON.stringify(value));
   const styles = libraries.flatMap((library) => library.files.filter((file) => file.format === 'style')
     .map((file) => '<link rel="stylesheet" href="' + file.url + '">')).join('');
@@ -139,7 +122,7 @@ function frameDocument({ panelId, html, script, libraries = [], failure = null, 
   return '<!doctype html><html class="' + themeClasses(theme) + '"><head><meta charset="utf-8"><meta name="color-scheme" content="dark">' +
     // The app's tokens, shared classes and frame page (style-classes.cjs FRAME_STYLES), then the theme.
     '<style>' + styleText(shared().frameCss) + '</style><style id="adam-theme">' + styleText(theme?.css) + '</style>' + styles + '</head><body><div id="root">' + html + '</div>' +
-    '<script>window.__adamLibraries = {}; window.__adamGlobals = {}; (' + inScript(bridge.toString()) + ')(' + quote(panelId) + ', ' + quote(input ?? {}) + ')</script>' +
+    '<script>window.__adamLibraries = {}; window.__adamGlobals = {}; (' + inScript(bridge.toString()) + ')(' + JSON.stringify(panelId) + ')</script>' +
     body + '</body></html>';
 }
 
@@ -170,7 +153,7 @@ function serve(url, readCanvas, libraries = null, theme = null) {
     });
     if (!libraries && panel.config.spec.libraries?.length) failure = 'This host cannot load widget libraries';
   } catch (error) { failure = error.message; }
-  return { status: 200, body: frameDocument({ panelId, html: element.html, script: element.script, libraries: plan, failure, theme: theme?.() ?? null, input: panel.config.spec.input }),
+  return { status: 200, body: frameDocument({ panelId, html: element.html, script: element.script, libraries: plan, failure, theme: theme?.() ?? null }),
     headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store' } };
 }
 
