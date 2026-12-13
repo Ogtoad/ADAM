@@ -1,4 +1,4 @@
-// A stand-in chat-completions endpoint for tests and the dry run of the measurement script. It
+// A stand-in chat-completions endpoint for the dry run of the measurement script (measure-prompt-cache.cjs). It
 // reports usage the way the real ones do: `openai` counts a request's longest byte prefix shared
 // with an earlier request as cached, in whole blocks of 128 "tokens" past a 1,024-token minimum
 // (prompt_tokens_details.cached_tokens); `anthropic-compat` sends an empty prompt_tokens_details,

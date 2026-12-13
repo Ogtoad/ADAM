@@ -257,7 +257,9 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
   const BLANK = 'Blank';
   const kept = () => { try { return templates?.read() ?? {}; } catch { return {}; } };
   // (A workspace that keeps no templates makes blank pages.)
-  const defaultTemplate = () => (templates ? kept().default ?? 'Article' : BLANK);
+  // (None unless the user chose one: a page starts empty, and the templates are a reference for
+  // laying it out, canvas.write { template, block }.)
+  const defaultTemplate = () => (templates ? kept().default ?? BLANK : BLANK);
   const keepTemplates = (change) => templates.write({ ...kept(), ...change });
   // The blocks of a page made from a template that nothing is written in yet, in reading order.
   const emptyOnPage = (doc, pageId) => N.readingOrder(N.nodesOn(doc, pageId)).filter((node) => node.type === 'text')
@@ -347,10 +349,10 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
   // ---------- writing ----------
   // The least height a text block is placed in: three lines (or all of it, when shorter).
   const leastText = (t, width, columns = 1) => N.estimateHeight(t, [{ kind: 'paragraph', runs: [{ text: 'x'.repeat(Math.max(8, Math.floor(width * t.lettersPerWidth / columns)) * 2 * columns + 1) }] }], width, 'text', columns);
-  const CANVAS_WRITE = 'Write rich text on a page from Markdown, as a block of its own: "# " title, "## " heading, "- " list item (indent an item under the one before to nest it, up to four levels), blank-line separated paragraphs, pipe tables (| a | b | then | --- | ---: | then rows), with **bold**, *italic*, <u>underline</u>, `code`, [links](https://…) and coloured text as [text]{color=red}, text of another size or font as [text]{size=large font=sans} (sizes: small, large, larger, huge; fonts: serif, sans, mono, rounded, slab, hand; with color=, in any order); these nest, as in [**warning:** see [the log](https://…)]{color=red}. Text colours: ' + colourNames().join(', ') + ' (an unknown name is an error listing them). An image goes on a line of its own, as ![description](data:image/…) with an SVG, PNG, JPEG, GIF or WebP data URI, or as a raw <svg>…</svg> element. Maths is typeset with KaTeX: $…$ or \\(…\\) inside a line, and $$…$$ or \\[…\\] on its own line for a displayed formula. A fenced code block (``` with an optional language) is kept verbatim. A page is a canvas of blocks, each a box that stands where it was put; nothing flows from one to another and nothing overlaps. The text written is one text block (its headings, paragraphs, lists, tables and displayed formulas, in order); an image in it is a block of its own, placed in turn under the one before. Where: ' + P.UNITS + '. Give x and y (and width) to put it there: the blocks in its way make way (each to the nearest room on its page, else the next page; madeWay says which moved and where to); a place past the page\'s edge or over a widget pinned over every page is refused, with the free room. Without them it goes where there is room on the page showing (or page, its number, or pageId): under what was written last when there is room there, else the highest free place; on the next page when this one has no room, which is made when there is none. width defaults, for text, to a reading measure: the widest of the whole page, a half, a third, a quarter, a fifth or a sixth of it whose lines hold at most about ' + N.MEASURE + ' letters in the type the page is set in (page.read gives it as type.readingWidth), for anything else to ' + P.DEFAULT_WIDTH.image + '; columns (2 to ' + N.MAX_COLUMNS + ') sets the text block\'s text in columns of its own, within its width; fontSize (pixels, ' + N.FONT_SIZES.least + ' to ' + N.FONT_SIZES.most + ') sets the text block in a size of its own instead of the book\'s (scaled with the page like the book\'s; headings keep their proportion to it): for a title, a pull quote, a caption or small print, not for each paragraph; height is not given: a block is as tall as its content at its width (page.read gives the type: letters per line at a width, the line height). Size what you write to the room: when the whole text does not fit the room it gets (with no place, the free room; with a place, down to the page\'s foot), as much as fits is written (cut at a word end) and the rest comes back as notWritten { markdown, chars, room }: write that with another canvas.write. On a page made from a design template whose blocks are not all filled yet (page.read marks them empty, with a hint), text written with no place fills the next empty block, where it stands and as it is set (filled names it, stillEmpty the ones left), and x and y are refused until they are filled or erased. rotate (degrees clockwise) and mirror (h, v, hv) turn it. replace (a block id) writes over that block where it stands, in its block on the page, keeping its id; its block on the page may grow down to the page\'s foot (what is under it makes way), and what does not fit is cut and comes back as notWritten too. Returns blockIds, the nodes written with their page and box, and notWritten when not all of it went in.';
+  const CANVAS_WRITE = 'Write rich text on a page from Markdown, as a block of its own: "# " title, "## " heading, "- " list item (indent an item under the one before to nest it, up to four levels), blank-line separated paragraphs, pipe tables (| a | b | then | --- | ---: | then rows), with **bold**, *italic*, <u>underline</u>, `code`, [links](https://…) and coloured text as [text]{color=red}, text of another size or font as [text]{size=large font=sans} (sizes: small, large, larger, huge; fonts: serif, sans, mono, rounded, slab, hand; with color=, in any order); these nest, as in [**warning:** see [the log](https://…)]{color=red}. Text colours: ' + colourNames().join(', ') + ' (an unknown name is an error listing them). An image goes on a line of its own, as ![description](data:image/…) with an SVG, PNG, JPEG, GIF or WebP data URI, or as a raw <svg>…</svg> element. Maths is typeset with KaTeX: $…$ or \\(…\\) inside a line, and $$…$$ or \\[…\\] on its own line for a displayed formula. A fenced code block (``` with an optional language) is kept verbatim. A page is a canvas of blocks, each a box that stands where it was put; nothing flows from one to another and nothing overlaps. The text written is one text block (its headings, paragraphs, lists, tables and displayed formulas, in order); an image in it is a block of its own, placed in turn under the one before. Where: ' + P.UNITS + '. Give x and y (and width) to put it there: the blocks in its way make way (each to the nearest room on its page, else the next page; madeWay says which moved and where to); a place past the page\'s edge or over a widget pinned over every page is refused, with the free room. Without them it goes where there is room on the page showing (or page, its number, or pageId): under what was written last when there is room there, else the highest free place; on the next page when this one has no room, which is made when there is none. width defaults, for text, to a reading measure: the widest of the whole page, a half, a third, a quarter, a fifth or a sixth of it whose lines hold at most about ' + N.MEASURE + ' letters in the type the page is set in (page.read gives it as type.readingWidth), for anything else to ' + P.DEFAULT_WIDTH.image + '; columns (2 to ' + N.MAX_COLUMNS + ') sets the text block\'s text in columns of its own, within its width; fontSize (pixels, ' + N.FONT_SIZES.least + ' to ' + N.FONT_SIZES.most + ') sets the text block in a size of its own instead of the book\'s (scaled with the page like the book\'s; headings keep their proportion to it): for a title, a pull quote, a caption or small print, not for each paragraph; height is not given: a block is as tall as its content at its width (page.read gives the type: letters per line at a width, the line height). Size what you write to the room: when the whole text does not fit the room it gets (with no place, the free room; with a place, down to the page\'s foot), as much as fits is written (cut at a word end) and the rest comes back as notWritten { markdown, chars, room }: write that with another canvas.write. On a page made from a design template whose blocks are not all filled yet (page.read marks them empty, with a hint), text written with no place fills the next empty block, where it stands and as it is set (filled names it, stillEmpty the ones left), and x and y are refused until they are filled or erased. rotate (degrees clockwise) and mirror (h, v, hv) turn it. replace (a block id) writes over that block where it stands, in its block on the page, keeping its id; its block on the page may grow down to the page\'s foot (what is under it makes way), and what does not fit is cut and comes back as notWritten too. template and block lay the piece out by a design template (template.list), used as a reference: it goes where that block of the template stands on this page, set as that block is (size, columns, alignment, a title where it is one), and a picture, diagram, table or formula is fitted whole in a place for a figure; block is the start of the block\'s hint ("Title", "Text", "Caption") or its number, and without it the first of the template\'s blocks of that sort that is still free; leave out x, y, width, columns and fontSize. Returns blockIds, the nodes written with their page and box, and notWritten when not all of it went in.';
   add(
     'canvas.write',
-    { markdown: { type: 'string', maxLength: LIMITS.markdown }, page: int, pageId: str, replace: str, align: { type: 'string', enum: ['left', 'center', 'right'] }, x: num, y: num, width: num, columns: int, fontSize: num, rotate: num, mirror },
+    { markdown: { type: 'string', maxLength: LIMITS.markdown }, page: int, pageId: str, replace: str, template: str, block: str, align: { type: 'string', enum: ['left', 'center', 'right'] }, x: num, y: num, width: num, columns: int, fontSize: num, rotate: num, mirror },
     ['markdown'],
     async (a) => {
       const blocks = markdownToBlocks(a.markdown, a.align ?? 'left');
@@ -395,6 +397,8 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
         effect({ kind: 'block', id: result.blockIds[0] }, 'highlight');
         return result;
       }
+      // (Laid out by a design template: its place and setting stand for x, y, width and the rest.)
+      if (a.template !== undefined || a.block !== undefined) ({ a, blocks } = byTemplate(tool, readOpen(), a, blocks));
       const result = await change((doc) => {
         // (Text of its own size is planned in that type: its lines, its reading width.)
         const t = N.sizedType(type(), a.fontSize || undefined);
@@ -471,7 +475,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
               break;
             }
           }
-          const node = { id: N.newNodeId(), type: item.type, page: pageId, x: at.x, y: at.y, width, height: Math.min(at.room, Math.max(N.LEAST_HEIGHT, P.estimate(t, taken, width, item.type, columns))), ...(columns > 1 ? { columns } : {}), ...(item.type === 'text' && a.fontSize ? { fontSize: N.round(a.fontSize) } : {}) };
+          const node = { id: N.newNodeId(), type: item.type, page: pageId, x: at.x, y: at.y, width, height: Math.min(at.room, Math.max(N.LEAST_HEIGHT, P.estimate(t, taken, width, item.type, columns))), ...(columns > 1 ? { columns } : {}), ...(item.type === 'text' && columns > 1 && a.columnGap ? { columnGap: a.columnGap } : {}), ...(item.type === 'text' && a.fontSize ? { fontSize: N.round(a.fontSize) } : {}) };
           if (a.rotate !== undefined || a.mirror !== undefined) P.turnNode(tool, node, a);
           P.keepPage(doc, pageId);
           doc.nodes.push(node);
@@ -502,6 +506,38 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
   // an empty block of a template that is a title or a heading, plain text is that title.
   const asSet = (blocks, was, align) => blocks.map((block, index) => ({ ...block, align: align ?? was.align ?? block.align,
     ...(index === 0 && was.hint && block.kind === 'paragraph' && ['heading1', 'heading2'].includes(was.kind) ? { kind: was.kind } : {}) }));
+  // What is written, laid out by a design template without the page being made of it: the
+  // template is a reference. block names one of its blocks by its hint (how it starts; or its
+  // number in template.list), and the piece goes where that block stands on a page of this shape,
+  // set as it is (size, columns on the grid, alignment, a title where it is one); a figure is
+  // fitted whole in a place for a figure. With no block: the first of the template's blocks of
+  // that sort (for text, for a figure) that nothing stands in yet. Nothing empty is put on the page.
+  function byTemplate(tool, doc, a, blocks) {
+    if (['x', 'y', 'width', 'columns', 'fontSize'].some((key) => a[key] !== undefined)) throw Error(tool + ': template and block say where it goes and how it is set: leave out x, y, width, columns and fontSize');
+    if (a.template === undefined) throw Error(tool + ': block is a block of a design template: give template too (template.list)');
+    const template = templateNamed(a.template);
+    const boxes = T.resolve(template, aspect());
+    const pageId = P.pageOf(tool, doc, a);
+    const here = N.nodesOn(doc, pageId);
+    const free = (box) => !N.clashes(here, N.boxOf(box)).length;
+    const kind = blocks.length === 1 ? N.typeFor(blocks[0].kind) : 'text';
+    const figure = kind !== 'text';
+    const want = String(a.block ?? '').trim().toLowerCase();
+    const named = /^\d+$/.test(want) ? [boxes[Number(want) - 1]].filter(Boolean) : boxes.filter((box) => (want ? box.hint.toLowerCase().startsWith(want) : Boolean(box.figure) === figure));
+    const box = named.find(free) ?? named[0];
+    if (!box) throw Error(tool + ': the template ' + template.name + ' has no block ' + JSON.stringify(a.block ?? (figure ? 'for a figure' : 'for text')) + '. Its blocks: ' + boxes.map((item, index) => (index + 1) + ' ' + item.hint).join('; ') + '.');
+    if (figure !== Boolean(box.figure)) throw Error(tool + ': ' + box.hint + ' is a place for ' + (box.figure ? 'a figure (a picture, a diagram, a table or a formula), and this is text' : 'text, and this is a ' + kind) + '. The template\'s blocks: ' + boxes.map((item, index) => (index + 1) + ' ' + item.hint + (item.figure ? ' (figure)' : '')).join('; ') + '.');
+    const { template: _template, block: _block, ...rest } = a;
+    if (figure) {
+      // (Whole in the place: as wide as it, or as tall; from its top, in the middle of its width.)
+      const t = type();
+      let width = box.width;
+      if (kind === 'image' && P.estimate(t, blocks, width, kind) > box.height + N.EPS) width = fitted(t, blocks, width, box.height);
+      return { a: { ...rest, x: N.round(box.x + (box.width - width) / 2), y: box.y, width: N.round(width) }, blocks };
+    }
+    return { a: { ...rest, x: box.x, y: box.y, width: box.width, ...(box.columns ? { columns: box.columns, columnGap: box.columnGap } : {}), ...(box.fontSize ? { fontSize: box.fontSize } : {}) },
+      blocks: blocks.map((block, index) => ({ ...block, align: a.align ? block.align : box.align ?? block.align, ...(index === 0 && box.kind && block.kind === 'paragraph' ? { kind: box.kind } : {}) })) };
+  }
   // A figure in a template's place for one: whole in the place's box, as wide as the box or, when
   // that is taller than the box, as tall as it; from the box's top, where what stands beside it
   // starts, and in the middle of its width. The block
@@ -855,8 +891,8 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
   }, 'Show a page: number (its place in the chapter showing, as page.list and the footer number them) or pageId (any chapter; that chapter opens).');
   // ---------- design templates (templates.mjs) ----------
   add('template.list', {}, [], () => allTemplates().map((item) => ({ name: item.name, ...(item.name === defaultTemplate() ? { default: true } : {}), ...(item.builtIn ? { builtIn: true } : {}), ...(item.note ? { note: item.note } : {}),
-    blocks: T.resolve(item, aspect()).map((block) => ({ hint: block.hint, x: block.x, y: block.y, width: block.width, height: block.height, ...(block.fontSize ? { fontSize: block.fontSize } : {}), ...(block.columns ? { columns: block.columns } : {}), ...(block.align ? { align: block.align } : {}), ...(block.kind ? { kind: block.kind } : {}), ...(block.figure ? { figure: true } : {}) })) })),
-  'The design templates: the app\'s own (builtIn) and those the user saved. The app\'s own are laid out on a column grid that fills the page whatever its shape (four columns of a comfortable line each, up to six on an ultrawide page; every block spans whole columns, and text set in columns stands on the same grid); one the user saved stands at the same shares of the page as on the page it was saved from. blocks: where its text blocks stand on the page (x, y, width, height) and how each is set (fontSize, columns, align, kind), with a hint of what goes in it; figure true: a place for a figure, which a picture, a diagram, a table or a formula written without x and y takes, fitted whole in it. page.new { template } makes a page of one.');
+    blocks: T.resolve(item, aspect()).map((block) => ({ hint: block.hint, x: block.x, y: block.y, width: block.width, height: block.height, ...(block.fontSize ? { fontSize: block.fontSize } : {}), ...(block.columns ? { columns: block.columns, columnGap: block.columnGap } : {}), ...(block.align ? { align: block.align } : {}), ...(block.kind ? { kind: block.kind } : {}), ...(block.figure ? { figure: true } : {}) })) })),
+  'The design templates, a reference for laying out a page (canvas.write { template, block } puts a piece where a block of one stands; a page starts empty unless the book has a default template): the app\'s own (builtIn) and those the user saved. The app\'s own are laid out on a column grid that fills the page whatever its shape (four columns of a comfortable line each, up to six on an ultrawide page; every block spans whole columns, and text set in columns stands on the same grid); one the user saved stands at the same shares of the page as on the page it was saved from. blocks: where its text blocks stand on the page (x, y, width, height) and how each is set (fontSize, columns, align, kind), with a hint of what goes in it; figure true: a place for a figure, which a picture, a diagram, a table or a formula written without x and y takes, fitted whole in it. page.new { template } makes a page of one.');
   add('template.save', { name: str }, ['name'], (a) => {
     if (!templates) throw Error('template.save: this workspace keeps no templates');
     const name = String(a.name ?? '').trim().slice(0, 80);
@@ -878,7 +914,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
   add('template.delete', { name: str }, ['name'], (a) => {
     const found = templateNamed(a.name);
     if (found.builtIn) throw Error('template.delete: ' + found.name + ' is one of the app\'s own templates');
-    keepTemplates({ templates: saved().filter((item) => item.id !== found.id), ...(defaultTemplate() === found.name ? { default: 'Article' } : {}) });
+    keepTemplates({ templates: saved().filter((item) => item.id !== found.id), ...(defaultTemplate() === found.name ? { default: BLANK } : {}) });
     return { deleted: found.name };
   }, 'Delete a design template the user saved. The user\'s own, or a client\'s the user has given it to.');
   add('page.new', { template: str, init: bool }, [], async (a) => {

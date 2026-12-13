@@ -11,7 +11,7 @@ The keys below are the defaults as they are on Linux and Windows. On macOS, Cmd 
 |---|---|
 | Go to the next or previous page | Turns the mouse wheel (or swipes on a trackpad) over a part of the page that does not scroll: down for the next page, up for the one before. One notch or one swipe turns one page. |
 | Go to a page by number | Clicks its number in the footer. |
-| Make a new page | Clicks `+` after the page numbers in the footer (or *New page* in the page menu): a new page after the one showing, made of the book's default design template and kept at once. |
+| Make a new page | Clicks `+` after the page numbers in the footer (or *New page* in the page menu): a new page after the one showing: empty, or made of the book's default design template when it has one. |
 | Go to another chapter | Clicks the chapter's name in the footer and picks one from the list; the list also makes a new chapter. A right-click on a chapter opens its own menu (rename, export, move, delete). |
 | Find text anywhere in the book | Presses Ctrl+F, types, and picks a result with the arrow keys and Enter. |
 

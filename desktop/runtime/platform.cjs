@@ -261,7 +261,7 @@ function platformFor({ platform = process.platform, env = process.env, fs = node
   }
 
   // What the app's own shell does differently (app/electron/main.cjs, global-talk.cjs,
-  // check-display.cjs, app/workspace-config.cjs):
+  // app/workspace-config.cjs):
   const mac = platform === 'darwin';
   const linux = platform === 'linux';
   const desktop = {
@@ -277,8 +277,6 @@ function platformFor({ platform = process.platform, env = process.env, fs = node
     appUserModelId: windows,
     // Global shortcuts under Wayland go through the desktop's portal, a Chromium feature to turn on.
     globalShortcutsPortal: linux,
-    // The real-app check can be given a display of its own, on no screen (KWin's virtual one).
-    checkDisplay: linux,
   };
 
   return { name: windows ? 'win32' : platform, windows, ...desktop, path, getEnv, resolveCommand, lookedFor, missingProgram, shell, baseEnv, loginPath,

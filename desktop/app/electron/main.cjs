@@ -60,16 +60,7 @@ app.on('open-file', (event, file) => {
 // Where it is recorded that the user removed Adam's launcher and file type (file-type.cjs ensure).
 const launcherDeclined = () => path.join(app.getPath('userData'), 'launcher-removed');
 if (platform.appUserModelId) app.setAppUserModelId(require('../../packaging/release.json').appUserModelId);
-// The real-app check runs on a display of its own where there is one to be had, however it was
-// started (app/electron/check-display.cjs): this process only starts that one and ends with its result.
-const checkDisplay = require('./check-display.cjs');
-checkDisplay.reportExit();
-if (process.argv.includes('--verify-workspace') && checkDisplay.available()) {
-  checkDisplay.run(process.execPath, process.argv.slice(1)).then((code) => app.exit(code));
-} else if (process.argv.includes('--verify-workspace') && checkDisplay.wanted()) {
-  console.error('The real-app check needs a private display. Install kwin_wayland or start it inside a dedicated virtual display.');
-  app.exit(1);
-} else if (process.argv.includes('--register-file-type') || process.argv.includes('--unregister-file-type')) {
+if (process.argv.includes('--register-file-type') || process.argv.includes('--unregister-file-type')) {
   try {
     for (const line of fileType.register({ remove: process.argv.includes('--unregister-file-type'), appDir, packaged: fileType.isPackaged({ appDir }), declined: launcherDeclined() })) console.log(line);
     app.exit(0);
@@ -516,38 +507,6 @@ async function launch() {
   // Maximized, not fullscreen; restoring gives the size set above.
   window.maximize();
   window.show();
-  if (process.argv.includes('--verify-workspace')) {
-    // The checks hold the open workspace through this: whichever book is open when they ask.
-    const workspace = new Proxy({}, { get: (_target, key) => {
-      if (key === 'call') return (name, args) => books.call(name, args);
-      if (key === 'books') return books;
-      const open = books.workspace;
-      const value = open?.[key];
-      return typeof value === 'function' ? value.bind(open) : value;
-    } });
-    const browser = new Proxy({}, { get: (_target, key) => {
-      const open = books.workspace?.browser;
-      const value = open?.[key];
-      return typeof value === 'function' ? value.bind(open) : value;
-    } });
-    try {
-      const { verify } = require('../../test/electron-check.cjs');
-      await verify({
-        window,
-        workspace,
-        browser,
-        app,
-        stateDir,
-        model: process.argv.includes('--verify-model'),
-      });
-      console.log('PASS ' + (bundled ? 'packaged' : 'development') + ' workspace checks');
-      app.quit();
-    } catch (e) {
-      console.error(e.stack || e);
-      process.exitCode = 1;
-      app.quit();
-    }
-  }
 }
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', (event) => {

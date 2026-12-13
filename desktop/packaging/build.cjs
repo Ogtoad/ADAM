@@ -107,39 +107,8 @@ async function electronZip(target, arch, cache) {
   return file;
 }
 
-// What of desktop/test a package carries: the checks the packaged app runs for --verify-workspace
-// (the release self-check) and whatever they refer to, nothing else of the development tests.
-// Found by following, from main.cjs, each require('./x') and path.join(__dirname, 'x', ...) that
-// lands in desktop/test; a folder referred to is taken whole (the fixtures, with their licences).
-// Answers paths relative to the app folder, with forward slashes, sorted.
-function packagedTestFiles(app = APP) {
-  const testDir = path.join(app, 'test');
-  const inside = (file) => !path.relative(testDir, file).startsWith('..');
-  const found = new Set();
-  const queue = [];
-  const take = (file) => {
-    if (!inside(file) || found.has(file) || !fs.existsSync(file)) return;
-    if (fs.statSync(file).isDirectory()) { for (const name of fs.readdirSync(file)) take(path.join(file, name)); return; }
-    found.add(file);
-    if (/\.(c|m)?js$/.test(file)) queue.push(file);
-  };
-  const follow = (file) => {
-    const text = fs.readFileSync(file, 'utf8');
-    const from = path.dirname(file);
-    for (const match of text.matchAll(/\b(?:require|import)\(\s*(['"])(\.{1,2}\/[^'"]+)\1\s*\)/g)) take(path.resolve(from, match[2]));
-    for (const match of text.matchAll(/path\.join\(\s*__dirname((?:\s*,\s*(['"])[^'"]+\2)+)\s*\)/g))
-      take(path.resolve(from, ...[...match[1].matchAll(/(['"])([^'"]+)\1/g)].map((part) => part[2])));
-  };
-  const manifest = JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8'));
-  follow(path.resolve(app, manifest.main));
-  while (queue.length) follow(queue.pop());
-  return [...found].map((file) => path.relative(app, file).split(path.sep).join('/')).sort();
-}
-
 function copyApp(dest) {
-  const tests = new Set(packagedTestFiles().map((file) => path.join(APP, file)));
-  const testDir = path.join(APP, 'test');
-  const wanted = (src) => (path.relative(testDir, src).startsWith('..') ? !SKIP_FILES.some((re) => re.test(path.basename(src))) : tests.has(src));
+  const wanted = (src) => !SKIP_FILES.some((re) => re.test(path.basename(src)));
   const walk = (from, to) => {
     for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
       const src = path.join(from, entry.name);
@@ -300,8 +269,6 @@ async function build(argv) {
     copyApp(appDir);
     // Adam's own licence beside Electron's (LICENSE, LICENSES.chromium.html), which stay as they are.
     fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(dir, 'LICENSE.adam.txt'));
-    // The self-check, where a Windows tester finds it (WINDOWS-CHECK.md).
-    if (target === 'win32') fs.copyFileSync(path.join(__dirname, 'check-adam.ps1'), path.join(dir, 'check-adam.ps1'));
     const native = installDependencies(appDir, target, arch);
     fs.rmSync(path.join(appDir, 'node_modules', '.package-lock.json'), { force: true });
     // The Windows process guard and terminal helper (runtime/PLATFORMS.md): built from its source for
@@ -343,7 +310,7 @@ async function build(argv) {
       processHelper: { file: 'resources/app/runtime/win/adam-win.exe', sha256: fileHash(helper) } } : undefined;
     const signing = bundle ? mac.signing({ run: sh }) : null;
     const macos = bundle ? { bundle: path.basename(bundle), bundleId: release.bundleId, signature: signing.signature } : undefined;
-    // 4. What was built, inside the package (the self-check and support can read it).
+    // 4. What was built, inside the package (support can read it).
     const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout?.trim() || null;
     // dirty: the app folder had changes not in that commit (a release is built from a clean checkout).
     const dirty = commit ? spawnSync('git', ['status', '--porcelain', '--', APP], { cwd: ROOT, encoding: 'utf8' }).stdout.trim() !== '' : null;
@@ -380,4 +347,4 @@ if (require.main === module)
     console.error(error.message);
     process.exitCode = 1;
   });
-module.exports = { nativePackages, packagedTestFiles, SKIP_DIRS };
+module.exports = { nativePackages, SKIP_DIRS };

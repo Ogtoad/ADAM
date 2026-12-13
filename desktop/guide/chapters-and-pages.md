@@ -14,7 +14,7 @@ A book is chapters, and a chapter is numbered pages; these tools list, open, cre
 - **Reading order** is top to bottom, then left to right. It is worked out from the places and stored nowhere. `page.read`, search, export and the voice all read in this order.
 - **Pinned panels** are not blocks. They belong to the view and stand over every page, keeping their place across page turns. They take their room away from every page: blocks make way for them, so pinning a panel leaves less of the page for blocks (see `panels`).
 
-**Pages are made on demand.** The `+` in the footer (*New page* in the page menu) turns to a new page after the one showing, made of the book's default design template (Article unless changed): its text blocks stand placed and empty, and the page is kept at once. A page of the Blank template has nothing on it, and is kept only once something is put on it. A block that finds no room on its page also makes a new page when there is no next one.
+**Pages are made on demand.** The `+` in the footer (*New page* in the page menu) turns to a new page after the one showing. It has nothing on it, and is kept only once something is put on it. When the book has a default design template (*Default template ▸* in the page menu), the page is made of it: its text blocks stand placed and empty, and the page is kept at once. A block that finds no room on its page also makes a new page when there is no next one.
 
 **A page number** is the one in the footer, counted within its chapter. It names the same page until pages are added, moved or removed before it. To keep hold of a page, keep its `pageId`; to keep hold of a place on it, keep a block id: `canvas.goto { blockId }` shows whichever page holds that block.
 
@@ -22,7 +22,7 @@ A book is chapters, and a chapter is numbered pages; these tools list, open, cre
 
 - `chapter.list {}`: number, id, title, how many pages each has, and which one is showing.
 - `chapter.open { chapterId | number }`: turn to a chapter, at the page the reader was last at. Its pages then fill the footer and the page tools work in it.
-- `chapter.create { title?, position?, open? }`: add a chapter. Its first page is made of the book's default design template when the chapter is first shown. `title` defaults to "Chapter N", `position` (1-based) to the end, `open` to true.
+- `chapter.create { title?, position?, open? }`: add a chapter. Its first page is empty, or made of the book's default design template when it has one. `title` defaults to "Chapter N", `position` (1-based) to the end, `open` to true.
 - `chapter.rename { title, chapterId | number }`: with neither id nor number, the chapter showing.
 - `chapter.move { position, chapterId | number, baseRevision? }`: put a chapter at another place; the others keep their order.
 

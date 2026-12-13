@@ -21,7 +21,7 @@ Both commands work on Linux and on Windows. Each downloads the pinned Electron o
 What each package needs at run time:
 
 - **Linux:** nothing for the terminal bridge and the process guard: a package carries its own helper for them (`runtime/posix/adam-posix`). A checkout where that helper has not been built (`node desktop/runtime/posix/build.cjs`, which needs a C compiler) uses Python 3 instead (standard library only). With neither, terminals do not start and process trees are started without the guard, held only by their process group and, where there is one, a systemd scope. Git, for the Git source. Chromium's sandbox also needs one of two things: unprivileged user namespaces, or `chrome-sandbox` made setuid root.
-- **Windows:** Windows 10 version 1809 or later; nothing beyond the package. The package has had little use on real Windows machines; [WINDOWS-CHECK.md](WINDOWS-CHECK.md) is the check to run there. The executable is not code-signed, so SmartScreen will warn on first run.
+- **Windows:** Windows 10 version 1809 or later; nothing beyond the package. The package has had little use on real Windows machines. The executable is not code-signed, so SmartScreen will warn on first run.
 - **Both, for model features:** live speech, as it is set up at first, needs network access, audio devices and a signed-in ChatGPT account, and the `codex` app-server executable on PATH where the build does not carry Adam's own call module (Settings › Voice, Session offers ways without Codex: a call Adam opens itself with an OpenAI or xAI API key, and one with separate hearing and speaking; `agents/voice/session.cjs` has the contract). Click the voice card to start or sign in. The sign-in is kept in a Codex profile of Adam's own (`Adam Voice/codex-profile` beside the app's state folder) and reused by later calls. Dispatched helpers need a provider, chosen under Settings › Coordination and signed in under Settings › Accounts: the `codex` app-server with a signed-in ChatGPT account (the default), the `claude` CLI signed in, or an OpenAI-compatible endpoint with an API key.
 
 **Development checkout.** Use Node 24 (the version the automated checks run on; the code uses `node:sqlite`, including its backup function), an Electron 43 executable named `electron43` on `PATH`, Python 3 and Git. Run `npm start` from the repository root to launch the source directly; with an Electron 43 under another name, run `<electron> desktop`.
@@ -63,32 +63,7 @@ Every process Adam starts has an owner and dies with it, with everything it star
 - **What Adam shares** (Settings › Sharing): nothing until the owner chooses. The workspace's scope (canvas pages, chosen sources, signals, agent sessions, extra tools) is the most any client gets; each of the four kinds of data also brings `book.search` and `book.readHit`, and canvas pages bring `page.context`; each named client has its own token (shown once, stored as a SHA-256 hash) and its own scope inside it, revocable at once. A client connects through the socket with `mcp-client.cjs --socket=<path>` and `ADAM_TOKEN`, or, when turned on, the loopback streamable-HTTP endpoint at `http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <token>` (foreign Host and Origin headers are refused). Data is served as tools and as resources (`adam://canvas/pages/<page id>` (any page, by its id; the pages of the chapter showing are listed), `adam://canvas/chapters/<number>/pages/<number>` (a page by its place in the book), `adam://sources/<id>`, `adam://sessions[/<runId>]`); signals arrive as `notifications/resources/updated` for subscribed resources and through `signals.poll` for clients that only call tools. A client allowed to see sessions may also attach over AHP, read-only. Anything outside a client's scope answers `Scope denied: …`. Remote access needs a tunnel and is not provided.
 - **Sessions**: summaries carry `adam.role`, `adam.state`, `adam.activity`, `adam.parentSession` and `adam.origin` in `_meta`; a parent's session channel gets `session/childAdded` and `session/childUpdated`; root followers get `root/sessionSummaryChanged` whenever a session's status or activity changes. `listSessions` filters by parent or origin. The tool face is `agent.sessions` (the tree) and `agent.follow` (events since a cursor, with a wait); Activity shows each session.
 
-## Verification
-
-```sh
-npm test
-```
-
-From a checkout, run the real-app check with `npm run check` (the whole check) or `npm run check -- <name> ...` (parts of it, as `test/electron-check.cjs` names them). Each part runs in an app of its own, with state, workspace and voice profile folders that are made for it and removed after it (`dev/check.cjs`); a failing part does not stop the others, and a table at the end gives each part's result, seconds and steps. On Linux with KWin installed the check runs on a display of its own that is on no screen, however it is started (`app/electron/check-display.cjs`): the app's window is maximized and takes the keyboard and the pointer, and would come up over the work of whoever is at the machine. `ADAM_CHECK_VISIBLE=1` shows it on the display in use, for looking at a step. The app does this itself when it is started with `--verify-workspace`, so the bare command below runs on such a display too; on Linux without `kwin_wayland` it prints that the check needs a private display and exits 1, unless `ADAM_CHECK_INSIDE=1` says it is in a virtual display already (CI's `xvfb-run`).
-
-The desktop smoke check launches the app and edits a test document. Use a disposable state directory and a small Git fixture for this check, and `ADAM_VOICE_PROFILE` pointing into it so the check does not use a real Adam Voice profile. Run it twice on the same state directory: the second run checks that books, chapters and the protected book (locked) come back. Run the following with an absolute path to the packaged executable; from a checkout, prefer `npm run check`. For a package, `packaging/self-check.cjs` does this on throwaway state and prints PASS or FAIL (see [RELEASE.md](RELEASE.md), Proving a build).
-
-```sh
-fixture=$(mktemp -d)
-git init -q "$fixture/repo"
-SHELL=/bin/sh ADAM_STATE_DIR="$fixture/state" ADAM_WORKSPACE="$fixture/repo" \
-  /absolute/path/to/adam --verify-workspace
-```
-
-To replay the migration workflow against a package, use an isolated self-check. It reads all shipped guide topics, exercises a call with loopback speech and model fixtures, edits a passage, clicks a widget, approves a command, turns to another chapter and verifies retained content after locking and reopening the book.
-
-```sh
-ADAM_CHECK_ONLY=structure-migration node desktop/packaging/self-check.cjs --exe=/absolute/path/to/adam
-```
-
-`--verify-workspace` dispatches helpers on a stand-in provider to check the run path (tool calls through the broker, cancellation, the record). Add `--verify-model` to also dispatch one assignment on the provider routed for helpers.
-
-Add `--verify-hardware` to capture a short microphone level and send a quiet tone to the selected output. A real call is tried by hand: `test/LIVE-CHECKS.md`, and `ADAM_CHECK_ONLY=codex-route-thinking` (`test/codex-route-thinking.cjs`), which takes a recorded spoken request as the microphone (`ADAM_FAKE_MEDIA=1` with `ADAM_AUDIO_FIXTURE` pointing to a 48 kHz mono WAV). `ADAM_VOICE_PROFILE` can identify an existing authenticated profile.
+## Measuring
 
 To measure prompt reuse at voice and helper startup on the signed-in route (a cold start, a quick reconnect, a restart after a call was cut off, and a later restart), copy a signed-in profile's `auth.json` into an empty folder and run `ADAM_MEASURE_PROFILE=<that folder> electron43 dev/measure-startup-cache.cjs` from `desktop/` (`--later-minutes N`, default 12, or `--skip-later`). It prints the cache metrics it recorded. The Codex app-server reports cached input tokens for the helper only; the realtime voice reports audio duration and no token counts, so for the voice it measures startup latency.
 

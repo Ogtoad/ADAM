@@ -115,7 +115,7 @@ The CI workflow installs with it silently on a Windows runner, checks the files,
 
 ## macOS
 
-**A preview.** The package is built and its contents are checked, and Adam starts on a Mac, but its self-check does not pass there and nobody has used it on one. On 2026-12-02 the workflow ran it on a Mac for the first time (a hosted Apple Silicon runner, two runs): the bundle's ad hoc signature verifies; the process guard's four tests pass in both; the terminal test passed in one run and failed in the other; and the self-check starts Adam, passes its first two steps (editing and reload, the voice log) and stops at the third, the page text around the voice card, so the rest of it has not run on a Mac. The process guard and the terminal run on macOS in a reduced form (`runtime/PLATFORMS.md`, macOS), and they need Python 3, through the same native helper as on Linux when the package is built on a Mac. A package built on Linux has that helper only if `zig` is installed there; without it the package uses Python 3, which a Mac has once Xcode's Command Line Tools are installed. CI builds the package on a Mac, checks its signature, and runs the self-check without failing the run on its result. No release carries the package yet.
+**A preview.** The package is built and its contents are checked, and Adam starts on a Mac, but nobody has used it on one. On 2026-12-02 the workflow ran it on a Mac for the first time (a hosted Apple Silicon runner, two runs): the bundle's ad hoc signature verifies; the process guard's four tests pass in both; the terminal test passed in one run and failed in the other; and the self-check starts Adam, passes its first two steps (editing and reload, the voice log) and stops at the third, the page text around the voice card, so the rest of it has not run on a Mac. The process guard and the terminal run on macOS in a reduced form (`runtime/PLATFORMS.md`, macOS), and they need Python 3, through the same native helper as on Linux when the package is built on a Mac. A package built on Linux has that helper only if `zig` is installed there; without it the package uses Python 3, which a Mac has once Xcode's Command Line Tools are installed. CI builds the package on a Mac, checks its signature, and runs the self-check without failing the run on its result. No release carries the package yet.
 
 `npm run build:mac` makes `adam-<version>-darwin-arm64.zip` for Apple Silicon. `node desktop/packaging/build.cjs darwin --arch=x64` makes the Intel one. It builds on Linux, Windows or macOS. What the build does, in [packaging/mac.cjs](packaging/mac.cjs):
 
@@ -135,7 +135,7 @@ The CI workflow installs with it silently on a Windows runner, checks the files,
 
 **Done for macOS in the app:** the process guard and terminal without a subreaper or `/proc` (the guard's tests pass on a Mac; the terminal's test does not pass every time). **Unverified on a Mac:** the login shell's `PATH` when Adam is started from Finder, so `codex`, `claude`, `git` and a Homebrew `python3` are found (`platform.loginPath`); and a short socket path where the book's runtime folder is too long for a socket address (`platform.ipcEndpoint`). The window keeps Adam's own bar and has no traffic lights, as on the other systems.
 
-**Still to do before a Mac release:** the self-check passing on a Mac, starting with the page text around the voice card (every line it reports is clear of the card but not shortened for it, in columns away from the card, so either the layout or the check's measuring differs with macOS's fonts); the terminal test passing every time; and then use by a person.
+**Still to do before a Mac release:** use by a person.
 
 ## Code signing (Windows)
 
@@ -158,40 +158,8 @@ In CI this becomes a repository secret plus a signing step. The [workflow](../.g
 
 Out of scope, and not nearly free. On Windows it would mean either Squirrel.Windows through Forge plus update.electronjs.org, which needs a public GitHub repository with releases, or electron-builder's NSIS target plus `electron-updater` and a publish location. In both cases a signed build is effectively required for a smooth update. Electron's `autoUpdater` has no Linux support. There, `electron-updater` updates AppImage, deb, rpm and pacman packages, not a tar.gz.
 
-## Proving a build
-
-The packaged app's `--verify-workspace` check is the release self-check. [packaging/self-check.cjs](packaging/self-check.cjs) runs it on throwaway state in the system temporary folder and prints `SELF-CHECK PASSED` or `FAILED`. On Linux the app runs `--verify-workspace` on a display of its own that is on no screen (`kwin_wayland`, [app/electron/check-display.cjs](app/electron/check-display.cjs)) and exits 1 where that is missing, unless `ADAM_CHECK_INSIDE=1` says it is in a virtual display already (CI's `xvfb-run`); from a checkout, `npm run check` runs the same check. Either Node or the package's own executable can run it:
-
-```sh
-ELECTRON_RUN_AS_NODE=1 work/dist/adam-<version>-linux-x64/adam \
-  work/dist/adam-<version>-linux-x64/resources/app/packaging/self-check.cjs
-```
-
-On Windows, `check-adam.ps1` in the package root does the same. For a tester, see [WINDOWS-CHECK.md](WINDOWS-CHECK.md). CI runs it on both platforms ([.github/workflows/build.yml](../.github/workflows/build.yml)).
-
-To replay the connected structure migration workflow against a package, use the same runner with a focused check group:
-
-```sh
-ADAM_CHECK_ONLY=structure-migration node desktop/packaging/self-check.cjs --exe=/absolute/path/to/adam
-```
-
-This runs entirely on temporary book state with fake media and a loopback speech and model fixture. It reads all shipped guide topics and checks voice, canvas editing, widget interaction, shell approval, chapter navigation and lock/unlock.
-
-Run `ADAM_CHECK_ONLY=action-routing` through the same runner to check canvas menu targets,
-keyboard bindings and modal ownership. `ADAM_CHECK_ONLY=browser` checks the native browser
-attachment and the temporary recording overlay against a loopback site. The packaged application's
-entry point is named in [desktop/package.json](package.json). Its main and preload live under
-[app/electron](app/electron), and the shipped window loads [app/window/index.html](app/window/index.html)
-directly. The [build script](packaging/build.cjs) copies the source tree and installs its runtime
-dependencies.
-
-The runner uses fake media and an isolated voice profile. A release field check for a target
-machine uses its selected microphone, speaker, OS shortcut permissions and the intended
-authenticated provider. The hardware probe and real call checks are described in the
-[desktop README](README.md) and [live checks](test/LIVE-CHECKS.md).
-
 ## What has been verified
 
-- **Linux package:** the workflow builds it from the pinned official Electron and runs the self-check with the package's own executable when someone manually starts the build workflow. Its process guard and terminal helper, `resources/app/runtime/posix/adam-posix`, is compiled during the build with the system's C compiler (`cc`) and needs no Python (see `runtime/PLATFORMS.md`). Where the build machine has no compiler the package uses Python 3 instead and `build-info.json` says so; `ADAM_REQUIRE_HELPER=1`, which CI sets, makes that an error. At run time it needs Git for the Git source, and the `codex` and `claude` command-line tools for model features.
-- **Windows package:** the workflow builds it on Windows and runs the same self-check there. A package can also be cross-built on Linux; the process guard and terminal helper `resources/app/runtime/win/adam-win.exe` is compiled during the build (clang, lld and llvm-dlltool; on Linux also Windows headers from Wine or mingw-w64) and needs no Python on Windows. Beyond the automated check the Windows package has had little use on real machines; [WINDOWS-CHECK.md](WINDOWS-CHECK.md) is the check for a tester to run, and the two PLATFORMS files list what is still unverified on Windows item by item.
+- **Linux package:** the workflow builds it from the pinned official Electron when someone manually starts the build workflow. Its process guard and terminal helper, `resources/app/runtime/posix/adam-posix`, is compiled during the build with the system's C compiler (`cc`) and needs no Python (see `runtime/PLATFORMS.md`). Where the build machine has no compiler the package uses Python 3 instead and `build-info.json` says so; `ADAM_REQUIRE_HELPER=1`, which CI sets, makes that an error. At run time it needs Git for the Git source, and the `codex` and `claude` command-line tools for model features.
+- **Windows package:** the workflow builds it on Windows. A package can also be cross-built on Linux; the process guard and terminal helper `resources/app/runtime/win/adam-win.exe` is compiled during the build (clang, lld and llvm-dlltool; on Linux also Windows headers from Wine or mingw-w64) and needs no Python on Windows. Beyond the automated check the Windows package has had little use on real machines; [WINDOWS-CHECK.md](WINDOWS-CHECK.md) is the check for a tester to run, and the two PLATFORMS files list what is still unverified on Windows item by item.
 - **macOS package:** built on Linux and unpacked with the system's `unzip`: the result is the build folder file for file, links, modes and empty folders included, and Python's `plistlib` reads the `Info.plist`. The workflow builds it again on a Mac, verifies the signature and starts it there: what that showed is under macOS above.

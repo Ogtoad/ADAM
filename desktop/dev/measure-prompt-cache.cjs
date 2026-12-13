@@ -17,7 +17,7 @@ const { randomUUID } = require('node:crypto');
 const { createModels } = require('../agents/providers/models.cjs');
 const { createCacheMetrics } = require('../agents/providers/cache-metrics.cjs');
 const { profileFor, readUsage, inputCost } = require('../agents/providers/endpoint-cache.cjs');
-const { fakeCacheEndpoint } = require('../test/fake-cache-endpoint.cjs');
+const { fakeCacheEndpoint } = require('./fake-cache-endpoint.cjs');
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes('--' + name);

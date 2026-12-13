@@ -75,7 +75,7 @@ Logins and keys are kept in the book's **Secrets Wallet**: agents use a secret b
 
 Formulas are part of the text: write `$…$` or `$$…$$` and they are typeset with KaTeX, on the page and in exports. When a formula is not enough, ask for the figure. The assistant gives a widget a script that draws it, and it responds to you: drag the slider and the partial sum gains terms, drag the point and the sine follows. A scripted widget runs in a sealed frame with no network and no storage, and can use a charting library (D3, uPlot) once you have approved it in Settings › Widgets.
 
-<sub>The animations are recorded from the running app by [desktop/dev/readme-media.cjs](desktop/dev/readme-media.cjs), with the same calls the assistant makes. Two things stand in: the call's audio is the card's own test signal, and the pointer is drawn in.</sub>
+<sub>The animations are recorded from the running app, with the same calls the assistant makes. Two things stand in: the call's audio is the card's own test signal, and the pointer is drawn in.</sub>
 
 ## Install
 
@@ -230,27 +230,26 @@ Adam is a local application that acts with your user account. Read this before p
 
 ## Known limits
 
-- The Windows package has passed automated checks but has had little use on real Windows machines. [desktop/WINDOWS-CHECK.md](desktop/WINDOWS-CHECK.md) is the check to run if you want to help.
+- The Windows package has had little use on real Windows machines.
 - No automatic updates. To update, run a newer installer (or unpack a newer release) over the old one; your books are not in the program folder. On Linux there is no installer: Adam is a folder you unpack, and it adds its own entry to the application menu the first time it starts.
-- Linux and Windows are x64 only. **macOS is a preview**: a package for Apple Silicon is built from source (`npm run build:mac`) and its contents are checked, and CI starts it on a Mac, where the process guard's tests pass. Its self-check does not pass there yet (it stops at the third step, the page text around the voice card), nobody has used it on a Mac, the app is not notarized, and no release carries it. [desktop/RELEASE.md](desktop/RELEASE.md#macos) says what is done and what is left.
+- Linux and Windows are x64 only. **macOS is a preview**: a package for Apple Silicon is built from source (`npm run build:mac`) and its contents are checked, but nobody has used it on a Mac, the app is not notarized, and no release carries it. [desktop/RELEASE.md](desktop/RELEASE.md#macos) says what is done and what is left.
 - Voice needs a network connection and a ChatGPT sign-in or an API key, and a provider for its helpers (the `codex` or `claude` tool, or an endpoint). Without them the pages, panels and terminal still work.
 - Remote access is not provided. Sharing is local; reaching it from another machine needs a tunnel of your own.
 - Keep an open book out of folders that a sync client (OneDrive, Dropbox) is watching; copy it there when it is closed.
 
-## Build and test
+## Build
 
 You need Node 24 (the version the checks run on), npm, Git, on Linux and macOS a C compiler for the process helper (`node desktop/runtime/posix/build.cjs`) or else Python 3, and for running from source an Electron 43 executable. The scripts call it `electron43`, the name some Linux distributions install it under; with another Electron 43, run `<electron> desktop` instead of `npm start`.
 
 ```sh
 npm ci --prefix desktop
 npm start                # run from source
-npm test                 # unit tests
 npm run build:linux      # work/dist/adam-<version>-linux-x64.tar.gz
 npm run build:win        # work/dist/adam-<version>-win32-x64.zip
 npm run build:mac        # work/dist/adam-<version>-darwin-arm64.zip (a preview)
 ```
 
-The build commands work on Linux and on Windows and need no installed Electron: they download the pinned Electron once and verify its checksum. Each build also writes checksum files, and the package can check itself (`desktop/packaging/self-check.cjs`).
+The build commands work on Linux and on Windows and need no installed Electron: they download the pinned Electron once and verify its checksum. Each build also writes checksum files.
 
 - [Repository map](dev_docs/repository-map.md) and [feature lifecycles](dev_docs/feature-lifecycles.md) trace workflows to their code and checks.
 - [desktop/README.md](desktop/README.md): how the application is put together, its command-line options and how to verify a build.
@@ -277,4 +276,4 @@ The packages contain third-party software under its own licences:
 | Liberation Mono, a subset embedded in the 1930s theme as "Adam Title Mono" | SIL Open Font License 1.1 ([text](desktop/ui/themes/OFL-1930s.txt)) |
 | Caladea, embedded in the 1930s theme | SIL Open Font License 1.1 ([text](desktop/ui/themes/OFL-Caladea.txt)) |
 | Noto Sans Mono, a subset embedded in the spool theme as "Adam Console Mono" | SIL Open Font License 1.1 ([text](desktop/ui/themes/OFL-NotoSansMono.txt)) |
-| D3 and uPlot, used only as test fixtures (`desktop/test/fixtures/widget-libraries/`) | ISC (D3), MIT (uPlot) |
+

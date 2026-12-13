@@ -28,7 +28,7 @@ Or ask:
 
 The text appears on the page as you watch.
 
-*(The assistant calls `canvas.write { markdown: "## Trip to Lisbon\n\n- Passport\n- …" }` and gets back the ids of the new blocks; with no place given, they fill the next empty block of a page made from a template (on a new chapter's first page, its *Title*), and go in free room on a page with none. To change a line later it reads the page with `page.read` and revises it with `canvas.revise`.)*
+*(The assistant calls `canvas.write { markdown: "## Trip to Lisbon\n\n- Passport\n- …" }` and gets back the ids of the new blocks; with no place given, they go in free room on the page, or fill the next empty block of a page made from a template. To change a line later it reads the page with `page.read` and revises it with `canvas.revise`.)*
 
 Try a correction:
 
@@ -72,7 +72,7 @@ Click the chapter in the footer and choose **New chapter**, type a name and pres
 
 > "Start a new chapter called 'Budget'."
 
-The window turns to the new chapter's first page, made of the book's default template. Click the chapter in the footer again to go back, rename a chapter or change the order. Page numbers count within the chapter showing.
+The window turns to the new chapter's first page. Click the chapter in the footer again to go back, rename a chapter or change the order. Page numbers count within the chapter showing.
 
 *(`chapter.create { title: "Budget" }`. `chapter.list` shows them all; `chapter.open { number: 1 }` turns back. Deleting a chapter is yours alone, from the same list.)*
 

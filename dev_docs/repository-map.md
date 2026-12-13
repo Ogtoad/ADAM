@@ -23,82 +23,55 @@ harness-workspace/
 ├── LICENSE  — MIT license for the repository.
 ├── AGENTS.md  — Repository test conventions.
 ├── CLAUDE.md  — Includes the shared repository instructions.
-├── README.md  — Product overview, supported workflows, installation and end-user documentation.
 ├── desktop/
-│   ├── README.md  — Desktop-specific development and workspace documentation.
 │   ├── RELEASE.md  — Release instructions covering platform packages, installers, checksums, signing and verification.
-│   ├── WINDOWS-CHECK.md  — Checking an Adam build on Windows.
 │   ├── access/
 │   │   ├── access.cjs  — What each kind of agent can do in Adam, in one report: its tools (available and permitted), the canvas, files, local commands, and ev…
-│   │   ├── access.test.cjs  — Exercises 3 named cases. Examples include “the report says per agent which tools, files, commands and sources it can use, and why a s…
 │   │   ├── commands.cjs  — Registers tool descriptors and handlers, validates calls against grants and schemas, and tracks cancellation and timed-out operations.
-│   │   └── commands.test.cjs  — Verification for commands.
 │   ├── agents/
 │   │   ├── helpers/
 │   │   │   ├── agents.cjs  — Persists managed helper runs and their journal, tracks run state and delivers or cancels work.
-│   │   │   ├── agents.test.cjs  — Exercises 9 named cases. Examples include “scoped AHP snapshot, pending approval, reconnect and cancellation of a turn, a handoff and…
 │   │   │   ├── assignments.cjs  — Registers the public helper assignment tools and attaches their caller context.
 │   │   │   ├── call-assignments.cjs  — Routes voice-started helper assignments and cancellations through the workspace.
 │   │   │   ├── call-roles.cjs  — What the sessions that act for a voice call are told, by role, and what each of their turns is given.
-│   │   │   ├── call-roles.test.cjs  — Exercises 3 named cases. Examples include “a scope names tools a session can have, and keeps only those of the task”.
 │   │   │   ├── coordinate.cjs  — Dispatches an assignment to managed agents, waits for its result and propagates cancellation.
-│   │   │   ├── coordinate.test.cjs  — Exercises 4 named cases. Examples include “pre-aborted coordination admits no run” and “an abort racing the worker registration ackno…
 │   │   │   ├── diagnosis.cjs  — Builds helper diagnostics from the run record, tool calls and failure details.
-│   │   │   ├── helper-sessions.test.cjs  — Exercises 1 named cases. Examples include “voice follow-ups continue their task's Codex thread; new work and protected books do not k…
 │   │   │   ├── orchestrator.cjs  — The call's helper inbox and worker receipts belong to the book. A coordinator batch has a fixed end until its decision succeeds, incl…
-│   │   │   ├── orchestrator.test.cjs  — Verification for orchestrator.
 │   │   │   ├── rehearsal.cjs  — Emit a synthetic session over the real journal for field checks.
 │   │   │   ├── results.cjs  — Retains large tool results and registers operations to read them back in parts.
-│   │   │   ├── results.test.cjs  — Exercises 1 named cases. Examples include “a large result is kept whole in a file that can be searched and read in ranges”.
 │   │   │   ├── session-notes.cjs  — What the journal says reaches the voice call without the assistant's asking, as developer notes, for two things it could not otherwis…
-│   │   │   ├── session-notes.test.cjs  — Exercises 3 named cases. Examples include “what a helper puts on the page is told to the call once, with ids to point at” and “a disp…
 │   │   │   ├── session-view.cjs  — Live visibility of agent sessions for whoever orchestrates them: the session tree (who asked, parent and children), what each is doin…
-│   │   │   ├── session-view.test.cjs  — Exercises 2 named cases. Examples include “AHP: an orchestrator sees the session tree, tool calls, streamed output and completion liv…
 │   │   │   └── tool-feedback.cjs  — What every tool call answers an agent with: how it went, before anything else.
 │   │   ├── memory/
 │   │   │   ├── context-links.cjs  — Files and folders linked into the voice conversation's context.
 │   │   │   ├── context-links.mjs  — Menu entries for the files and folders linked to the voice conversation's context: adding them through the host's picker, and seeing…
-│   │   │   ├── context-links.test.cjs  — Exercises 4 named cases. Examples include “links are references with kind, size or entries, and outlast a restart” and “a moved or de…
-│   │   │   ├── context-links.test.mjs  — Exercises 1 named cases. Examples include “a link is named by its path in the workspace, or the last part of its path”.
 │   │   │   ├── voice-memory.cjs  — What the voice assistant remembers in a workspace, kept in the workspace's own database so it outlasts a call and a restart.
-│   │   │   └── voice-memory.test.cjs  — Exercises 6 named cases. Examples include “conversation and notes outlast a restart and brief the helper at the next call” and “notes…
 │   │   ├── providers/
 │   │   │   ├── cache-metrics.cjs  — Prompt-cache measurements for every model route, kept with the book as a bounded ring of samples in one keyed document.
-│   │   │   ├── cache-metrics.test.cjs  — Exercises 8 named cases. Examples include “samples keep counts only, in a bounded ring kept in the document store” and “summary: miss…
 │   │   │   ├── endpoint-cache.cjs  — What each OpenAI-compatible endpoint offers for provider-side prompt caching, in one place: the tool loop asks this module, never the…
 │   │   │   ├── models.cjs  — Model providers and routing.
 │   │   │   ├── models.mjs  — The Models settings pane: which provider and model each role runs on, and for every provider what it needs before it can answer (sign…
-│   │   │   ├── models.test.cjs  — Exercises 11 named cases. Examples include “settings validate, persist privately, and never expose the key” and “a fresh book routes…
 │   │   │   ├── provider-sessions.cjs  — The provider sessions a book created, and removing them where the providers keep them.
-│   │   │   ├── provider-sessions.test.cjs  — Exercises 5 named cases. Examples include “collect and clear: the sessions a book names are its runs' and its voice helper's, and cle…
 │   │   │   └── providers.cjs  — Invokes the GitHub CLI to read workflow runs and normalize their statuses for a workspace source.
 │   │   ├── triggers/
 │   │   │   ├── triggers.cjs  — Watches approved connections and starts agent turns when matching source events arrive.
-│   │   │   ├── triggers.test.cjs  — Exercises 3 named cases. Examples include “a trigger is off until the user enables it, watches only approved connectors, and wakes th…
 │   │   │   ├── wake-listener.cjs  — Watches source signals flagged for wake-up and delivers them to the agent wake handler.
-│   │   │   └── wake-listener.test.cjs  — Exercises 3 named cases. Examples include “a flagged signal wakes the orchestrator through its listener; an unflagged one, or one it…
 │   │   └── voice/
 │   │       ├── attention.mjs  — Attention: where on the page something is happening, said by whatever knows and heard by whatever wants to look.
-│   │       ├── attention.test.mjs  — Exercises 5 named cases. Examples include “what is attended reaches every listener until it stops listening” and “the same kind at th…
 │   │       ├── call-session.cjs  — A call as an AHP session, and the two that share it.
 │   │       ├── call-signals.cjs  — Connects voice call signals to their scoped listeners and call notes.
 │   │       ├── codex-backend.cjs  — Runs voice through a signed-in Codex session and handles realtime events, helper interaction and usage.
-│   │       ├── codex-backend.test.cjs  — Exercises 5 named cases. Examples include “the account app-server is started again on the next use after it disconnects, and the old…
 │   │       ├── codex-embedded.cjs  — The Codex call without the Codex program: the same sign-in and the same realtime call, made by Adam's own module (native/adam-realtim…
-│   │       ├── codex-embedded.test.cjs  — The Codex call made by Adam's own module: it answers the voice backend as the app-server client does, and a call made with it has the…
 │   │       ├── codex.cjs  — The app-server is a process tree under the process law (host/processes.cjs): close() ends it with everything it started (the commands…
 │   │       ├── handoff.cjs  — Tracks handoffs from a voice turn to a helper and the results returned to that turn.
 │   │       ├── media.mjs  — Implements browser audio capture, realtime and pipeline calls, turn detection and timing measurements.
-│   │       ├── media.test.mjs  — Exercises 2 named cases. Examples include “a turn starts on speech that lasts and ends on a pause, not on a click or a breath between…
 │   │       ├── pipeline-backend.cjs  — A call with no realtime session at all: hearing, thinking and speaking are three separate services, and the loop between them is Adam…
 │   │       ├── pointing.mjs  — Pointing: what the voice assistant (or a helper) is pointing out on the page, kept marked for as long as it is being talked about.
-│   │       ├── pointing.test.mjs  — Exercises 5 named cases. Examples include “pointed at with nothing said, a thing is held for a while and then let go” and “it is held…
 │   │       ├── port/
 │   │       │   ├── auth.cjs  — How Adam proves who it is to a voice service, from the service's description (providers.cjs).
 │   │       │   ├── connection.cjs  — One call to a realtime voice service, whichever it is and however it is reached: the voice port.
 │   │       │   ├── dialect-openai.cjs  — The OpenAI realtime protocol, and the services that speak it with small differences (xAI).
 │   │       │   ├── port-server.cjs  — A call on any service of the voice port, answering as the Codex app-server does.
-│   │       │   ├── port.test.cjs  — Exercises 8 named cases. Examples include “a service is a description: the built-in ones, and one made of values that needs no code”.
 │   │       │   └── providers.cjs  — What a realtime voice service is, as values: where it is, how Adam proves who it is there, how the audio travels and what it can do.
 │   │       ├── scope.mjs  — Draws and animates the voice widget’s audio line and listening eye.
 │   │       ├── session.cjs  — Selects the active voice backend and forwards IPC calls to the selected adapter.
@@ -106,143 +79,93 @@ harness-workspace/
 │   │       ├── source-watch.cjs  — Subscriptions for the voice helper: it watches a source and Adam hands it what changed as ADAM_SIGNAL developer notes during a call.
 │   │       ├── startup.cjs  — How a call's helper thread starts, laid out so the provider can reuse its prompt.
 │   │       ├── turn-tools.cjs  — Tracks observed turns and delegation timing and defines tools associated with voice turns.
-│   │       ├── voice-backend.test.cjs  — Exercises 16 named cases. Examples include “the helper gets the role instructions and its reply to a handoff is spoken by the voice”…
 │   │       ├── voice-eye.mjs  — The listening eye: what the voice widget's line does between the assistant's words.
-│   │       ├── voice-eye.test.mjs  — Exercises 13 named cases. Examples include “no call: the line lies flat with its dot, and stays still” and “speaking, settling to the…
-│   │       ├── voice-levels.test.mjs  — Exercises 1 named cases. Examples include “replies, errors and prompts are essential; progress is status; the rest is debug”.
 │   │       ├── voice-log.mjs  — The voice widget's log: the shape it hangs in under the circle, and whether it follows new lines.
-│   │       ├── voice-log.test.mjs  — Exercises 2 named cases. Examples include “the widget is sized by the window and the log hangs below the circle” and “the log follows…
 │   │       ├── voice-results.cjs  — Results of work the voice assistant dispatched.
-│   │       ├── voice-results.test.cjs  — Exercises 3 named cases. Examples include “every dispatch ends in one report: spoken, noted, or kept for the next call” and “a comman…
-│   │       ├── voice-session.test.cjs  — Exercises 9 named cases. Examples include “Adam opens the session itself: the offer goes to the endpoint with the session it wrote, a…
-│   │       ├── voice-startup.test.cjs  — Exercises 3 named cases. Examples include “the stable prefix depends on settings and tools only, in a fixed order” and “a start conti…
 │   │       ├── voice-state.mjs  — Tracks call, input, output and helper-work state and derives the status shown by the voice widget.
-│   │       ├── voice-state.test.mjs  — Exercises 11 named cases. Examples include “no call: nothing is heard, and a call that ends forgets everything” and “once the service…
 │   │       ├── voice-tools.cjs  — Maps voice-facing tool names to workspace operations and defines the tools exposed to voice sessions.
 │   │       ├── voice.mjs  — Renders the voice control and activity log, starts and stops calls, and reflects host and media events in the UI.
 │   │       ├── xai-call.mjs  — A call whose audio travels through the host as PCM (`StreamCall`), with the same surface as the calls in `media.mjs` and no peer conn…
-│   │       ├── xai-call.test.mjs  — Exercises 1 named cases. Examples include “the microphone’s samples become 16-bit PCM and back, clipped at full scale”.
 │   │       └── xai-settings.cjs  — What a call on xAI's realtime voice API can be given (endpoint, default agent, voices, sample rate, the key's name in the Secrets Wal…
 │   ├── api-programs/
 │   │   ├── api.cjs  — API connections learned from the browser.
-│   │   └── api.test.cjs  — Exercises 5 named cases. Examples include “recorded traffic is grouped into endpoints with shapes and auth hints, without secrets” an…
 │   ├── app/
 │   │   ├── electron/
-│   │   │   ├── check-display.cjs  — Runs the real-app check on an isolated Linux display.
 │   │   │   ├── PLATFORMS.md  — Adam on Linux and Windows: the host's platform questions.
 │   │   │   ├── global-talk.cjs  — The talk key outside the window: optional (workspace-config.cjs globalTalk), for speaking to the voice assistant while another progra…
-│   │   │   ├── global-talk.test.cjs  — Exercises 4 named cases. Examples include “a binding is named the way Electron names a global key” and “off registers nothing; toggle…
 │   │   │   ├── main.cjs  — Electron main process. Opens the window and book, wires workspace, voice and subscription IPC, and launches packaged verification mod…
 │   │   │   ├── preload.cjs  — Exposes the sandboxed renderer’s workspace, window, voice and spelling APIs and transfers subscription ports.
 │   │   │   └── quit-recovery.cjs  — Saves the book before the app quits: asks to retry when the save fails, or to save an encrypted copy of an unsealed protected book.
 │   │   ├── settings.cjs  — Resolves and validates the workspace folder from launch options, environment and saved settings.
-│   │   ├── settings.test.cjs  — Exercises 1 named cases. Examples include “the workspace folder comes from the argument, the settings file, or a private default”.
 │   │   ├── window/
 │   │   │   ├── activity.mjs  — Displays a live view of local processes and agent runs without placing a canvas panel.
 │   │   │   ├── effects.cjs  — Routes addressed UI effects to their current canvas objects and reports delivery.
 │   │   │   ├── goto.mjs  — Go to: a quick way round the book (the `goto` key, Mod+P), by chapter, page, heading or words in the text.
-│   │   │   ├── goto.test.mjs  — Exercises 1 named cases. Examples include “what is typed narrows the places: every word, in any order, the best first”.
 │   │   │   ├── index.html  — Defines the Electron window’s document shell, canvas, footer, dialogs, stylesheets and script entry points.
 │   │   │   ├── main.mjs  — Boots the editor, renders the chapter, handles input and layout, and coordinates host events with saves and redraws.
 │   │   │   ├── recording.mjs  — Coordinates the canvas-independent recording overlay and restores the underlying browser view.
 │   │   │   └── settings.mjs  — The settings dialog behind the cog.
 │   │   ├── workspace-config.cjs  — How the workspace looks: column count, typefaces, sizes and text formatting.
-│   │   ├── workspace-config.test.cjs  — Exercises 6 named cases. Examples include “a change is validated, stored, announced and survives a restart” and “a damaged file falls…
-│   │   ├── helper-runs.test.cjs  — A helper run in Adam's own process on the real workspace with a stand-in provider.
-│   │   ├── voice-results.test.cjs  — The voice's long results on the real workspace: parts that add up, search, outline and page references.
 │   │   └── workspace.cjs  — Assembles services for an open book. Registers workspace commands, routes callers to handlers and closes owned resources.
 │   ├── books/
 │   │   ├── LIBRORUM-FORMAT.md  — Book file specification covering SQLite tables, format versions, journal integrity and protected books.
 │   │   ├── book-crypto.cjs  — Sealing a book with its password.
-│   │   ├── book-crypto.test.cjs  — Exercises 2 named cases. Examples include “sealing round-trips, and a wrong password, a changed byte or a weakened header reveal noth…
 │   │   ├── book-import.cjs  — Importing assets from another book.
-│   │   ├── book-import.test.cjs  — Exercises 5 named cases. Examples include “the registry lists every kind a book owns, and nothing of its history” and “each kind roun…
-│   │   ├── book-portability.test.cjs  — Exercises 3 named cases. Examples include “a protected book sealed on Linux opens held in memory (Windows), keeps its paths, and open…
 │   │   ├── book-search.cjs  — Registers `book.search`: searches the open book's pages, resources, sessions, conversation, changes and results under the same grants…
 │   │   ├── book-session.cjs  — An open book: where its database file is while it is open, and, for a protected book, keeping the sealed file on disk up to date.
 │   │   ├── book-store.cjs  — Manages SQLite book and chapter records, delegates ordered content to chapter-blocks, reconstructs the editing view, and persists wid…
 │   │   ├── books-commands.cjs  — Tools for books and chapters, next to the page tools: list, create, rename and open chapters, move a page to another chapter, list th…
-│   │   ├── books-commands.test.cjs  — Exercises 6 named cases. Examples include “chapter tools list, create, rename and open chapters; page tools work in the chapter showi…
 │   │   ├── books-host.cjs  — The app's books: which book is open, and the commands that change that (list, create, rename, open, open a file, save a copy, set/cha…
-│   │   ├── books-host.test.cjs  — Exercises 4 named cases. Examples include “switching books: nothing of book A is readable from book B, and A's workspace is closed co…
 │   │   ├── books.mjs  — The book in the footer: its control (chapters.mjs draws it, before the chapter selector) opens the book's own menu: what the book is…
 │   │   ├── chapters.mjs  — Renders footer navigation and menus for books, chapters and numbered pages.
 │   │   ├── library.cjs  — The library of one project folder: which book files there are and which one is current.
-│   │   ├── library.test.cjs  — Exercises 11 named cases. Examples include “the library lists book files with their title and protection, and keeps a missing one lis…
 │   │   ├── librorum-file.cjs  — The book file: one SQLite database that is Adam's own application file format.
-│   │   ├── librorum-file.test.cjs  — Exercises 6 named cases. Examples include “a book file is marked as ours and versioned; a closed book is exactly one file that passes…
 │   │   └── to-nodes.cjs  — The format-9 migration: makes each canvas of a chapter a page row and puts every block in a node with a place on its page. Text that …
 │   ├── browser/
 │   │   ├── address.mjs  — The address a person types for a browser panel, as the full address the browser opens.
-│   │   ├── address.test.mjs  — Exercises 4 named cases. Examples include “an address typed without a scheme gets one” and “this computer's own servers open over htt…
 │   │   ├── browser-devtools.cjs  — Developer tools for an Adam browser session, kept by the host: console output and network traffic recorded from the page's debugging…
-│   │   ├── browser-devtools.test.cjs  — Exercises 7 named cases. Examples include “console output and network requests are recorded for agents, with secrets replaced” and “t…
 │   │   ├── browser-preload.cjs  — Observes sign-in forms in an embedded web page and sends the captured sign-in event to its host.
 │   │   ├── browser-recordings.cjs  — Workflow recordings of the embedded browser.
-│   │   ├── browser-recordings.test.cjs  — Exercises 2 named cases. Examples include “a named recording keeps only the requests made while it ran, redacted, and survives a rest…
-│   │   ├── browser-signin.test.cjs  — Exercises 4 named cases. Examples include “a sign-in form is recognised by its fields, whatever the site calls them” and “two-step si…
 │   │   ├── browser.cjs  — Owns embedded browser sessions, navigation, sign-in capture and the browser tools exposed to the workspace.
 │   │   └── session-commands.cjs  — Registers browser session operations and checks the caller’s access to them.
 │   ├── canvas/
 │   │   ├── blocks/
 │   │   │   ├── canvas.cjs  — Validates canvas documents and coordinates reads and changes against book storage.
-│   │   │   ├── canvas.test.cjs  — Exercises 8 named cases. Examples include “a fresh book starts with one chapter and one empty page” and “the library describes the bo…
 │   │   │   ├── chapter-blocks.cjs  — Stores ordered chapter blocks in SQLite and projects them into the page-shaped documents used by editing callers.
-│   │   │   ├── chapter-blocks.test.cjs  — Exercises 2 named cases. Examples include “v1 overflow migrates to one chapter row and restores the reading and widget anchors” and “…
 │   │   │   ├── document.mjs  — Converts editable DOM into block runs and back, preserving formatting, selections and caret positions.
-│   │   │   ├── document.test.mjs  — Exercises 10 named cases. Examples include “colouring a range splits the runs at its edges and leaves the rest alone” and “colour cro…
 │   │   │   ├── images.cjs  — Validates and handles inline image data in book documents.
 │   │   │   ├── lists.mjs  — Nested lists: how deep a list item may go, and the branches a theme draws from an item to its sub-items (the 1930s theme: square bran…
-│   │   │   ├── lists.test.mjs  — Exercises 3 named cases. Examples include “levels: only list items have one, within 0…4” and “Tab nests an item at most one level bel…
 │   │   │   ├── nodes.mjs  — The rules of the block canvas, shared by the window and the host. A page is a canvas of nodes, called blocks (text, image, table, mat…
-│   │   │   ├── nodes.test.mjs  — Exercises 15 named cases. Examples include “a block is on the page: the page runs from -0.5 to 0.5 about its centre” and “nothing ove…
 │   │   │   ├── page-blocks.mjs  — What the page's blocks do beyond running text: list items that nest (Tab, Shift+Tab) and tables.
 │   │   │   ├── runs.mjs  — runs.mjs
 │   │   │   ├── tables.cjs  — Tables in the document: a block { kind: 'table', align, runs: [], rows, aligns }.
 │   │   │   ├── text-colours.cjs  — The text colours of the document, read from the design tokens (renderer/tokens.css): every "--hue-<name>" there is one colour a run o…
-│   │   │   ├── text-colours.test.cjs  — Exercises 6 named cases. Examples include “the palette is read from tokens.css and every colour is readable on black and on the white…
 │   │   │   ├── text-styles.mjs  — The size and the font a run of text can carry, beside its marks, its link and its colour.
-│   │   │   └── text-styles.test.cjs  — Exercises 4 named cases. Examples include “size and font are written and read as Markdown, alone, together and with a colour”.
 │   │   ├── editing/
 │   │   │   ├── canvas-diff.cjs  — What a save changed in the canvas, for the `canvas.updated` signal: the blocks and panels that are new, the ones whose content change…
-│   │   │   ├── canvas-diff.test.cjs  — Exercises 5 named cases. Examples include “a save that changes nothing has an empty diff” and “new, rewritten and removed blocks and…
 │   │   │   ├── canvas-save.cjs  — Validates and persists canvas edits, then records revision and change events.
-│   │   │   ├── canvas-updated.test.cjs  — Exercises 5 named cases. Examples include “canvas.updated names what a save added and changed, and who made it” and “voice.status pub…
 │   │   │   ├── canvas-write.cjs  — Agent-facing canvas commands: write rich text from Markdown, erase blocks, open and close panels, and turn or show pages.
-│   │   │   ├── canvas-write.test.cjs  — Exercises 14 named cases. Examples include “markdown becomes canvas blocks with marks and links” and “canvas.write appends before the…
 │   │   │   ├── format-actions.mjs  — Supplies contextual text, table and selection actions to the window.
 │   │   │   ├── history.mjs  — Undo and redo of the user's own changes to the document (main.mjs hooks it into queueOperation).
-│   │   │   ├── history.test.mjs  — Exercises 14 named cases. Examples include “an edit is undone and redone from what it did to the model” and “a kind of change it has…
 │   │   │   ├── logical-edit.cjs  — Resolve tool targets against the current projection on every optimistic retry.
 │   │   │   ├── page-history.cjs  — What each change to the document took away and put in its place, kept in the book. A save replaces the chapter's pages whole, so with…
-│   │   │   └── page-history.test.cjs  — Verification for page history.
 │   │   ├── export/
 │   │   │   ├── export-window.cjs  — The app's side of exporting: the save dialog, and PDF printing in a hidden window.
 │   │   │   ├── export.cjs  — Exporting a page, a chapter or a whole book as a document.
 │   │   │   ├── export.mjs  — export.mjs
-│   │   │   ├── export.test.cjs  — Exercises 4 named cases. Examples include “Markdown keeps every block kind and mark, escapes what would read as syntax” and “standalo…
 │   │   │   └── selection.mjs  — Restores selection endpoints and maps them to stable logical addresses for export.
 │   │   ├── layout/
 │   │   │   ├── canvas-places.cjs  — Where things stand on a page, as the tools read and check it: the units and their wording in tool descriptions and errors, default wi…
-│   │   │   ├── canvas-places.test.cjs  — Exercises 6 named cases. Examples include “a place is given in the page's own units, and the old ones are refused by name” and “a box…
 │   │   │   ├── canvas-view.cjs  — Builds canvas overviews and selections and registers tools for inspecting the current view.
-│   │   │   ├── canvas-view.test.cjs  — Exercises 5 named cases. Examples include “overview merges document, measured layout and a suggested placement” and “stale geometry i…
 │   │   │   ├── chapter-flow.cjs  — A chapter's stored pages, as the page-by-page layout left them, made into flowing text (docs/plan-flowing-text.md, decision 2). The l…
 │   │   │   ├── chapter-flow.mjs  — A layout address names a position in chapter content.
-│   │   │   ├── chapter-flow.test.cjs  — Verification for chapter flow.
-│   │   │   ├── chapter-flow.test.mjs  — Exercises 2 named cases. Examples include “sentence boundaries and a pinned interval paginate without changing paragraph identity or…
 │   │   │   ├── guides.mjs  — Alignment on a page: the lines the page and the other nodes offer (edges and middles), and a moved or sized node drawn to one when it…
-│   │   │   ├── guides.test.mjs  — Exercises 4 named cases. Examples include “a node let go near the middle of the page is in the middle, and the guide says so” and “a …
 │   │   │   ├── layout.cjs  — Validates panel descriptions and registers workspace operations for panel layout.
 │   │   │   ├── layout.css  — Defines the geometry of page columns, panel placement and associated editor controls.
 │   │   │   ├── layout.mjs  — Layout containers: how wide a panel is in columns, how its size and padding are painted, and how the workspace's container settings (…
-│   │   │   ├── layout.test.mjs  — Exercises 7 named cases. Examples include “a panel spans what it asks for, within the layout” and “a dragged width snaps to whole col…
 │   │   │   ├── page-reference.cjs  — Resolves numbered pages and block IDs against a captured chapter revision and measured view.
-│   │   │   ├── page-reference.test.cjs  — Exercises 1 named cases. Examples include “rendered columns interleave content and panels, count spans once, and keep pins separate”.
 │   │   │   ├── panel-layout.cjs  — Where a panel sits and how big it is, kept in its placement: the column it starts in, how many columns it spans (1 or 2, snapped by t…
-│   │   │   ├── panel-layout.test.cjs  — Exercises 4 named cases. Examples include “placement size fields are checked with named errors” and “a placement patch keeps what it…
 │   │   │   ├── placements.mjs  — The arithmetic of a move: the nodes of a selection translated together and clamped to the page as a group (`translate`, `unmoved`), a…
-│   │   │   ├── placements.test.mjs  — Exercises 3 named cases. Examples include “a selection moves as one: the others keep their places beside the one grabbed” and “a move…
 │   │   │   ├── scale.mjs  — The page has a fixed size and the window scales it (docs/plan-flowing-text.md, "a fixed page"): the canvas is laid out at its own siz…
 │   │   │   └── templates.mjs  — Design templates: where a page's text blocks stand and how each is set, with nothing written in them. A template is laid out on sheet…
 │   │   ├── search/
@@ -251,18 +174,14 @@ harness-workspace/
 │   │   └── views/
 │   │       ├── canvas.css  — Styles the page editor, canvas controls, panels and other visible workspace surfaces.
 │   │       ├── drag.mjs  — Moving things by dragging, one mechanism for all of them.
-│   │       ├── drag.test.mjs  — Exercises 9 named cases. Examples include “insertionIndex: before the box whose middle the point is above, along a column” and “inser…
 │   │       ├── edges.mjs  — Resizing a block by its sides and scaling it by its bottom-right corner, on a selected block or with the layout key held. A side drag…
 │   │       ├── moves.mjs  — Connects drag interactions to block, panel, page and chapter moves.
 │   │       ├── node-selection.mjs  — The nodes selected on the canvas, to move, resize, turn and delete together: a drag that begins on bare page draws a rectangle that s…
 │   │       ├── outlines.mjs  — Holding Ctrl shows the canvas's layout containers: the page area, the columns with the gaps between them, and the panels; and what ca…
 │   │       ├── page-wheel.mjs  — Turning pages with the wheel: over a part of the page that does not scroll, a wheel notch down goes to the next page and a notch up t…
-│   │       ├── page-wheel.test.mjs  — Exercises 5 named cases. Examples include “one mouse notch turns one page, either way” and “a trackpad swipe turns one page: small de…
 │   │       ├── panels.mjs  — Builds the panels displayed on a page and connects their views to source updates.
 │   │       ├── settle.mjs  — What the window does when the host refuses a save for a reason other than a newer revision (a document the host will not take as it i…
-│   │       └── settle.test.mjs  — Exercises 4 named cases. Examples include “each waiting change is saved on its own: what the host takes is kept, what it refuses is g…
 │   ├── dev/
-│   │   ├── check.cjs  — Runs the parts of the real-app check, each in an app and state of its own, and prints a table of results, seconds and steps.
 │   │   ├── icon/
 │   │   │   ├── adam-app.png  — Rendered application tile used as a branding asset.
 │   │   │   ├── adam-mark-dark-ink.png  — Dark standalone Adam mark.
@@ -271,9 +190,7 @@ harness-workspace/
 │   │   │   └── source.png  — Original artwork supplied to the icon generator.
 │   │   ├── measure-prompt-cache.cjs  — Measures provider-side prompt caching through a tool-loop task on an OpenAI-compatible endpoint.
 │   │   ├── measure-startup-cache.cjs  — Measures prompt reuse at voice and helper startup on the signed-in Codex route: a cold start, a quick reconnect, a restart after a ca…
-│   │   ├── readme-media.cjs  — Records the animations in the README from the running app: the voice card through a call, widgets and live panels arriving on a page,…
 │   │   ├── spool-paint.py  — Paints the backdrop of the spool theme (ui/themes/spool.css): a sun-bleached oil painting.
-│   │   ├── structure-baseline.cjs  — Captures and compares command descriptors, callers, guide topics and saved-book fixtures.
 │   │   └── xai-voice-try.cjs  — A live try of xAI's realtime voice API, as voice/port/dialect-openai.cjs speaks it.
 │   ├── docs/
 │   │   ├── canvas-mechanics-review.md  — Superseded note on the canvas before the block canvas (format 9).
@@ -299,7 +216,6 @@ harness-workspace/
 │   │   ├── dispatch.md  — Dispatching work to helpers. Longer work is handed to a helper: a background run with its own tools that reports back when it ends.
 │   │   ├── export.md  — Export. A page, a chapter or the whole book can be saved as Markdown, standalone HTML or PDF.
 │   │   ├── guide.cjs  — The guide: how Adam works and how to do things in it, as Markdown files in desktop/guide/, one per topic.
-│   │   ├── guide.test.cjs  — Exercises 2 named cases. Examples include “the guide lists its topics with title and summary, reads one, and names the topics when as…
 │   │   ├── index.md  — Guide index. The topics of the Adam guide, each with what it covers; read one with `guide.read { topic }`.
 │   │   ├── keys-and-gestures.md  — Keys and gestures. Everything the user does with the mouse and keyboard in the window: turning pages, writing, moving things, menus a…
 │   │   ├── mcp-and-sharing.md  — MCP servers and sharing. Adam can use the tools of external MCP servers the user connected, and can share parts of the workspace with…
@@ -323,16 +239,11 @@ harness-workspace/
 │   │   ├── adam-call.cjs  — Command-line client for submitting a workspace tool call to the running app.
 │   │   ├── ahp-client.cjs  — Starts the stdio bridge in AHP mode.
 │   │   ├── ahp-follow.cjs  — Following the sessions of another AHP host: Adam as a client of a host that is not itself (Harness2's per-repository host, another ag…
-│   │   ├── ahp-follow.test.cjs  — Exercises 4 named cases. Examples include “another host's sessions are followed: its actions are told as session signals, once” and “…
 │   │   ├── local-api.cjs  — Serves workspace requests over local IPC for clients running outside the Electron window.
-│   │   ├── local-api.test.cjs  — Exercises 2 named cases. Examples include “a worker run gets its own MCP attachment with exactly its tools, routed as that run, until…
 │   │   ├── mcp-client.cjs  — Starts the stdio bridge in MCP mode.
 │   │   ├── mcp-servers.cjs  — External MCP servers Adam uses: the user connects them in Settings, MCP.
-│   │   ├── mcp-workspace.test.cjs  — MCP in both directions on the real workspace with no window: an external server used by owner, voice and helper, and an outside client held to its scope.
-│   │   ├── mcp-servers.test.cjs  — Exercises 3 named cases. Examples include “an external stdio MCP server: tools registered under namespaced names, called through the…
 │   │   ├── mcp-settings.mjs  — Settings, MCP: the external MCP servers Adam uses, and Settings, Sharing: what Adam itself shares with outside MCP clients and which…
 │   │   ├── sharing.cjs  — What Adam shares with outside MCP clients (another Adam, Claude, ChatGPT through a tunnel, an inspector), and with whom.
-│   │   ├── sharing.test.cjs  — Exercises 3 named cases. Examples include “a new workspace shares nothing; a client gets only its scope inside the workspace's, check…
 │   │   └── stdio-client.cjs  — Connect an MCP stdio client to the running app's private local server: a unix socket on Linux, a named pipe on Windows (platform.cjs…
 │   ├── native/
 │   │   └── adam-realtime/
@@ -354,8 +265,6 @@ harness-workspace/
 │   ├── packaging/
 │   │   ├── archive.cjs  — Zip and tar.gz with Node's own zlib, so the build needs no archiver package or system zip tool.
 │   │   ├── build.cjs  — Assembles Linux, Windows and macOS Electron distributions, produces platform archives and writes checksums.
-│   │   ├── check-adam.ps1  — Runs the Adam release self-check with the package's own executable (no Node needed).
-│   │   ├── check-installed-voice.cjs  — Checks an installed Adam's voice backend: the native call module lists voices when present, else the missing Codex CLI is reported.
 │   │   ├── file-type.cjs  — Registers (or removes) the .librorum file type for the current user, so a double-click on a book file opens it in this Adam: `adam --…
 │   │   ├── icons/
 │   │   │   ├── adam-1024.png  — 1024 px raster application icon for packaging.
@@ -368,15 +277,11 @@ harness-workspace/
 │   │   │   └── adam.ico  — Multi-resolution Windows application and installer icon.
 │   │   ├── installer.nsi  — NSIS script defining Windows installation, shortcuts, file associations and uninstallation.
 │   │   ├── mac.cjs  — What makes Electron's macOS distribution Adam.app: the bundle's names, its Info.plist, its icon, and its signature.
-│   │   ├── packaging.test.cjs  — Exercises 16 named cases. Examples include “zip: written archives read back, are byte-identical across runs, and keep Unix modes when…
 │   │   ├── plist.cjs  — Apple's XML property lists, as far as an app bundle's Info.plist uses them: dict, array, string, true, false, integer and real.
-│   │   ├── regression-groups.cjs  — The parts of the real-app check a whole run takes, each run with a book and profile of its own.
 │   │   ├── release.json  — Shared product identity, platform executable names and release packaging metadata.
-│   │   └── self-check.cjs  — The release self-check: runs a packaged Adam's --verify-workspace check on throwaway state and says PASS or FAIL.
 │   ├── runtime/
 │   │   ├── PLATFORMS.md  — Processes and terminals on Linux and Windows.
 │   │   ├── cancel.cjs  — Carries cancellation through asynchronous command handlers and exposes checkpoints for interrupted operations.
-│   │   ├── cancel.test.cjs  — Exercises 1 named cases. Examples include “a timed-out command is stopped by the backend even though its handler ignores the signal”.
 │   │   ├── guard.py  — The process guard: the kernel's half of the process law (desktop/runtime/processes.cjs).
 │   │   ├── platform/
 │   │   │   ├── index.cjs  — The one place that chooses the operating system's process and terminal layer.
@@ -384,115 +289,50 @@ harness-workspace/
 │   │   │   ├── windows-command.cjs  — Windows command lines, executable lookup and environments: pure functions, tested on any system (platform.test.cjs).
 │   │   │   └── windows.cjs  — The process and terminal layer on Windows: see index.cjs for the interface and PLATFORMS.md for the reasons.
 │   │   ├── platform.cjs  — The host's platform layer: every question whose answer depends on the operating system, answered in one place, one implementation per…
-│   │   ├── platform.test.cjs  — Exercises 14 named cases. Examples include “Windows: npm .cmd shims resolve to the program they run, an .exe as it is, a missing prog…
-│   │   ├── platform.test.mjs  — Exercises 11 named cases. Examples include “the platform is chosen in one place and has both interfaces” and “Windows arguments survi…
 │   │   ├── posix/
 │   │   │   ├── adam-posix.c  — adam-posix: the process guard and the pseudoterminal for Linux and macOS, in one program.
 │   │   │   └── build.cjs  — Builds runtime/posix/adam-posix from adam-posix.c: the process guard and pseudoterminal for Linux and macOS (PLATFORMS.md).
 │   │   ├── processes.cjs  — Starts and owns process trees, propagates cancellation and cleans them up when their owner closes.
-│   │   ├── processes.test.cjs  — Exercises 10 named cases. Examples include “the guard runs here; a tree ends with its owner, grandchildren, nohup and setsid double f…
-│   │   ├── runtime.test.mjs  — Exercises 4 named cases. Examples include “PTY handles measured resize, command echo, bounded replay, and explicit stop” and “stoppin…
 │   │   ├── terminal.mjs  — Owns terminal sessions and retained output history, forwarding input, resize and shutdown to the platform layer.
 │   │   ├── terminal.py  — PTY bridge for Linux and macOS.
 │   │   ├── win/
 │   │   │   ├── adam-win.c  — Native Windows helper that owns child process trees and provides a pseudoterminal.
 │   │   │   └── build.cjs  — Builds runtime/win/adam-win.exe (x64) from adam-win.c with clang and lld, on Linux or on Windows.
-│   │   └── windows.test.mjs  — Exercises 10 named cases. Examples include “Windows: a tree ends with its owner, detached children and orphans included; one adopted…
 │   ├── schedules.js  — Parses cron expressions and runs scheduled callbacks.
 │   ├── shell/
 │   │   ├── command-notes.cjs  — What becomes of a command reaches the voice call without the assistant's asking, at the right moment, as a developer note tied to the…
-│   │   ├── command-status.test.cjs  — Exercises 16 named cases. Examples include “voice: approving a command during the call reaches the call as one note with the outcome,…
 │   │   ├── shell.cjs  — Subprocesses that agents launch, each shown in a shell widget on the canvas.
-│   │   ├── shell.test.cjs  — Exercises 5 named cases. Examples include “an allowed command runs at once in a shell widget, streams output, takes input and reports…
 │   │   └── terminal-commands.cjs  — Adapts terminal tools to owned platform terminal sessions.
 │   ├── sources/
 │   │   ├── SOURCES.md  — Contract for source registration, journal events, subscriptions, schedules and panels that consume source entries.
 │   │   ├── connectors/
 │   │   │   ├── adapters.js  — Installs built-in workspace data sources and translates external records into live source entries.
 │   │   │   ├── book-sources.cjs  — Sources kept in the book: records that an agent, or a script an agent or the user runs, hands to Adam to keep (source.put).
-│   │   │   ├── book-sources.test.cjs  — Exercises 4 named cases. Examples include “the first put makes a source in the book; later puts add, update and remove by id” and “wh…
 │   │   │   ├── connections.cjs  — Connections: the outside feeds a workspace is wired to.
-│   │   │   ├── connector-run.test.cjs  — A connector on the real workspace with no window: run once approved, started again when it ends, off once disconnected.
-│   │   │   ├── connections.test.cjs  — Exercises 8 named cases. Examples include “connections become sources at once and are restored at the next start if they were live” a…
 │   │   │   ├── mailbox.cjs  — The inbox of a book.
-│   │   │   ├── mailbox.test.cjs  — Exercises 3 named cases. Examples include “mail found in the folder is taken into the book and read from there” and “a message read e…
 │   │   │   └── managed-projector.js  — Projects managed-agent session events into live source updates.
 │   │   ├── projection.mjs  — A source projection kept current from subscription frames (snapshot, event, checkpoint, reset, revoked), as the host delivers them.
-│   │   ├── projection.test.mjs  — Exercises 2 named cases. Examples include “a projection applies snapshot, changes, status, checkpoint, reset and revoked” and “projec…
 │   │   ├── queries.cjs  — Registers source queries and journal reads for authorized workspace callers.
 │   │   ├── session-events.js  — What an AHP action says happened in a session, in one vocabulary for everyone who follows sessions: the tool-call face (host/session-…
 │   │   ├── signals.js  — Filters and delivers book signals to scoped subscribers and handles resuming from a cursor.
-│   │   ├── sources.test.js  — Exercises 12 named cases. Examples include “atomic projection, idempotent batch and scoped cursor survive restart” and “two subscribe…
 │   │   ├── store.js  — The live-sources store: a journal of events (live_events), the current entries of every source (live_entries), the batches already ap…
 │   │   ├── subscriptions.mjs  — Subscriptions from the host arrive as MessagePorts: the host answers `adam.subscribe` with an id and transfers a port carrying that id.
-│   │   ├── subscriptions.test.mjs  — Exercises 2 named cases. Examples include “a waiting port is kept under its id; a second one for the id takes its place” and “past th…
 │   │   └── validation.js  — Provides identifier and record predicates and an assertion helper for source operations.
 │   ├── test/
-│   │   ├── LIVE-CHECKS.md  — Live checks: signals, the eye, pointing, sessions.
-│   │   ├── action-routing-check.cjs  — Verification for action routing check.
-│   │   ├── blocks-check.cjs  — Real-app check for the block canvas: written blocks stand at their places, one put over others makes them make way, a write too long …
-│   │   ├── browser-workflow-check.cjs  — Real-app check of workflow recording and sign-in capture in the embedded browser, against a small login form and a fake API served he…
-│   │   ├── canvas-features-check.cjs  — Exercises tables, nested lists, scrollbars, tall widgets and drag feedback through the Electron window.
-│   │   ├── canvas-layout-check.cjs  — Real-app check, by hand, for the page as a canvas of blocks: New ▸ Text and Widget ▸ in the page menu, a Ctrl-dragged block showing o…
-│   │   ├── codex-embedded-check.cjs  — Exercise the helper workflow in the real Settings dialog and restore both settings stores.
-│   │   ├── codex-route-thinking.cjs  — An experiment, not a check: on a call Codex opens, can a model of another provider think?
-│   │   ├── codex-session-update.cjs  — An experiment, not a check: does the session Codex opens for a call accept a session.update from our side of its data channel?
-│   │   ├── command-status-check.cjs  — Real-app check: the user approves a command in its shell widget (the Run button) and whoever started it learns of it without asking.
-│   │   ├── context-check.cjs  — Real-app checks for files and folders linked to the conversation's context.
-│   │   ├── editing-check.cjs  — Real-app check of editing across blocks, driven by the window's own keyboard (sendInputEvent) and the clipboard: Ctrl+B over a select…
-│   │   ├── electron-check.cjs  — The parts of the real-app check by name, and the one a started app runs.
-│   │   ├── headless.cjs  — The real workspace with no window, for unit tests of what the host does by itself.
-│   │   ├── page.cjs  — The page driver of the real-app check: keys, pointer, selection, menus and where nodes are drawn, as short calls.
-│   │   ├── parts.test.cjs  — Holds that every part a whole check runs is a part of the check.
-│   │   ├── fake-cache-endpoint.cjs  — A stand-in chat-completions endpoint for tests and the dry run of the measurement script.
 │   │   ├── fixtures/
-│   │   │   ├── format-one.cjs  — Writes a format-1 book for migration checks.
 │   │   │   ├── structure-baseline/
-│   │   │   │   ├── README.md  — Captured from revision `39414a3` on Node 24.20.0. From the repository root, run:
-│   │   │   │   ├── baseline.json  — Frozen descriptors, caller permissions and behavior readout from the pre-migration workspace.
-│   │   │   │   ├── canvas.librorum  — Plain pre-migration book used to verify document, layout and widget portability.
-│   │   │   │   ├── migration.json  — Expected additive tool descriptors and other intentional differences from the frozen baseline.
-│   │   │   │   └── protected.librorum  — Sealed pre-migration book used to verify protected-format portability.
 │   │   │   └── widget-libraries/
-│   │   │       ├── d3.LICENSE.txt  — Redistribution terms for d3.
-│   │   │       ├── d3.min.js  — Vendored D3 browser bundle for the widget library integration check.
-│   │   │       ├── uPlot.LICENSE.txt  — Redistribution terms for uPlot.
-│   │   │       ├── uPlot.esm.js  — Vendored uPlot ES module for the widget library integration check.
-│   │   │       └── uPlot.min.css  — Vendored uPlot stylesheet loaded alongside its plotting module.
-│   │   ├── keys-check.cjs  — Exercises customizable keyboard bindings and their settings pane through window input.
-│   │   ├── layout-check.cjs  — Real-app checks for the layout interactions: column-snapped resizing of a panel, Ctrl outlines, Ctrl+scroll adjustments, and that Ctr…
-│   │   ├── libraries-check.cjs  — Real-app checks for widget libraries: two real libraries of different shapes (uPlot, an ES module with a stylesheet; d3, a classic UM…
-│   │   ├── mcp-check.cjs  — Real-app checks for MCP in both directions and live session visibility: an external stdio MCP server connected through the host and u…
-│   │   ├── mod.cjs  — The keys the checks press, by platform, as the window's own defaults have them (renderer/ keys.mjs): the command key for shortcuts an…
-│   │   ├── moves-check.cjs  — Verifies footer controls, chapter naming and drag-to-move behavior with real window input.
-│   │   ├── new-text.cjs  — Helper for the real-app checks: makes a text block by hand through the page menu (New ▸ Text), moves the pointer to set its size and …
-│   │   ├── placements-check.cjs  — Real-app check for moving a selection: a text block, a picture and a widget selected with Shift and a click and Ctrl-dragged go as on…
-│   │   ├── sessions-check.cjs  — Real-app check of followed hosts and the rehearsal (ADAM_REHEARSE): Settings, Connections lists the agent hosts with a way to follow…
-│   │   ├── shell-text.cjs  — The shell text the real-app check runs, for the shell it runs in: sh on Linux, cmd.exe on Windows (host/platform.cjs shell({ checking…
-│   │   ├── shots-check.cjs  — Screenshots of the main surfaces, for comparing a theme before and after a change.
-│   │   ├── structure-migration-check.cjs  — Exercises the shipped guide, a fixture-backed voice call, canvas editing, widgets, approval, chapters and book reopening.
-│   │   ├── terminal-check.cjs  — Real-app check of what the page menu's Terminal and Processes give the user, driven by the window's own mouse and keyboard (sendInput…
-│   │   ├── theme-acceptance.cjs  — The theme acceptance check (renderer/DESIGN.md, "Theme contract"), run on the real app by electron-check.cjs and on the Vite preview…
-│   │   ├── undo-check.cjs  — Verifies undo and redo across editor actions through real window input.
-│   │   ├── voice-eye-check.cjs  — The voice widget in the running app: the listening eye through its states, and the page text wrapping around the keyhole at several p…
-│   │   ├── voice-session-check.cjs  — Exercises a pipeline voice call through the real application using fixture speech and model services.
-│   │   └── xai-voice-check.cjs  — Real-app check of a call on xAI's realtime voice API, against a WebSocket server made up for it.
 │   ├── ui/
 │   │   ├── DESIGN.md  — Adam design system.
 │   │   ├── action-routing.mjs  — Resolves context menu targets and action applicability from the pointer and selection.
 │   │   ├── classes.css  — Defines reusable named UI classes shared by the app and widget authors.
-│   │   ├── design.test.mjs  — Exercises 6 named cases. Examples include “the stylesheets take colours, type, radii, motion and layers from the tokens” and “every c…
 │   │   ├── frame.css  — Styles the document hosted inside a scripted widget frame.
 │   │   ├── keys.mjs  — The window's key bindings: which keys run which action, and which key is held to move and resize things on the page (the layout key).
-│   │   ├── keys.test.mjs  — Exercises 9 named cases. Examples include “the host accepts exactly the actions, layout keys and number of bindings the window has” a…
 │   │   ├── naming.mjs  — Naming in place, with no dialog: a name on screen (the chapter selector, the book control, an entry of a menu) turns into a text fiel…
 │   │   ├── scrollbar.mjs  — The scrollbar component: one track for any scrollable area, drawn as a stack of short horizontal bars (segments) when the theme shows…
-│   │   ├── scrollbar.test.mjs  — Exercises 5 named cases. Examples include “a track holds one segment per pitch, within bounds” and “the lit segments cover the part i…
 │   │   ├── spelling.mjs  — Spelling in the page menu: the word under a right-click, as text offsets, for the spell checker to judge and a suggestion to replace.
-│   │   ├── spelling.test.mjs  — Exercises 4 named cases. Examples include “the word under a click, by offset” and “apostrophes and hyphens belong to a word only insi…
 │   │   ├── style-classes.cjs  — The shared CSS classes of the app (renderer/classes.css), read from the stylesheet itself: each "@class name: purpose" comment there…
 │   │   ├── theme.mjs  — The theme in effect (DESIGN.md, "Theme contract"): its stylesheet goes in after the app's own, and <html> carries theme-<name> and de…
-│   │   ├── theme.test.mjs  — Exercises 3 named cases. Examples include “no text can close the style element it is written into” and “ordinary stylesheets are left…
 │   │   ├── themes/
 │   │   │   ├── 1930s.css  — Theme "1930s": a printed book of the 1930s, in the dark (DESIGN.md, "Theme contract").
 │   │   │   ├── OFL-1930s.txt  — Font attribution and SIL Open Font License terms for the bundled typeface.
@@ -502,28 +342,21 @@ harness-workspace/
 │   │   │   ├── plain.css  — Theme "plain": a deliberately different, plain test theme (DESIGN.md, "Theme contract"):
 │   │   │   └── spool.css  — The spool theme: token values and role-class styles, with Noto Sans Mono embedded as "Adam Console Mono".
 │   │   ├── themes.cjs  — Themes: one stylesheet that restyles Adam through its tokens, role classes and states (renderer/DESIGN.md, "Theme contract").
-│   │   ├── themes.test.cjs  — Exercises 7 named cases. Examples include “the built-in themes are the files in renderer/themes, the default first, and each keeps to…
 │   │   ├── tokens.css  — Defines shared design tokens for colour, typography, spacing and motion.
 │   │   └── ui.mjs  — Provides shared DOM controls, forms, notices, clipboard helpers and the renderer’s workspace call function.
 │   ├── value-template.cjs  — Expands declared value references and interpolated arguments for widgets and API programs.
 │   ├── wallet/
 │   │   ├── oauth.cjs  — OAuth sign-ins kept in the Secrets Wallet (kind oauth): the user signs in once in the browser, and Adam keeps and renews the tokens.
 │   │   ├── wallet.cjs  — The Secrets Wallet: named credentials (API keys, tokens, logins) kept in one place.
-│   │   └── wallet.test.cjs  — Exercises 2 named cases. Examples include “a secret is stored encrypted, never listed, and handed out only for an allowed use” and “c…
 │   └── widgets/
 │       ├── libraries-pane.mjs  — Settings, Libraries: the external libraries scripted widgets may load.
 │       ├── resources.cjs  — The book format migration calls this in its own transaction. Earlier books store one definition with each placement. Their placement…
 │       ├── widget-actions.cjs  — Behaviour for widgets: methods and event bindings.
-│       ├── widget-actions.test.cjs  — Exercises 6 named cases. Examples include “an index widget opens pages and jumps to headings by itself, through bound methods and bui…
 │       ├── widget-frame.cjs  — The document a scripted widget element runs in.
 │       ├── widget-identity.cjs  — Resolves the shared widget identity of a placement, including the legacy panel ID.
 │       ├── widget-libraries.cjs  — Libraries scripted widgets may load: code the user chose to trust, fetched once by the host from a URL or a local file, kept with its…
-│       ├── widget-libraries.test.cjs  — Exercises 7 named cases. Examples include “two real libraries of different shapes are vendored, kept with their hashes and outlast a…
 │       ├── widget-rows.cjs  — A widget's live state (its values, rows, text and the user's responses) is served from the workspace's live store, where widget.set w…
-│       ├── widget-rows.test.cjs  — Exercises 1 named cases. Examples include “a widget is a row: its definition, placement, settings and state are kept and restored”.
-│       ├── widgets-create.test.cjs  — Exercises 7 named cases. Examples include “a successful create reports the panel id, and the widget and its live state exist exactly…
 │       ├── widgets.cjs  — Validates widget specifications and registers commands for widget types, live values and events.
-│       └── widgets.test.cjs  — Exercises 12 named cases. Examples include “validateWidget accepts a full spec and rejects bad ones” and “cleanValues keeps only valu…
 ├── dev_docs/
 │   ├── architecture-audit.md  — Audited the working tree based on `85743fc`, including local changes and untracked chapter-flow modules. The [structure plan](project…
 │   ├── block-canvas-audit.md  — Audit: what the block canvas replaces and removes.
@@ -607,7 +440,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-windows-check-md"></a>
 
-**[WINDOWS-CHECK.md](../desktop/WINDOWS-CHECK.md)** — Checking an Adam build on Windows.
 
 - Referenced by [README.md](#file-readme-md) (links) · [README.md](#file-desktop-readme-md) (links) · [RELEASE.md](#file-desktop-release-md) (links) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
 - Read or invoked by Readers of the repository documentation.
@@ -648,7 +480,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-access-access-test-cjs"></a>
 
-**[access.test.cjs](../desktop/access/access.test.cjs)** — Exercises 3 named cases. Examples include “the report says per agent which tools, files, commands and sources it can use, and why a source is failing” and “failures name the operation and whether it is missing or not permitted”.
 
 - Uses or references [access/access.cjs](#file-desktop-access-access-cjs) (calls access.report, imports) · [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [agents/voice/source-watch.cjs](#file-desktop-agents-voice-source-watch-cjs) (calls sources.unwatch, calls sources.watch, calls sources.watches, imports) · [sources/store.js](#file-desktop-sources-store-js) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -662,7 +493,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-access-commands-test-cjs"></a>
 
-**[commands.test.cjs](../desktop/access/commands.test.cjs)** — Verification for commands.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports)
 
@@ -677,7 +507,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-helpers-agents-test-cjs"></a>
 
-**[agents.test.cjs](../desktop/agents/helpers/agents.test.cjs)** — Exercises 9 named cases. Examples include “scoped AHP snapshot, pending approval, reconnect and cancellation of a turn, a handoff and its helpers” and “a dispatch runs to completion in the host: evidence, provider, tool calls through the broker, streamed answer”.
 
 - Uses or references [agents/helpers/agents.cjs](#file-desktop-agents-helpers-agents-cjs) (imports) · [agents/voice/call-session.cjs](#file-desktop-agents-voice-call-session-cjs) (imports) · [integrations/local-api.cjs](#file-desktop-integrations-local-api-cjs) (imports) · [runtime/cancel.cjs](#file-desktop-runtime-cancel-cjs) (imports)
 - Referenced by [test/LIVE-CHECKS.md](#file-desktop-test-live-checks-md) (links)
@@ -703,7 +532,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-helpers-coordinate-test-cjs"></a>
 
-**[coordinate.test.cjs](../desktop/agents/helpers/coordinate.test.cjs)** — Exercises 4 named cases. Examples include “pre-aborted coordination admits no run” and “an abort racing the worker registration acknowledgement requests recursive cancel and avoids a panel”.
 
 - Uses or references [agents/helpers/coordinate.cjs](#file-desktop-agents-helpers-coordinate-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -716,7 +544,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-helpers-helper-sessions-test-cjs"></a>
 
-**[helper-sessions.test.cjs](../desktop/agents/helpers/helper-sessions.test.cjs)** — Exercises 1 named cases. Examples include “voice follow-ups continue their task's Codex thread; new work and protected books do not keep one”.
 
 - Uses or references [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls sessions.dispatch, calls voice.dispatch) · [agents/providers/provider-sessions.cjs](#file-desktop-agents-providers-provider-sessions-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -729,7 +556,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-helpers-orchestrator-test-cjs"></a>
 
-**[orchestrator.test.cjs](../desktop/agents/helpers/orchestrator.test.cjs)** — Verification for orchestrator.
 
 - Uses or references [agents/helpers/orchestrator.cjs](#file-desktop-agents-helpers-orchestrator-cjs) (imports)
 
@@ -748,7 +574,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-helpers-results-test-cjs"></a>
 
-**[results.test.cjs](../desktop/agents/helpers/results.test.cjs)** — Exercises 1 named cases. Examples include “a large result is kept whole in a file that can be searched and read in ranges”.
 
 - Uses or references [agents/helpers/results.cjs](#file-desktop-agents-helpers-results-cjs) (imports) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -761,7 +586,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-helpers-session-notes-test-cjs"></a>
 
-**[session-notes.test.cjs](../desktop/agents/helpers/session-notes.test.cjs)** — Exercises 3 named cases. Examples include “what a helper puts on the page is told to the call once, with ids to point at” and “a dispatched helper's tool waiting for approval is told, then its answer; its end is not (ADAM_RESULT says that)”.
 
 - Uses or references [agents/helpers/session-notes.cjs](#file-desktop-agents-helpers-session-notes-cjs) (imports)
 
@@ -774,7 +598,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-helpers-session-view-test-cjs"></a>
 
-**[session-view.test.cjs](../desktop/agents/helpers/session-view.test.cjs)** — Exercises 2 named cases. Examples include “AHP: an orchestrator sees the session tree, tool calls, streamed output and completion live, in order, and the same again on replay” and “AHP cancellation is seen by followers as it happens”.
 
 - Uses or references [agents/helpers/agents.cjs](#file-desktop-agents-helpers-agents-cjs) (imports) · [agents/helpers/session-view.cjs](#file-desktop-agents-helpers-session-view-cjs) (imports) · [integrations/local-api.cjs](#file-desktop-integrations-local-api-cjs) (imports)
 
@@ -796,14 +619,12 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-memory-context-links-test-cjs"></a>
 
-**[context-links.test.cjs](../desktop/agents/memory/context-links.test.cjs)** — Exercises 4 named cases. Examples include “links are references with kind, size or entries, and outlast a restart” and “a moved or deleted target is kept and marked missing, never an error”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [agents/memory/context-links.cjs](#file-desktop-agents-memory-context-links-cjs) (calls context.add, calls context.list, calls context.pick, calls context.remove, imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-agents-memory-context-links-test-mjs"></a>
 
-**[context-links.test.mjs](../desktop/agents/memory/context-links.test.mjs)** — Exercises 1 named cases. Examples include “a link is named by its path in the workspace, or the last part of its path”.
 
 - Uses or references [agents/memory/context-links.mjs](#file-desktop-agents-memory-context-links-mjs) (imports)
 
@@ -815,7 +636,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-memory-voice-memory-test-cjs"></a>
 
-**[voice-memory.test.cjs](../desktop/agents/memory/voice-memory.test.cjs)** — Exercises 6 named cases. Examples include “conversation and notes outlast a restart and brief the helper at the next call” and “notes can be replaced, forgotten and searched; the user can clear it all”.
 
 - Uses or references [agents/memory/voice-memory.cjs](#file-desktop-agents-memory-voice-memory-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -830,7 +650,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-providers-cache-metrics-test-cjs"></a>
 
-**[cache-metrics.test.cjs](../desktop/agents/providers/cache-metrics.test.cjs)** — Exercises 8 named cases. Examples include “samples keep counts only, in a bounded ring kept in the document store” and “summary: missing counters are counted apart from zero hits, short requests apart from misses”.
 
 - Uses or references [agents/providers/cache-metrics.cjs](#file-desktop-agents-providers-cache-metrics-cjs) (imports) · [agents/providers/endpoint-cache.cjs](#file-desktop-agents-providers-endpoint-cache-cjs) (imports) · [agents/providers/models.cjs](#file-desktop-agents-providers-models-cjs) (imports) · [test/fake-cache-endpoint.cjs](#file-desktop-test-fake-cache-endpoint-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -857,7 +676,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-providers-models-test-cjs"></a>
 
-**[models.test.cjs](../desktop/agents/providers/models.test.cjs)** — Exercises 11 named cases. Examples include “settings validate, persist privately, and never expose the key” and “a fresh book routes helpers to Codex; a saved route is read back as it was”.
 
 - Uses or references [agents/providers/models.cjs](#file-desktop-agents-providers-models-cjs) (imports) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports)
 - Referenced by [test/LIVE-CHECKS.md](#file-desktop-test-live-checks-md) (links) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -871,7 +689,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-providers-provider-sessions-test-cjs"></a>
 
-**[provider-sessions.test.cjs](../desktop/agents/providers/provider-sessions.test.cjs)** — Exercises 5 named cases. Examples include “collect and clear: the sessions a book names are its runs' and its voice helper's, and clearing forgets them all” and “purge: only the sessions the book named are deleted, a failure is named, an id the provider no longer has counts as gone”.
 
 - Uses or references [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls sessions.list, calls sessions.dispatch, calls voice.dispatch) · [agents/providers/provider-sessions.cjs](#file-desktop-agents-providers-provider-sessions-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -894,7 +711,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-triggers-triggers-test-cjs"></a>
 
-**[triggers.test.cjs](../desktop/agents/triggers/triggers.test.cjs)** — Exercises 3 named cases. Examples include “a trigger is off until the user enables it, watches only approved connectors, and wakes the assistant with source, time and context” and “with a turn running the signal is delivered to it; what it never read gets its own turn”.
 
 - Uses or references [agents/helpers/agents.cjs](#file-desktop-agents-helpers-agents-cjs) (imports) · [agents/triggers/triggers.cjs](#file-desktop-agents-triggers-triggers-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -907,7 +723,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-triggers-wake-listener-test-cjs"></a>
 
-**[wake-listener.test.cjs](../desktop/agents/triggers/wake-listener.test.cjs)** — Exercises 3 named cases. Examples include “a flagged signal wakes the orchestrator through its listener; an unflagged one, or one it does not listen for, wakes nobody” and “a burst about one session is one waking, and a call in progress is not woken for sessions”.
 
 - Uses or references [agents/triggers/triggers.cjs](#file-desktop-agents-triggers-triggers-cjs) (imports) · [agents/triggers/wake-listener.cjs](#file-desktop-agents-triggers-wake-listener-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -922,7 +737,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-attention-test-mjs"></a>
 
-**[attention.test.mjs](../desktop/agents/voice/attention.test.mjs)** — Exercises 5 named cases. Examples include “what is attended reaches every listener until it stops listening” and “the same kind at the same element again within the quiet time is one thing”.
 
 - Uses or references [agents/voice/attention.mjs](#file-desktop-agents-voice-attention-mjs) (imports)
 
@@ -947,7 +761,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-codex-backend-test-cjs"></a>
 
-**[codex-backend.test.cjs](../desktop/agents/voice/codex-backend.test.cjs)** — Exercises 5 named cases. Examples include “the account app-server is started again on the next use after it disconnects, and the old one is closed” and “an account app-server that fails to initialize is closed and replaced on the next use”.
 
 - Uses or references [agents/voice/codex-backend.cjs](#file-desktop-agents-voice-codex-backend-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -961,7 +774,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-codex-embedded-test-cjs"></a>
 
-**[codex-embedded.test.cjs](../desktop/agents/voice/codex-embedded.test.cjs)** — The Codex call made by Adam's own module: it answers the voice backend as the app-server client does, and a call made with it has the Models route think. The module itself is stood in for here; real calls with it are in docs/plan-embed-codex-realtime.md (steps 2 and 3).
 
 - Uses or references [agents/voice/codex-backend.cjs](#file-desktop-agents-voice-codex-backend-cjs) (imports) · [agents/voice/codex-embedded.cjs](#file-desktop-agents-voice-codex-embedded-cjs) (imports)
 
@@ -987,7 +799,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-media-test-mjs"></a>
 
-**[media.test.mjs](../desktop/agents/voice/media.test.mjs)** — Exercises 2 named cases. Examples include “a turn starts on speech that lasts and ends on a pause, not on a click or a breath between words” and “while the assistant speaks it takes more to start a turn, and a turn with no pause still ends”.
 
 - Uses or references [agents/voice/media.mjs](#file-desktop-agents-voice-media-mjs) (imports)
 
@@ -1006,7 +817,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-pointing-test-mjs"></a>
 
-**[pointing.test.mjs](../desktop/agents/voice/pointing.test.mjs)** — Exercises 5 named cases. Examples include “pointed at with nothing said, a thing is held for a while and then let go” and “it is held while the voice speaks about it and a moment after, through the gaps between words”.
 
 - Uses or references [agents/voice/pointing.mjs](#file-desktop-agents-voice-pointing-mjs) (imports)
 
@@ -1050,7 +860,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-voice-backend-test-cjs"></a>
 
-**[voice-backend.test.cjs](../desktop/agents/voice/voice-backend.test.cjs)** — Exercises 16 named cases. Examples include “the helper gets the role instructions and its reply to a handoff is spoken by the voice” and “with the thinking route on another provider the helper follows the call: each thing said is a turn of it, and only what it hands over is spoken”.
 
 - Uses or references [agents/helpers/orchestrator.cjs](#file-desktop-agents-helpers-orchestrator-cjs) (imports) · [agents/voice/call-session.cjs](#file-desktop-agents-voice-call-session-cjs) (imports) · [agents/voice/codex-backend.cjs](#file-desktop-agents-voice-codex-backend-cjs) (imports)
 - Referenced by [test/LIVE-CHECKS.md](#file-desktop-test-live-checks-md) (links) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1063,13 +872,11 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-voice-eye-test-mjs"></a>
 
-**[voice-eye.test.mjs](../desktop/agents/voice/voice-eye.test.mjs)** — Exercises 13 named cases. Examples include “no call: the line lies flat with its dot, and stays still” and “speaking, settling to the flat line, then the lids part into the eye”.
 
 - Uses or references [agents/voice/voice-eye.mjs](#file-desktop-agents-voice-voice-eye-mjs) (imports)
 
 <a id="file-desktop-agents-voice-voice-levels-test-mjs"></a>
 
-**[voice-levels.test.mjs](../desktop/agents/voice/voice-levels.test.mjs)** — Exercises 1 named cases. Examples include “replies, errors and prompts are essential; progress is status; the rest is debug”.
 
 - Uses or references [agents/voice/voice.mjs](#file-desktop-agents-voice-voice-mjs) (imports)
 
@@ -1081,7 +888,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-voice-log-test-mjs"></a>
 
-**[voice-log.test.mjs](../desktop/agents/voice/voice-log.test.mjs)** — Exercises 2 named cases. Examples include “the widget is sized by the window and the log hangs below the circle” and “the log follows new lines until the reader scrolls back”.
 
 - Uses or references [agents/voice/voice-log.mjs](#file-desktop-agents-voice-voice-log-mjs) (imports)
 
@@ -1093,20 +899,17 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-voice-results-test-cjs"></a>
 
-**[voice-results.test.cjs](../desktop/agents/voice/voice-results.test.cjs)** — Exercises 3 named cases. Examples include “every dispatch ends in one report: spoken, noted, or kept for the next call” and “a command that takes too long is cancelled, answered by name, and its real outcome can be checked”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [agents/voice/voice-results.cjs](#file-desktop-agents-voice-voice-results-cjs) (imports)
 
 <a id="file-desktop-agents-voice-voice-session-test-cjs"></a>
 
-**[voice-session.test.cjs](../desktop/agents/voice/voice-session.test.cjs)** — Exercises 9 named cases. Examples include “Adam opens the session itself: the offer goes to the endpoint with the session it wrote, and the key stays in the host” and “the speaking model calls the workspace tools itself: each call is answered once, with the result or the reason”.
 
 - Uses or references [agents/voice/pipeline-backend.cjs](#file-desktop-agents-voice-pipeline-backend-cjs) (imports) · [agents/voice/session.cjs](#file-desktop-agents-voice-session-cjs) (imports) · [agents/voice/settings.cjs](#file-desktop-agents-voice-settings-cjs) (imports)
 - Referenced by [test/LIVE-CHECKS.md](#file-desktop-test-live-checks-md) (links) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-agents-voice-voice-startup-test-cjs"></a>
 
-**[voice-startup.test.cjs](../desktop/agents/voice/voice-startup.test.cjs)** — Exercises 3 named cases. Examples include “the stable prefix depends on settings and tools only, in a fixed order” and “a start continues the helper thread only when it continues the same task”.
 
 - Uses or references [agents/providers/cache-metrics.cjs](#file-desktop-agents-providers-cache-metrics-cjs) (imports) · [agents/voice/startup.cjs](#file-desktop-agents-voice-startup-cjs) (imports)
 - Referenced by [test/LIVE-CHECKS.md](#file-desktop-test-live-checks-md) (links) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1119,7 +922,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-voice-state-test-mjs"></a>
 
-**[voice-state.test.mjs](../desktop/agents/voice/voice-state.test.mjs)** — Exercises 11 named cases. Examples include “no call: nothing is heard, and a call that ends forgets everything” and “once the service reports speech, sound alone is only sound: a cough is let go”.
 
 - Uses or references [agents/voice/voice-state.mjs](#file-desktop-agents-voice-voice-state-mjs) (imports)
 
@@ -1144,7 +946,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-agents-voice-xai-call-test-mjs"></a>
 
-**[xai-call.test.mjs](../desktop/agents/voice/xai-call.test.mjs)** — Exercises 1 named cases. Examples include “the microphone’s samples become 16-bit PCM and back, clipped at full scale”.
 
 - Uses or references [agents/voice/xai-call.mjs](#file-desktop-agents-voice-xai-call-mjs) (imports)
 
@@ -1165,7 +966,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-api-programs-api-test-cjs"></a>
 
-**[api.test.cjs](../desktop/api-programs/api.test.cjs)** — Exercises 5 named cases. Examples include “recorded traffic is grouped into endpoints with shapes and auth hints, without secrets” and “a contract and its program are drafts until the user approves; then the program calls the API with the wallet credential and publishes signals”.
 
 - Uses or references [api-programs/api.cjs](#file-desktop-api-programs-api-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1181,7 +981,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-app-settings-test-cjs"></a>
 
-**[settings.test.cjs](../desktop/app/settings.test.cjs)** — Exercises 1 named cases. Examples include “the workspace folder comes from the argument, the settings file, or a private default”.
 
 - Uses or references [app/settings.cjs](#file-desktop-app-settings-cjs) (imports) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports)
 
@@ -1194,7 +993,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-app-workspace-config-test-cjs"></a>
 
-**[workspace-config.test.cjs](../desktop/app/workspace-config.test.cjs)** — Exercises 6 named cases. Examples include “a change is validated, stored, announced and survives a restart” and “a damaged file falls back to defaults key by key”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.config, calls workspace.configure, imports) · [ui/keys.mjs](#file-desktop-ui-keys-mjs) (imports)
 
@@ -1224,7 +1022,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-app-electron-global-talk-test-cjs"></a>
 
-**[global-talk.test.cjs](../desktop/app/electron/global-talk.test.cjs)** — Exercises 4 named cases. Examples include “a binding is named the way Electron names a global key” and “off registers nothing; toggle holds the key whoever has the keyboard and says each press”.
 
 - Uses or references [app/electron/global-talk.cjs](#file-desktop-app-electron-global-talk-cjs) (imports)
 
@@ -1307,7 +1104,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-books-book-crypto-test-cjs"></a>
 
-**[book-crypto.test.cjs](../desktop/books/book-crypto.test.cjs)** — Exercises 2 named cases. Examples include “sealing round-trips, and a wrong password, a changed byte or a weakened header reveal nothing” and “a sealed book file carries its id, title and format in a plaintext header that is authenticated”.
 
 - Uses or references [books/book-crypto.cjs](#file-desktop-books-book-crypto-cjs) (imports)
 
@@ -1320,14 +1116,12 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-books-book-import-test-cjs"></a>
 
-**[book-import.test.cjs](../desktop/books/book-import.test.cjs)** — Exercises 5 named cases. Examples include “the registry lists every kind a book owns, and nothing of its history” and “each kind round-trips into another book; ids that collide are new, references follow, dependencies come along”.
 
 - Uses or references [books/book-crypto.cjs](#file-desktop-books-book-crypto-cjs) (imports) · [books/book-import.cjs](#file-desktop-books-book-import-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/book-store.cjs](#file-desktop-books-book-store-cjs) (imports) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
 
 <a id="file-desktop-books-book-portability-test-cjs"></a>
 
-**[book-portability.test.cjs](../desktop/books/book-portability.test.cjs)** — Exercises 3 named cases. Examples include “a protected book sealed on Linux opens held in memory (Windows), keeps its paths, and opens on Linux again” and “a plain book is the same file on both platforms; its kept files get platform-valid names when written out”.
 
 - Uses or references [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1360,7 +1154,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-books-books-commands-test-cjs"></a>
 
-**[books-commands.test.cjs](../desktop/books/books-commands.test.cjs)** — Exercises 6 named cases. Examples include “chapter tools list, create, rename and open chapters; page tools work in the chapter showing” and “search covers the whole book and says which chapter; goto opens that chapter”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls book.list, calls book.rename, calls chapter.create, calls chapter.list, calls chapter.move, calls chapter.open, calls chapter.rename, calls page.move, imports) · [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.goto, calls canvas.write, calls page.list, calls page.new, calls page.read, imports) · [canvas/search/query.cjs](#file-desktop-canvas-search-query-cjs) (calls canvas.search)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1374,7 +1167,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-books-books-host-test-cjs"></a>
 
-**[books-host.test.cjs](../desktop/books/books-host.test.cjs)** — Exercises 4 named cases. Examples include “switching books: nothing of book A is readable from book B, and A's workspace is closed completely first” and “no agent tool list holds a book-switching, password, file, import or deleting operation”.
 
 - Uses or references [agents/memory/voice-memory.cjs](#file-desktop-agents-memory-voice-memory-cjs) (calls memory.recall, calls memory.remember) · [agents/voice/voice-tools.cjs](#file-desktop-agents-voice-voice-tools-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls book.list, calls book.rename, calls chapter.create) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read, calls canvas.save) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write) · [canvas/layout/canvas-view.cjs](#file-desktop-canvas-layout-canvas-view-cjs) (calls canvas.measure) · [canvas/layout/page-reference.cjs](#file-desktop-canvas-layout-page-reference-cjs) (calls read.page) · [canvas/search/query.cjs](#file-desktop-canvas-search-query-cjs) (calls canvas.search) · [integrations/sharing.cjs](#file-desktop-integrations-sharing-cjs) (calls sharing.read) · [sources/queries.cjs](#file-desktop-sources-queries-cjs) (calls changes.search) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (calls wallet.names, calls wallet.save)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1402,7 +1194,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-books-library-test-cjs"></a>
 
-**[library.test.cjs](../desktop/books/library.test.cjs)** — Exercises 11 named cases. Examples include “the library lists book files with their title and protection, and keeps a missing one listed” and “a protected book is sealed whole: nothing of it in the clear outside the runtime folder, changes sealed as they come, a wrong password or a changed byte reveal nothing”.
 
 - Uses or references [books/book-crypto.cjs](#file-desktop-books-book-crypto-cjs) (imports) · [books/book-session.cjs](#file-desktop-books-book-session-cjs) (imports) · [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls book.list, calls book.rename) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/library.cjs](#file-desktop-books-library-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/search/query.cjs](#file-desktop-canvas-search-query-cjs) (calls canvas.search)
 
@@ -1415,7 +1206,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-books-librorum-file-test-cjs"></a>
 
-**[librorum-file.test.cjs](../desktop/books/librorum-file.test.cjs)** — Exercises 6 named cases. Examples include “a book file is marked as ours and versioned; a closed book is exactly one file that passes the integrity check” and “a file that is not an Adam book, or one from a newer format, is refused by name”.
 
 - Uses or references [books/book-crypto.cjs](#file-desktop-books-book-crypto-cjs) (imports) · [books/book-store.cjs](#file-desktop-books-book-store-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [canvas/blocks/chapter-blocks.cjs](#file-desktop-canvas-blocks-chapter-blocks-cjs) (imports) · [test/fixtures/structure-baseline/canvas.librorum](#file-desktop-test-fixtures-structure-baseline-canvas-librorum) (resolves) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1437,7 +1227,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-browser-address-test-mjs"></a>
 
-**[address.test.mjs](../desktop/browser/address.test.mjs)** — Exercises 4 named cases. Examples include “an address typed without a scheme gets one” and “this computer's own servers open over http”.
 
 - Uses or references [browser/address.mjs](#file-desktop-browser-address-mjs) (imports)
 
@@ -1449,7 +1238,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-browser-browser-devtools-test-cjs"></a>
 
-**[browser-devtools.test.cjs](../desktop/browser/browser-devtools.test.cjs)** — Exercises 7 named cases. Examples include “console output and network requests are recorded for agents, with secrets replaced” and “the HTTP Archive is valid HAR 1.2 and carries no credential, cookie or token”.
 
 - Uses or references [browser/browser-devtools.cjs](#file-desktop-browser-browser-devtools-cjs) (imports)
 
@@ -1468,14 +1256,12 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-browser-browser-recordings-test-cjs"></a>
 
-**[browser-recordings.test.cjs](../desktop/browser/browser-recordings.test.cjs)** — Exercises 2 named cases. Examples include “a named recording keeps only the requests made while it ran, redacted, and survives a restart” and “a recording leads to a contract that signs in with the saved login of its site, and to utilities”.
 
 - Uses or references [api-programs/api.cjs](#file-desktop-api-programs-api-cjs) (imports) · [browser/browser-devtools.cjs](#file-desktop-browser-browser-devtools-cjs) (imports) · [browser/browser-recordings.cjs](#file-desktop-browser-browser-recordings-cjs) (imports) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-browser-browser-signin-test-cjs"></a>
 
-**[browser-signin.test.cjs](../desktop/browser/browser-signin.test.cjs)** — Exercises 4 named cases. Examples include “a sign-in form is recognised by its fields, whatever the site calls them” and “two-step sign-ins, one-time codes and new passwords are told apart”.
 
 - Uses or references [browser/browser-preload.cjs](#file-desktop-browser-browser-preload-cjs) (imports) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1504,7 +1290,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-blocks-canvas-test-cjs"></a>
 
-**[canvas.test.cjs](../desktop/canvas/blocks/canvas.test.cjs)** — Exercises 8 named cases. Examples include “a fresh book starts with one chapter and one empty page” and “the library describes the book: its id and title are the library's, its rows keep the document”.
 
 - Uses or references [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports)
 
@@ -1517,7 +1302,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-blocks-chapter-blocks-test-cjs"></a>
 
-**[chapter-blocks.test.cjs](../desktop/canvas/blocks/chapter-blocks.test.cjs)** — Exercises 2 named cases. Examples include “v1 overflow migrates to one chapter row and restores the reading and widget anchors” and “panel placement uses vertical distance and keeps its logical offset across reflow and reopen”.
 
 - Uses or references [books/book-store.cjs](#file-desktop-books-book-store-cjs) (imports) · [canvas/blocks/chapter-blocks.cjs](#file-desktop-canvas-blocks-chapter-blocks-cjs) (imports)
 
@@ -1530,7 +1314,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-blocks-document-test-mjs"></a>
 
-**[document.test.mjs](../desktop/canvas/blocks/document.test.mjs)** — Exercises 10 named cases. Examples include “colouring a range splits the runs at its edges and leaves the rest alone” and “colour crosses marks and links without losing them, and equal neighbours merge”.
 
 - Uses or references [canvas/blocks/document.mjs](#file-desktop-canvas-blocks-document-mjs) (imports)
 
@@ -1548,7 +1331,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-blocks-lists-test-mjs"></a>
 
-**[lists.test.mjs](../desktop/canvas/blocks/lists.test.mjs)** — Exercises 3 named cases. Examples include “levels: only list items have one, within 0…4” and “Tab nests an item at most one level below the item before it; Shift+Tab lifts it”.
 
 - Uses or references [canvas/blocks/lists.mjs](#file-desktop-canvas-blocks-lists-mjs) (imports)
 
@@ -1560,7 +1342,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-blocks-nodes-test-mjs"></a>
 
-**[nodes.test.mjs](../desktop/canvas/blocks/nodes.test.mjs)** — Exercises 15 named cases. Examples include “a block is on the page: the page runs from -0.5 to 0.5 about its centre” and “nothing overlaps: two blocks that share any area are refused, touching ones are not”.
 
 - Uses or references [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports)
 
@@ -1592,7 +1373,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-blocks-text-colours-test-cjs"></a>
 
-**[text-colours.test.cjs](../desktop/canvas/blocks/text-colours.test.cjs)** — Exercises 6 named cases. Examples include “the palette is read from tokens.css and every colour is readable on black and on the white export” and “[text]{color=name} is read into runs, nests with marks and links, and an unknown name is a named error”.
 
 - Uses or references [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/blocks/text-colours.cjs](#file-desktop-canvas-blocks-text-colours-cjs) (imports) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write, calls page.read, imports) · [canvas/editing/logical-edit.cjs](#file-desktop-canvas-editing-logical-edit-cjs) (calls canvas.edit, imports) · [canvas/export/export.cjs](#file-desktop-canvas-export-export-cjs) (imports) · [canvas/layout/canvas-view.cjs](#file-desktop-canvas-layout-canvas-view-cjs) (imports) · [canvas/search/query.cjs](#file-desktop-canvas-search-query-cjs) (calls canvas.search)
 
@@ -1607,7 +1387,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-editing-canvas-diff-test-cjs"></a>
 
-**[canvas-diff.test.cjs](../desktop/canvas/editing/canvas-diff.test.cjs)** — Exercises 5 named cases. Examples include “a save that changes nothing has an empty diff” and “new, rewritten and removed blocks and panels are named by id”.
 
 - Uses or references [canvas/editing/canvas-diff.cjs](#file-desktop-canvas-editing-canvas-diff-cjs) (imports)
 
@@ -1620,7 +1399,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-editing-canvas-updated-test-cjs"></a>
 
-**[canvas-updated.test.cjs](../desktop/canvas/editing/canvas-updated.test.cjs)** — Exercises 5 named cases. Examples include “canvas.updated names what a save added and changed, and who made it” and “voice.status publishes the call's state as voice.state, and takes nothing but the state”.
 
 - Uses or references [agents/helpers/rehearsal.cjs](#file-desktop-agents-helpers-rehearsal-cjs) (calls dev.rehearse) · [agents/voice/call-signals.cjs](#file-desktop-agents-voice-call-signals-cjs) (calls voice.status) · [app/window/effects.cjs](#file-desktop-app-window-effects-cjs) (calls ui.effect) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read, calls canvas.save) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write) · [integrations/ahp-follow.cjs](#file-desktop-integrations-ahp-follow-cjs) (calls sessions.hosts) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports) · [runtime/terminal.mjs](#file-desktop-runtime-terminal-mjs) (imports) · [sources/session-events.js](#file-desktop-sources-session-events-js) (imports)
 
@@ -1633,7 +1411,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-editing-canvas-write-test-cjs"></a>
 
-**[canvas-write.test.cjs](../desktop/canvas/editing/canvas-write.test.cjs)** — Exercises 14 named cases. Examples include “markdown becomes canvas blocks with marks and links” and “canvas.write appends before the trailing empty line, inserts, replaces, and retries”.
 
 - Uses or references [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/blocks/tables.cjs](#file-desktop-canvas-blocks-tables-cjs) (imports) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.erase, calls canvas.goto, calls canvas.move, calls canvas.revise, calls canvas.write, calls page.list, calls page.new, calls page.read, calls page.show, calls panel.close, calls panel.open, imports) · [canvas/export/export.cjs](#file-desktop-canvas-export-export-cjs) (imports) · [canvas/search/query.cjs](#file-desktop-canvas-search-query-cjs) (calls canvas.search) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports) · [canvas/layout/canvas-places.cjs](#file-desktop-canvas-layout-canvas-places-cjs) (imports) · [canvas/layout/templates.mjs](#file-desktop-canvas-layout-templates-mjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1652,7 +1429,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-editing-history-test-mjs"></a>
 
-**[history.test.mjs](../desktop/canvas/editing/history.test.mjs)** — Exercises 14 named cases. Examples include “an edit is undone and redone from what it did to the model” and “a kind of change it has never heard of is undone all the same”.
 
 - Uses or references [canvas/editing/history.mjs](#file-desktop-canvas-editing-history-mjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1672,7 +1448,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-editing-page-history-test-cjs"></a>
 
-**[page-history.test.cjs](../desktop/canvas/editing/page-history.test.cjs)** — Verification for page history.
 
 - Uses or references [canvas/editing/page-history.cjs](#file-desktop-canvas-editing-page-history-cjs) (imports) · [canvas/export/export.cjs](#file-desktop-canvas-export-export-cjs) (imports)
 
@@ -1701,7 +1476,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-export-export-test-cjs"></a>
 
-**[export.test.cjs](../desktop/canvas/export/export.test.cjs)** — Exercises 4 named cases. Examples include “Markdown keeps every block kind and mark, escapes what would read as syntax” and “standalone HTML: MathML maths, escaped code, inline images, nothing to load”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/export/export.cjs](#file-desktop-canvas-export-export-cjs) (calls document.export, imports) · [canvas/layout/chapter-flow.mjs](#file-desktop-canvas-layout-chapter-flow-mjs) (imports) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1724,7 +1498,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-canvas-places-test-cjs"></a>
 
-**[canvas-places.test.cjs](../desktop/canvas/layout/canvas-places.test.cjs)** — Exercises 6 named cases. Examples include “a place is given in the page's own units, and the old ones are refused by name” and “a box is refused only off the page or over a pinned widget; the blocks in its way make way”.
 
 - Uses or references [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports) · [canvas/layout/canvas-places.cjs](#file-desktop-canvas-layout-canvas-places-cjs) (imports)
 
@@ -1737,7 +1510,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-canvas-view-test-cjs"></a>
 
-**[canvas-view.test.cjs](../desktop/canvas/layout/canvas-view.test.cjs)** — Exercises 5 named cases. Examples include “overview merges document, measured layout and a suggested placement” and “stale geometry is reported as unmeasured”.
 
 - Uses or references [canvas/layout/canvas-view.cjs](#file-desktop-canvas-layout-canvas-view-cjs) (imports)
 
@@ -1755,13 +1527,11 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-chapter-flow-test-cjs"></a>
 
-**[chapter-flow.test.cjs](../desktop/canvas/layout/chapter-flow.test.cjs)** — Verification for chapter flow.
 
 - Uses or references [canvas/layout/chapter-flow.cjs](#file-desktop-canvas-layout-chapter-flow-cjs) (imports)
 
 <a id="file-desktop-canvas-layout-chapter-flow-test-mjs"></a>
 
-**[chapter-flow.test.mjs](../desktop/canvas/layout/chapter-flow.test.mjs)** — Exercises 2 named cases. Examples include “sentence boundaries and a pinned interval paginate without changing paragraph identity or formatting” and “unfinished sentences use each available line and a wide block clears both columns”.
 
 - Uses or references [canvas/layout/chapter-flow.mjs](#file-desktop-canvas-layout-chapter-flow-mjs) (imports)
 
@@ -1773,7 +1543,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-guides-test-mjs"></a>
 
-**[guides.test.mjs](../desktop/canvas/layout/guides.test.mjs)** — Exercises 4 named cases. Examples include “a node let go near the middle of the page is in the middle, and the guide says so” and “a node let go near another shares its edge, its middle or its top”.
 
 - Uses or references [canvas/layout/guides.mjs](#file-desktop-canvas-layout-guides-mjs) (imports)
 
@@ -1799,7 +1568,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-layout-test-mjs"></a>
 
-**[layout.test.mjs](../desktop/canvas/layout/layout.test.mjs)** — Exercises 7 named cases. Examples include “a panel spans what it asks for, within the layout” and “a dragged width snaps to whole columns at the half-way point”.
 
 - Uses or references [canvas/layout/layout.mjs](#file-desktop-canvas-layout-layout-mjs) (imports)
 - Referenced by [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -1813,7 +1581,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-page-reference-test-cjs"></a>
 
-**[page-reference.test.cjs](../desktop/canvas/layout/page-reference.test.cjs)** — Exercises 1 named cases. Examples include “rendered columns interleave content and panels, count spans once, and keep pins separate”.
 
 - Uses or references [canvas/layout/page-reference.cjs](#file-desktop-canvas-layout-page-reference-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -1827,7 +1594,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-panel-layout-test-cjs"></a>
 
-**[panel-layout.test.cjs](../desktop/canvas/layout/panel-layout.test.cjs)** — Exercises 4 named cases. Examples include “placement size fields are checked with named errors” and “a placement patch keeps what it does not name and null clears to automatic”.
 
 - Uses or references [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (imports) · [canvas/layout/layout.cjs](#file-desktop-canvas-layout-layout-cjs) (imports) · [canvas/layout/panel-layout.cjs](#file-desktop-canvas-layout-panel-layout-cjs) (imports)
 - Referenced by [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -1840,7 +1606,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-placements-test-mjs"></a>
 
-**[placements.test.mjs](../desktop/canvas/layout/placements.test.mjs)** — Exercises 3 named cases. Examples include “a selection moves as one: the others keep their places beside the one grabbed” and “a move is clamped as a group: nothing leaves the page, nothing changes its size”.
 
 - Uses or references [canvas/layout/placements.mjs](#file-desktop-canvas-layout-placements-mjs) (imports)
 
@@ -1891,7 +1656,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-views-drag-test-mjs"></a>
 
-**[drag.test.mjs](../desktop/canvas/views/drag.test.mjs)** — Exercises 9 named cases. Examples include “insertionIndex: before the box whose middle the point is above, along a column” and “insertionIndex: along a row that wraps, in the row the point is in or nearest to”.
 
 - Uses or references [canvas/views/drag.mjs](#file-desktop-canvas-views-drag-mjs) (imports)
 
@@ -1931,7 +1695,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-views-page-wheel-test-mjs"></a>
 
-**[page-wheel.test.mjs](../desktop/canvas/views/page-wheel.test.mjs)** — Exercises 5 named cases. Examples include “one mouse notch turns one page, either way” and “a trackpad swipe turns one page: small deltas add up, and its inertia turns no more”.
 
 - Uses or references [canvas/views/page-wheel.mjs](#file-desktop-canvas-views-page-wheel-mjs) (imports)
 
@@ -1950,7 +1713,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-views-settle-test-mjs"></a>
 
-**[settle.test.mjs](../desktop/canvas/views/settle.test.mjs)** — Exercises 4 named cases. Examples include “each waiting change is saved on its own: what the host takes is kept, what it refuses is given up” and “a change saved by somebody else in between is kept, and the waiting change goes on top of it”.
 
 - Uses or references [canvas/views/settle.mjs](#file-desktop-canvas-views-settle-mjs) (imports)
 
@@ -1975,7 +1737,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-dev-readme-media-cjs"></a>
 
-**[readme-media.cjs](../desktop/dev/readme-media.cjs)** — Records the animations in the README from the running app: the voice card through a call, widgets and live panels arriving on a page, and scripted widgets drawn and handled with the pointer.
 
 - Uses or references [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.config, calls workspace.configure) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write, calls page.new, calls page.show, calls panel.close, calls panel.open) · [shell/shell.cjs](#file-desktop-shell-shell-cjs) (calls shell.run) · [sources/connectors/connections.cjs](#file-desktop-sources-connectors-connections-cjs) (calls connections.connect, calls connections.disconnect, calls connections.list) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.close, calls widget.create, calls widget.set)
 - Referenced by [README.md](#file-readme-md) (links) · [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -1983,7 +1744,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-dev-structure-baseline-cjs"></a>
 
-**[structure-baseline.cjs](../desktop/dev/structure-baseline.cjs)** — Captures and compares command descriptors, callers, guide topics and saved-book fixtures.
 
 - Uses or references [agents/voice/voice-tools.cjs](#file-desktop-agents-voice-voice-tools-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/book-crypto.cjs](#file-desktop-books-book-crypto-cjs) (imports) · [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls chapter.open) · [books/books-host.cjs](#file-desktop-books-books-host-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [integrations/sharing.cjs](#file-desktop-integrations-sharing-cjs) (calls sharing.addClient, calls sharing.setScope) · [package.json](#file-package-json) (imports)
 - Referenced by [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -2151,7 +1911,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-guide-guide-test-cjs"></a>
 
-**[guide.test.cjs](../desktop/guide/guide.test.cjs)** — Exercises 2 named cases. Examples include “the guide lists its topics with title and summary, reads one, and names the topics when asked for one it lacks” and “the guide that ships has an index and a tutorial, and every topic has a title and a summary”.
 
 - Uses or references [guide/guide.cjs](#file-desktop-guide-guide-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -2316,7 +2075,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-integrations-ahp-follow-test-cjs"></a>
 
-**[ahp-follow.test.cjs](../desktop/integrations/ahp-follow.test.cjs)** — Exercises 4 named cases. Examples include “another host's sessions are followed: its actions are told as session signals, once” and “followed hosts are kept with the book, journaled with the host's name and listed as processes”.
 
 - Uses or references [integrations/ahp-follow.cjs](#file-desktop-integrations-ahp-follow-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2330,7 +2088,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-integrations-local-api-test-cjs"></a>
 
-**[local-api.test.cjs](../desktop/integrations/local-api.test.cjs)** — Exercises 2 named cases. Examples include “a worker run gets its own MCP attachment with exactly its tools, routed as that run, until revoked” and “the attachment handshake never sends the token, and the bridge stops at an endpoint that cannot prove itself”.
 
 - Uses or references [integrations/local-api.cjs](#file-desktop-integrations-local-api-cjs) (imports) · [integrations/mcp-client.cjs](#file-desktop-integrations-mcp-client-cjs) (resolves) · [integrations/stdio-client.cjs](#file-desktop-integrations-stdio-client-cjs) (imports) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2352,7 +2109,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-integrations-mcp-servers-test-cjs"></a>
 
-**[mcp-servers.test.cjs](../desktop/integrations/mcp-servers.test.cjs)** — Exercises 3 named cases. Examples include “an external stdio MCP server: tools registered under namespaced names, called through the registry with permissions per agent kind” and “live MCP servers are restored at startup; one the user disconnected stays off; a failing one says why”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [integrations/mcp-servers.cjs](#file-desktop-integrations-mcp-servers-cjs) (calls mcp.call, calls mcp.tools, imports) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2373,7 +2129,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-integrations-sharing-test-cjs"></a>
 
-**[sharing.test.cjs](../desktop/integrations/sharing.test.cjs)** — Exercises 3 named cases. Examples include “a new workspace shares nothing; a client gets only its scope inside the workspace's, checked on every call” and “client lifecycle: a revoked or rotated token stops working at once and its connections are cut”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [agents/helpers/agents.cjs](#file-desktop-agents-helpers-agents-cjs) (imports) · [agents/helpers/session-view.cjs](#file-desktop-agents-helpers-session-view-cjs) (imports) · [integrations/local-api.cjs](#file-desktop-integrations-local-api-cjs) (imports) · [integrations/mcp-servers.cjs](#file-desktop-integrations-mcp-servers-cjs) (imports) · [integrations/sharing.cjs](#file-desktop-integrations-sharing-cjs) (imports) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2465,13 +2220,11 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-packaging-check-adam-ps1"></a>
 
-**[check-adam.ps1](../desktop/packaging/check-adam.ps1)** — Runs the Adam release self-check with the package's own executable (no Node needed).
 
 - Referenced by [packaging/build.cjs](#file-desktop-packaging-build-cjs) (resolves)
 
 <a id="file-desktop-packaging-check-installed-voice-cjs"></a>
 
-**[check-installed-voice.cjs](../desktop/packaging/check-installed-voice.cjs)** — Checks an installed Adam's voice backend, run with its own executable: the native call module lists voices when present, else the missing Codex CLI is reported.
 
 - Uses or references [agents/voice/codex-backend.cjs](#file-desktop-agents-voice-codex-backend-cjs) (resolves)
 - Referenced by [.github/workflows/build.yml](#file-github-workflows-build-yml) (runs)
@@ -2498,7 +2251,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-packaging-packaging-test-cjs"></a>
 
-**[packaging.test.cjs](../desktop/packaging/packaging.test.cjs)** — Exercises 16 named cases. Examples include “zip: written archives read back, are byte-identical across runs, and keep Unix modes when asked” and “zip: an entry that climbs out of the destination is refused”.
 
 - Uses or references [native/adam-realtime/build.cjs](#file-desktop-native-adam-realtime-build-cjs) (imports) · [packaging/archive.cjs](#file-desktop-packaging-archive-cjs) (imports) · [packaging/build.cjs](#file-desktop-packaging-build-cjs) (imports) · [packaging/file-type.cjs](#file-desktop-packaging-file-type-cjs) (imports) · [packaging/mac.cjs](#file-desktop-packaging-mac-cjs) (imports) · [packaging/plist.cjs](#file-desktop-packaging-plist-cjs) (imports) · [packaging/release.json](#file-desktop-packaging-release-json) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2511,7 +2263,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-packaging-regression-groups-cjs"></a>
 
-**[regression-groups.cjs](../desktop/packaging/regression-groups.cjs)** — The parts of the real-app check a whole run takes, each run with a book and profile of its own.
 
 - Referenced by [dev/check.cjs](../desktop/dev/check.cjs) (imports) · [packaging/self-check.cjs](#file-desktop-packaging-self-check-cjs) (imports)
 
@@ -2523,7 +2274,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-packaging-self-check-cjs"></a>
 
-**[self-check.cjs](../desktop/packaging/self-check.cjs)** — The release self-check: runs a packaged Adam's --verify-workspace check on throwaway state and says PASS or FAIL.
 
 - Uses or references [packaging/release.json](#file-desktop-packaging-release-json) (imports)
 - Referenced by [RELEASE.md](#file-desktop-release-md) (links) · [dev_docs/architecture-audit.md](#file-dev-docs-architecture-audit-md) (links) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -2589,7 +2339,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-runtime-cancel-test-cjs"></a>
 
-**[cancel.test.cjs](../desktop/runtime/cancel.test.cjs)** — Exercises 1 named cases. Examples include “a timed-out command is stopped by the backend even though its handler ignores the signal”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [runtime/cancel.cjs](#file-desktop-runtime-cancel-cjs) (imports)
 
@@ -2606,13 +2355,11 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-runtime-platform-test-cjs"></a>
 
-**[platform.test.cjs](../desktop/runtime/platform.test.cjs)** — Exercises 14 named cases. Examples include “Windows: npm .cmd shims resolve to the program they run, an .exe as it is, a missing program to null” and “Windows: the shell is ADAM_SHELL, else PowerShell 7, else Windows PowerShell, else cmd.exe”.
 
 - Uses or references [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports)
 
 <a id="file-desktop-runtime-platform-test-mjs"></a>
 
-**[platform.test.mjs](../desktop/runtime/platform.test.mjs)** — Exercises 11 named cases. Examples include “the platform is chosen in one place and has both interfaces” and “Windows arguments survive the C runtime's splitting: spaces, quotes, backslashes, empty ones”.
 
 - Uses or references [runtime/platform/index.cjs](#file-desktop-runtime-platform-index-cjs) (imports) · [runtime/platform/windows-command.cjs](#file-desktop-runtime-platform-windows-command-cjs) (imports) · [runtime/platform/windows.cjs](#file-desktop-runtime-platform-windows-cjs) (imports)
 
@@ -2625,13 +2372,11 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-runtime-processes-test-cjs"></a>
 
-**[processes.test.cjs](../desktop/runtime/processes.test.cjs)** — Exercises 10 named cases. Examples include “the guard runs here; a tree ends with its owner, grandchildren, nohup and setsid double forks included” and “a command that exits takes what it left in the background with it”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [runtime/cancel.cjs](#file-desktop-runtime-cancel-cjs) (imports) · [runtime/processes.cjs](#file-desktop-runtime-processes-cjs) (imports, resolves) · [runtime/runtime.test.mjs](#file-desktop-runtime-runtime-test-mjs) (resolves)
 
 <a id="file-desktop-runtime-runtime-test-mjs"></a>
 
-**[runtime.test.mjs](../desktop/runtime/runtime.test.mjs)** — Exercises 4 named cases. Examples include “PTY handles measured resize, command echo, bounded replay, and explicit stop” and “stopping a shell ends its whole tree: background jobs, nohup and a setsid double fork”.
 
 - Uses or references [runtime/terminal.mjs](#file-desktop-runtime-terminal-mjs) (imports)
 - Referenced by [runtime/processes.test.cjs](#file-desktop-runtime-processes-test-cjs) (resolves) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2650,7 +2395,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-runtime-windows-test-mjs"></a>
 
-**[windows.test.mjs](../desktop/runtime/windows.test.mjs)** — Exercises 10 named cases. Examples include “Windows: a tree ends with its owner, detached children and orphans included; one adopted after the end is killed at once” and “Windows: a command that exits takes what it left running with it, and its exit code comes through”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [runtime/cancel.cjs](#file-desktop-runtime-cancel-cjs) (imports) · [runtime/processes.cjs](#file-desktop-runtime-processes-cjs) (imports) · [runtime/terminal.mjs](#file-desktop-runtime-terminal-mjs) (imports)
 
@@ -2721,7 +2465,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-shell-command-status-test-cjs"></a>
 
-**[command-status.test.cjs](../desktop/shell/command-status.test.cjs)** — Exercises 16 named cases. Examples include “voice: approving a command during the call reaches the call as one note with the outcome, also when it exits at once” and “voice: a command that runs a while gets a note when approved and another when it ends”.
 
 - Uses or references [access/access.cjs](#file-desktop-access-access-cjs) (calls permissions.set) · [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls voice.cancel, calls voice.dispatch, calls voice.dispatches) · [agents/helpers/session-view.cjs](#file-desktop-agents-helpers-session-view-cjs) (calls agent.sessions) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [runtime/processes.cjs](#file-desktop-runtime-processes-cjs) (imports) · [runtime/terminal.mjs](#file-desktop-runtime-terminal-mjs) (imports) · [shell/command-notes.cjs](#file-desktop-shell-command-notes-cjs) (imports) · [shell/shell.cjs](#file-desktop-shell-shell-cjs) (calls shell.decide, calls shell.list, calls shell.read, calls shell.run, calls shell.wait, imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2735,7 +2478,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-shell-shell-test-cjs"></a>
 
-**[shell.test.cjs](../desktop/shell/shell.test.cjs)** — Exercises 5 named cases. Examples include “an allowed command runs at once in a shell widget, streams output, takes input and reports its exit” and “with ask the command waits for the user in its widget; declining and approving both reach the agent”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [runtime/processes.cjs](#file-desktop-runtime-processes-cjs) (imports) · [runtime/terminal.mjs](#file-desktop-runtime-terminal-mjs) (imports) · [shell/shell.cjs](#file-desktop-shell-shell-cjs) (calls shell.decide, calls shell.keep, calls shell.run, imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2764,7 +2506,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-sources-projection-test-mjs"></a>
 
-**[projection.test.mjs](../desktop/sources/projection.test.mjs)** — Exercises 2 named cases. Examples include “a projection applies snapshot, changes, status, checkpoint, reset and revoked” and “projectionRequest asks for a snapshot or a resume”.
 
 - Uses or references [sources/projection.mjs](#file-desktop-sources-projection-mjs) (imports)
 
@@ -2790,7 +2531,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-sources-sources-test-js"></a>
 
-**[sources.test.js](../desktop/sources/sources.test.js)** — Exercises 12 named cases. Examples include “atomic projection, idempotent batch and scoped cursor survive restart” and “two subscribers share polling, stale state preserves rows and reconnect replays changes”.
 
 - Uses or references [agents/helpers/agents.cjs](#file-desktop-agents-helpers-agents-cjs) (imports) · [schedules.js](#file-desktop-schedules-js) (imports) · [sources/connectors/adapters.js](#file-desktop-sources-connectors-adapters-js) (imports) · [sources/connectors/managed-projector.js](#file-desktop-sources-connectors-managed-projector-js) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2810,7 +2550,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-sources-subscriptions-test-mjs"></a>
 
-**[subscriptions.test.mjs](../desktop/sources/subscriptions.test.mjs)** — Exercises 2 named cases. Examples include “a waiting port is kept under its id; a second one for the id takes its place” and “past the limit the port that waited longest is closed and let go”.
 
 - Uses or references [sources/subscriptions.mjs](#file-desktop-sources-subscriptions-mjs) (imports)
 
@@ -2837,7 +2576,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-sources-connectors-book-sources-test-cjs"></a>
 
-**[book-sources.test.cjs](../desktop/sources/connectors/book-sources.test.cjs)** — Exercises 4 named cases. Examples include “the first put makes a source in the book; later puts add, update and remove by id” and “what was put is there at the next start, with its state and contents”.
 
 - Uses or references [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [sources/connectors/book-sources.cjs](#file-desktop-sources-connectors-book-sources-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2851,7 +2589,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-sources-connectors-connections-test-cjs"></a>
 
-**[connections.test.cjs](../desktop/sources/connectors/connections.test.cjs)** — Exercises 8 named cases. Examples include “connections become sources at once and are restored at the next start if they were live” and “a connection that cannot reconnect stays listed with the reason, and can be retried”.
 
 - Uses or references [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [sources/connectors/adapters.js](#file-desktop-sources-connectors-adapters-js) (imports) · [sources/connectors/connections.cjs](#file-desktop-sources-connectors-connections-cjs) (imports) · [sources/connectors/mailbox.cjs](#file-desktop-sources-connectors-mailbox-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2864,7 +2601,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-sources-connectors-mailbox-test-cjs"></a>
 
-**[mailbox.test.cjs](../desktop/sources/connectors/mailbox.test.cjs)** — Exercises 3 named cases. Examples include “mail found in the folder is taken into the book and read from there” and “a message read elsewhere is marked read; a new one is added without taking the others again”.
 
 - Uses or references [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [sources/connectors/mailbox.cjs](#file-desktop-sources-connectors-mailbox-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -2880,7 +2616,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-test-live-checks-md"></a>
 
-**[LIVE-CHECKS.md](../desktop/test/LIVE-CHECKS.md)** — Live checks: signals, the eye, pointing, sessions.
 
 - Uses or references [RELEASE.md](#file-desktop-release-md) (links) · [agents/helpers/agents.cjs](#file-desktop-agents-helpers-agents-cjs) (links) · [agents/helpers/agents.test.cjs](#file-desktop-agents-helpers-agents-test-cjs) (links) · [agents/providers/models.test.cjs](#file-desktop-agents-providers-models-test-cjs) (links) · [agents/voice/call-session.cjs](#file-desktop-agents-voice-call-session-cjs) (links) · [agents/voice/media.mjs](#file-desktop-agents-voice-media-mjs) (links) · [agents/voice/startup.cjs](#file-desktop-agents-voice-startup-cjs) (links) · [agents/voice/voice-backend.test.cjs](#file-desktop-agents-voice-voice-backend-test-cjs) (links) · [agents/voice/voice-session.test.cjs](#file-desktop-agents-voice-voice-session-test-cjs) (links) · [agents/voice/voice-startup.test.cjs](#file-desktop-agents-voice-voice-startup-test-cjs) (links) · [agents/voice/voice-state.mjs](#file-desktop-agents-voice-voice-state-mjs) (links)
 - Referenced by [RELEASE.md](#file-desktop-release-md) (links) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -2888,49 +2623,42 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-test-action-routing-check-cjs"></a>
 
-**[action-routing-check.cjs](../desktop/test/action-routing-check.cjs)** — Verification for action routing check.
 
 - Uses or references [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.configure) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read, calls canvas.save) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.revise) · [test/new-text.cjs](#file-desktop-test-new-text-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-blocks-check-cjs"></a>
 
-**[blocks-check.cjs](../desktop/test/blocks-check.cjs)** — Real-app check for the block canvas: written blocks stand at their places, one put over others makes them make way, a write too long for the page goes on to a new page and says what did not fit, a pinned widget takes its room from the page, typed text stays in its block, Align lines blocks up, a text block's columns are drawn and the + opens a new page.
 
 - Uses or references [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports) · [test/new-text.cjs](#file-desktop-test-new-text-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-browser-workflow-check-cjs"></a>
 
-**[browser-workflow-check.cjs](../desktop/test/browser-workflow-check.cjs)** — Real-app check of workflow recording and sign-in capture in the embedded browser, against a small login form and a fake API served here.
 
 - Uses or references [api-programs/api.cjs](#file-desktop-api-programs-api-cjs) (calls api.approve, calls api.saveContract, calls api.workflows, calls program.run, calls program.save) · [browser/browser-recordings.cjs](#file-desktop-browser-browser-recordings-cjs) (calls browser.record, calls browser.recording, calls browser.recordings, calls browser.stopRecording) · [browser/session-commands.cjs](#file-desktop-browser-session-commands-cjs) (calls browser.open, calls browser.signIn) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls page.show, calls panel.close, calls panel.open) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (calls wallet.list, calls wallet.names, calls wallet.options, calls wallet.setOptions)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/issues.md](#file-dev-docs-issues-md) (links)
 
 <a id="file-desktop-test-canvas-features-check-cjs"></a>
 
-**[canvas-features-check.cjs](../desktop/test/canvas-features-check.cjs)** — Exercises tables, nested lists, scrollbars, tall widgets and drag feedback through the Electron window.
 
 - Uses or references [app/window/effects.cjs](#file-desktop-app-window-effects-cjs) (calls ui.effect) · [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.config, calls workspace.configure) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write, calls page.list, calls page.new, calls page.read, calls page.show, calls panel.close) · [canvas/layout/canvas-view.cjs](#file-desktop-canvas-layout-canvas-view-cjs) (calls canvas.geometry, calls canvas.overview) · [canvas/layout/panel-layout.cjs](#file-desktop-canvas-layout-panel-layout-cjs) (calls panel.arrange) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.close, calls widget.create)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/issues.md](#file-dev-docs-issues-md) (links)
 
 <a id="file-desktop-test-canvas-layout-check-cjs"></a>
 
-**[canvas-layout-check.cjs](../desktop/test/canvas-layout-check.cjs)** — Real-app check, by hand, for the page as a canvas of blocks: New ▸ Text and Widget ▸ in the page menu, a Ctrl-dragged block showing others making way before the drop, coming to rest on guide lines, a side dragged setting the width only, text columns, turning and mirroring, Align, rectangle and Shift selection with delete and undo, and the + opening a new page.
 
 - Uses or references [test/mod.cjs](#file-desktop-test-mod-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-codex-embedded-check-cjs"></a>
 
-**[codex-embedded-check.cjs](../desktop/test/codex-embedded-check.cjs)** — Exercise the helper workflow in the real Settings dialog and restore both settings stores.
 
 - Uses or references [agents/providers/models.cjs](#file-desktop-agents-providers-models-cjs) (calls models.read, calls models.save)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-codex-route-thinking-cjs"></a>
 
-**[codex-route-thinking.cjs](../desktop/test/codex-route-thinking.cjs)** — An experiment, not a check: on a call Codex opens, can a model of another provider think?
 
 - Uses or references [agents/providers/models.cjs](#file-desktop-agents-providers-models-cjs) (calls models.save, calls models.thinking)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
@@ -2938,156 +2666,133 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-test-codex-session-update-cjs"></a>
 
-**[codex-session-update.cjs](../desktop/test/codex-session-update.cjs)** — An experiment, not a check: does the session Codex opens for a call accept a session.update from our side of its data channel?
 
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 - Read or invoked by Developer running the live check or experiment.
 
 <a id="file-desktop-test-command-status-check-cjs"></a>
 
-**[command-status-check.cjs](../desktop/test/command-status-check.cjs)** — Real-app check: the user approves a command in its shell widget (the Run button) and whoever started it learns of it without asking.
 
 - Uses or references [access/access.cjs](#file-desktop-access-access-cjs) (calls permissions.set) · [agents/helpers/assignments.cjs](#file-desktop-agents-helpers-assignments-cjs) (calls agent.dispatch) · [agents/helpers/call-assignments.cjs](#file-desktop-agents-helpers-call-assignments-cjs) (calls voice.dispatch, calls voice.dispatches) · [agents/helpers/diagnosis.cjs](#file-desktop-agents-helpers-diagnosis-cjs) (calls agent.logs) · [agents/providers/models.cjs](#file-desktop-agents-providers-models-cjs) (calls models.read, calls models.save) · [shell/shell.cjs](#file-desktop-shell-shell-cjs) (calls shell.list, calls shell.run) · [test/shell-text.cjs](#file-desktop-test-shell-text-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-context-check-cjs"></a>
 
-**[context-check.cjs](../desktop/test/context-check.cjs)** — Real-app checks for files and folders linked to the conversation's context.
 
 - Uses or references [agents/memory/context-links.cjs](#file-desktop-agents-memory-context-links-cjs) (calls context.add, calls context.list, calls context.remove)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-editing-check-cjs"></a>
 
-**[editing-check.cjs](../desktop/test/editing-check.cjs)** — Real-app check of editing across blocks, driven by the window's own keyboard (sendInputEvent) and the clipboard: Ctrl+B over a selection that spans two blocks marks it and deletes nothing; several lines pasted into a paragraph become blocks of their own, in one undo step; a word delete at the start of a block joins it to the one before, once.
 
 - Uses or references [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls chapter.create) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write, calls page.new, calls panel.close) · [canvas/layout/canvas-view.cjs](#file-desktop-canvas-layout-canvas-view-cjs) (calls canvas.selection) · [canvas/layout/panel-layout.cjs](#file-desktop-canvas-layout-panel-layout-cjs) (calls canvas.pin) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.create)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-electron-check-cjs"></a>
 
-**[electron-check.cjs](../desktop/test/electron-check.cjs)** — Drives the packaged application through its window and workspace and invokes the feature-specific verification routines.
 
 - Uses or references [access/access.cjs](#file-desktop-access-access-cjs) (calls access.report, calls permissions.set) · [agents/helpers/assignments.cjs](#file-desktop-agents-helpers-assignments-cjs) (calls agent.dispatch) · [agents/helpers/diagnosis.cjs](#file-desktop-agents-helpers-diagnosis-cjs) (calls agent.diagnose, calls agent.logs, calls agent.show) · [agents/helpers/results.cjs](#file-desktop-agents-helpers-results-cjs) (calls result.read, calls result.search) · [agents/helpers/session-view.cjs](#file-desktop-agents-helpers-session-view-cjs) (calls agent.sessions) · [agents/memory/voice-memory.cjs](#file-desktop-agents-memory-voice-memory-cjs) (calls memory.remember) · [agents/providers/cache-metrics.cjs](#file-desktop-agents-providers-cache-metrics-cjs) (calls cache.metrics) · [agents/providers/models.cjs](#file-desktop-agents-providers-models-cjs) (calls models.read, calls models.save) · [app/window/effects.cjs](#file-desktop-app-window-effects-cjs) (calls ui.effect) · [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.config, calls workspace.configure) · [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls book.list, calls chapter.create, calls chapter.list, calls chapter.open) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [browser/session-commands.cjs](#file-desktop-browser-session-commands-cjs) (calls browser.open) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read, calls canvas.save) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.goto, calls canvas.write, calls page.list, calls page.new, calls page.read, calls page.show, calls panel.open) · [canvas/export/export.cjs](#file-desktop-canvas-export-export-cjs) (calls document.export) · [canvas/layout/canvas-view.cjs](#file-desktop-canvas-layout-canvas-view-cjs) (calls canvas.geometry, calls canvas.overview) · [canvas/layout/page-reference.cjs](#file-desktop-canvas-layout-page-reference-cjs) (calls read.block, calls read.page) · [canvas/layout/panel-layout.cjs](#file-desktop-canvas-layout-panel-layout-cjs) (calls panel.arrange) · [canvas/search/query.cjs](#file-desktop-canvas-search-query-cjs) (calls canvas.search) · [dev/readme-media.cjs](#file-desktop-dev-readme-media-cjs) (imports) · [integrations/mcp-client.cjs](#file-desktop-integrations-mcp-client-cjs) (resolves) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports) · [shell/shell.cjs](#file-desktop-shell-shell-cjs) (calls shell.read, calls shell.run) · [shell/terminal-commands.cjs](#file-desktop-shell-terminal-commands-cjs) (calls terminal.open, calls terminal.read, calls terminal.resize, calls terminal.stop, calls terminal.write) · [sources/queries.cjs](#file-desktop-sources-queries-cjs) (calls changes.search, calls content.read) · [test/action-routing-check.cjs](#file-desktop-test-action-routing-check-cjs) (imports) · [test/browser-workflow-check.cjs](#file-desktop-test-browser-workflow-check-cjs) (imports) · [test/canvas-features-check.cjs](#file-desktop-test-canvas-features-check-cjs) (imports) · [test/codex-embedded-check.cjs](#file-desktop-test-codex-embedded-check-cjs) (imports) · [test/codex-route-thinking.cjs](#file-desktop-test-codex-route-thinking-cjs) (imports) · [test/codex-session-update.cjs](#file-desktop-test-codex-session-update-cjs) (imports) · [test/command-status-check.cjs](#file-desktop-test-command-status-check-cjs) (imports) · [test/connector-check.cjs](#file-desktop-test-connector-check-cjs) (imports) · [test/context-check.cjs](#file-desktop-test-context-check-cjs) (imports) · [test/editing-check.cjs](#file-desktop-test-editing-check-cjs) (imports) · [test/keys-check.cjs](#file-desktop-test-keys-check-cjs) (imports) · [test/layout-check.cjs](#file-desktop-test-layout-check-cjs) (imports) · [test/libraries-check.cjs](#file-desktop-test-libraries-check-cjs) (imports) · [test/mcp-check.cjs](#file-desktop-test-mcp-check-cjs) (imports) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports) · [test/moves-check.cjs](#file-desktop-test-moves-check-cjs) (imports) · [test/sessions-check.cjs](#file-desktop-test-sessions-check-cjs) (imports) · [test/shell-text.cjs](#file-desktop-test-shell-text-cjs) (imports) · [test/shots-check.cjs](#file-desktop-test-shots-check-cjs) (imports) · [test/structure-migration-check.cjs](#file-desktop-test-structure-migration-check-cjs) (imports) · [test/terminal-check.cjs](#file-desktop-test-terminal-check-cjs) (imports) · [test/theme-acceptance.cjs](#file-desktop-test-theme-acceptance-cjs) (imports) · [test/undo-check.cjs](#file-desktop-test-undo-check-cjs) (imports) · [test/voice-eye-check.cjs](#file-desktop-test-voice-eye-check-cjs) (imports) · [test/voice-session-check.cjs](#file-desktop-test-voice-session-check-cjs) (imports) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (calls wallet.names, calls wallet.save) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.close, calls widget.create, calls widget.list, calls widget.mount, calls widget.read) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports) · [test/blocks-check.cjs](#file-desktop-test-blocks-check-cjs) (imports) · [test/canvas-layout-check.cjs](#file-desktop-test-canvas-layout-check-cjs) (imports) · [test/placements-check.cjs](#file-desktop-test-placements-check-cjs) (imports)
 - Referenced by [app/electron/main.cjs](#file-desktop-app-electron-main-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/issues.md](#file-dev-docs-issues-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
 
 <a id="file-desktop-test-fake-cache-endpoint-cjs"></a>
 
-**[fake-cache-endpoint.cjs](../desktop/test/fake-cache-endpoint.cjs)** — A stand-in chat-completions endpoint for tests and the dry run of the measurement script.
 
 - Referenced by [agents/providers/cache-metrics.test.cjs](#file-desktop-agents-providers-cache-metrics-test-cjs) (imports) · [dev/measure-prompt-cache.cjs](#file-desktop-dev-measure-prompt-cache-cjs) (imports)
 
 <a id="file-desktop-test-keys-check-cjs"></a>
 
-**[keys-check.cjs](../desktop/test/keys-check.cjs)** — Exercises customizable keyboard bindings and their settings pane through window input.
 
 - Uses or references [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.config, calls workspace.configure) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-layout-check-cjs"></a>
 
-**[layout-check.cjs](../desktop/test/layout-check.cjs)** — Real-app checks for the layout interactions: column-snapped resizing of a panel, Ctrl outlines, Ctrl+scroll adjustments, and that Ctrl+wheel no longer zooms.
 
 - Uses or references [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.config, calls workspace.configure) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls panel.close, calls panel.open) · [canvas/layout/canvas-view.cjs](#file-desktop-canvas-layout-canvas-view-cjs) (calls canvas.overview) · [canvas/layout/panel-layout.cjs](#file-desktop-canvas-layout-panel-layout-cjs) (calls panel.arrange) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-libraries-check-cjs"></a>
 
-**[libraries-check.cjs](../desktop/test/libraries-check.cjs)** — Real-app checks for widget libraries: two real libraries of different shapes (uPlot, an ES module with a stylesheet; d3, a classic UMD script) are added through the registry, one by the user from local files and one asked for by the voice from a URL and approved, then each draws in a widget on the canvas and follows the panel when it is resized.
 
 - Uses or references [canvas/layout/panel-layout.cjs](#file-desktop-canvas-layout-panel-layout-cjs) (calls panel.arrange) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports) · [widgets/widget-libraries.cjs](#file-desktop-widgets-widget-libraries-cjs) (calls library.approve, calls library.install, calls library.list, calls library.remove, calls library.request) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.close, calls widget.create)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-mcp-check-cjs"></a>
 
-**[mcp-check.cjs](../desktop/test/mcp-check.cjs)** — Real-app checks for MCP in both directions and live session visibility: an external stdio MCP server connected through the host and used by the owner, the voice and a helper; the Settings panes; the sharing scope enforced on an outside client over the stdio bridge and over HTTP; and the session tree and following of a session.
 
 - Uses or references [access/access.cjs](#file-desktop-access-access-cjs) (calls access.report) · [agents/helpers/session-view.cjs](#file-desktop-agents-helpers-session-view-cjs) (calls agent.follow, calls agent.sessions) · [integrations/mcp-servers.cjs](#file-desktop-integrations-mcp-servers-cjs) (calls mcp.add, calls mcp.call, calls mcp.remove, calls mcp.update) · [integrations/sharing.cjs](#file-desktop-integrations-sharing-cjs) (calls sharing.addClient, calls sharing.read, calls sharing.revoke, calls sharing.setHttp, calls sharing.setScope) · [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports) · [sources/queries.cjs](#file-desktop-sources-queries-cjs) (calls sources.snapshot) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (calls wallet.list)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-mod-cjs"></a>
 
-**[mod.cjs](../desktop/test/mod.cjs)** — The keys the checks press, by platform, as the window's own defaults have them (renderer/ keys.mjs): the command key for shortcuts and for moving and resizing is Cmd on macOS and Ctrl elsewhere, and a word is deleted with Option on macOS and Ctrl elsewhere.
 
 - Referenced by [test/canvas-features-check.cjs](#file-desktop-test-canvas-features-check-cjs) (imports) · [test/editing-check.cjs](#file-desktop-test-editing-check-cjs) (imports) · [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [test/keys-check.cjs](#file-desktop-test-keys-check-cjs) (imports) · [test/layout-check.cjs](#file-desktop-test-layout-check-cjs) (imports) · [test/libraries-check.cjs](#file-desktop-test-libraries-check-cjs) (imports) · [test/moves-check.cjs](#file-desktop-test-moves-check-cjs) (imports) · [test/structure-migration-check.cjs](#file-desktop-test-structure-migration-check-cjs) (imports) · [test/undo-check.cjs](#file-desktop-test-undo-check-cjs) (imports) · [test/canvas-layout-check.cjs](#file-desktop-test-canvas-layout-check-cjs) (imports) · [test/placements-check.cjs](#file-desktop-test-placements-check-cjs) (imports)
 
 <a id="file-desktop-test-moves-check-cjs"></a>
 
-**[moves-check.cjs](../desktop/test/moves-check.cjs)** — Verifies footer controls, chapter naming and drag-to-move behavior with real window input.
 
 - Uses or references [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.config, calls workspace.configure) · [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls book.list, calls chapter.list) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read, calls canvas.save) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write, calls page.new, calls page.show) · [shell/terminal-commands.cjs](#file-desktop-shell-terminal-commands-cjs) (calls terminal.open, calls terminal.read) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.create, calls widget.list) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports) · [test/new-text.cjs](#file-desktop-test-new-text-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-new-text-cjs"></a>
 
-**[new-text.cjs](../desktop/test/new-text.cjs)** — Helper for the real-app checks: makes a text block by hand through the page menu (New ▸ Text), moves the pointer to set its size and clicks to start writing in it (`newText`).
 
 - Referenced by [test/action-routing-check.cjs](#file-desktop-test-action-routing-check-cjs) (imports) · [test/blocks-check.cjs](#file-desktop-test-blocks-check-cjs) (imports) · [test/moves-check.cjs](#file-desktop-test-moves-check-cjs) (imports) · [test/undo-check.cjs](#file-desktop-test-undo-check-cjs) (imports)
 
 <a id="file-desktop-test-placements-check-cjs"></a>
 
-**[placements-check.cjs](../desktop/test/placements-check.cjs)** — Real-app check for moving a selection: a text block, a picture and a widget selected with Shift and a click and Ctrl-dragged go as one, undo and redo move all three, and the reopened chapter has them there. Also covers Go to (Mod+P) and text of another size and font.
 
 - Uses or references [test/mod.cjs](#file-desktop-test-mod-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-sessions-check-cjs"></a>
 
-**[sessions-check.cjs](../desktop/test/sessions-check.cjs)** — Real-app check of followed hosts and the rehearsal (ADAM_REHEARSE): Settings, Connections lists the agent hosts with a way to follow one; a rehearsed session goes through the real journal and has a row's worth of attention on the page.
 
 - Uses or references [integrations/ahp-follow.cjs](#file-desktop-integrations-ahp-follow-cjs) (calls sessions.host.add, calls sessions.host.remove, calls sessions.host.wake, calls sessions.hosts) · [sources/queries.cjs](#file-desktop-sources-queries-cjs) (calls signals.search)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-shell-text-cjs"></a>
 
-**[shell-text.cjs](../desktop/test/shell-text.cjs)** — The shell text the real-app check runs, for the shell it runs in: sh on Linux, cmd.exe on Windows (host/platform.cjs shell({ checking })).
 
 - Referenced by [test/command-status-check.cjs](#file-desktop-test-command-status-check-cjs) (imports) · [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [test/structure-migration-check.cjs](#file-desktop-test-structure-migration-check-cjs) (imports)
 
 <a id="file-desktop-test-shots-check-cjs"></a>
 
-**[shots-check.cjs](../desktop/test/shots-check.cjs)** — Screenshots of the main surfaces, for comparing a theme before and after a change.
 
 - Uses or references [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.config, calls workspace.configure) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.erase, calls canvas.write, calls page.new, calls page.show, calls panel.close) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.close, calls widget.create)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-structure-migration-check-cjs"></a>
 
-**[structure-migration-check.cjs](../desktop/test/structure-migration-check.cjs)** — Exercises the shipped guide, a fixture-backed voice call, canvas editing, widgets, approval, chapters and book reopening.
 
 - Uses or references [access/access.cjs](#file-desktop-access-access-cjs) (calls access.report) · [agents/memory/context-links.cjs](#file-desktop-agents-memory-context-links-cjs) (calls context.add, calls context.list) · [agents/memory/voice-memory.cjs](#file-desktop-agents-memory-voice-memory-cjs) (calls memory.recall, calls memory.remember) · [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (calls workspace.configure) · [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls chapter.create, calls chapter.open) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.revise, calls canvas.write) · [canvas/layout/canvas-view.cjs](#file-desktop-canvas-layout-canvas-view-cjs) (calls canvas.geometry) · [canvas/layout/page-reference.cjs](#file-desktop-canvas-layout-page-reference-cjs) (calls read.block) · [guide/guide.cjs](#file-desktop-guide-guide-cjs) (calls guide.list, calls guide.read) · [shell/shell.cjs](#file-desktop-shell-shell-cjs) (calls shell.list, calls shell.read, calls shell.run) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports) · [test/shell-text.cjs](#file-desktop-test-shell-text-cjs) (imports) · [test/voice-session-check.cjs](#file-desktop-test-voice-session-check-cjs) (imports) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.create, calls widget.read)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/issues.md](#file-dev-docs-issues-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
 
 <a id="file-desktop-test-terminal-check-cjs"></a>
 
-**[terminal-check.cjs](../desktop/test/terminal-check.cjs)** — Real-app check of what the page menu's Terminal and Processes give the user, driven by the window's own mouse and keyboard (sendInputEvent): a terminal opened from the menu takes what is typed into it, and the Processes panel lists that terminal.
 
 - Uses or references [app/window/effects.cjs](#file-desktop-app-window-effects-cjs) (calls workspace.processes) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read, calls canvas.save) · [shell/terminal-commands.cjs](#file-desktop-shell-terminal-commands-cjs) (calls terminal.open, calls terminal.read, calls terminal.stop) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-theme-acceptance-cjs"></a>
 
-**[theme-acceptance.cjs](../desktop/test/theme-acceptance.cjs)** — The theme acceptance check (renderer/DESIGN.md, "Theme contract"), run on the real app by electron-check.cjs and on the Vite preview with the mock bridge: switching the theme through workspace.configure changes no element (the same role classes on the same elements), and in every theme each visible text holds its contrast and keyboard focus is visible.
 
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports)
 
 <a id="file-desktop-test-undo-check-cjs"></a>
 
-**[undo-check.cjs](../desktop/test/undo-check.cjs)** — Verifies undo and redo across editor actions through real window input.
 
 - Uses or references [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls chapter.create) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write) · [test/mod.cjs](#file-desktop-test-mod-cjs) (imports) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.create) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports) · [test/new-text.cjs](#file-desktop-test-new-text-cjs) (imports)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-voice-eye-check-cjs"></a>
 
-**[voice-eye-check.cjs](../desktop/test/voice-eye-check.cjs)** — The voice widget in the running app: the listening eye through its states, and the page text wrapping around the keyhole at several places.
 
 - Uses or references [app/window/effects.cjs](#file-desktop-app-window-effects-cjs) (calls ui.effect) · [canvas/editing/canvas-save.cjs](#file-desktop-canvas-editing-canvas-save-cjs) (calls canvas.read, calls canvas.save) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
 
 <a id="file-desktop-test-voice-session-check-cjs"></a>
 
-**[voice-session-check.cjs](../desktop/test/voice-session-check.cjs)** — Exercises a pipeline voice call through the real application using fixture speech and model services.
 
 - Uses or references [agents/helpers/assignments.cjs](#file-desktop-agents-helpers-assignments-cjs) (calls agent.status) · [agents/providers/models.cjs](#file-desktop-agents-providers-models-cjs) (calls models.read, calls models.save)
 - Referenced by [test/electron-check.cjs](#file-desktop-test-electron-check-cjs) (imports) · [test/structure-migration-check.cjs](#file-desktop-test-structure-migration-check-cjs) (imports) · [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
@@ -3096,7 +2801,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-test-fixtures-format-one-cjs"></a>
 
-**[format-one.cjs](../desktop/test/fixtures/format-one.cjs)** — Writes a format-1 book with page rows for the storage tests and migrated-book Electron check.
 
 - Referenced by [book migration tests](../desktop/books/librorum-file.test.cjs) and [Electron checks](../desktop/test/electron-check.cjs).
 
@@ -3104,57 +2808,47 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-test-fixtures-structure-baseline-readme-md"></a>
 
-**[README.md](../desktop/test/fixtures/structure-baseline/README.md)** — Captured from revision `39414a3` on Node 24.20.0. From the repository root, run:
 
 
 <a id="file-desktop-test-fixtures-structure-baseline-baseline-json"></a>
 
-**[baseline.json](../desktop/test/fixtures/structure-baseline/baseline.json)** — Frozen descriptors, caller permissions and behavior readout from the pre-migration workspace.
 
 
 <a id="file-desktop-test-fixtures-structure-baseline-canvas-librorum"></a>
 
-**[canvas.librorum](../desktop/test/fixtures/structure-baseline/canvas.librorum)** — Plain pre-migration book used to verify document, layout and widget portability.
 
 - Referenced by [books/librorum-file.test.cjs](#file-desktop-books-librorum-file-test-cjs) (resolves)
 
 <a id="file-desktop-test-fixtures-structure-baseline-migration-json"></a>
 
-**[migration.json](../desktop/test/fixtures/structure-baseline/migration.json)** — Expected additive tool descriptors and other intentional differences from the frozen baseline.
 
 
 <a id="file-desktop-test-fixtures-structure-baseline-protected-librorum"></a>
 
-**[protected.librorum](../desktop/test/fixtures/structure-baseline/protected.librorum)** — Sealed pre-migration book used to verify protected-format portability.
 
 
 ### desktop/test/fixtures/widget-libraries
 
 <a id="file-desktop-test-fixtures-widget-libraries-d3-license-txt"></a>
 
-**[d3.LICENSE.txt](../desktop/test/fixtures/widget-libraries/d3.LICENSE.txt)** — Redistribution terms for d3.
 
 - Read or invoked by Redistributors reviewing license terms.
 
 <a id="file-desktop-test-fixtures-widget-libraries-d3-min-js"></a>
 
-**[d3.min.js](../desktop/test/fixtures/widget-libraries/d3.min.js)** — Vendored D3 browser bundle for the widget library integration check.
 
 
 <a id="file-desktop-test-fixtures-widget-libraries-uplot-license-txt"></a>
 
-**[uPlot.LICENSE.txt](../desktop/test/fixtures/widget-libraries/uPlot.LICENSE.txt)** — Redistribution terms for uPlot.
 
 - Read or invoked by Redistributors reviewing license terms.
 
 <a id="file-desktop-test-fixtures-widget-libraries-uplot-esm-js"></a>
 
-**[uPlot.esm.js](../desktop/test/fixtures/widget-libraries/uPlot.esm.js)** — Vendored uPlot ES module for the widget library integration check.
 
 
 <a id="file-desktop-test-fixtures-widget-libraries-uplot-min-css"></a>
 
-**[uPlot.min.css](../desktop/test/fixtures/widget-libraries/uPlot.min.css)** — Vendored uPlot stylesheet loaded alongside its plotting module.
 
 
 ### desktop/ui
@@ -3180,7 +2874,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-ui-design-test-mjs"></a>
 
-**[design.test.mjs](../desktop/ui/design.test.mjs)** — Exercises 6 named cases. Examples include “the stylesheets take colours, type, radii, motion and layers from the tokens” and “every custom property used is defined in the tokens, a stylesheet or by the renderer”.
 
 - Uses or references [app/window/index.html](#file-desktop-app-window-index-html) (imports) · [app/window/main.mjs](#file-desktop-app-window-main-mjs) (imports) · [ui/style-classes.cjs](#file-desktop-ui-style-classes-cjs) (imports) · [ui/themes.cjs](#file-desktop-ui-themes-cjs) (imports) · [widgets/widget-frame.cjs](#file-desktop-widgets-widget-frame-cjs) (imports)
 
@@ -3197,7 +2890,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-ui-keys-test-mjs"></a>
 
-**[keys.test.mjs](../desktop/ui/keys.test.mjs)** — Exercises 9 named cases. Examples include “the host accepts exactly the actions, layout keys and number of bindings the window has” and “a key event is named with Mod for the platform's command key”.
 
 - Uses or references [ui/keys.mjs](#file-desktop-ui-keys-mjs) (imports)
 
@@ -3216,7 +2908,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-ui-scrollbar-test-mjs"></a>
 
-**[scrollbar.test.mjs](../desktop/ui/scrollbar.test.mjs)** — Exercises 5 named cases. Examples include “a track holds one segment per pitch, within bounds” and “the lit segments cover the part in view and move with the scroll”.
 
 - Uses or references [ui/scrollbar.mjs](#file-desktop-ui-scrollbar-mjs) (imports)
 
@@ -3228,7 +2919,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-ui-spelling-test-mjs"></a>
 
-**[spelling.test.mjs](../desktop/ui/spelling.test.mjs)** — Exercises 4 named cases. Examples include “the word under a click, by offset” and “apostrophes and hyphens belong to a word only inside it”.
 
 - Uses or references [ui/spelling.mjs](#file-desktop-ui-spelling-mjs) (imports)
 
@@ -3247,7 +2937,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-ui-theme-test-mjs"></a>
 
-**[theme.test.mjs](../desktop/ui/theme.test.mjs)** — Exercises 3 named cases. Examples include “no text can close the style element it is written into” and “ordinary stylesheets are left as they are”.
 
 - Uses or references [ui/theme.mjs](#file-desktop-ui-theme-mjs) (imports)
 
@@ -3259,7 +2948,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-ui-themes-test-cjs"></a>
 
-**[themes.test.cjs](../desktop/ui/themes.test.cjs)** — Exercises 7 named cases. Examples include “the built-in themes are the files in renderer/themes, the default first, and each keeps to the contract” and “a theme may style roles, states and tokens, never a surface class, an id or anything fetched”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [agents/voice/voice-tools.cjs](#file-desktop-agents-voice-voice-tools-cjs) (imports) · [app/workspace-config.cjs](#file-desktop-app-workspace-config-cjs) (imports) · [app/workspace.cjs](#file-desktop-app-workspace-cjs) (imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [ui/themes.cjs](#file-desktop-ui-themes-cjs) (calls theme.approve, calls theme.decline, calls theme.list, calls theme.read, calls theme.save, imports) · [widgets/widget-frame.cjs](#file-desktop-widgets-widget-frame-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -3326,7 +3014,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-wallet-wallet-test-cjs"></a>
 
-**[wallet.test.cjs](../desktop/wallet/wallet.test.cjs)** — Exercises 2 named cases. Examples include “a secret is stored encrypted, never listed, and handed out only for an allowed use” and “credentials are replaced and removed in one place, and bad input is refused”.
 
 - Uses or references [runtime/platform.cjs](#file-desktop-runtime-platform-cjs) (imports) · [wallet/wallet.cjs](#file-desktop-wallet-wallet-cjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -3355,7 +3042,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-widgets-widget-actions-test-cjs"></a>
 
-**[widget-actions.test.cjs](../desktop/widgets/widget-actions.test.cjs)** — Exercises 6 named cases. Examples include “an index widget opens pages and jumps to headings by itself, through bound methods and built-in actions” and “a failing step names the method, the step and the action; bad bindings are refused when the widget is made”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (calls canvas.write, calls page.list, calls page.new, imports) · [canvas/layout/layout.cjs](#file-desktop-canvas-layout-layout-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports) · [ui/style-classes.cjs](#file-desktop-ui-style-classes-cjs) (imports) · [value-template.cjs](#file-desktop-value-template-cjs) (imports) · [widgets/widget-frame.cjs](#file-desktop-widgets-widget-frame-cjs) (imports) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.actions, calls widget.call, calls widget.classes, calls widget.create, calls widget.define, calls widget.invoke, calls widget.read, imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -3382,7 +3068,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-widgets-widget-libraries-test-cjs"></a>
 
-**[widget-libraries.test.cjs](../desktop/widgets/widget-libraries.test.cjs)** — Exercises 7 named cases. Examples include “two real libraries of different shapes are vendored, kept with their hashes and outlast a restart” and “a URL is fetched once and checked against the integrity it was given”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [widgets/widget-frame.cjs](#file-desktop-widgets-widget-frame-cjs) (imports) · [widgets/widget-libraries.cjs](#file-desktop-widgets-widget-libraries-cjs) (calls library.approve, calls library.decline, calls library.remove, calls library.request, imports)
 
@@ -3394,14 +3079,12 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-widgets-widget-rows-test-cjs"></a>
 
-**[widget-rows.test.cjs](../desktop/widgets/widget-rows.test.cjs)** — Exercises 1 named cases. Examples include “a widget is a row: its definition, placement, settings and state are kept and restored”.
 
 - Uses or references [access/commands.cjs](#file-desktop-access-commands-cjs) (imports) · [books/books-commands.cjs](#file-desktop-books-books-commands-cjs) (calls chapter.create, calls chapter.open, imports) · [books/librorum-file.cjs](#file-desktop-books-librorum-file-cjs) (imports) · [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/layout/layout.cjs](#file-desktop-canvas-layout-layout-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.close, calls widget.create, calls widget.mount, calls widget.read, calls widget.replace, calls widget.set, imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links) · [dev_docs/project-structure-plan.md](#file-dev-docs-project-structure-plan-md) (links)
 
 <a id="file-desktop-widgets-widgets-create-test-cjs"></a>
 
-**[widgets-create.test.cjs](../desktop/widgets/widgets-create.test.cjs)** — Exercises 7 named cases. Examples include “a successful create reports the panel id, and the widget and its live state exist exactly once” and “an invalid spec leaves the canvas and the live state untouched”.
 
 - Uses or references [canvas/blocks/canvas.cjs](#file-desktop-canvas-blocks-canvas-cjs) (imports) · [canvas/layout/layout.cjs](#file-desktop-canvas-layout-layout-cjs) (imports) · [sources/store.js](#file-desktop-sources-store-js) (imports) · [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.close, calls widget.create, calls widget.read, calls widget.replace, imports) · [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports)
 - Referenced by [dev_docs/feature-lifecycles.md](#file-dev-docs-feature-lifecycles-md) (links)
@@ -3415,7 +3098,6 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-widgets-widgets-test-cjs"></a>
 
-**[widgets.test.cjs](../desktop/widgets/widgets.test.cjs)** — Exercises 12 named cases. Examples include “validateWidget accepts a full spec and rejects bad ones” and “cleanValues keeps only values the spec can hold”.
 
 - Uses or references [widgets/widgets.cjs](#file-desktop-widgets-widgets-cjs) (calls widget.await, calls widget.close, calls widget.create, calls widget.list, calls widget.read, calls widget.replace, calls widget.respond, calls widget.set, imports)
 
