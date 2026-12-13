@@ -19,6 +19,7 @@ import { wordAt } from '../../ui/spelling.mjs';
 import { wheelTurner, wheelPixels, wheelIsTaken } from '../../canvas/views/page-wheel.mjs';
 import { addToContext, contextSection } from '../../agents/memory/context-links.mjs';
 import { applyVoiceShape, voiceShape, voiceSize } from '../../agents/voice/voice-log.mjs';
+import { clearSpot } from '../../agents/voice/voice-spot.mjs';
 import { renderLocked } from '../../books/books.mjs';
 import { exportDocument } from '../../canvas/export/export.mjs';
 import { selectionBlocks } from '../../canvas/export/selection.mjs';
@@ -34,20 +35,18 @@ import { RUN_STYLES } from '../../canvas/blocks/text-styles.mjs';
 import { indentItems, installTables, renderTable, tableEntries } from '../../canvas/blocks/page-blocks.mjs';
 import { attachScrollbar, scrollbarOf } from '../../ui/scrollbar.mjs';
 import { cssPlace, toShare, typeScale, viewportOf } from '../../canvas/layout/scale.mjs';
-import { ALIGN_SIDES, COLUMN_GAP, EPS, LEAST_HEIGHT, LEAST_WIDTH, PINNED_HEIGHT, REFERENCE, alignNodes, blocksOf, boxOf, clashes, estimateHeight, freeSpot, makeWay, newNodeId, newPageId, nodeOfBlock, nodesOn, onPage, readingOrder, roomBelow, round, typeAt, FONT_SIZES } from '../../canvas/blocks/nodes.mjs';
+import { ALIGN_SIDES, COLUMN_GAP, EPS, LEAST_HEIGHT, LEAST_WIDTH, PINNED_HEIGHT, alignNodes, blocksOf, boxOf, clashes, estimateHeight, freeSpot, makeWay, newNodeId, newPageId, nodeOfBlock, nodesOn, onPage, readingOrder, roomBelow, round, typeAt, FONT_SIZES } from '../../canvas/blocks/nodes.mjs';
 import { appendRun, colourOf, styleOf, styleRuns, cursorOffset, inputEffect, isBlank, length, linkUrl, newBlock, pasteLines, placeCursor, readRuns, renderMath, selectAcross, selectionFor, splitRuns, textColours, writeRuns } from '../../canvas/blocks/document.mjs';
 
 // The window draws the page showing (model.pageId) as a canvas of nodes, called blocks
 // (canvas/blocks/nodes.mjs, dev_docs/block-canvas-contract.md): each stands where it was put, in
 // shares of the page, and none lies over another: what is in the way of a block put, moved or
 // grown makes way (nodes.mjs makeWay), and so do blocks under a widget pinned over the page. The
-// page is the canvas element, a sheet of one shape (nodes.mjs REFERENCE) as large as fits the
-// window; type is as much larger or smaller than at REFERENCE size as it is (scale.mjs typeScale).
+// page is the canvas element, which fills the window whatever its shape; type is as much larger or
+// smaller than at REFERENCE size as the page is, by the side it is smaller on (scale.mjs typeScale).
 // A block's width is set; its height is what it holds, measured here and written back
 // (measurePage). What would make a block run past the page's foot does not go in.
 const canvas = get('canvas');
-// The page's shape, for the sheet the stylesheet fits to the window (canvas.css #desk).
-canvas.parentElement?.style.setProperty('--page-ratio', String(REFERENCE.width / REFERENCE.height));
 const processes = 'workspace.processes';
 const voiceId = 'panel.voice';
 const mounted = new Map();
@@ -589,6 +588,8 @@ function renderBlock(block, placeholder) {
   node.dataset.align = block.align;
   if (placeholder && isBlank(block)) node.dataset.placeholder = placeholder;
   else delete node.dataset.placeholder;
+  // (A template's place for a figure, framed while it is empty: canvas.css.)
+  if (block.slot && isBlank(block)) node.dataset.slot = block.slot; else delete node.dataset.slot;
   if (block.kind === 'code' && block.lang) node.dataset.lang = block.lang;
   else delete node.dataset.lang;
   if (levelOf(block) > 0) node.dataset.level = String(levelOf(block));
@@ -1951,11 +1952,49 @@ function panelHooks(panel) {
     menu: (x, y) => showMenu(x, y, [mounted.get(panel.id)?.view.actions?.() ?? [], nodeById(panel.id) ? nodeEntries(panel.id) : []].filter(section => section.length)),
     respond: (action, values) => call('widget.respond', { panelId: panel.id, action, values }),
     script: (name, args) => call('widget.call', { panelId: panel.id, name, args }),
+    display: mode => showFull(panel.id, mode === 'full'),
+    copy: text => copyText(text),
     invoke: (element, event, itemId, value) => call('widget.invoke', { panelId: panel.id, element, event, ...(itemId !== undefined ? { itemId } : {}), ...(value !== undefined ? { value } : {}) }),
     // The voice widget changes its own settings (collapsing its log) through its panel.
     configure: patch => changePanel(panel.id, item => ({ ...item, config: { ...item.config, ...patch } }), { show: false, record: false }),
   };
 }
+
+// A widget over the whole window, for as long as the user wants it there: its script asked
+// (adam.display("full"), after a click or a key in it) and the user leaves with Escape or the
+// button it gets. Its element goes to the top layer where it is, so its frame keeps running and
+// its block of the page keeps its place and size. One at a time.
+let fullPanel = null;
+function showFull(id, on) {
+  const mount = mounted.get(id);
+  if (!on) {
+    if (fullPanel !== id) return true;
+    fullPanel = null;
+    if (mount) {
+      try { mount.node.hidePopover(); } catch {}
+      mount.node.removeAttribute('popover');
+      delete mount.node.dataset.full;
+      mount.node.querySelector(':scope > .panel-leave')?.remove();
+      mount.view.display?.('page');
+    }
+    scheduleMeasure();
+    return true;
+  }
+  if (!mount?.node.isConnected || mount.kind !== 'widget') return false;
+  if (fullPanel === id) return true;
+  if (fullPanel) showFull(fullPanel, false);
+  const leave = button('Leave full page', () => showFull(id, false), 'panel-leave h-button');
+  leave.title = 'Escape';
+  mount.node.dataset.full = 'true';
+  mount.node.setAttribute('popover', 'manual');
+  mount.node.prepend(leave);
+  mount.node.showPopover();
+  fullPanel = id;
+  mount.view.display?.('full');
+  return true;
+}
+// (A page turn or a redraw can take the element off the page: it is then no longer over the window.)
+const fullStillShown = () => { if (fullPanel && !mounted.get(fullPanel)?.node.matches(':popover-open')) showFull(fullPanel, false); };
 
 // A panel's element, made once and kept (a widget's frame and a terminal keep running). width:
 // how wide it is drawn, in pixels.
@@ -1969,6 +2008,7 @@ function getPanel(panel, width = 0) {
     mount.view.configure?.(panel.config);
   }
   if (mount && (mount.kind !== panel.kind || (panel.kind !== 'browser' && !equal(mount.config, panel.config)))) {
+    showFull(panel.id, false);
     mount.view.dispose?.();
     mount.sizes?.disconnect();
     mounted.delete(panel.id);
@@ -2070,9 +2110,10 @@ function updatePanelTools(panel, mount) {
   controls.replaceChildren(...[...controls.children].map(node => listItem(node)));
 }
 
-// The voice card floats over the page, where it was put (its centre, as fractions of the page's
-// width and height), by default at the right edge, halfway down. It takes no room of the page:
-// nothing makes way for it, and it is moved out of the way by the user.
+// The voice card floats over the page. Its home is where it was put (its centre, as fractions of
+// the page's width and height), by default at the right edge, halfway down. It takes no room of
+// the page and nothing makes way for it: it makes way itself, flying to the nearest place where
+// nothing written or drawn is under it, and home again once home is clear (voice-spot.mjs).
 function placeVoice(node, panel) {
   const span = canvas.clientWidth || window.innerWidth;
   const high = canvas.clientHeight || window.innerHeight;
@@ -2087,9 +2128,33 @@ function placeVoice(node, panel) {
   const free = Number.isFinite(place.x) && Number.isFinite(place.y);
   const cx = Math.min(span - radius, Math.max(radius, free ? place.x * span : span - radius - 12));
   const cy = Math.min(high - below, Math.max(radius, free ? place.y * high : high / 2));
-  node.style.left = Math.round(cx) + 'px';
-  node.style.top = Math.round(cy) + 'px';
-  voiceSpot = { cx, cy, radius, below, high, span };
+  voiceSpot = { cx, cy, radius, below, high, span, home: { cx, cy }, node };
+  settleVoice();
+}
+// What is written or drawn on the page showing, as boxes in the page's pixels: the lines of each
+// block that holds something (not a hint in an empty one), pictures, tables, widgets and panels.
+function contentRects() {
+  const base = canvas.getBoundingClientRect();
+  const rects = [];
+  const add = el => { for (const r of el.getClientRects()) if (r.width > 1 && r.height > 1) rects.push({ left: r.left - base.left, top: r.top - base.top, right: r.right - base.left, bottom: r.bottom - base.top }); };
+  for (const el of canvas.children) {
+    if (el.classList.contains('voice') || el.hidden) continue;
+    const blocks = el.querySelectorAll(':scope > .block');
+    if (!blocks.length || el.dataset.type === 'image' || el.dataset.type === 'widget') { if (el.classList.contains('node') || el.classList.contains('panel') || el.querySelector('.panel')) add(el); continue; }
+    for (const block of blocks) if (block.childNodes.length) add(block);
+  }
+  return rects;
+}
+// Put the voice card where it is clear of the page's content, as near its home as there is room.
+// (Not while it is dragged: it is put down where the user lets go, and settles from there.)
+function settleVoice() {
+  const spot = voiceSpot;
+  if (!spot?.node || spot.node.dataset.dragging === 'true') return;
+  const at = clearSpot(spot.home, spot, spot, contentRects());
+  spot.cx = at.cx; spot.cy = at.cy;
+  const left = Math.round(at.cx) + 'px', top = Math.round(at.cy) + 'px';
+  if (spot.node.style.left !== left) spot.node.style.left = left;
+  if (spot.node.style.top !== top) spot.node.style.top = top;
 }
 
 // Drag the voice widget to wherever it is out of the way. Its place is kept with the widget, as
@@ -2504,10 +2569,10 @@ function paintType() {
 
 // A block of text sets its text in columns of its own (node.columns, 2 to nodes.mjs MAX_COLUMNS),
 // balanced, COLUMN_GAP of its width apart; its height is the balanced height, measured.
-function paintColumns(el, columns) {
+function paintColumns(el, columns, share) {
   const count = Number.isInteger(columns) && columns > 1 ? String(columns) : '';
   if (el.style.columnCount !== count) el.style.columnCount = count;
-  const gap = count ? COLUMN_GAP * 100 + '%' : '';
+  const gap = count ? (Number.isFinite(share) ? share : COLUMN_GAP) * 100 + '%' : '';
   if (el.style.columnGap !== gap) el.style.columnGap = gap;
 }
 // A block of text in a size of its own (node.fontSize, pixels at REFERENCE size): its --text-size,
@@ -2573,7 +2638,7 @@ function nodeElement(node, state, placeholder) {
   if (previewWay.moving.has(node.id)) el.dataset.makingWay = 'true'; else delete el.dataset.makingWay;
   if (pendingSpot?.sizing && pendingSpot.node.id === node.id) el.dataset.sizing = 'true'; else delete el.dataset.sizing;
   if (previewWay.leaving.some(item => item.id === node.id)) el.dataset.leaving = 'true'; else delete el.dataset.leaving;
-  paintColumns(el, node.type === 'text' ? node.columns : undefined);
+  paintColumns(el, node.type === 'text' ? node.columns : undefined, node.columnGap);
   paintFontSize(el, node.type === 'text' ? node.fontSize : undefined);
   // (The least it is tall, when it was made so: it grows past that with what it holds.)
   const least = Number.isFinite(node.minHeight) ? node.minHeight * 100 + '%' : '';
@@ -2661,7 +2726,7 @@ function renderNow(bookmark = rememberSelection()) {
   // The undo stack is the open book's and chapter's; another one, or a lock, starts it again.
   history.scope(model.locked ? null : model.bookId + '/' + model.chapterId);
   for (const [id, mount] of mounted) {
-    if (!panelById(id)) { mount.view.dispose?.(); mount.sizes?.disconnect(); mounted.delete(id); }
+    if (!panelById(id)) { showFull(id, false); mount.view.dispose?.(); mount.sizes?.disconnect(); mounted.delete(id); }
   }
   // A locked book shows no pages until it is unlocked; every book has the voice card.
   if (model.locked) { blocks.clear(); nodeEls.clear(); renderLocked(canvas, model, setModal); renderPages(); return; }
@@ -2733,6 +2798,7 @@ let lastReport = '';
 const grownRender = writes => writes.some(write => write[2]);
 function measurePage() {
   if (!model || model.locked) return;
+  fullStillShown();
   const wide = canvas.clientWidth, high = canvas.clientHeight;
   if (!wide || !high) return;
   const busy = Boolean(layoutPreview) || Boolean(pendingSpot?.sizing) || document.body.classList.contains('dragging') || document.body.classList.contains('resizing');
@@ -2743,6 +2809,8 @@ function measurePage() {
   for (const node of here) {
     const el = nodeEls.get(node.id);
     if (!el?.isConnected) continue;
+    // (A widget over the whole window is out of its block for now: the block keeps its height.)
+    if (node.id === fullPanel) continue;
     // A widget is held to the room it has: past it, its body scrolls.
     const room = roomBelow(pinnedBoxes(state), node);
     if (node.type === 'widget') { const panel = el.querySelector(':scope > .panel'); if (panel) capPanel(panel, room * high); }
@@ -2767,7 +2835,7 @@ function measurePage() {
   for (const panel of state.panels) {
     if (panel.placement.kind !== 'workspace' || panel.id === voiceId) continue;
     const el = mounted.get(panel.id)?.node;
-    if (!el?.isConnected) continue;
+    if (!el?.isConnected || panel.id === fullPanel) continue;
     const height = round(Math.max(LEAST_HEIGHT, Math.min(1, el.offsetHeight / high)));
     if (!pinnedPlaced(panel.placement) || !Number.isFinite(panel.placement.height) || Math.abs(height - panel.placement.height) > 0.0015) pinnedWrites.push([panel.id, height]);
   }
@@ -2798,6 +2866,8 @@ function measurePage() {
     const text = JSON.stringify(said);
     if (text !== lastReport) { lastReport = text; call('canvas.measure', said).catch(() => {}); }
   }
+  // (What is drawn may have come under the voice card, or left its home clear.)
+  if (!busy) settleVoice();
   geometry();
 }
 
@@ -3219,6 +3289,7 @@ async function boot() {
       event.preventDefault();
       configure();
     } else if (event.key === 'Escape' && !get('context').hidden) closeMenu();
+    else if (event.key === 'Escape' && fullPanel) showFull(fullPanel, false);
     else if (event.key === 'Escape' && editing && !get('dialog').open) stopEditing();
   });
   window.addEventListener('blur', closeMenu);

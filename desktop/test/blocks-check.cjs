@@ -51,7 +51,9 @@ async function verifyBlocks({ window, call }) {
     const long = Array.from({ length: 40 }, (_, index) => 'Paragraph ' + (index + 1) + '. ' + 'Words that fill the page line after line. '.repeat(8)).join('\n\n');
     const big = await call('canvas.write', { markdown: long, width: 0.9 });
     assert.ok(big.notWritten?.chars > 0, 'the rest did not fit: ' + JSON.stringify(big.notWritten ?? null).slice(0, 200));
-    const rest = await call('canvas.write', { markdown: big.notWritten.markdown, width: 0.9 });
+    // (The rest goes where there is room: on this page while it has some, then on a new one.)
+    let rest = await call('canvas.write', { markdown: big.notWritten.markdown, width: 0.9 });
+    for (let i = 0; i < 6 && rest.notWritten?.chars > 0 && (await doc()).pages.length < 2; i++) rest = await call('canvas.write', { markdown: rest.notWritten.markdown, width: 0.9 });
     const pages = (await doc()).pages.length;
     assert.ok(pages >= 2, 'the rest went on to a new page: ' + pages + ' pages; ' + JSON.stringify(rest.nodes?.[0]));
     console.log('PASS a write too long for the page writes what fits, and the rest goes on to a new page (' + pages + ' pages)');
@@ -181,15 +183,15 @@ async function verifyBlocks({ window, call }) {
     await js(`${entry('New page from template')}.click()`);
     await wait(() => js(`!!${entry('Zine')}`));
     await js(`${entry('Zine')}.click()`);
-    const zine = await wait(async () => { const d = await doc(); return d.pages.length === pagesBefore + 1 && N.nodesOn(d, d.pageId).length === 7 && d; }, 6000);
-    const hints = await wait(() => js(`(() => { const shown = [...document.querySelectorAll('#canvas .block[data-placeholder]')].map((n) => n.dataset.placeholder); return shown.length === 7 ? shown : null; })()`), 4000);
+    const zine = await wait(async () => { const d = await doc(); return d.pages.length === pagesBefore + 1 && N.nodesOn(d, d.pageId).length === 10 && d; }, 6000);
+    const hints = await wait(() => js(`(() => { const shown = [...document.querySelectorAll('#canvas .block[data-placeholder]')].map((n) => n.dataset.placeholder); return shown.length === 10 ? shown : null; })()`), 4000);
     assert.ok(hints.includes('Cover title') && hints.includes('Pull quote'), 'each empty block shows its hint: ' + JSON.stringify(hints));
     const cover = zine.blocks.find((block) => block.hint === 'Cover title');
     await call('canvas.write', { markdown: 'Night Market', replace: cover.id });
     const drawnCover = await wait(() => js(`(() => { const n = document.querySelector('#canvas .block[data-block-id="${cover.id}"]'); const c = document.getElementById('canvas'); return n && n.textContent === 'Night Market' && { px: parseFloat(getComputedStyle(n).fontSize), align: getComputedStyle(n).textAlign, k: Math.min(c.clientWidth / 1600, c.clientHeight / 1000) }; })()`), 4000);
-    assert.ok(Math.abs(drawnCover.px - 72 * drawnCover.k * 1.6125) < 3 || Math.abs(drawnCover.px - 72 * drawnCover.k) < 1, 'the cover title at its template size: ' + JSON.stringify(drawnCover));
+    assert.ok(Math.abs(drawnCover.px - 76 * drawnCover.k) < 2, 'the cover title at its template size, 76 pixels at the reference size: ' + JSON.stringify(drawnCover));
     assert.equal(drawnCover.align, 'center');
-    console.log('PASS New page from template ▸ Zine lays out its seven empty text blocks, on two √2:1 sheets, with their hints; one filled in place keeps its size and alignment');
+    console.log('PASS New page from template ▸ Zine lays out its ten empty blocks over the whole page, with their hints; one filled in place keeps its size and alignment');
   } finally {
     await call('chapter.open', { chapterId: before }).catch(() => {});
     await call('chapter.delete', { chapterId: own }).catch(() => {});

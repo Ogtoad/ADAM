@@ -79,3 +79,26 @@ test('a waiting answered at once is one note; a session on a followed host is to
   assert.equal(notes[1][1].title, 'Fix the retry policy');
   assert.equal(notes[1][1].error, 'The provider stopped');
 });
+
+test('blocks the user moved by hand are told with where they stand now; typing, and what a helper moved, are not', async () => {
+  const { made, parsed, doc } = setup();
+  doc.pages = [{ id: 'p1' }, { id: 'p2' }];
+  doc.blocks.push({ id: 't', kind: 'paragraph', node: 'n.text', runs: [{ text: 'The plan for Tuesday', marks: [] }] });
+  doc.nodes = [{ id: 'n.text', type: 'text', page: 'p2', x: -0.41234, y: 0.1, width: 0.3, height: 0.2 }, { id: 'panel.w', type: 'widget', page: 'p1', x: 0, y: 0, width: 0.3, height: 0.25 }, { id: 'n.still', type: 'text', page: 'p1', x: 0, y: 0.3, width: 0.2, height: 0.1 }];
+  // Two saves of one drag, and a block that made way: one note. A save that also changed a block
+  // (typing, which makes blocks grow) and a helper's own move are not told.
+  made.observe({ type: 'canvas.updated', payload: { revision: 2, by: { kind: 'user' }, moved: { nodes: ['n.text'] } } });
+  made.observe({ type: 'canvas.updated', payload: { revision: 3, by: { kind: 'user' }, moved: { nodes: ['n.text', 'panel.w'] } } });
+  made.observe({ type: 'canvas.updated', payload: { revision: 4, by: { kind: 'user' }, changed: { blocks: ['t'], panels: [], nodes: [] }, moved: { nodes: ['n.still'] } } });
+  made.observe({ type: 'canvas.updated', payload: { revision: 5, by: { kind: 'worker', runId: 'r' }, moved: { nodes: ['n.still'] } } });
+  await delay(60);
+  assert.equal(parsed().length, 1);
+  const [[word, note]] = parsed();
+  assert.equal(word, 'ADAM_PAGE');
+  assert.equal(note.by, 'user');
+  assert.deepEqual(note.moved, [
+    { node: 'n.text', type: 'text', page: 2, x: -0.412, y: 0.1, width: 0.3, height: 0.2, text: 'The plan for Tuesday' },
+    { node: 'panel.w', type: 'widget', page: 1, x: 0, y: 0, width: 0.3, height: 0.25, text: 'Retries' },
+  ]);
+  assert.match(note.note, /moved or sized these blocks of the page by hand/);
+});

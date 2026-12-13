@@ -318,6 +318,58 @@ async function verifyCanvasFeatures({ window, call, geometryOnly = false, shots 
   console.log('PASS a scripted widget is as tall as its content whatever height its spec asks for, and its panel is as tall as that');
   await call('widget.close', { panelId: fit.panelId });
 
+  // ---------- a widget of a template: its input, the whole window, the clipboard, and what it keeps as it closes ----------
+  await call('widget.define', { type: 'check-word', permissions: ['clipboard'], elements: [{ kind: 'html', height: 120,
+    html: '<p id="out" class="h-text"></p><button id="go" class="h-button" style="width:100%;height:70px">Go</button>',
+    script: `const out = root.querySelector('#out');
+      out.textContent = 'input ' + adam.input.word;
+      out.dataset.stamp = String(Math.random());
+      adam.on('display', ({ mode }) => { out.dataset.mode = mode; });
+      adam.on('close', () => adam.setState({ data: { kept: adam.input.word } }));
+      adam.display('full').catch((error) => { out.dataset.refused = error.message; });
+      root.querySelector('#go').onclick = async () => {
+        try { await adam.display('full'); out.dataset.copied = String((await adam.copy('from widget')).copied); } catch (error) { out.dataset.error = error.message; }
+      };
+      adam.resize();` }] });
+  // (What the user did a moment ago still counts as theirs for a few seconds: wait it out.)
+  await pause(5500);
+  const word = await call('widget.create', { title: 'Template check', panelId: 'panel.widget.word', place: { x: -0.45, y: -0.2, width: 0.4 }, spec: { type: 'check-word', input: { word: 'alpha' } } });
+  const wordPanel = `document.querySelector('.panel[data-panel-id="${word.panelId}"]')`;
+  const wordFrameOf = () => contents.mainFrame.framesInSubtree.find((item) => item.url.startsWith('adam-widget://frame/' + word.panelId + '/'));
+  const inWord = (code) => wordFrameOf()?.executeJavaScript(code, true).catch(() => null);
+  await wait(async () => (await inWord('document.querySelector("#out")?.textContent')) === 'input alpha');
+  await wait(async () => /only when the user has just clicked or typed/.test(await inWord('document.querySelector("#out").dataset.refused') ?? ''));
+  assert.equal(await js(`${wordPanel}.matches(':popover-open')`), false, 'a widget does not take the whole window by itself');
+  const stamp = await inWord('document.querySelector("#out").dataset.stamp');
+  await settled();
+  const goButton = await at(`() => ${wordPanel}.querySelector('iframe.widget-html')`);
+  const frameTop = await js(`${wordPanel}.querySelector('iframe.widget-html').getBoundingClientRect().bottom`);
+  // (The button is the lower part of the frame.)
+  const press = { x: goButton.x, y: Math.round(frameTop - 30) };
+  send({ type: 'mouseMove', x: press.x, y: press.y });
+  send({ type: 'mouseDown', x: press.x, y: press.y, button: 'left', clickCount: 1 });
+  send({ type: 'mouseUp', x: press.x, y: press.y, button: 'left', clickCount: 1 });
+  await wait(() => js(`${wordPanel}.matches(':popover-open') && ${wordPanel}.dataset.full === 'true'`));
+  await wait(async () => (await inWord('document.querySelector("#out").dataset.mode')) === 'full');
+  assert.equal(await inWord('document.querySelector("#out").dataset.error') ?? null, null);
+  await wait(async () => (await inWord('document.querySelector("#out").dataset.copied')) === '11');
+  assert.equal(await js(`(() => { const box = ${wordPanel}.getBoundingClientRect(); return box.width >= innerWidth - 1 && box.height >= innerHeight - 1; })()`), true, 'it covers the window');
+  assert.equal(await inWord('document.querySelector("#out").dataset.stamp'), stamp, 'its frame kept running');
+  assert.equal(await js(`Boolean(${wordPanel}.querySelector(':scope > .panel-leave'))`), true, 'with a button to leave by');
+  const placedBefore = (await doc()).nodes.find((node) => node.id === word.panelId);
+  send({ type: 'keyDown', keyCode: 'Escape' });
+  send({ type: 'keyUp', keyCode: 'Escape' });
+  await wait(async () => !(await js(`${wordPanel}.matches(':popover-open')`)) && (await inWord('document.querySelector("#out").dataset.mode')) === 'page');
+  await settled();
+  assert.deepEqual((await doc()).nodes.find((node) => node.id === word.panelId), placedBefore, 'its block of the page kept its place and size');
+  console.log('PASS a widget of a template reads its input, takes the whole window and copies only after a click, and Escape puts it back where it was');
+  // A new input: the old frame goes, and what it keeps as it closes arrives.
+  await call('widget.replace', { panelId: word.panelId, spec: { type: 'check-word', input: { word: 'beta' } } });
+  await wait(async () => (await call('widget.read', { panelId: word.panelId })).data?.kept === 'alpha');
+  await wait(async () => (await inWord('document.querySelector("#out")?.textContent')) === 'input beta');
+  console.log('PASS a closing frame keeps its data, and the widget starts again with its new input');
+  await call('widget.close', { panelId: word.panelId });
+
   // ---------- dragging a panel shows its ghost, and the page with the panel where it lands ----------
   const created = await call('widget.create', { title: 'Ghost check', panelId: 'panel.widget.ghost', place: { x: -0.45, y: -0.3, width: 0.3 }, spec: { elements: [{ kind: 'html',
     html: '<p id="out" class="h-text">running</p>', script: 'root.querySelector("#out").textContent = "started " + Math.random();' }] } });

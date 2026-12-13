@@ -31,7 +31,7 @@ Replaying a journal occurrence fires each enabled trigger once. If CI recovers a
 
 ## Notes during a call
 
-What happens in the workspace during a voice call reaches the call as a note: its text begins with `ADAM_` and a word for what it is. `ADAM_TRIGGER` is a trigger that fired, `ADAM_SIGNAL` a watched source that changed, `ADAM_COMMAND` and `ADAM_SESSION` a command or a session that waits for the user's approval, was answered or ended, `ADAM_CONTEXT` a file or folder the user linked, `ADAM_PAGE` what a helper or another program just put on the page.
+What happens in the workspace during a voice call reaches the call as a note: its text begins with `ADAM_` and a word for what it is. `ADAM_TRIGGER` is a trigger that fired, `ADAM_SIGNAL` a watched source that changed, `ADAM_COMMAND` and `ADAM_SESSION` a command or a session that waits for the user's approval, was answered or ended, `ADAM_CONTEXT` a file or folder the user linked, `ADAM_PAGE` what a helper or another program just put on the page, or which blocks you just moved or sized by hand and where they stand now.
 
 A note goes to whoever has the tools to act on it, which decides what to do and whether the user should hear of it:
 

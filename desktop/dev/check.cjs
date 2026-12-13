@@ -59,7 +59,7 @@ function run(part) {
     child.stderr.on('data', (chunk) => {
       text += chunk; process.stderr.write(chunk);
       // The app could not start at all (a file of its own does not load): it shows a dialog and waits.
-      if (!why && /A JavaScript error occurred in the main process|^SyntaxError\b/m.test(text)) { why = 'the app did not start: ' + (text.match(/^\w*Error\b.*$/m) ?? ['see above'])[0]; stop(); }
+      if (!why && /A JavaScript error occurred in the main process|^SyntaxError\b/m.test(text)) { why = 'a file of the app or the check did not load: ' + (text.match(/^\w*Error\b.*$/m) ?? ['see above'])[0]; stop(); }
     });
     child.on('error', (error) => { why = 'could not start the app: ' + error.message; done(false); });
     child.on('close', (code) => done(code === 0 && !why && DONE.test(text)));

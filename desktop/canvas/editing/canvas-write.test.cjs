@@ -532,18 +532,17 @@ test('design templates: a page of the zine has its text blocks, empty with hints
   assert.equal(f.doc().pageId, made.pageId, 'the new page shows');
   assert.ok(f.doc().pages.some((page) => page.id === made.pageId), 'kept while its blocks are empty');
   const cover = made.blocks.find((block) => block.hint === 'Cover title');
-  assert.equal(cover.fontSize, 72);
-  assert.equal(made.sheets, '2 × √2:1');
+  assert.equal(cover.fontSize, 47.1, 'a heading of 76 pixels: the block\'s own size is its running text\'s');
   const read = await f.call('page.read', {});
   assert.ok(read.nodes.flatMap((node) => node.blocks ?? []).some((block) => block.empty && block.hint === 'Cover title'), 'page.read says what goes in each empty block');
   await f.call('canvas.write', { markdown: 'Night Market', replace: cover.blockId });
   const node = f.doc().nodes.find((item) => item.id === cover.nodeId);
-  assert.deepEqual([node.x, node.y, node.width, node.fontSize], [cover.x, cover.y, cover.width, 72], 'replaced where it stands, at its size');
+  assert.deepEqual([node.x, node.y, node.width, node.fontSize], [cover.x, cover.y, cover.width, 47.1], 'replaced where it stands, at its size');
   const block = f.doc().blocks.find((item) => item.id === cover.blockId);
   assert.deepEqual([block.align, block.hint, f.text(block)], ['center', undefined, 'Night Market'], 'its alignment kept, its hint gone');
   await assert.rejects(f.call('page.new', { template: 'nope' }), /Unknown template "nope"\. The templates: Zine, Article, Spread, Board/);
   const saved = await f.call('template.save', { name: 'My zine' });
-  assert.equal(saved.blocks, 7);
+  assert.equal(saved.blocks, 10);
   assert.ok((await f.call('template.list')).some((item) => item.name === 'My zine' && !item.builtIn));
   await assert.rejects(f.call('template.save', { name: 'Zine' }), /app's own/);
   await assert.rejects(f.call('template.delete', { name: 'Article' }), /app's own/);
@@ -551,21 +550,90 @@ test('design templates: a page of the zine has its text blocks, empty with hints
   assert.ok(!(await f.call('template.list')).some((item) => item.name === 'My zine'));
 });
 
-test('a template\'s sheets keep their ratio on a canvas of any shape, whole and in the middle', async () => {
+test('a template\'s place for a figure: a picture written on the page takes it, whole and from its top; text goes past it', async () => {
+  const f = fixture();
+  const made = await f.call('page.new', { template: 'Article' });
+  const place = made.blocks.find((block) => block.figure);
+  assert.ok(place, 'the article has a place for a figure');
+  const box = { ...place };
+  const drawn = await f.call('canvas.write', { markdown: '<svg viewBox="0 0 4 1"><rect width="4" height="1"/></svg>' });
+  assert.equal(drawn.filled, place.hint);
+  const node = f.doc().nodes.find((item) => item.id === place.nodeId);
+  assert.equal(node.type, 'image');
+  assert.equal(node.minHeight, undefined);
+  assert.ok(node.x >= box.x - 0.001 && node.x + node.width <= box.x + box.width + 0.001 && node.y >= box.y - 0.001 && node.y + node.height <= box.y + box.height + 0.001, 'whole in its place: ' + JSON.stringify([node, box]));
+  assert.ok(Math.abs((node.x + node.width / 2) - (box.x + box.width / 2)) < 0.002 && Math.abs(node.y - box.y) < 0.002, 'from its top, in the middle of its width');
+  assert.equal(f.doc().blocks.find((block) => block.id === place.blockId).kind, 'image', 'the block keeps its id');
+  assert.ok(!drawn.stillEmpty.some((item) => item.figure), 'no place for a figure is left');
+  // Text fills the text blocks in reading order, never a place for a figure.
+  const zine = await f.call('page.new', { template: 'Zine' });
+  const figures = zine.blocks.filter((block) => block.figure).map((block) => block.blockId);
+  assert.equal(figures.length, 2);
+  for (let i = 0; i < 8; i++) await f.call('canvas.write', { markdown: 'Words ' + i });
+  for (const id of figures) assert.equal(f.text(f.doc().blocks.find((block) => block.id === id)), '', 'a place for a figure is left for one');
+  // One written into by its id.
+  const second = await f.call('canvas.write', { markdown: '<svg viewBox="0 0 1 3"><rect width="1" height="3"/></svg>', replace: figures[1] });
+  assert.equal(second.nodes[0].type ?? f.doc().nodes.find((item) => item.id === second.nodes[0].nodeId)?.type, 'image');
+  assert.equal(N.pageRefusal(N.nodesOn(f.doc(), zine.pageId)), '', 'nothing overlaps');
+});
+
+test('a template block that grows: the empty ones under it give up room and stay on the page', async () => {
+  const f = fixture();
+  const made = await f.call('page.new', { template: 'Article' });
+  const title = made.blocks.find((block) => block.hint === 'Title');
+  const done = await f.call('canvas.write', { markdown: '# ' + LONG(1).slice(0, 150), replace: title.blockId });
+  const doc = f.doc();
+  assert.ok(done.nodes[0].height > title.height, 'a title of several lines is taller than its box');
+  assert.equal(doc.pages.length, 1, 'nothing left the page');
+  assert.equal(N.nodesOn(doc, made.pageId).length, made.blocks.length);
+  assert.equal(N.pageRefusal(N.nodesOn(doc, made.pageId)), '', 'nothing overlaps');
+  const text = made.blocks.find((block) => block.hint === 'Text'), now = doc.nodes.find((node) => node.id === text.nodeId);
+  assert.ok(Math.abs((now.y + now.height) - (text.y + text.height)) < 0.002 && now.height < text.height, 'the text block keeps its foot and is lower from its top: ' + JSON.stringify([text, now]));
+});
+
+test('a template of the app\'s own fills a page of any shape: the same margins in pixels of type, shared lines, nothing over anything', async () => {
   const T = await import('../layout/templates.mjs');
-  const zine = T.BUILT_IN.find((item) => item.id === 'zine');
-  for (const aspect of [3440 / 1350, 16 / 9, 1.2, 0.7]) {
-    const laid = T.sheets(zine.paper, aspect);
-    assert.equal(laid.length, 2);
-    for (const sheet of laid) {
-      assert.ok(Math.abs(sheet.width * aspect / sheet.height - Math.SQRT2) < 0.001, 'each sheet √2:1 at ' + aspect);
-      assert.ok(sheet.x >= -0.5 && sheet.x + sheet.width <= 0.5 && sheet.y >= -0.5 && sheet.y + sheet.height <= 0.5, 'whole on the canvas');
+  for (const template of T.BUILT_IN) for (const aspect of [3440 / 1350, 16 / 9, 1.6, 1.2, 0.7]) {
+    const boxes = T.resolve(template, aspect);
+    // The page in pixels of type at REFERENCE size.
+    const W = aspect >= 1.6 ? 1000 * aspect : 1600, H = aspect >= 1.6 ? 1000 : 1600 / aspect;
+    const px = boxes.map((box) => ({ left: (box.x + 0.5) * W, right: (box.x + box.width + 0.5) * W, top: (box.y + 0.5) * H, bottom: (box.y + box.height + 0.5) * H }));
+    const edge = (key, pick) => pick(...px.map((box) => box[key]));
+    const at = template.name + ' at ' + aspect.toFixed(2);
+    for (const margin of [edge('left', Math.min), W - edge('right', Math.max), edge('top', Math.min), H - edge('bottom', Math.max)])
+      assert.ok(Math.abs(margin - T.MARGIN) < 1.5, 'the page\'s margin on every side, ' + at + ': ' + margin);
+    // What starts beside something starts on its line: few different tops and lefts.
+    const lines = (key) => new Set(px.map((box) => Math.round(box[key]))).size;
+    // Every left and right edge is a line of the page's column grid.
+    const grid = T.gridOf(W);
+    const onGrid = (x, edge) => Array.from({ length: grid.n }, (_, i) => grid.left + i * (grid.column + grid.gutter) + (edge === 'right' ? grid.column : 0)).some((line) => Math.abs(line - x) < 1.5);
+    for (const [index, box] of px.entries()) assert.ok(onGrid(box.left, 'left') && onGrid(box.right, 'right'), boxes[index].hint + ' stands on the grid, ' + at + ': ' + JSON.stringify([box, grid]));
+    // A block's columns are the grid's: the gutter between them.
+    for (const box of boxes.filter((item) => item.columns)) assert.ok(Math.abs(box.columnGap * box.width * W - grid.gutter) < 1, 'the gutter between its columns, ' + at);
+    // Nothing is set in lines longer than read well: at most about 75 letters of its size.
+    for (const box of boxes.filter((item) => !item.kind && !item.figure)) {
+      const size = box.fontSize ?? 16, letters = box.width * W * (1 - (box.columnGap ?? 0) * ((box.columns ?? 1) - 1)) / (box.columns ?? 1) / (size * 0.5);
+      assert.ok(letters <= 76, box.hint + ' is ' + Math.round(letters) + ' letters to a line, ' + at);
     }
-    assert.ok(Math.abs(laid[0].x + (laid[1].x + laid[1].width)) < 0.001, 'in the middle');
+    assert.ok(lines('top') <= 8, 'shared lines, ' + at);
     let n = 0;
-    const { nodes } = T.pageFromTemplate(zine, 'p', { node: () => 'n' + n++, block: () => 'b' + n++ }, aspect);
-    assert.equal(N.pageRefusal(nodes), '', 'nothing overlaps at ' + aspect);
+    const { nodes } = T.pageFromTemplate(template, 'p', { node: () => 'n' + n++, block: () => 'b' + n++ }, aspect);
+    assert.equal(N.pageRefusal(nodes), '', 'nothing overlaps, ' + at);
+    for (const node of nodes) assert.ok(!(node.columns > N.MAX_COLUMNS) && !(node.fontSize > N.FONT_SIZES.most), at);
   }
+  // A title's box is as tall as its lines; text gets more columns on a wider page.
+  const article = T.BUILT_IN.find((item) => item.id === 'article');
+  const [title, , body] = T.resolve(article, 1.6);
+  assert.ok(Math.abs(title.height * 1000 / T.LINE - Math.round(title.height * 1000 / T.LINE)) < 0.05 && title.height * 1000 < 4 * T.LINE, 'a title of one line, in whole lines of running text: ' + title.height);
+  assert.ok(N.estimateHeight(N.sizedType(N.typeAt(), title.fontSize), [{ kind: 'heading1', runs: [{ text: 'A title' }] }], title.width) <= title.height + N.EPS, 'written in, it does not grow');
+  assert.equal(body.columns, 3);
+  assert.equal(T.gridOf(1600).n, 4);
+  assert.equal(T.gridOf(2548).n, 6, 'more columns on an ultrawide page, not longer lines');
+  const spread = T.BUILT_IN.find((item) => item.id === 'spread');
+  assert.ok(T.resolve(spread, 3440 / 1350)[1].columns > T.resolve(spread, 1.6)[1].columns, 'more columns on a wide page');
+  // One saved from a page stands at the same shares of any page.
+  const saved = { blocks: [{ u: 0.1, v: 0.2, w: 0.5, h: 0.3, hint: 'Text' }] };
+  assert.deepEqual(T.resolve(saved, 2.5), [{ x: -0.4, y: -0.3, width: 0.5, height: 0.3, hint: 'Text' }]);
 });
 
 test('the page in view, as a helper is handed it, says how to size text: units, the type and the reading width', async () => {
@@ -585,13 +653,14 @@ test('first init: a chapter starts from the default template, and what is writte
   const title = await f.call('canvas.write', { markdown: '# Night Market' });
   assert.equal(title.filled, 'Title');
   const doc = f.doc();
-  assert.equal(N.nodesOn(doc, doc.pageId).length, 3, 'the Article page was laid out first');
-  assert.deepEqual(title.stillEmpty.map((item) => item.hint), ['Standfirst: what it is about, in a sentence or two', 'Text']);
+  assert.equal(N.nodesOn(doc, doc.pageId).length, 6, 'the Article page was laid out first, and stays whole on its page');
+  assert.equal(title.madeWay, undefined, 'a title of a line fits its box');
+  assert.deepEqual(title.stillEmpty.map((item) => item.hint), ['Standfirst: what it is about, in a sentence or two', 'Text', 'Figure: a picture or a diagram', 'Caption', 'Aside: a fact, a list, a note']);
   await assert.rejects(f.call('canvas.write', { markdown: 'Elsewhere', x: 0, y: 0 }), /not all filled yet: Standfirst/);
   const next = await f.call('canvas.write', { markdown: 'Food stalls after dark.' });
   assert.equal(next.filled, 'Standfirst: what it is about, in a sentence or two');
   const context = await f.call('page.context', {});
-  assert.deepEqual(context.toFill.map((item) => item.hint), ['Text']);
+  assert.deepEqual(context.toFill.map((item) => item.hint), ['Text', 'Figure: a picture or a diagram', 'Caption', 'Aside: a fact, a list, a note']);
   assert.ok(context.open.some((node) => node.blocks?.some((block) => block.empty && block.hint === 'Text')), 'the handover shows each empty block with its hint');
   assert.equal(context.template, 'Article');
   await f.call('template.default', { name: 'Spread' });
@@ -622,7 +691,7 @@ test('replace writes what fits in the block, which grows to the page\'s foot, an
   assert.deepEqual(words([...held.slice(1).map(f.text), ...markdownToBlocks(notWritten.markdown).map(f.text)].join(' ')), words(source.replace(/\n\n/g, ' ')), 'cut at a word end, nothing lost');
   // What fits is written whole, with no notWritten; with room for not a line, it is refused.
   assert.equal((await f.call('canvas.write', { markdown: 'Short again', replace: beta })).notWritten, undefined);
-  const low = await f.call('canvas.write', { markdown: 'Low', x: 0.1, y: 0.45, width: 0.3 });
+  const low = await f.call('canvas.write', { markdown: 'Low', x: 0.1, y: 0.463, width: 0.3 });
   await assert.rejects(f.call('canvas.write', { markdown: '# ' + LONG(1), replace: low.blockIds[0] }), /room for less than a line/);
 });
 

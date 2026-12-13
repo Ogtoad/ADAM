@@ -18,14 +18,15 @@ What the host, the window and the tools agree on. The audit behind it is
     Only a page of the Blank template has nothing on it, and a page with nothing on it is not
     kept.
 - **Everything on a page is a node, called a block.** Each node is
-  `{ id, type, page, x, y, width, height, turn?, flip?, scale?, minHeight?, fontSize?, columns? }`.
+  `{ id, type, page, x, y, width, height, turn?, flip?, scale?, minHeight?, fontSize?, columns?, columnGap? }`.
   - The types are `text`, `image`, `table`, `math` and `widget`.
   - A `text` node holds a run of blocks: paragraph, heading1, heading2, listItem, code, and
     tables and displayed formulas among them (`nodes.mjs HOLDS`). A new table or formula always
     goes into a text node.
   - An image node holds exactly one block. A `table` or `math` node, holding one block of its
     kind, is what books written before format 10 have, and stays valid.
-  - A text node may be set in 2 to 4 columns of its own (`columns`), and may have a `fontSize`
+  - A text node may be set in 2 to 4 columns of its own (`columns`; `columnGap` is the room
+    between them as a share of its width, the grid's gutter in a block of a template), and may have a `fontSize`
     of its own (pixels at the reference size) and a `minHeight`. The page itself has no columns.
   - A widget node holds none: its id is the panel's id, and `doc.panels` has its config.
 - **Coordinates are JSON Canvas style.**
@@ -34,13 +35,13 @@ What the host, the window and the tools agree on. The audit behind it is
   - x and width are shares of the page's width; y and height are shares of its height. The
     page spans −0.5 to 0.5 on both axes.
   - No pixels are stored.
-- **The page has one shape, and type scales with it (decided 2026-12-12).** A page is a sheet
-  16 wide to 10 high (`nodes.mjs REFERENCE`, 1600×1000) for every book. The window draws the
-  whole sheet, as large as fits, in the middle of the room it has (`canvas.css #desk`), larger
-  than 1600×1000 too, and text is as much larger or smaller than its size as the sheet is
-  (`typeScaleOf`). So a line holds the same letters and a block is as tall a share of the page
-  in every window: resizing a window, or moving it to another display, changes nothing in the
-  book. A shape per book or per page is not built (`book_page.settings` is where it would go).
+- **The page takes the window's shape, and type scales with it (decided 2026-12-12, replacing
+  the fixed 16:10 sheet decided earlier that day).** The canvas fills the room between the bar
+  and the strip (`canvas.css #desk`), whatever its shape. Text is its size on a page of
+  1600×1000 (`nodes.mjs REFERENCE`) and as much larger or smaller as the page is, by the side it
+  is smaller on (`typeScaleOf`), with no upper limit: a wider window holds more letters to a
+  line. A text block's height is measured in the window that shows it, so the same book in a
+  window of another shape may have taller or shorter blocks, and what is under them makes way.
 - **Width is set; height follows the content, downwards only.**
   - The window measures each node and writes its height back, as a share of the page's
     height, but only when the new height fits.
@@ -127,7 +128,7 @@ What the host, the window and the tools agree on. The audit behind it is
   chapters: [{ id, title, number, pages, current }],
   pageId,            // the page showing; an id not in pages is a new page, not kept until something is put on it
   pages:  [{ id, number, settings? }],          // the chapter showing, in order (save ignores number)
-  nodes:  [{ id, type, page, x, y, width, height, turn?, flip?, scale?, minHeight?, fontSize?, columns? }],
+  nodes:  [{ id, type, page, x, y, width, height, turn?, flip?, scale?, minHeight?, fontSize?, columns?, columnGap? }],
   blocks: [{ id, node, kind, align, runs, level?, lang?, scale?, rows?, src?, ... }],   // each node's in order
   panels: [{ id, kind, config, placement: { kind: 'page' } | { kind: 'workspace', x?, y?, width?, height? } }],
 }

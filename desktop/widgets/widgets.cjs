@@ -12,7 +12,7 @@ const { widgetIdOf } = require('./widget-identity.cjs');
 
 const SOURCE_ID = 'workspace.widgets';
 const RESPONDED = 'widget.responded';
-const LIMITS = { elements: 40, options: 40, rows: 200, columns: 12, text: 4000, label: 200, responses: 10, perRun: 3, html: 64 * 1024 };
+const LIMITS = { elements: 40, options: 40, rows: 200, columns: 12, text: 4000, label: 200, responses: 10, perRun: 3, html: 64 * 1024, input: 64 * 1024, data: 16 * 1024 };
 const ELEMENT_KINDS = ['text', 'field', 'select', 'choice', 'checklist', 'table', 'progress', 'actions', 'html', 'list'];
 const { checkOn, checkMethods, runBinding, EVENTS: WIDGET_EVENTS } = require('./widget-actions.cjs');
 const { checkClasses, shared: sharedClasses } = require('../ui/style-classes.cjs');
@@ -33,6 +33,8 @@ function placedOn(tool, doc, panel, a) {
 const RETRY_WINDOW_MS = 60_000;
 const FIELD_TYPES = ['text', 'number', 'date', 'multiline'];
 const VALUE_KINDS = ['field', 'select', 'choice', 'checklist'];
+// What a scripted widget may ask of the page beyond its tools, when its spec declares it.
+const PERMISSIONS = ['clipboard'];
 
 const isText = (value, max = LIMITS.label) => typeof value === 'string' && value.length <= max;
 const isKey = (value) => isText(value, 64) && /^[A-Za-z][A-Za-z0-9_-]*$/.test(value);
@@ -219,6 +221,11 @@ function validateWidget(spec, catalog, allowed = null) {
     throw Error('Widget needs 1 to ' + LIMITS.elements + ' elements');
   const keys = new Map();
   const methods = checkMethods(spec.methods, allowed);
+  // What a widget made from a template is given: its script reads it as adam.input, its steps as $input.
+  if (spec.input !== undefined && (!isRecord(spec.input) || JSON.stringify(spec.input).length > LIMITS.input))
+    throw Error('Widget input must be an object of at most ' + LIMITS.input + ' characters as JSON');
+  if (spec.permissions !== undefined && (!Array.isArray(spec.permissions) || !spec.permissions.every((name) => PERMISSIONS.includes(name))))
+    throw Error('Widget permissions must be a list of: ' + PERMISSIONS.join(', '));
   spec.elements.forEach((element, index) => validateElement(element, index, keys, catalog, methods, allowed));
   return keys;
 }
@@ -281,6 +288,11 @@ function cleanPatch(spec, patch) {
     if (!isText(patch.status)) throw Error('Status is too long');
     out.status = patch.status;
   }
+  // What a script keeps for itself, in any shape: given whole each time, it replaces what was kept.
+  if (patch.data !== undefined) {
+    if (!isRecord(patch.data) || JSON.stringify(patch.data).length > LIMITS.data) throw Error('Widget data must be an object of at most ' + LIMITS.data + ' characters as JSON');
+    out.data = patch.data;
+  }
   return out;
 }
 
@@ -290,6 +302,7 @@ function mergeEntry(entry, patch) {
   else if (patch.values) next.values = { ...entry.values, ...patch.values };
   for (const field of ['progress', 'rows', 'text']) if (patch[field]) next[field] = { ...(entry[field] ?? {}), ...patch[field] };
   if (patch.status !== undefined) next.status = patch.status;
+  if (patch.data !== undefined) next.data = patch.data;
   if (patch.title !== undefined) next.title = patch.title;
   if (patch.responses) next.responses = patch.responses;
   return next;
@@ -330,10 +343,10 @@ const widgetSource = (scope) => ({
   id: SOURCE_ID,
   scope,
   schemaId: 'widget/v1',
-  fields: { widget: { required: ['title', 'values', 'status', 'updatedAt'], optional: ['progress', 'rows', 'text', 'responses'] } },
+  fields: { widget: { required: ['title', 'values', 'status', 'updatedAt'], optional: ['progress', 'rows', 'text', 'responses', 'data'] } },
   validateEntry: (entry) => isRecord(entry) && entry.kind === 'widget' && isText(entry.title) && isRecord(entry.values) &&
     isText(entry.status) && typeof entry.updatedAt === 'string' &&
-    ['progress', 'rows', 'text'].every((f) => entry[f] === undefined || isRecord(entry[f])) &&
+    ['progress', 'rows', 'text', 'data'].every((f) => entry[f] === undefined || isRecord(entry[f])) &&
     (entry.responses === undefined || Array.isArray(entry.responses)),
 });
 
@@ -350,12 +363,18 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
   const handlers = new Map();
   const add = (name, fields, required, fn, ...rest) => { handlers.set(name, fn); return register(name, fields, required, fn, ...rest); };
   // Widget types: named sets of methods a widget can take by saying type: 'name'. A method the
-  // widget defines itself wins over one of the same name from its type.
+  // widget defines itself wins over one of the same name from its type. A type with elements is a
+  // template: a spec that gives no elements of its own takes the type's (and its libraries), so
+  // a second widget of the kind is { type, input } and no more. The widget keeps its own copy,
+  // as it does of the methods: defining the type again changes widgets made afterwards.
   const withType = (spec) => {
     if (!isRecord(spec) || spec.type === undefined) return spec;
     const type = types?.get(spec.type);
     if (!type) throw Error('Unknown widget type ' + JSON.stringify(spec.type) + '. Types: ' + ([...(types?.keys() ?? [])].join(', ') || 'none; define one with widget.define'));
-    return { ...spec, methods: { ...type.methods, ...(spec.methods ?? {}) } };
+    return { ...spec, methods: { ...(type.methods ?? {}), ...(spec.methods ?? {}) },
+      ...(spec.elements === undefined && type.elements ? { elements: structuredClone(type.elements) } : {}),
+      ...(spec.libraries === undefined && type.libraries ? { libraries: [...type.libraries] } : {}),
+      ...(spec.permissions === undefined && type.permissions ? { permissions: [...type.permissions] } : {}) };
   };
   const catalog = () => { try { return sources.list(user, scope); } catch { return undefined; } };
   const str = { type: 'string' }, obj = { type: 'object' }, int = { type: 'integer' }, num = { type: 'number' };
@@ -421,7 +440,7 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
   const describe = (panel) => {
     const live = entries().get(widgetIdOf(panel)) ?? freshEntry(panel);
     return { panelId: panel.id, widgetId: widgetIdOf(panel), title: panel.config.title, spec: panel.config.spec, placement: panel.placement,
-      values: live.values, progress: live.progress ?? {}, rows: live.rows ?? {}, text: live.text ?? {},
+      values: live.values, progress: live.progress ?? {}, rows: live.rows ?? {}, text: live.text ?? {}, data: live.data ?? {},
       status: live.status, responses: live.responses ?? [], updatedAt: live.updatedAt };
   };
   function setLive(panel, patch) {
@@ -486,7 +505,7 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
       }
       return created;
     },
-    'Show an interactive widget on the user\'s canvas (for something live or interactive: values that update, a form, a chart, buttons; a report, a summary or any text for the user to read is not a widget: write it on the page with canvas.write): text, input fields, a select, a single choice, a checklist, a table, a progress bar, action buttons, and html (markup or SVG; with a script, it runs in an isolated frame and calls the workspace with its author\'s tools). Give nothing inside an html element a height limit with its own scrolling (max-height with overflow): the frame is as tall as its content and the panel is what the user resizes and scrolls. Give text, table and progress elements a key to update them later with widget.set. A table or checklist may instead carry bind: { sourceId, fields, entryKinds?, where?, order?, limit? } to fill itself live from a registered source (see sources.list). A list element is a navigation list of items { id, label, indent, data }. For anything beyond the built-in elements, an html element may carry script: JavaScript that runs in that element\'s own frame, draws there freely and calls workspace tools with await adam.call(name, args), using your own tools (see widget.actions). A scripted widget can use external libraries for charts, graphs, diagrams and other visualisations: give the spec libraries: ["name@version", …] naming installed libraries exactly (library.list; ask for a new one with library.request, which the user approves once). They are loaded from Adam before your script runs, with no network: a classic (UMD) script defines its global as usual, an ES module is imported, a stylesheet applies, and the script also receives them as its third argument, libraries[name] (the module namespace, so .default for a default export, or the global the script defined). Draw into root, size to root.clientWidth and follow width changes with a ResizeObserver, since the panel can be resized; call adam.resize() after drawing. Libraries that fetch their own files at run time (fonts, workers, lazy chunks) or use eval cannot load them. Behaviour without script: spec.methods names lists of steps ({ call: a workspace action, args }, { set: the widget\'s own state }, { report: an action id }), and any element, list or button binds events to them with on: { click: "method" } (or change, for fields), or directly to a step. A step\'s args may use $item.…, $event.…, $state.… and $result.…; widget.actions describes steps, scripts and the tools available, and widget.classes the shared CSS classes an element can carry in class. Returns the panelId and created: true. It is safe to retry: give panelId (your own id, such as panel.widget.index) and a second call with the same title and spec returns the existing widget with created: false; without an id, an identical widget made in the last minute is returned the same way. If a call ever fails, widget.list shows what exists. Where it goes: it is a block of the page. With nothing given, where there is room on the page showing (the next page when it has none), ' + P.DEFAULT_WIDTH.widget + ' wide. Give place { x, y, width } (' + P.UNITS + '; also page or pageId) to put it there: the blocks in its way make way (madeWay says which moved and where to); a place past the page\'s edge or over a pinned widget is refused. pinned true floats it over every page instead (place x, y, width optional), and the blocks under it make way on every page. The answer has its page and rect. canvas.place moves it later. Adam reports what the user does in it (ADAM_WIDGET notes for the voice agent; the widget.responded signal for everyone else).',
+    'Show an interactive widget on the user\'s canvas (for something live or interactive: values that update, a form, a chart, buttons; a report, a summary or any text for the user to read is not a widget: write it on the page with canvas.write): text, input fields, a select, a single choice, a checklist, a table, a progress bar, action buttons, and html (markup or SVG; with a script, it runs in an isolated frame and calls the workspace with its author\'s tools). Give nothing inside an html element a height limit with its own scrolling (max-height with overflow): the frame is as tall as its content and the panel is what the user resizes and scrolls. Give text, table and progress elements a key to update them later with widget.set. A table or checklist may instead carry bind: { sourceId, fields, entryKinds?, where?, order?, limit? } to fill itself live from a registered source (see sources.list). A list element is a navigation list of items { id, label, indent, data }. For anything beyond the built-in elements, an html element may carry script: JavaScript that runs in that element\'s own frame, draws there freely and calls workspace tools with await adam.call(name, args), using your own tools (see widget.actions). A scripted widget can use external libraries for charts, graphs, diagrams and other visualisations: give the spec libraries: ["name@version", …] naming installed libraries exactly (library.list; ask for a new one with library.request, which the user approves once). They are loaded from Adam before your script runs, with no network: a classic (UMD) script defines its global as usual, an ES module is imported, a stylesheet applies, and the script also receives them as its third argument, libraries[name] (the module namespace, so .default for a default export, or the global the script defined). Draw into root, size to root.clientWidth and follow width changes with a ResizeObserver, since the panel can be resized; call adam.resize() after drawing. Libraries that fetch their own files at run time (fonts, workers, lazy chunks) or use eval cannot load them. To make several widgets of one kind, save the elements once as a template with widget.define { type, elements, methods?, libraries? } and create each with spec { type, input }: the script reads input as adam.input (widget.actions lists the templates that exist). Behaviour without script: spec.methods names lists of steps ({ call: a workspace action, args }, { set: the widget\'s own state }, { report: an action id }), and any element, list or button binds events to them with on: { click: "method" } (or change, for fields), or directly to a step. A step\'s args may use $item.…, $event.…, $state.… and $result.…; widget.actions describes steps, scripts and the tools available, and widget.classes the shared CSS classes an element can carry in class. Returns the panelId and created: true. It is safe to retry: give panelId (your own id, such as panel.widget.index) and a second call with the same title and spec returns the existing widget with created: false; without an id, an identical widget made in the last minute is returned the same way. If a call ever fails, widget.list shows what exists. Where it goes: it is a block of the page. With nothing given, where there is room on the page showing (the next page when it has none), ' + P.DEFAULT_WIDTH.widget + ' wide. Give place { x, y, width } (' + P.UNITS + '; also page or pageId) to put it there: the blocks in its way make way (madeWay says which moved and where to); a place past the page\'s edge or over a pinned widget is refused. pinned true floats it over every page instead (place x, y, width optional), and the blocks under it make way on every page. The answer has its page and rect. canvas.place moves it later. Adam reports what the user does in it (ADAM_WIDGET notes for the voice agent; the widget.responded signal for everyone else).',
   );
   add('widget.mount', { panelId: str, widgetId: str, newPanelId: str, pinned: { type: 'boolean' }, place: obj }, [], async (a, principal) => {
     if (!a.panelId === !a.widgetId) throw Error('widget.mount: give panelId (a view of the widget) or widgetId (any widget of the book, widget.list { book: true }), one of them');
@@ -541,7 +560,7 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
       if (binding === undefined) throw Error('widget.invoke: nothing is bound to ' + a.event + ' on element ' + a.element + ' of ' + a.panelId);
       const live = entries().get(widgetIdOf(panel)) ?? freshEntry(panel);
       const scopeFor = { item: item ?? { id: element.key, label: element.label ?? element.text }, event: { type: a.event, value: a.value, element: a.element, key: element.key },
-        state: { ...live.values, status: live.status }, widget: { panelId: panel.id, title: panel.config.title } };
+        state: { ...live.values, status: live.status }, widget: { panelId: panel.id, title: panel.config.title }, input: spec.input ?? {} };
       return runBinding({ binding, methods: spec.methods ?? {}, scope: scopeFor, act: {
         // A widget acts on itself only: its own id is put on widget.set and widget.read.
         call: (name, args) => runAction(name, aboutItself(name, args, panel), panel),
@@ -553,23 +572,37 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
   );
   add('widget.actions', {}, [], (_a, principal) => ({ events: WIDGET_EVENTS, calls: [...(grantsOf(principal) ?? [])].sort(),
     callsNote: 'A widget you create can call exactly the tools you can. In a script: await adam.call(name, args).',
-    script: 'An html element may carry script: JavaScript run in the element\'s own frame with (adam, root). adam.call(name, args) calls a workspace tool; adam.state and adam.setState(patch) are the widget\'s own state; adam.on("source:<sourceId>", fn) follows a source, adam.on("event:<type>", fn) a workspace event such as canvas.updated, adam.on("state", fn) its own state; adam.resize() fits the frame to its content. root is the element holding your html. The script\'s third argument, libraries, holds the libraries the spec declares in libraries: ["name@version"] (see library.list).',
+    script: 'An html element may carry script: JavaScript run in the element\'s own frame with (adam, root). adam.call(name, args) calls a workspace tool; adam.state and adam.setState(patch) are the widget\'s own state, where data is the script\'s own memory in any shape (adam.setState({ data }), read back as adam.state.data once "state" is followed); adam.on("close", fn) runs as the frame goes (a page turn, a close), in time to keep what matters with adam.setState; adam.display("full") puts the widget over the whole window and adam.display("page") back (full only from a click or key handler; the user leaves with Escape; adam.on("display", fn) tells { mode }); adam.copy(text) puts text on the clipboard, from a click or key handler, when the spec declares permissions: ["clipboard"]; adam.on("source:<sourceId>", fn) follows a source, adam.on("event:<type>", fn) a workspace event such as canvas.updated, adam.on("state", fn) its own state; adam.resize() fits the frame to its content. root is the element holding your html. The script\'s third argument, libraries, holds the libraries the spec declares in libraries: ["name@version"] (see library.list).',
     steps: ['{ call: <one of calls>, args: {…} }', '{ set: { values, status, text, progress, rows } }', '{ report: <action id> }'],
-    templates: 'A string that is exactly $item.x, $event.x, $state.x, $result.x or $widget.x becomes that value; {{item.x}} inside a string is filled in.',
-    types: [...(types?.entries() ?? [])].map(([name, type]) => ({ type: name, methods: Object.keys(type.methods) })) }),
+    templates: 'A string that is exactly $item.x, $event.x, $state.x, $result.x, $widget.x or $input.x becomes that value; {{item.x}} inside a string is filled in.',
+    types: [...(types?.entries() ?? [])].map(([name, type]) => ({ type: name, methods: Object.keys(type.methods ?? {}),
+      ...(type.elements ? { template: true, elements: type.elements.length, ...(type.libraries?.length ? { libraries: type.libraries } : {}) } : {}) })),
+    typesNote: 'A type marked template has elements of its own: widget.create { title, spec: { type, input } } makes a widget of it without writing the elements again. Its script reads the input as adam.input.' }),
   'What a widget can do by itself: the events an element can bind, the workspace actions a method may call, the step and template syntax, and the widget types that exist.');
   add('widget.classes', {}, [], () => sharedClasses().classes,
     'The shared CSS classes of Adam, each with its purpose. Put their names in the class of a widget element or list item, or on elements inside an html element (scripted or not), where they render exactly as on the page. They cover text roles, emphasis, state (h-ok, h-warn, h-bad, h-quiet), layout, density (h-compact), surfaces, composites (h-stat, h-kv, h-table, h-toolbar, h-badge, h-progress), controls and navigation; modifiers combine, as in "h-chip h-warn" or "h-badge h-ok". Inside an html element the design tokens are CSS variables as well, for anything the classes do not cover: colours var(--ink), var(--ink-soft), var(--quiet), var(--faint), var(--well), var(--hairline), var(--ok), var(--warn), var(--bad); type var(--serif), var(--sans), var(--mono), var(--size-small) to var(--size-display); space var(--space-1) to var(--space-9); radii var(--radius-s), var(--radius-m).');
-  add('widget.define', { type: str, methods: obj }, ['type', 'methods'], (a) => {
+  add('widget.define', { type: str, methods: obj, elements: { type: 'array' }, libraries: { type: 'array' }, permissions: { type: 'array' } }, ['type'], (a) => {
     if (!types) throw Error('widget.define: widget types are not available here');
     if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(a.type)) throw Error('widget.define: type needs a short name');
+    if (a.methods === undefined && a.elements === undefined) throw Error('widget.define: give methods, elements, or both');
+    if (a.elements === undefined && (a.libraries !== undefined || a.permissions !== undefined)) throw Error('widget.define: libraries and permissions go with elements');
     checkMethods(a.methods);
-    types.set(a.type, { methods: a.methods });
-    return { type: a.type, methods: Object.keys(a.methods) };
-  }, 'Define a widget type: a named set of methods any widget can take by giving type in its spec. Defining the same type again replaces it for widgets created afterwards.');
+    const type = { ...(a.methods ? { methods: a.methods } : {}) };
+    if (a.elements !== undefined) {
+      // A template is checked as the widget it will be, so a mistake shows when it is defined.
+      const spec = normalizeSpec({ elements: a.elements, ...(a.methods ? { methods: a.methods } : {}), ...(a.permissions ? { permissions: a.permissions } : {}) });
+      validateWidget(spec, catalog());
+      libraries?.check(a.libraries);
+      type.elements = spec.elements;
+      if (a.libraries?.length) type.libraries = a.libraries;
+      if (a.permissions?.length) type.permissions = a.permissions;
+    }
+    types.set(a.type, type);
+    return { type: a.type, methods: Object.keys(a.methods ?? {}), ...(type.elements ? { template: true, elements: type.elements.length } : {}) };
+  }, 'Define a widget type that any widget can take by giving type in its spec: a named set of methods, or with elements a whole template (elements, their scripts, methods and libraries). A widget of a template is widget.create { title, spec: { type, input } }: it takes the template\'s elements, and its script reads the input object as adam.input (steps as $input.x), so the same quiz, chart or exercise is made again with new data and no new code. Write the script to draw from adam.input. Defining the same type again replaces it for widgets created afterwards.');
   add(
     'widget.set',
-    { panelId: str, values: obj, progress: obj, rows: obj, text: obj, status: str },
+    { panelId: str, values: obj, progress: obj, rows: obj, text: obj, status: str, data: obj },
     ['panelId'],
     (a, principal) => {
       const panel = findPanel(canvas.read(), a.panelId);
@@ -578,7 +611,7 @@ function registerWidgetCommands({ add: register, canvas, save, voice, send, geom
       const next = setLive(panel, patch);
       return { panelId: panel.id, updatedAt: next.updatedAt };
     },
-    'Update a widget live without changing its layout: preset values by key, progress (0 to 1) by element key, table rows by element key, text by element key, or a status line. The view updates in place.',
+    'Update a widget live without changing its layout: preset values by key, progress (0 to 1) by element key, table rows by element key, text by element key, or a status line. data is an object in any shape that the widget keeps as it is (a script\'s own memory: adam.state.data; at most ' + LIMITS.data + ' characters as JSON), replaced whole each time. The view updates in place.',
   );
   add(
     'widget.replace',

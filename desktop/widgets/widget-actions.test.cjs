@@ -164,5 +164,46 @@ test('the frame for a scripted element carries the script, the bridge and a poli
   assert(served.body.includes('.h-nav-item'), 'the shared classes are available in the frame');
   assert.equal(serve('adam-widget://frame/panel.widget.x/0', () => doc).status, 404, 'an element without a script has no frame');
   assert.equal(serve('adam-widget://frame/panel.widget.nope/1', () => doc).status, 404);
-  assert.match(frameDocument({ panelId: 'p', html: '', script: '1' }), /"p"\)<\/script>/);
+  assert.match(frameDocument({ panelId: 'p', html: '', script: '1' }), /"p", \{\}\)<\/script>/);
+  assert.match(frameDocument({ panelId: 'p', html: '', script: '1', input: { text: '</script>' } }), /"p", \{"text":"<\\\/script>"\}\)<\/script>/, 'the input is given to the bridge, and cannot close its script');
+});
+
+test('a template is made once and each widget of it is given only its input', async (t) => {
+  const w = workspace(t);
+  const { serve } = require('./widget-frame.cjs');
+  const elements = [{ kind: 'html', html: '<p id="q"></p>', script: 'q.textContent = adam.input.question;' },
+    { kind: 'button', id: 'next', label: 'Next', on: { click: 'next' } }];
+  const defined = await w.call('widget.define', { type: 'quiz', elements, methods: { next: [{ set: { status: '{{input.question}} answered' } }] }, permissions: ['clipboard'] });
+  assert.deepEqual(defined, { type: 'quiz', methods: ['next'], template: true, elements: 2 });
+  assert.deepEqual((await w.call('widget.actions')).types, [{ type: 'quiz', methods: ['next'], template: true, elements: 2 }]);
+  const made = await w.call('widget.create', { title: 'Quiz 1', spec: { type: 'quiz', input: { question: 'Why?' } } });
+  const read = await w.call('widget.read', { panelId: made.panelId });
+  assert.equal(read.spec.elements[0].script, elements[0].script, 'the widget took the template\'s elements');
+  assert.equal(read.spec.elements[1].kind, 'actions', 'as they were normalized when the template was defined');
+  assert.deepEqual(read.spec.permissions, ['clipboard']);
+  assert.match(serve('adam-widget://frame/' + made.panelId + '/0', () => w.canvas.read()).body, /\{"question":"Why\?"\}\)<\/script>/, 'its frame is given the input');
+  await w.call('widget.invoke', { panelId: made.panelId, element: 1, event: 'click', itemId: 'next' });
+  assert.equal((await w.call('widget.read', { panelId: made.panelId })).status, 'Why? answered', 'a step reads the input too');
+  // Only the input changes for the next one; a widget's own elements still win over its type's.
+  const second = await w.call('widget.create', { title: 'Quiz 2', spec: { type: 'quiz', input: { question: 'How?' } } });
+  assert.deepEqual((await w.call('widget.read', { panelId: second.panelId })).spec.input, { question: 'How?' });
+  const own = await w.call('widget.create', { title: 'Own', spec: { type: 'quiz', elements: [{ kind: 'text', text: 'mine' }] } });
+  assert.equal((await w.call('widget.read', { panelId: own.panelId })).spec.elements[0].text, 'mine');
+  await assert.rejects(w.call('widget.create', { title: 'Bad', spec: { type: 'quiz', input: 'text' } }), /Widget input must be an object/);
+  await assert.rejects(w.call('widget.define', { type: 'empty' }), /give methods, elements, or both/);
+  await assert.rejects(w.call('widget.define', { type: 'bad', elements: [{ kind: 'nope' }] }), /unknown kind/);
+  await assert.rejects(w.call('widget.define', { type: 'bad', elements, permissions: ['camera'] }), /permissions must be a list of: clipboard/);
+});
+
+test('a script keeps data of its own in the widget\'s live state', async (t) => {
+  const w = workspace(t);
+  const made = await w.call('widget.create', { title: 'Game', spec: { elements: [{ kind: 'html', html: '<p></p>', script: '1' }] } });
+  await w.call('widget.call', { panelId: made.panelId, name: 'widget.set', args: { data: { level: 3, board: [1, 2] } } });
+  assert.deepEqual((await w.call('widget.read', { panelId: made.panelId })).data, { level: 3, board: [1, 2] });
+  await w.call('widget.set', { panelId: made.panelId, data: { level: 4 } });
+  assert.deepEqual((await w.call('widget.read', { panelId: made.panelId })).data, { level: 4 }, 'given whole, it replaces what was kept');
+  await w.call('widget.set', { panelId: made.panelId, status: 'on' });
+  assert.deepEqual((await w.call('widget.read', { panelId: made.panelId })).data, { level: 4 }, 'another change leaves it');
+  await assert.rejects(w.call('widget.set', { panelId: made.panelId, data: { big: 'x'.repeat(17000) } }), /Widget data must be an object of at most/);
+  await assert.rejects(w.call('widget.set', { panelId: made.panelId, data: [1] }), /Invalid widget\.set\.data/);
 });

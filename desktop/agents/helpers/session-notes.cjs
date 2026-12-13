@@ -7,7 +7,13 @@
 //     can point at what arrived when it speaks of it. Saves that come close together are one note.
 //     A block of the page that is new as a node only (`added.nodes`: a widget that was open
 //     already and now stands on the page, a picture or text put in a block of its own) is told
-//     as what it holds: the widget's panel, the blocks in it. What only moved is not told.
+//     as what it holds: the widget's panel, the blocks in it.
+//
+//   ADAM_PAGE {"by":"user","moved":[{"node":"…","page":1,"x":-0.4,"y":0.1,"width":0.3,"height":0.2,"text":"…"}],"note":"…"}
+//     The user moved or sized blocks of the page by hand (a save by the window that changed places
+//     and nothing else: `moved` alone). Whoever acts for the call learns where they stand now, so
+//     what it read of the page before is not taken for how it is. Typing is not told (its saves
+//     change blocks; the page's history has them), nor what an assistant or helper moved itself.
 //
 //   ADAM_SESSION {"runId":"…","host":"lab","title":"…","state":"waiting"|"approved"|"declined"|"completed"|"failed"|"cancelled",…,"note":"…"}
 //     A session is waiting for the user's approval of a tool call, was answered, or (on another
@@ -20,7 +26,7 @@
 // sessions that act for it, or the voice model where that has the tools).
 // A note is news only while the call is there: nothing is kept for a later call. The same state
 // of the same session is told once.
-const LIMITS = { blocks: 6, panels: 4, text: 100, title: 120, settleMs: 1500, sessionSettleMs: 300 };
+const LIMITS = { blocks: 6, panels: 4, moved: 12, text: 100, title: 120, settleMs: 1500, sessionSettleMs: 300 };
 const clip = (text, max) => { const value = String(text ?? '').replace(/\s+/g, ' ').trim(); return value.length > max ? value.slice(0, max) + '…' : value; };
 
 // voice: { active(), note(text) }. readCanvas(): the document now. dispatchOf(runId): the voice
@@ -29,6 +35,7 @@ const clip = (text, max) => { const value = String(text ?? '').replace(/\s+/g, '
 function createSessionNotes({ voice, readCanvas = () => null, dispatchOf = () => null, toolName = (operation) => operation, limits = LIMITS }) {
   const L = { ...LIMITS, ...limits };
   let page = null;               // { by, blocks: Set, panels: Set, nodes: Set, timer }
+  let moves = null;              // { nodes: Set, timer }: what the user moved by hand
   const told = new Map();        // runId -> the state last told
   const timers = new Map();      // runId -> { timer, note }
   const send = (text) => { if (voice.active()) Promise.resolve(voice.note(text)).catch(() => {}); };
@@ -62,6 +69,27 @@ function createSessionNotes({ voice, readCanvas = () => null, dispatchOf = () =>
       ...(more ? { more } : {}),
       note: 'This is new on the user\'s page, put there just now and marked as new for them. It is for you to know, not something to announce: do not speak because of this note alone. ' +
         'When you next talk about any of it, call ' + toolName('ui.effect') + ' with action point and its id first, so the user sees which part you mean.' }));
+  }
+
+  // Where the blocks the user moved stand now.
+  function movedNote() {
+    const held = moves; moves = null;
+    if (!held || !voice.active()) return;
+    let doc = null;
+    try { doc = readCanvas(); } catch {}
+    const pages = (doc?.pages ?? []).map((one) => one.id ?? one);
+    const round = (value) => Math.round(value * 1000) / 1000;
+    const textOf = (node) => clip((doc.blocks ?? []).filter((block) => block.node === node.id).map((block) => (block.runs ?? []).map((run) => run.text ?? '').join('')).join(' '), L.text);
+    const title = (node) => clip((doc.panels ?? []).find((panel) => panel.id === node.id)?.config?.title ?? '', L.text);
+    const moved = (doc?.nodes ?? []).filter((node) => held.nodes.has(node.id)).map((node) => {
+      const words = node.type === 'widget' ? title(node) : textOf(node);
+      return { node: node.id, type: node.type ?? 'text', ...(pages.includes(node.page) ? { page: pages.indexOf(node.page) + 1 } : {}),
+        x: round(node.x), y: round(node.y), width: round(node.width), height: round(node.height), ...(words ? { text: words } : {}) };
+    });
+    if (!moved.length) return;
+    send('ADAM_PAGE ' + JSON.stringify({ by: 'user', moved: moved.slice(0, L.moved), ...(moved.length > L.moved ? { more: moved.length - L.moved } : {}),
+      note: 'The user moved or sized these blocks of the page by hand just now; this is where they stand (shares of the page, the origin its middle). What you read of the page before this is out of date for them: ' +
+        'do not put them back, and place what you write next around them. It is for you to know, not something to announce: do not speak because of this note alone.' }));
   }
 
   function sessionNote(event) {
@@ -113,7 +141,15 @@ function createSessionNotes({ voice, readCanvas = () => null, dispatchOf = () =>
     observe(event) {
       if (!event || !voice.active()) return;
       if (event.type === 'canvas.updated') {
-        const { by, added } = event.payload ?? {};
+        const { by, added, changed, removed, moved } = event.payload ?? {};
+        if (by?.kind === 'user' && moved?.nodes?.length && !added && !changed && !removed) {
+          moves ??= { nodes: new Set(), timer: null };
+          for (const id of moved.nodes) moves.nodes.add(id);
+          clearTimeout(moves.timer);
+          moves.timer = setTimeout(movedNote, L.settleMs);
+          moves.timer.unref?.();
+          return;
+        }
         if (!added || !['worker', 'client', 'widget'].includes(by?.kind)) return;
         page ??= { by, blocks: new Set(), panels: new Set(), nodes: new Set(), timer: null };
         for (const id of added.blocks ?? []) page.blocks.add(id);
@@ -124,8 +160,8 @@ function createSessionNotes({ voice, readCanvas = () => null, dispatchOf = () =>
         page.timer.unref?.();
       } else if (event.type?.startsWith('session.')) sessionNote(event);
     },
-    pending: () => (page ? 1 : 0) + timers.size,
-    close() { clearTimeout(page?.timer); page = null; for (const { timer } of timers.values()) clearTimeout(timer); timers.clear(); },
+    pending: () => (page ? 1 : 0) + (moves ? 1 : 0) + timers.size,
+    close() { clearTimeout(page?.timer); page = null; clearTimeout(moves?.timer); moves = null; for (const { timer } of timers.values()) clearTimeout(timer); timers.clear(); },
   };
 }
 

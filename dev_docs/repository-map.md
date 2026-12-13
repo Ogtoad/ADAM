@@ -1853,7 +1853,7 @@ Dynamic dispatch and runtime configuration may introduce consumers beyond the di
 
 <a id="file-desktop-canvas-layout-templates-mjs"></a>
 
-**[templates.mjs](../desktop/canvas/layout/templates.mjs)** — Design templates: where a page's text blocks stand and how each is set, with nothing written in them. A template is laid out on sheets of a ratio and fitted to the canvas when a page is made from it (`resolve`, `pageFromTemplate`); the app has built-in ones (`BUILT_IN`) and the user saves more from a page (`templateOfPage`), kept in the book.
+**[templates.mjs](../desktop/canvas/layout/templates.mjs)** — Design templates: where a page's text blocks stand and how each is set, with nothing written in them. A built-in template is a tree of rows and columns on a column grid (`gridOf`: four to six columns of a readable width, a type scale, heights in whole lines), laid out on the page whatever its shape when a page is made from it (`resolve`, `pageFromTemplate`); the app has built-in ones (`BUILT_IN`) and the user saves more from a page (`templateOfPage`), kept in the book.
 
 - Uses or references [canvas/blocks/nodes.mjs](#file-desktop-canvas-blocks-nodes-mjs) (imports)
 - Referenced by [canvas/editing/canvas-write.cjs](#file-desktop-canvas-editing-canvas-write-cjs) (imports) · [canvas/editing/canvas-write.test.cjs](#file-desktop-canvas-editing-canvas-write-test-cjs) (imports)

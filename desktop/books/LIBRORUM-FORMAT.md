@@ -92,7 +92,7 @@ migrations own `meta`, `documents`, `files` and the document rows.
 
 ### Pages
 
-A page is a stored canvas: a `book_page` row, and the `node` rows on it. The page has one shape, 16 wide to 10 high: a window of any size or shape draws the whole page, as large as fits, and type scales with it (text is set as if the page were 1,600 pixels wide and 1,000 high), so a line holds the same words everywhere. Nothing is stored in pixels.
+A page is a stored canvas: a `book_page` row, and the `node` rows on it. A page has no shape of its own: the window that shows it gives it one, and type scales with the page by the side it is smaller on (text is its size on a page 1,600 pixels wide and 1,000 high). A text block's height is the one last measured, in the window that showed it. Nothing is stored in pixels.
 
 A node's width is set when it is placed or resized; its height is its content's. The window measures each node and writes its height back. A node grows downwards only, down to the page's foot and never past it. Until a window has measured it, a node's height is estimated from its text and the book's type. A node whose content does not fit under it is drawn clipped, with a mark, and is not moved or rewritten.
 

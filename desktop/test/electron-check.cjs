@@ -1261,6 +1261,14 @@ const PARTS = {
   'codex-embedded': (c) => require('./codex-embedded-check.cjs').verifyCodexEmbedded(c),
   sessions: (c) => require('./sessions-check.cjs').verifySessions(c),
   'second-repository': (c) => require('./connector-check.cjs').verifySecondRepository(c),
+  // By hand, while debugging: ADAM_PROBE is JavaScript run in the window, and its value is printed.
+  // ADAM_PROBE_CALLS is a JSON list of [tool, arguments] called first; ADAM_PROBE_SHOT a file the window is pictured into after.
+  probe: async ({ window, js, call }) => {
+    for (const [name, args] of JSON.parse(process.env.ADAM_PROBE_CALLS ?? '[]')) console.log('CALL ' + name + ' ' + JSON.stringify(await call(name, args ?? {})).slice(0, 400));
+    if (process.env.ADAM_PROBE_CALLS) await delay(1200);
+    console.log('PROBE ' + JSON.stringify(await js(process.env.ADAM_PROBE ?? 'null'), null, 1));
+    if (process.env.ADAM_PROBE_SHOT) fs.writeFileSync(process.env.ADAM_PROBE_SHOT, (await window.webContents.capturePage()).toPNG());
+  },
   hardware: verifyHardware,
   model: verifyModel,
   'codex-session-update': (c) => require('./codex-session-update.cjs').tryCodexSessionUpdate(c),

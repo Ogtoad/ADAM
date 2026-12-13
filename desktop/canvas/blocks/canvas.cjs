@@ -59,6 +59,8 @@ function validate(canvas) {
     if (!validRuns(block.runs)) throw Error('Invalid rich text');
     // What goes in a block made from a design template (templates.mjs), shown until it is written in.
     if (block.hint !== undefined && (typeof block.hint !== 'string' || block.hint.length > 120)) throw Error('Invalid block hint: at most 120 characters');
+    // A template's place for a figure: a picture, a diagram, a table or a formula written on the page takes it.
+    if (block.slot !== undefined && block.slot !== 'figure') throw Error('Invalid block slot: figure');
   }
   for (const node of canvas.nodes) identify(node);
   // The page showing: one of the chapter's, or a new one (not kept until something is put on it).

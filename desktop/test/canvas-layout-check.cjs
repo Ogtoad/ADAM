@@ -388,8 +388,12 @@ async function verifyCanvasLayout({ window, call }) {
 
       // ---------- a full page: writing at its end, and blocks moved to it, go on to the next ----------
       await call('page.new', { template: 'Blank' });
-      const sheet = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000"><rect width="1600" height="1000" fill="#999"/></svg>';
-      const full = (await call('canvas.write', { markdown: sheet, x: -0.49, y: -0.49, width: 0.98 })).nodes[0].id;
+      // (A picture as tall as the page, whatever the window's shape: a picture is taken to be 0.62
+      // as tall as it is wide until it is measured, nodes.mjs estimateHeight, and this one is.)
+      const pageShape = await view();
+      const sheet = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620"><rect width="1000" height="620" fill="#999"/></svg>';
+      const sheetWidth = Math.min(0.98, Math.floor(0.98 / (pageShape.width / pageShape.height * 0.62) * 1000) / 1000);
+      const full = (await call('canvas.write', { markdown: sheet, x: -0.49, y: -0.49, width: sheetWidth })).nodes[0].id;
       await wait(() => drawn(full));
       const fullNode = await wait(async () => { const node = await nodeOf(full); return node && node.height > 0.95 && node; })
         .catch(async (error) => { throw Error(error.message + ' a picture as large as the page: ' + JSON.stringify(await nodeOf(full))); });

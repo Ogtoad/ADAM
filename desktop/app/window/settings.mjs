@@ -192,7 +192,7 @@ async function workspacePane({ current, preview }) {
   const adjustInput = element('p', 'settings-note', 'changes the padding of a widget, at its inner edge. What a block or a widget holds is scaled with the move key instead.');
   adjustInput.dataset.setting = 'layoutWheel';
   layout.append(element('h3', '', 'Layout'),
-    element('p', 'quiet settings-note', 'A page is a sheet of one shape, shown whole in the window: everything on it is a block (a block of text, with its tables and formulas, a picture, a widget) that stands where it was put, as a share of the page, and none lies over another. Type grows and shrinks with the page, so a line holds the same words in any window.'),
+    element('p', 'quiet settings-note', 'A page fills the window: everything on it is a block (a block of text, with its tables and formulas, a picture, a widget) that stands where it was put, as a share of the page, and none lies over another. Type grows and shrinks with the page, and a wider window holds more words to a line.'),
     toggle('Line blocks up as they are moved and sized', 'alignGuides'),
     element('p', 'quiet settings-note', 'A block that comes near a line is drawn to it, and the line is shown: the page\'s edges and its middle, and the edges and middles of the other blocks. Off, it goes exactly where it is let go.'),
     labelled('The wheel, with ' + sizeKeyName(config.sizeKey ?? 'auto', isMac(), config.layoutKey ?? 'auto') + ' held, over what it marks', adjustInput,

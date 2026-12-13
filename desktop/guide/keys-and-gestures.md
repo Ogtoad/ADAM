@@ -60,7 +60,7 @@ Every block on a page stands where it was put, and none lies over another. A blo
 | Change sizes with the wheel | Holds Alt and rests the pointer on a region: the region is marked and a readout names what the wheel will change. At a panel's edge, the panel's padding. The book's text size is set in Settings, Layout. |
 | Add something where you point | Right-clicks the place: *New ▸ Text* or *Image…* puts it there (for a table, right-click a paragraph and choose *Table below*); *Widget ▸* lists the book's widgets and places another view of one there (the same widget, its values shared). What is in its way makes way. |
 | Turn or mirror a block | Holds Ctrl and Shift and turns the wheel over a block: it turns about its middle, fifteen degrees a notch. Or right-clicks it: *Rotate ▸* a quarter turn right or left, a half turn, *Upright*; *Mirror ▸ Left to right* or *Top to bottom*. A quarter turn sets text running down or up the page. What is selected with it turns too. It still moves, snaps and is sized by the box it stands in. |
-| Fit the page to the window | Nothing: the page has one shape (16 to 10) and the window shows the whole of it, as large as fits, in the middle. Everything on it, the type too, grows and shrinks with it, so a line holds the same words and every block stands where it stood in a window of any size or shape. |
+| Fit the page to the window | Nothing: the page fills the window, whatever its shape. Every block keeps its share of the page, and type grows and shrinks with the page by the side it is smaller on, so a wider window holds more words to a line. |
 
 ## Menus and panels
 

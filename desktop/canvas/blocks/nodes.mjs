@@ -6,9 +6,9 @@
 //
 // Coordinates are JSON Canvas's (jsoncanvas.org): a node is { id, type, x, y, width, height },
 // x and y its top-left corner, y growing downwards. The origin (0, 0) is the centre of the page,
-// and the page is a sheet of one shape (REFERENCE): x and width are shares of its width, y and
+// and the page is the window, whatever its shape: x and width are shares of its width, y and
 // height of its height, so the page runs from -0.5 to 0.5 on both axes. Nothing is in pixels, so a
-// window of any size draws the same page, larger or smaller; type scales with it (typeScaleOf).
+// window of any size draws the same page stretched to it; type scales with it (typeScaleOf).
 //
 // A node's width is set when it is placed or sized. Its height is its content's: measured by the
 // window and written back, estimated before that (estimateHeight). It grows downwards only. A
@@ -72,6 +72,9 @@ export function nodeRefusal(node) {
   if (node.fontSize !== undefined && (node.type !== 'text' || !(finite(node.fontSize) && node.fontSize >= FONT_SIZES.least && node.fontSize <= FONT_SIZES.most))) return 'fontSize is for a text block: pixels from ' + FONT_SIZES.least + ' to ' + FONT_SIZES.most + ' (left out: the book\'s)';
   // A text block sets its text in columns of its own: 1 (left out) to MAX_COLUMNS.
   if (node.columns !== undefined && (node.type !== 'text' || !Number.isInteger(node.columns) || node.columns < 2 || node.columns > MAX_COLUMNS)) return 'columns is for a text block: a whole number from 2 to ' + MAX_COLUMNS + ' (left out: one)';
+  // The room between its columns, as a share of its width (left out: COLUMN_GAP): a block laid on a
+  // page's column grid has the grid's gutter, so its columns stand on the grid.
+  if (node.columnGap !== undefined && (node.type !== 'text' || !(finite(node.columnGap) && node.columnGap >= 0.002 && node.columnGap <= 0.2))) return 'columnGap is for a text block: a share of its width from 0.002 to 0.2 (left out: ' + COLUMN_GAP + ')';
   return '';
 }
 
@@ -173,6 +176,21 @@ export function nearestSpot(placed, node, gap = GAP) {
   return best && { x: best.x, y: best.y };
 }
 
+// Make an empty boxed node lower from its top until it clears what is over it: true when it did.
+// Never to less than a third of what it was made to be.
+function gaveRoom(doc, placed, node) {
+  if (!(Number.isFinite(node.minHeight) && node.height <= node.minHeight + EPS) || !onPage(boxOf(node))) return false;
+  if (blocksOf(doc, node.id).some((block) => (block.runs ?? []).some((run) => run.text) || block.kind === 'image' || block.kind === 'table')) return false;
+  const foot = node.y + node.height;
+  const over = clashes(placed, boxOf(node));
+  const top = Math.max(...over.map((other) => other.y + other.height)) + GAP;
+  const height = round(foot - top);
+  if (!(height >= Math.max(2 * LEAST_HEIGHT, node.minHeight / 3))) return false;
+  const lower = { ...node, y: round(top), height };
+  if (clashes(placed, boxOf(lower)).length) return false;
+  Object.assign(node, { y: lower.y, height, minHeight: height });
+  return true;
+}
 export function makeWay(doc, pageId, { fixed = [], obstacles = [] } = {}) {
   const moved = new Set(), made = [];
   const keep = new Set(fixed);
@@ -188,6 +206,9 @@ export function makeWay(doc, pageId, { fixed = [], obstacles = [] } = {}) {
     const settle = (node) => {
       const box = boxOf(node);
       if (onPage(box) && !clashes(placed, box).length) { placed.push(node); return true; }
+      // An empty box with room in it (a block of a template not written in yet) gives up room
+      // to what grew over its top, and keeps its foot, sooner than it moves.
+      if (gaveRoom(doc, placed, node)) { placed.push(node); moved.add(node.id); return true; }
       const spot = nearestSpot(placed, node);
       if (!spot) return false;
       Object.assign(node, spot);
@@ -267,14 +288,13 @@ export function readingOrder(nodes) {
 }
 
 // ---------- type ----------
-// A page has one shape, REFERENCE's (its width over its height), and type scales with it: the
-// book's text size is its size on a page of REFERENCE pixels, and as much larger or smaller as
-// the page is drawn (typeScaleOf). So a line holds the same letters, and a block is as tall a
-// share of the page, in a window of any size. fontSize and lineHeight are the book's
-// (workspace-config).
+// Type scales with the page: the book's text size is its size on a page of REFERENCE pixels, and
+// as much larger or smaller as the page is, by the side it is smaller on (typeScaleOf): a page
+// wider than REFERENCE's shape does not make type larger, it holds more letters to a line.
+// fontSize and lineHeight are the book's (workspace-config).
 export const REFERENCE = Object.freeze({ width: 1600, height: 1000 });
-// How much larger or smaller than at REFERENCE size a page of a size is drawn (by the side it is
-// smaller on, should it not have REFERENCE's shape).
+// How much larger or smaller than at REFERENCE size type is drawn on a page of a size: by the
+// side it is smaller on.
 export function typeScaleOf(page) {
   return page?.width > 0 && page?.height > 0 ? Math.min(page.width / REFERENCE.width, page.height / REFERENCE.height) : 1;
 }
@@ -315,6 +335,11 @@ export function readingWidth(type) {
 // page's height. blocks: those it holds (a widget: none).
 // columns: the text block's own (1 or left out: one); its text is balanced over them, so it is
 // about as tall as its text set in one of them, divided among them.
+// How a title (heading1) and a heading (heading2) are drawn from their block's type size: how much
+// larger, and their line height as a multiple of their own size (canvas.css .block[data-kind]).
+export const HEADINGS = Object.freeze({ heading1: { scale: 1.6125, leading: 1.14 }, heading2: { scale: 1.1437, leading: 1.28 } });
+// What an estimate adds to a block's lines, in times its type's size, for what it cannot know.
+export const SLACK = 0.6;
 export function estimateHeight(type, blocks, width, nodeType = 'text', columns = 1) {
   const t = type?.lineHeight ? type : typeAt(type ?? {});
   const px = (value) => value * (t.unit ?? 1 / REFERENCE.height);
@@ -331,11 +356,15 @@ export function estimateHeight(type, blocks, width, nodeType = 'text', columns =
   let high = 0;
   for (const block of blocks) {
     const text = block.kind === 'table' ? (block.rows ?? []).map((row) => row.map((cell) => cell.text ?? '').join(' ')).join('\n') : (block.runs ?? []).map((run) => run.text).join('');
-    const scale = block.kind === 'heading1' ? 1.6 : block.kind === 'heading2' ? 1.3 : 1;
+    // (A title and a heading are drawn larger and set tighter than running text: canvas.css.)
+    const head = HEADINGS[block.kind];
+    const scale = head?.scale ?? 1;
     const lines = text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length * scale / letters)), 0);
-    high += lines * t.lineHeight * scale + px(t.size * t.spacing);
+    high += lines * (head ? px(t.size * head.scale * head.leading) : t.lineHeight) + px(t.size * t.spacing);
   }
-  return round(Math.max(LEAST_HEIGHT, (count > 1 ? high / count + t.lineHeight / 2 : high) + px(t.size * 0.6)));
+  // (Nothing is left under a block's last line: the gap is between blocks.)
+  if (blocks.length) high -= px(t.size * t.spacing);
+  return round(Math.max(LEAST_HEIGHT, (count > 1 ? high / count + t.lineHeight / 2 : high) + px(t.size * SLACK)));
 }
 
 // ---------- ids ----------

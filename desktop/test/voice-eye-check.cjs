@@ -327,6 +327,21 @@ async function verifyVoiceWidget({ window, js, call }) {
   }
   window.maximize();
   await delay(600);
+  // The widget floats over the page and makes way for what is on it: a figure put where the
+  // widget stands sends it to the nearest clear place, and it comes home when the figure is gone.
+  const until = async (check, what) => { for (let i = 0; i < 40; i++) { const value = await check(); if (value) return value; await delay(100); } throw Error('Timed out: ' + what); };
+  const seen = () => js(`(() => { const v = document.querySelector('#canvas .voice')?.getBoundingClientRect(); if (!v) return null;
+    const hits = [...document.querySelectorAll('#canvas > .node')].filter((n) => !n.classList.contains('voice')).flatMap((n) => n.dataset.type === 'image' ? [n] : [...n.querySelectorAll(':scope > .block')].filter((b) => b.childNodes.length))
+      .flatMap((el) => [...el.getClientRects()]).filter((r) => r.left < v.right && v.left < r.right && r.top < v.bottom && v.top < r.bottom).length;
+    return { x: Math.round(v.left + v.width / 2), y: Math.round(v.top + v.height / 2), hits }; })()`);
+  await call('page.new', {});
+  const home = await until(async () => { const at = await seen(); return at && at.hits === 0 && at; }, 'the voice widget on an empty page');
+  const view = await js(`(() => { const c = document.getElementById('canvas').getBoundingClientRect(); return { left: c.left, top: c.top, width: c.width, height: c.height }; })()`);
+  const under = await call('canvas.write', { markdown: '<svg viewBox="0 0 4 3"><rect width="4" height="3" fill="#345"/></svg>', x: Math.min(0.2, (home.x - view.left) / view.width - 0.5 - 0.15), y: (home.y - view.top) / view.height - 0.5 - 0.1, width: 0.3 });
+  const away = await until(async () => { const at = await seen(); return at && at.hits === 0 && (Math.abs(at.x - home.x) > 20 || Math.abs(at.y - home.y) > 20) && at; }, 'the voice widget clear of a figure put under it: ' + JSON.stringify(await seen()));
+  await call('canvas.erase', { nodeIds: [under.nodes[0].id] });
+  await until(async () => { const at = await seen(); return at && Math.abs(at.x - home.x) < 3 && Math.abs(at.y - home.y) < 3; }, 'the voice widget home again: ' + JSON.stringify([home, await seen()]));
+  console.log('PASS the voice widget floats clear of what is on the page: it moved off a figure (' + JSON.stringify(away) + ') and came home when the figure was erased');
 }
 
 module.exports = { verifyVoiceEye, writeEyeCheckPage, verifyVoiceWidget };

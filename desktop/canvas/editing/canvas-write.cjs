@@ -218,7 +218,7 @@ const describeBlock = (block) => ({ id: block.id, kind: block.kind, text: block.
   // (A picture an extension drew: which one, and the source it was drawn from.)
   ...(block.drawn ? { drawn: { by: block.drawn.by, source: block.drawn.source } } : {}),
   // (A block of a page made from a design template, not written in yet: what goes in it.)
-  ...(block.hint && !plain(block) ? { empty: true, hint: block.hint } : {}),
+  ...(block.hint && !plain(block) ? { empty: true, hint: block.hint, ...(block.slot === 'figure' ? { figure: true } : {}) } : {}),
   ...(block.kind === 'listItem' && block.level ? { level: block.level } : {}),
   ...(block.kind === 'table' ? { markdown: tableMarkdown(block, runsMarkdown) } : !['image', 'math', 'code'].includes(block.kind) && formatted(block.runs) ? { markdown: runsMarkdown(block.runs) } : {}) });
 const panelOf = (panel) => ({ id: panel.id, kind: panel.kind, title: panel.config?.title ?? panel.config?.url ?? panel.config?.sourceId ?? panel.kind });
@@ -382,7 +382,10 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
         if (['x', 'y', 'width', 'page', 'pageId', 'rotate', 'mirror', 'columns', 'fontSize'].some((key) => a[key] !== undefined)) throw Error(tool + ': replace rewrites a block where it stands, in its block on the page: leave out x, y, width, columns, fontSize, page, rotate and mirror (canvas.place moves, sizes and sets it)');
         // (Said anew where it stands, it keeps the alignment it had unless another is given.)
         const result = await change((doc) => {
-          const cut = fitReplace(doc, a.replace, a.align ? blocks : blocks.map((block) => ({ ...block, align: findBlock(doc, a.replace).align ?? block.align })), tool);
+          // (A figure written into a template's place for one.)
+          const was = findBlock(doc, a.replace);
+          if (was.slot === 'figure' && !plain(was) && blocks.length === 1 && !TEXT_KINDS.has(blocks[0].kind)) return fillFigure(doc, { block: was, node: N.nodeOfBlock(doc, a.replace) }, blocks, tool);
+          const cut = fitReplace(doc, a.replace, asSet(blocks, findBlock(doc, a.replace), a.align), tool);
           const done = replaceBlock(doc, a.replace, cut.taken, { tool, fit });
           const page = N.nodeOfBlock(doc, a.replace).page;
           return { ...done, ...(cut.rest.length ? { notWritten: { markdown: markdownOf(cut.rest), chars: cut.rest.reduce((sum, block) => sum + plain(block).length, 0),
@@ -406,7 +409,12 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
         }
         // A page of a template with blocks still empty: what is written fills the next of them, where
         // it stands and as it is set; a place of its own is not taken until they are filled.
-        const empty = emptyOnPage(doc, home);
+        // (A place for a figure is taken by a picture, a diagram, a table or a formula written
+        // without a place of its own; left empty it holds nothing up.)
+        const places = emptyOnPage(doc, home);
+        const empty = places.filter(({ block }) => block.slot !== 'figure');
+        const forFigure = places.find(({ block }) => block.slot === 'figure');
+        if (forFigure && a.x === undefined && a.width === undefined && items.length === 1 && items[0].type !== 'text') return fillFigure(doc, forFigure, blocks, tool);
         if (empty.length && a.x !== undefined)
           throw Error(tool + ': this page was made from a template and its blocks are not all filled yet: ' + empty.map(({ block }) => block.hint + ' (' + block.id + ')').join(', ') +
             '. Write without x and y to fill the next of them, or into one with replace: its block id; erase the ones you leave out (canvas.erase).');
@@ -490,6 +498,32 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       effect({ kind: 'block', id: result.blockIds[0] }, 'highlight');
       return result;
   }
+  // What is written into a block, set as the block is: its alignment unless one is given, and in
+  // an empty block of a template that is a title or a heading, plain text is that title.
+  const asSet = (blocks, was, align) => blocks.map((block, index) => ({ ...block, align: align ?? was.align ?? block.align,
+    ...(index === 0 && was.hint && block.kind === 'paragraph' && ['heading1', 'heading2'].includes(was.kind) ? { kind: was.kind } : {}) }));
+  // A figure in a template's place for one: whole in the place's box, as wide as the box or, when
+  // that is taller than the box, as tall as it; from the box's top, where what stands beside it
+  // starts, and in the middle of its width. The block
+  // keeps its id; the text block that held the place becomes the figure's.
+  function fillFigure(doc, { block, node }, blocks, tool) {
+    const t = type(), kind = N.typeFor(blocks[0].kind);
+    const box = { x: node.x, y: node.y, width: node.width, height: node.minHeight ?? node.height };
+    let width = box.width, height = P.estimate(t, blocks, width, kind);
+    if (kind === 'image' && height > box.height + N.EPS) { width = fitted(t, blocks, width, box.height); height = P.estimate(t, blocks, width, kind); }
+    height = Math.max(N.LEAST_HEIGHT, height);
+    const at = doc.blocks.indexOf(block);
+    doc.blocks.splice(at, 1, { ...blocks[0], id: block.id, node: node.id });
+    for (const key of ['minHeight', 'fontSize', 'columns', 'columnGap']) delete node[key];
+    Object.assign(node, { type: kind, width: N.round(width), height: N.round(height), x: N.round(box.x + (box.width - width) / 2), y: box.y });
+    // (A table or a formula taller than its place: what is under it makes way.)
+    const madeWay = height > box.height + N.EPS ? P.makeWay(doc, node) : [];
+    last = { chapterId: doc.chapterId, nodeId: node.id };
+    const left = emptyOnPage(doc, node.page);
+    return { blockIds: [block.id], nodes: [{ ...P.nodeView(node), page: N.pageNumber(doc, node.page), pageId: node.page }], filled: block.hint,
+      ...(left.length ? { stillEmpty: left.map(({ block: other }) => ({ hint: other.hint, blockId: other.id, ...(other.slot === 'figure' ? { figure: true } : {}) })) } : {}),
+      ...(madeWay.length ? { madeWay } : {}) };
+  }
   // What is written on a page of a template goes into its next empty block, set as that block is
   // (its alignment unless one is given); what does not fit in the room it has comes back as
   // notWritten, for the next empty block.
@@ -498,13 +532,13 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     const t = N.sizedType(type(), node.fontSize);
     // (It may grow, as a block said anew does: what is under it makes way, down to the page's foot.)
     const room = Math.max(node.minHeight ?? node.height, P.roomAt(doc, node.page, node, new Set([node.id]), { push: true }));
-    const cut = P.fit(t, blocks.map((item) => ({ ...item, align: a.align ?? block.align })), node.width, room, randomUUID, node.columns ?? 1);
+    const cut = P.fit(t, asSet(blocks, block, a.align), node.width, room, randomUUID, node.columns ?? 1);
     if (!cut.taken.length) throw Error('canvas.write: the next empty block of the template, ' + block.hint + ', has room for less than a line of this: write less, or put it elsewhere');
     const done = replaceBlock(doc, block.id, cut.taken);
     last = { chapterId: doc.chapterId, nodeId: node.id };
     const left = emptyOnPage(doc, node.page);
     return { ...done, filled: block.hint,
-      ...(left.length ? { stillEmpty: left.map(({ block: other }) => ({ hint: other.hint, blockId: other.id })) } : {}),
+      ...(left.length ? { stillEmpty: left.map(({ block: other }) => ({ hint: other.hint, blockId: other.id, ...(other.slot === 'figure' ? { figure: true } : {}) })) } : {}),
       ...(cut.rest.length ? { notWritten: { markdown: markdownOf(cut.rest), chars: cut.rest.reduce((sum, item) => sum + plain(item).length, 0),
         room: { page: N.pageNumber(doc, node.page), pageId: node.page, freeRoom: P.freeRoomOf(doc, node.page) },
         do: 'This did not fit in ' + block.hint + '. ' + (left.length ? 'Write it with canvas.write again: it goes into the next empty block, ' + left[0].hint + '; or shorten it.' : 'Shorten it, or write it on a new page (page.new).') } } : {}) };
@@ -784,7 +818,7 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       // (Widgets floating over every page: no block may stand under them.)
       ...(P.obstaclesOf(doc).length ? { pinned: doc.panels.filter((panel) => panel.placement?.kind === 'workspace' && panel.kind !== 'voice').map((panel) => ({ ...panelOf(panel), x: panel.placement.x, y: panel.placement.y, width: panel.placement.width, height: panel.placement.height })) } : {}),
       // (Blocks of a template not filled yet: the next canvas.write without a place fills the first.)
-      ...(doc.pageId && emptyOnPage(doc, doc.pageId).length ? { toFill: emptyOnPage(doc, doc.pageId).map(({ block }) => ({ hint: block.hint, blockId: block.id })) } : {}),
+      ...(doc.pageId && emptyOnPage(doc, doc.pageId).length ? { toFill: emptyOnPage(doc, doc.pageId).map(({ block }) => ({ hint: block.hint, blockId: block.id, ...(block.slot === 'figure' ? { figure: true } : {}) })) } : {}),
       template: defaultTemplate(), ...layoutFacts() };
   }, 'The page in view in full and the pages of the chapter showing. open: every block of the page in reading order with its box and what it holds (each text block\'s blocks with id, kind and whole text, as Markdown where it has formatting); freeRoom: where there is room on it; units, viewport (the size the page is drawn at in the window, in pixels; its shape is the same in every window) and type (line height, letters a line holds at a width, readingWidth: the width running text gets) to size what you write; pages: the chapter\'s pages (number, id, title: the first heading or line, how many blocks, lastEditedAt). room: the most characters of text of the open page (beyond it blocks are cut and openCut is true; page.read has them whole). all true: instead, every page of the book by chapter (outline), with chapter to keep one.');
   add('page.list', {}, [], async () => {
@@ -820,9 +854,9 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     return showPage(pageId);
   }, 'Show a page: number (its place in the chapter showing, as page.list and the footer number them) or pageId (any chapter; that chapter opens).');
   // ---------- design templates (templates.mjs) ----------
-  add('template.list', {}, [], () => allTemplates().map((item) => ({ name: item.name, ...(item.name === defaultTemplate() ? { default: true } : {}), ...(item.builtIn ? { builtIn: true } : {}), ...(item.note ? { note: item.note } : {}), sheets: T.paperName(item.paper),
-    blocks: T.resolve(item, aspect()).map((block) => ({ hint: block.hint, x: block.x, y: block.y, width: block.width, height: block.height, ...(block.fontSize ? { fontSize: block.fontSize } : {}), ...(block.columns ? { columns: block.columns } : {}), ...(block.align ? { align: block.align } : {}), ...(block.kind ? { kind: block.kind } : {}) })) })),
-  'The design templates: the app\'s own (builtIn) and those the user saved. Each is laid out on sheets of a ratio (sheets: "2 × √2:1" is two landscape A-paper shapes side by side), fitted whole to the page, keeping their shape. blocks: where its text blocks stand on the page (x, y, width, height) and how each is set (fontSize, columns, align, kind), with a hint of what goes in it. page.new { template } makes a page of one.');
+  add('template.list', {}, [], () => allTemplates().map((item) => ({ name: item.name, ...(item.name === defaultTemplate() ? { default: true } : {}), ...(item.builtIn ? { builtIn: true } : {}), ...(item.note ? { note: item.note } : {}),
+    blocks: T.resolve(item, aspect()).map((block) => ({ hint: block.hint, x: block.x, y: block.y, width: block.width, height: block.height, ...(block.fontSize ? { fontSize: block.fontSize } : {}), ...(block.columns ? { columns: block.columns } : {}), ...(block.align ? { align: block.align } : {}), ...(block.kind ? { kind: block.kind } : {}), ...(block.figure ? { figure: true } : {}) })) })),
+  'The design templates: the app\'s own (builtIn) and those the user saved. The app\'s own are laid out on a column grid that fills the page whatever its shape (four columns of a comfortable line each, up to six on an ultrawide page; every block spans whole columns, and text set in columns stands on the same grid); one the user saved stands at the same shares of the page as on the page it was saved from. blocks: where its text blocks stand on the page (x, y, width, height) and how each is set (fontSize, columns, align, kind), with a hint of what goes in it; figure true: a place for a figure, which a picture, a diagram, a table or a formula written without x and y takes, fitted whole in it. page.new { template } makes a page of one.');
   add('template.save', { name: str }, ['name'], (a) => {
     if (!templates) throw Error('template.save: this workspace keeps no templates');
     const name = String(a.name ?? '').trim().slice(0, 80);
@@ -830,11 +864,11 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
     if (T.BUILT_IN.some((item) => item.name.toLowerCase() === name.toLowerCase())) throw Error('template.save: ' + name + ' is one of the app\'s own templates: give another name');
     const doc = readOpen();
     if (!doc.pageId) throw Error('template.save: the page showing has nothing on it');
-    const template = { id: 't-' + randomUUID().slice(0, 12), name, ...T.templateOfPage(doc, doc.pageId, aspect()), saved: new Date().toISOString() };
+    const template = { id: 't-' + randomUUID().slice(0, 12), name, ...T.templateOfPage(doc, doc.pageId), saved: new Date().toISOString() };
     const list = saved().filter((item) => item.name.toLowerCase() !== name.toLowerCase());
     keepTemplates({ templates: [...list, template] });
-    return { name, blocks: template.blocks.length, sheets: T.paperName(template.paper), replaced: list.length < saved().length };
-  }, 'Save the page showing as a design template, by name (a template of that name is replaced): where its text blocks stand and how each is set, nothing of what they say, on one sheet the shape of the page. The user\'s own, or a client\'s the user has given it to.');
+    return { name, blocks: template.blocks.length, replaced: list.length < saved().length };
+  }, 'Save the page showing as a design template, by name (a template of that name is replaced): where its text blocks stand and how each is set, nothing of what they say, as shares of the page. The user\'s own, or a client\'s the user has given it to.');
   add('template.default', { name: str }, ['name'], (a) => {
     if (!templates) throw Error('template.default: this workspace keeps no templates');
     const name = String(a.name ?? '').trim().toLowerCase() === BLANK.toLowerCase() ? BLANK : templateNamed(a.name).name;
@@ -861,8 +895,8 @@ function registerCanvasWrite({ add, canvas, save, effect = () => {}, geometry = 
       const made = await change((next) => {
         const { nodes, blocks } = layTemplate(next, template, pageId, next.pageId);
         next.pageId = pageId;
-        return { pageId, number: N.pageNumber(next, pageId), template: template.name, sheets: T.paperName(template.paper),
-          blocks: nodes.map((node) => { const block = blocks.find((item) => item.node === node.id); return { blockId: block.id, nodeId: node.id, hint: block.hint, ...P.nodeView(node) }; }) };
+        return { pageId, number: N.pageNumber(next, pageId), template: template.name,
+          blocks: nodes.map((node) => { const block = blocks.find((item) => item.node === node.id); return { blockId: block.id, nodeId: node.id, hint: block.hint, ...(block.slot === 'figure' ? { figure: true } : {}), ...P.nodeView(node) }; }) };
       });
       canvas.showPage({ pageId });
       return made;

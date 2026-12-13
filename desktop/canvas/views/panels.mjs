@@ -905,16 +905,44 @@ function widgetView(config, hooks) {
   // goes to the host and runs with the author's tools; state, sources and workspace events are
   // forwarded to it as it asks for them.
   const frameEvents = new Map();   // event type -> Set of post functions, fed by this view's event()
+  const framePosts = new Set();    // every scripted frame of this widget, to tell how it is shown
+  let shownAs = 'page';
+  // What a script asks for beyond its tools is given only when the user has just clicked or
+  // typed (in the frame or the page), so a widget cannot do it by itself.
+  const userActed = () => navigator.userActivation?.isActive === true;
   const scripted = (el, index, frame) => {
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.src = 'adam-widget://frame/' + encodeURIComponent(config.panelId) + '/' + index;
     const post = message => frame.contentWindow?.postMessage({ adamHost: true, ...message }, '*');
     const following = new Set();
     const latest = new Map();   // source topic -> what its frame was last sent
+    framePosts.add(post);
+    // The frame's window as last heard from. A frame that is going (its page turned) sends its
+    // last calls while it unloads, and they arrive when it is no longer this frame's window.
+    let lastWindow = null;
+    const answer = (message, work) => Promise.resolve().then(work).then(
+      result => { if (message.id !== undefined) post({ type: 'result', id: message.id, result }); },
+      err => { if (message.id !== undefined) post({ type: 'result', id: message.id, error: err.message }); });
     const onMessage = async event => {
       const message = event.data;
-      if (event.source !== frame.contentWindow || !message || message.adamWidget !== true) return;
-      if (message.type === 'call') {
+      if (!event.source || !message || message.adamWidget !== true) return;
+      if (event.source === frame.contentWindow) lastWindow = event.source;
+      else if (event.source !== lastWindow || message.type !== 'call') return;
+      if (message.type === 'display') answer(message, () => {
+        const mode = message.mode === 'full' ? 'full' : 'page';
+        if (mode === 'full' && !userActed()) throw Error('A widget takes the whole window only when the user has just clicked or typed in it: call adam.display("full") from a click or key handler');
+        if (!hooks.display?.(mode)) throw Error('This widget cannot be shown ' + (mode === 'full' ? 'over the whole window' : 'on the page') + ' now');
+        return { mode };
+      });
+      else if (message.type === 'copy') answer(message, async () => {
+        if (!config.spec.permissions?.includes('clipboard')) throw Error('This widget may not copy: its spec does not declare permissions: ["clipboard"]');
+        if (!userActed()) throw Error('A widget copies only when the user has just clicked or typed in it: call adam.copy from a click or key handler');
+        const text = String(message.text ?? '');
+        if (text.length > 1_000_000) throw Error('Too much text to copy');
+        await hooks.copy(text);
+        return { copied: text.length };
+      });
+      else if (message.type === 'call') {
         try { post({ type: 'result', id: message.id, result: await hooks.script(String(message.name), message.args ?? {}) }); }
         catch (err) { post({ type: 'result', id: message.id, error: err.message }); }
       } else if (message.type === 'resize') {
@@ -923,7 +951,7 @@ function widgetView(config, hooks) {
         // whole. (In a panel the user made shorter, the panel's body scrolls: layout.css.)
         if (Number.isFinite(message.height)) frame.style.height = frameHeight(message.height, el.height) + 'px';
       } else if (message.type === 'error') notice('Widget “' + config.title + '”: ' + message.message, 10000);
-      else if (message.type === 'ready') { post({ type: 'event', topic: 'state', payload: liveState }); retheme(); }
+      else if (message.type === 'ready') { post({ type: 'event', topic: 'state', payload: liveState }); post({ type: 'event', topic: 'display', payload: { mode: shownAs } }); retheme(); }
       else if (message.type === 'listen' && typeof message.topic === 'string') {
         const topic = message.topic;
         // Asked again: the frame loaded anew (its panel came back to the page) and its script
@@ -945,7 +973,8 @@ function widgetView(config, hooks) {
     // The frame follows the page's theme and density.
     const retheme = (theme = currentTheme()) => post({ type: 'theme', css: theme.css, classes: themeClasses(theme) });
     window.addEventListener('message', onMessage);
-    releases.push(() => window.removeEventListener('message', onMessage), onTheme(retheme));
+    // (The listener stays a moment after the view goes, for what the frame sends as it closes.)
+    releases.push(() => { framePosts.delete(post); setTimeout(() => window.removeEventListener('message', onMessage), 1000); }, onTheme(retheme));
   };
   let liveState = {};
   const stateListeners = new Set();
@@ -1077,12 +1106,14 @@ function widgetView(config, hooks) {
     pendingStatus = entry.status ?? '';
     statusLine.textContent = pendingStatus;
     // A scripted element sees the same live state.
-    liveState = { values: entry.values ?? {}, status: entry.status ?? '', text: entry.text ?? {}, rows: entry.rows ?? {}, progress: entry.progress ?? {} };
+    liveState = { values: entry.values ?? {}, status: entry.status ?? '', text: entry.text ?? {}, rows: entry.rows ?? {}, progress: entry.progress ?? {}, data: entry.data ?? {} };
     for (const tell of stateListeners) tell(liveState);
   });
   return { root, title: config.title, foot: [statusLine],
     // Workspace events a scripted element asked to follow.
     event(event) { for (const tell of frameEvents.get(event.type) ?? []) tell({ type: event.type, payload: event.payload ?? {}, subject: event.subject }); },
+    // The panel was put over the whole window, or back on the page: its scripts are told.
+    display(mode) { shownAs = mode; for (const post of framePosts) post({ type: 'event', topic: 'display', payload: { mode } }); },
     dispose() { clearTimeout(changeTimer); release(); for (const free of releases) free(); } };
 }
 

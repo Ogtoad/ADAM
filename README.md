@@ -180,7 +180,7 @@ While you drag a block or a panel, the place it would land is outlined, and it i
 
 **Hold Ctrl and turn the wheel over a block to scale what it holds:** a paragraph, a table, a picture, a widget. Its place and width stay as they are, and a readout says by how much.
 
-**The page fits the window.** The page has one shape, 16 wide to 10 high. The window shows the whole page, as large as fits, in the middle, and type scales with it, so a page is the same in a window of any size or shape: only larger or smaller. A text block grows downwards as you type, moving what is under it, and typing stops at the foot of the page. A panel pinned to the view stands over every page, and blocks make way for it. Right-click and choose *New ▸ Text* to start a block there (move the pointer to size it, click to write), drag a block to move it, or `+` in the footer for a new page.
+**The page fills the window.** The page takes the window's shape. Type scales with the page, by the side it is smaller on, so a wider window holds more words to a line. A text block grows downwards as you type, moving what is under it, and typing stops at the foot of the page. A panel pinned to the view stands over every page, and blocks make way for it. Right-click and choose *New ▸ Text* to start a block there (move the pointer to size it, click to write), drag a block to move it, or `+` in the footer for a new page.
 
 ## Widgets made on the fly
 

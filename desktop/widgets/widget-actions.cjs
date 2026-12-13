@@ -14,7 +14,8 @@
 //   { set: { values: { page: '$item.id' }, status: 'Opened {{item.label}}' } }   the widget's own state
 //   { report: 'opened' }                                                tell the agent, like a button press
 // In args and set, a string that is exactly "$path" becomes that value; "{{path}}" inside a
-// string is filled in. Paths start at item, event, state, result (the previous step's) or widget.
+// string is filled in. Paths start at item, event, state, result (the previous step's), widget or input (what a
+// widget of a template was given).
 const EVENTS = ['click', 'change'];
 const LIMITS = { methods: 16, steps: 8 };
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -30,8 +31,8 @@ function checkStep(step, where, allowed) {
     if (allowed && !allowed.has(step.call)) throw Error(where + ' calls ' + JSON.stringify(step.call) + ', which is not among the tools of this widget\'s author. Available: ' + [...allowed].sort().join(', '));
     if (step.args !== undefined && !isRecord(step.args)) throw Error(where + ' args must be an object');
   } else if (step.set !== undefined) {
-    if (!isRecord(step.set) || !Object.keys(step.set).every((key) => ['values', 'status', 'text', 'progress', 'rows'].includes(key)))
-      throw Error(where + ' set takes values, status, text, progress or rows');
+    if (!isRecord(step.set) || !Object.keys(step.set).every((key) => ['values', 'status', 'text', 'progress', 'rows', 'data'].includes(key)))
+      throw Error(where + ' set takes values, status, text, progress, rows or data');
   } else if (typeof step.report !== 'string' || !NAME.test(step.report)) throw Error(where + ' report needs an action id');
   if (JSON.stringify(step).length > 4000) throw Error(where + ' is too large');
 }
