@@ -19,7 +19,7 @@ const KINDS = ['codex', 'claude', 'openai'];
 // (which providers it can be depends on who opens the call's session, voice/session.cjs).
 const ROLES = ['worker', 'wake', 'assistant'];
 // The kinds of task a session can be started for (helpers/call-roles.cjs SCOPES) that may have a model of their own.
-const SCOPES = ['page', 'widgets', 'research', 'browser', 'system'];
+const SCOPES = ['canvas', 'widgets', 'research', 'browser', 'system'];
 // The routes whose runs are dispatched: these must be usable for dispatch to be on.
 const DISPATCHED = ['worker', 'wake'];
 const LABELS = { codex: 'Codex', claude: 'Claude', openai: 'OpenAI-compatible endpoint' };
@@ -145,7 +145,8 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     // named here runs on the dispatch model (routes.worker).
     const scopes = {};
     for (const scope of SCOPES) {
-      const given = saved.scopes?.[scope];
+      // (canvas was saved as page until 2026-12-13: a choice made under that name is kept.)
+      const given = saved.scopes?.[scope] ?? (scope === 'canvas' ? saved.scopes?.page : undefined);
       if (!given || !KINDS.includes(given.provider)) continue;
       scopes[scope] = { provider: given.provider, model: str(given.model, 200) ? given.model : '', ...(typeof given.effort === 'string' && /^[a-z0-9_-]{1,40}$/i.test(given.effort) ? { effort: given.effort } : {}) };
     }

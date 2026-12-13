@@ -412,6 +412,7 @@ pre.output { padding: var(--space-4) var(--space-5); color: var(--ink-soft); }
 .widget-checklist ul { list-style: none; margin: 0; padding: 0; }
 .widget-checklist li[data-done="true"] span { color: var(--quiet); text-decoration: line-through; text-decoration-color: var(--dim); }
 .widget-html { display: block; width: 100%; border: 0; background: transparent; color-scheme: dark; }
+.widget-html[data-drawing="true"] { pointer-events: none; }
 .widget-actions { gap: var(--space-3); justify-content: flex-end; margin-top: var(--space-1); }
 .widget-list { display: grid; gap: var(--space-2); min-width: 0; }
 .widget-list .h-nav-item { font-size: var(--size-body); overflow-wrap: anywhere; }

@@ -963,6 +963,9 @@ function widgetView(config, hooks) {
     const svg = /^\s*<svg\b([^>]*)>/i.exec(el.html);
     const box = svg && /\bviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(svg[1]);
     const fixedWidth = svg && /\bwidth\s*=\s*["']\s*[\d.]+(px)?\s*["']/i.test(svg[1]);
+    // A drawing has nothing to click or scroll in: the pointer goes through its frame to the
+    // widget, so a click on the drawing selects the block it is in (canvas.css).
+    if (svg) frame.dataset.drawing = 'true';
     if (el.height === undefined && box && !fixedWidth && Number(box[1]) > 0) {
       const ratio = Number(box[2]) / Number(box[1]);
       const fit = new ResizeObserver(() => {

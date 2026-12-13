@@ -11,7 +11,7 @@ const ROLES = [
   ['wake', 'Turns nobody started by talking', 'When a trigger fires or a followed session needs you; a cheaper model is often enough.'],
 ];
 // The scopes a session is started for (helpers/call-roles.cjs), each of which may run on a model of its own.
-export const SCOPE_LABELS = { page: 'Canvas workers', widgets: 'Widget workers', research: 'Research workers', browser: 'Web app and connection workers', system: 'System workers' };
+export const SCOPE_LABELS = { canvas: 'Canvas workers', widgets: 'Widget workers', research: 'Research workers', browser: 'Web app and connection workers', system: 'System workers' };
 const PROVIDERS = [
   ['codex', 'Codex', 'Your signed-in ChatGPT account through the Codex app-server.'],
   ['claude', 'Claude', 'Your signed-in Claude Code CLI in print mode.'],

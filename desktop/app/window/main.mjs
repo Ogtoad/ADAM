@@ -3155,13 +3155,31 @@ async function boot() {
   // While writing, a click in the block written in moves the caret and a drag selects text, as in
   // any editor; a click on another block ends writing and selects it.
   const onPage = event => !event.target.closest('.panel');
+  // A widget is a block of the page too: a click on it where nothing of its own answers the click
+  // (its title row, its text, a drawing) selects the block, and a right click there opens the
+  // block's menu. Before, nothing inside a widget was the page's, so a widget could not be
+  // selected with a click or deleted from a menu (a drawing made as a widget, 2026-12-13).
+  const WIDGET_OWN = 'button, a, input, select, textarea, label, summary, iframe, [contenteditable="true"], [role="button"], [tabindex], .panel-tools, .widget-option, .h-nav-item, .terminal-surface, .xterm, .browser-surface';
+  const widgetNodeAt = event => {
+    const panel = event.target.closest?.('#canvas > .node > .panel');
+    // (Its own only inside the widget: the canvas and the block around it are focusable too.)
+    const own = event.target.closest(WIDGET_OWN);
+    return panel && !(own && panel.contains(own)) ? panel.parentElement : null;
+  };
   let editedNode = null;
   canvas.addEventListener('pointerdown', event => {
     if (editing) editedNode = currentBlock()?.closest('.node')?.dataset.nodeId ?? null;
   }, true);
   canvas.addEventListener('click', event => {
     if (event.target.closest('.block a')) event.preventDefault();
-    if (!onPage(event) || event.detail > 1 || event.shiftKey || layoutHeld(event)) return;
+    if (event.detail > 1 || event.shiftKey || layoutHeld(event)) return;
+    if (!onPage(event)) {
+      const widget = widgetNodeAt(event);
+      if (!widget) return;
+      if (editing) stopEditing();
+      nodeSelection?.set([widget.dataset.nodeId]);
+      return;
+    }
     const nodeEl = event.target.closest('#canvas > .node');
     // The block just begun, nothing typed in it yet: a click elsewhere drops it.
     if (pendingSpot && !pendingSpot.sizing && blockOf(event.target)?.dataset.blockId !== pendingSpot.block.id) stopEditing();
@@ -3189,6 +3207,16 @@ async function boot() {
     if (browserPanel && !event.target.closest('input, textarea')) {
       event.preventDefault();
       showMenu(event.clientX, event.clientY, [mounted.get(browserPanel.dataset.panelId)?.view.actions?.() ?? [], nodeById(browserPanel.dataset.panelId) ? nodeEntries(browserPanel.dataset.panelId) : []]);
+      return;
+    }
+    const widget = widgetNodeAt(event);
+    if (widget && nodeById(widget.dataset.nodeId)) {
+      event.preventDefault();
+      const id = widget.dataset.nodeId;
+      // (Right-clicked outside what is selected: it is the one selected.)
+      if (!nodeSelection?.has(id)) nodeSelection?.set([id]);
+      const ids = nodeSelection?.ids() ?? [id];
+      showMenu(event.clientX, event.clientY, [[...nodeEntries(id), { label: ids.length > 1 ? 'Delete ' + ids.length + ' blocks' : 'Delete', run: () => deleteNodes(ids) }]]);
       return;
     }
     if (!onPage(event) || event.target.closest('input, textarea, select')) return;
