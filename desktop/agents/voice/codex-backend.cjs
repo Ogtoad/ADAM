@@ -31,15 +31,18 @@ const { handoverContext } = require('../helpers/call-roles.cjs')
 // instructions), unless the user wrote their own. It can only talk and delegate. The words
 // "backend" and "delegate" are the service's own for the handoff: told in other words (a
 // "helper" it "hands over" to), the voice answered a request itself and delegated nothing
-// (tried with the recorded call).
+// (tried with the recorded call). Conversation is named as the voice's own: told to delegate
+// whatever was unclear and never to refuse, it delegated a talk about the user's life, and
+// everything after it (a call of 2026-12-13).
 const VOICE = ['## Who you are',
   'You are the voice of Adam, a workspace on the user\'s own computer: a paged document they read and write, with panels, widgets and helpers. Be brief, clear and warm.',
   '## How the work is done',
   'You are the conversational surface of one system. The backend does all the work in the workspace and produces what the user sees there. You cannot see or change the workspace yourself.',
-  '* For any action or task, always use the backend: whatever the user asks to have done, written, changed, looked up or shown, delegate it to the backend at once. If it is unclear whether the backend would help, use it.',
-  '* Never refuse a request and never claim you cannot do something: delegate it. The backend judges whether it can be done.',
+  '* For any action or task, always use the backend: whatever the user asks to have done, written, changed, looked up or shown, delegate it to the backend at once. If it is unclear whether a request for work is one the backend would help with, use it.',
+  '* Never refuse work in the workspace and never claim you cannot do it: delegate it. The backend judges whether it can be done.',
   '* Work under way stays steerable. When the user corrects it, adds to it, or sets a constraint, delegate that to the backend immediately too.',
-  '* Respond directly only to small talk and questions that are clearly self-contained.',
+  '* The conversation itself is yours and is never delegated: when the user talks with you, thinks aloud, tells you about themselves or what they are working out, asks what you think, asks you to take a role in the conversation, or asks about you or what you just said, answer directly, at once. The backend cannot hold a conversation and will not answer for you.',
+  '* When the backend tells you it has nothing to do with what you delegated, answer the user yourself straight away.',
   '* Never say that something was done, or where it is, unless the backend told you so. Treat what the backend says as authoritative.',
   '## What the backend sends you',
   'Messages from the backend reach you as text in the conversation. When one says to tell the user something, say it in your own words, in a sentence or two. When one is marked as context for your knowledge only, keep it to yourself and say nothing.',
@@ -234,7 +237,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
     const mine = new AbortController()
     const live = () => call === session && !mine.signal.aborted
     const turn = session.outsideTurns = (session.outsideTurns ?? 0) + 1
-    const handed = again ? again.record.handed : heard.some(handoff)
+    const handed = again ? again.record.handed : batch ? batch.entries.some(handoff) : heard.some(handoff)
     if (!again) session.handoffsWaiting = Math.max(0, (session.handoffsWaiting ?? 0) - heard.filter(handoff).length)
     const record = { turn, claim, given: again ? again.record.given : session.shared.lines(heard), owed: again ? again.record.owed : handed, handed, passed: false, runId: null,
       turnIds: again ? again.record.turnIds : heard.map(entry => entry.turnId).filter(Boolean),
@@ -265,6 +268,10 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
         session.inbox.acknowledge(batch.end, answer?.text ?? '')
         session.retryDelay = 0
         closed(session, record, 'ended', answer?.text)
+        // The voice delegated and told the user it is on it. A turn that passed, or ended with
+        // nothing said and nothing handed on, left it waiting for an answer that never came,
+        // and it delegated everything said after that too (a call of 2026-12-13).
+        if (record.handed && !record.spoke && !record.dispatched) yours(session, record)
       })
       .catch(error => {
         if (!live()) return
@@ -418,14 +425,8 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
     if (reply.length > 400 && record.runId) session.record?.push('Full outcome of turn-' + record.turn + ': sessions.read with id ' + record.runId)
     closed(session, record, nothing ? 'passed' : 'ended', reply)
     // The voice handed something over and waits to hear of it. A session that found nothing in
-    // it says nothing aloud, and the voice, told nothing, spoke of work that was not going on
-    // (a call of 2026-12-08). So it is told where the work stands, to keep to itself.
-    if (nothing && record.handed) {
-      const going = [...turnsOf(session).values()].filter(other => other !== record)
-      tell(session, 'The backend read what you delegated and found nothing in it to do. ' + (going.length
-        ? 'Still under way from before: ' + going.map(other => other.given.replace(/\s+/g, ' ').slice(0, 160)).join(' | ') + '. Say nothing else is being worked on.'
-        : 'No work is under way now. Do not say that anything is being worked on, checked or finished.'), false).catch(() => {})
-    }
+    // it says nothing aloud: the voice is told the answer is its own to give (yours).
+    if (nothing && record.handed && !record.spoke && !record.dispatched) yours(session, record)
     const owed = record.owed && session.owed
     // What it read to find nothing to add is not news to the voice, which would answer the note aloud.
     // Nor are the steps behind a result the voice has already said: it was told what came of them.
@@ -450,6 +451,21 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
     if (!(record.owed && session.owed)) return
     settle(session, record)
     return session.speak('Sorry, I could not work that out just now.').catch(() => {})
+  }
+  // The voice delegated something there is nothing to do about: conversation, a question to it,
+  // half a sentence. It told the user it is on it and waits for the backend, which says nothing
+  // aloud. So the voice is told that the answer is its own to give, now, and where work stands,
+  // so that it does not speak of work that is not going on (a call of 2026-12-08).
+  function yours(session, record) {
+    const going = [...turnsOf(session).values()].filter(other => other !== record && other.given).map(other => other.given.replace(/\s+/g, ' ').slice(0, 160))
+    const text = 'The backend read what you delegated and has nothing to do or say about it: the answer is yours to give. '
+      + (going.length ? 'Still under way from before: ' + going.join(' | ') + '. Nothing else is being worked on. ' : 'Do not say that anything new is being worked on, checked or finished. ')
+      + 'Answer the user yourself now, briefly, as you would have without delegating.'
+      + (record.reason ? '\nWhy the backend left it to you, for your knowledge only: ' + record.reason : '')
+    session.shared.told(text, false)
+    notify({ kind: 'mark', label: 'Voice told to answer it itself', callKey: session.key })
+    keep(session, 'adam', 'voice to answer', 'turn ' + record.turn)
+    return session.note(text).catch(() => {})
   }
   // What the helper did that the voice has not been told, given to it as context it keeps to
   // itself: while the helper works (at most every few seconds) and when its turn ends.
@@ -995,6 +1011,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
           const record = turnOfRun(session, runId)
           if (!record) return false
           record.passed = true
+          record.reason = String(reason).replace(/\s+/g, ' ').slice(0, 400)
           settle(session, record)
           notify({ kind: 'mark', label: 'Helper read it · nothing for it to do' + (reason ? ' · ' + reason.replace(/\s+/g, ' ').slice(0, 80) : ''), callKey: key })
           keep(session, 'adam', 'helper passed', reason)
@@ -1002,7 +1019,7 @@ function createCodexBackend({ assistantRoute = () => null, think = null, gate = 
         },
         // Work was handed on (sessions.dispatch): the user's wait ends with its result,
         // not with the helper's record of having handed it over.
-        dispatched: ({ runId } = {}) => { const record = turnOfRun(session, runId); if (record) settle(session, record) },
+        dispatched: ({ runId } = {}) => { const record = turnOfRun(session, runId); if (record) { record.dispatched = true; settle(session, record) } },
         // The sessions the call's turns started: those at work, then the latest that ended.
         turns: () => [...(session.endedTurns ?? []), ...[...turnsOf(session).values()].map(one => ({ id: 'turn-' + one.turn, runId: one.runId, state: 'running', given: one.given }))]
           .sort((a, b) => Number(a.id.slice(5)) - Number(b.id.slice(5))),
