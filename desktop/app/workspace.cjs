@@ -948,7 +948,7 @@ async function createWorkspace({ book, runtimeDir, settings, browser, send, term
           required = ['instruction', ...required];
         }
         if (catalog.length) properties.model = { ...properties.model, enum: catalog.flatMap(m => m.short ? [m.short, m.id] : [m.id]) };
-        properties.effort = { ...properties.effort, description: 'Optional reasoning effort. Omit for the model default. Published choices by model: ' +
+        properties.effort = { ...properties.effort, description: 'Optional reasoning effort. Omit for the default, which is low: name a higher one only for work that needs the thought. Published choices by model: ' +
           catalog.map(m => (m.short || m.id) + ' (' + (m.efforts.join(', ') || 'default') + (m.effortLevelsUnreported ? ', endpoint validates other levels' : '') + ')').join('; ') };
         return { ...tool, inputSchema: { ...tool.inputSchema, properties, required } };
       });

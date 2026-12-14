@@ -78,7 +78,8 @@ export async function modelsPane({ runInTerminal, leave, show = () => {} }, { ro
     const updateEffort = () => {
       const match = offered.find(item => item.id === wanted || item.aliases?.includes(wanted)) ?? (!wanted && offered.find(item => item.isDefault || item.aliases?.includes('default')));
       const levels = match?.efforts ?? (provider.value === 'openai' ? ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] : []);
-      effort.replaceChildren(new Option('Model default', ''), ...[...new Set([...levels, ...(level ? [level] : [])])].map(v => new Option(v, v)));
+      // (The helper of a call and its workers run at low effort unless one is chosen: models.cjs LOW_BY_DEFAULT.)
+      effort.replaceChildren(new Option(role === 'wake' ? 'Model default' : 'Default (low, where the model takes it)', ''), ...[...new Set([...levels, ...(level ? [level] : [])])].map(v => new Option(v, v)));
       effort.value = level;
     };
     effort.onchange = () => { level = effort.value; };

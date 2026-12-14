@@ -22,6 +22,13 @@ const ROLES = ['worker', 'wake', 'assistant'];
 const SCOPES = ['canvas', 'widgets', 'research', 'browser', 'system'];
 // The routes whose runs are dispatched: these must be usable for dispatch to be on.
 const DISPATCHED = ['worker', 'wake'];
+// The roles that run at low effort unless the user chose one (Settings, Models): the helper of a
+// call and the workers it starts. At the model's own default most of what they wrote was
+// thinking nobody reads (about 700 of a coordinator turn's 1,100 tokens, and 2,700 before a
+// worker's first step, in calls of 2026-12-13), and the user waits for it.
+const LOW_BY_DEFAULT = ['assistant', 'worker'];
+// How long a run waits to learn whether its model takes low effort, the first time it is asked.
+const EFFORTS_WAIT_MS = 1500;
 const LABELS = { codex: 'Codex', claude: 'Claude', openai: 'OpenAI-compatible endpoint' };
 const CLAUDE_MODELS = [
   { id: '', label: 'Claude Code default' },
@@ -40,13 +47,22 @@ const LIMITS = { prompt: 64000, system: 48000, output: 16000, timeoutMs: 120000,
 const MCP_TOOL_TIMEOUT_SEC = 180;
 const str = (v, max = 200) => typeof v === 'string' && v.length <= max;
 
+// What the claude CLI is started with. ENABLE_TOOL_SEARCH false: Adam's tools are in the session
+// from its first turn. By default the CLI holds a server's tools back and the model fetches them
+// with a ToolSearch call first, which was a model turn of 1.4 to 3.4 s at the start of five of six
+// workers in a call of 2026-12-13, with the user waiting.
+function claudeEnv() {
+  const env = { ...process.env, ENABLE_TOOL_SEARCH: 'false' };
+  delete env.CLAUDECODE;
+  return env;
+}
+
 // Runs the claude CLI with stdin input, as a process tree under the process law (processes.cjs): it
 // belongs to the run whose completion started it (its scope), and an abort ends the whole tree. Resolves with what it printed and its exit code: the CLI
 // reports failures (an expired login, a quota) as JSON with is_error and a non-zero exit.
 function defaultClaudeRunner({ args, input = '', cwd, signal }) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env };
-    delete env.CLAUDECODE;
+    const env = claudeEnv();
     const child = processes.launch('claude', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env, scope: true });
     const stop = () => processes.killTree(child);
     if (signal?.aborted) stop();
@@ -72,8 +88,7 @@ function defaultClaudeRunner({ args, input = '', cwd, signal }) {
 // what it printed that was not a message).
 // owner: a process kept past the run that started it belongs to that owner (processes.cjs).
 function defaultClaudeStream({ args, cwd, signal, onMessage, owner = null }) {
-  const env = { ...process.env };
-  delete env.CLAUDECODE;
+  const env = claudeEnv();
   const child = processes.launch('claude', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env, scope: true, ...(owner ? { owner } : {}) });
   const stop = () => processes.killTree(child);
   if (signal?.aborted) stop();
@@ -1081,6 +1096,7 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
     const kind = KINDS.includes(provider) ? provider : route.provider;
     const chosen = str(model, 200) ? model : (route.provider === kind ? route.model : '');
     if (provider === undefined && model === undefined) effort ??= route.effort;
+    if (!effort && LOW_BY_DEFAULT.includes(role) && await takesLow(kind, chosen)) effort = 'low';
     const tokens = Math.min(8192, Math.max(16, Number.isSafeInteger(maxTokens) ? maxTokens : 1024));
     const controller = new AbortController();
     // Adam runs the steps itself on Codex or Claude when the route says so (completeOwnLoop).
@@ -1262,6 +1278,24 @@ function createModels({ stateDir, doc, fetch: fetchImpl = globalThis.fetch, code
       if (short && !choices.some(other => other !== choice && (other.id === short || other.family.endsWith('-' + short)))) choice.short = short;
     }
     return choices;
+  }
+
+  // Whether a model takes low effort, from what its provider lists (kept: the list costs a start
+  // of the provider's program). Not on the endpoint, which does not say and refuses an effort it
+  // does not take; and not when the list does not come in time: the run goes at the model's own.
+  const effortLists = new Map();
+  async function takesLow(kind, model) {
+    if (kind !== 'claude' && kind !== 'codex') return false;
+    if (!effortLists.has(kind)) {
+      const asked = helperOptions(kind).catch(() => null);
+      effortLists.set(kind, asked);
+      // (A list that failed is asked for again by the next run.)
+      asked.then((list) => { if (!list?.length && effortLists.get(kind) === asked) effortLists.delete(kind); });
+    }
+    const list = await Promise.race([effortLists.get(kind), new Promise((resolve) => setTimeout(() => resolve(null), EFFORTS_WAIT_MS).unref?.())]);
+    if (!Array.isArray(list)) return false;
+    const found = model ? list.find((m) => m.id === model || m.aliases?.includes(model)) : list.find((m) => m.isDefault || m.aliases?.includes('default'));
+    return Boolean(found?.efforts?.includes('low'));
   }
 
   async function helperCatalog({ query = '' } = {}) {
